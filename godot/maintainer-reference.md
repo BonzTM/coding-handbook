@@ -77,6 +77,8 @@ Ordering and notification semantics: `docs.godotengine.org/en/stable/tutorials/b
 
 Default framework: GUT (9.x targets Godot 4.x) for GDScript-only projects; gdUnit4 when C# tests or IDE integration matter — both run headless in CI (`github.com/bitwes/Gut`, `github.com/godot-gdunit-labs/gdUnit4`). The important principle is not "more tests"; it is the right tests at the right boundary — a unit test on a stats Resource does not replace a scene test proving the HUD actually reacts to `health_changed`. Selection rationale and structure are owned by [quality/testing.md](quality/testing.md).
 
+For repeated comparisons, use the [gameplay harness](quality/gameplay-harness.md) within these test categories. Keep rendered comparisons separate so a headless rule test never depends on an image.
+
 ## Runtime Contracts Worth Remembering
 
 - Every signal connection must have an owner and a declared payload shape; signals respond to what happened, they do not command what happens next.

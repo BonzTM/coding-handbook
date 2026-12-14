@@ -49,6 +49,10 @@ Scene tests are where the handbook's architecture rules pay rent: a scene design
 - Logic that depends on an autoload is a test smell before it is a test problem: the autoload best-practices page warns that global state means "one object is now responsible for all objects' data" (`docs.godotengine.org/en/stable/tutorials/best_practices/autoloads_versus_regular_nodes.html`). Inject the dependency instead of mutating the singleton from the test; if the autoload survived its ADR, give it a resettable interface the test can control.
 - Save/load proof belongs in integration tests: round-trip real files through the serialization path, including rejection of malformed input — the validation rules are owned by [../systems/save-and-load.md](../systems/save-and-load.md).
 
+### Repeatable Scenarios
+
+Use the [gameplay harness](gameplay-harness.md) when a regression needs a specific starting state and sequence of actions. Run rule checks in the existing suite. Capture visual evidence separately with rendering enabled.
+
 ### Headless CI Runs
 
 Godot 4 runs fully headless with `--headless`, which is required on runners without GPU access (`docs.godotengine.org/en/stable/tutorials/editor/command_line_tutorial.html`). The test suite runs headless on every push, before the export job.
