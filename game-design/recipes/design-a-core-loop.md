@@ -7,7 +7,7 @@ Use this when a new concept, mode, or major system needs its repeatable action l
 - experience goals section of the concept one-pager — [../templates/one-page-gdd.md](../templates/one-page-gdd.md)
 - loop diagram and skill-atom breakdown, governed by [../foundations/core-loops.md](../foundations/core-loops.md)
 - pillar alignment against [../foundations/design-pillars-and-vision.md](../foundations/design-pillars-and-vision.md)
-- paper prototype materials per [../quality/prototyping.md](../quality/prototyping.md)
+- prototype materials at the lowest useful fidelity per [../quality/prototyping.md](../quality/prototyping.md)
 - a DDR if the loop sets or changes a design invariant — [../decisions/design-decision-records.md](../decisions/design-decision-records.md)
 
 ## Steps
@@ -17,8 +17,8 @@ Use this when a new concept, mode, or major system needs its repeatable action l
 3. Diagram the loop at three frequencies — moment-to-moment, session, and meta — since loops recur fractally at each level ([../foundations/core-loops.md](../foundations/core-loops.md)).
 4. Decompose the moment-to-moment loop into skill atoms per Daniel Cook's "The Chemistry of Game Design" (`lostgarden.com/2021/03/13/the-chemistry-of-game-design-2/`): for each atom, name the player action, the simulation response, the feedback, and the skill the player gains.
 5. Classify each element as loop (repeatable, mastery-driven) or arc (consumed once) using Cook's "Loops and Arcs" (`lostgarden.com/2012/04/30/loops-and-arcs/`); arcs mislabeled as loops are where iteration budget silently drains.
-6. Build a paper prototype of one full loop cycle — paper is the fastest, cheapest test and rules can change mid-session (Fullerton, prototyping chapter, `taylorfrancis.com/chapters/mono/10.1201/9781003460268-9/prototyping-tracy-fullerton`).
-7. Run the paper test with at least one fresh player following [run-a-playtest.md](run-a-playtest.md); watch where they stall — a stalled skill atom marks where players get lost and fail to master the skill (Cook).
+6. Build a paper prototype of one full loop cycle — paper is the fastest, cheapest test and rules can change mid-session (Fullerton, prototyping chapter, `taylorfrancis.com/chapters/mono/10.1201/9781003460268-9/prototyping-tracy-fullerton`). If paper cannot answer the question, document why and use the [lowest suitable fidelity](../quality/prototyping.md#prototype-fidelity-ladder).
+7. Run the prototype test with at least one fresh player following [run-a-playtest.md](run-a-playtest.md); watch where they stall — a stalled skill atom marks where players get lost and fail to master the skill (Cook).
 8. Decide keep, revise, or kill against the experience goals; record a keep decision that sets an invariant as a DDR.
 
 ## Invariants To Preserve
@@ -33,5 +33,5 @@ Use this when a new concept, mode, or major system needs its repeatable action l
 
 - a one-page loop diagram at all three frequencies, reviewable without the author present
 - a skill-atom map with no dead atoms and a named skill per atom
-- a completed paper test where a fresh player repeated the loop three or more times unaided
+- a completed prototype test where a fresh player repeated the loop three or more times unaided
 - observed behavior matching the stated experience goals, or the divergence logged in the playtest report

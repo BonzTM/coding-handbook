@@ -13,7 +13,7 @@ Content that is consumed once and does not repeat — story beats, set pieces, s
 The repeatable sequence of player actions that defines the primary flow of the game, diagrammed as a deliberately zoomed-out view of how actions feed into each other — not a detailed spec. Loops are fractal: moment-to-moment, session, and meta loops nest inside each other. Owned by [foundations/core-loops.md](foundations/core-loops.md); built via [recipes/design-a-core-loop.md](recipes/design-a-core-loop.md).
 
 ## Cost curve
-The plotted relationship of an object's total costs to its total benefits, used to balance transitive objects against each other (Ian Schreiber, Game Balance Concepts). An object above the curve is overpowered; below it, dead content. Owned by [disciplines/difficulty-and-balance.md](disciplines/difficulty-and-balance.md).
+The plotted relationship of an object's total costs to its total benefits, used to balance transitive objects against each other (Ian Schreiber, Game Balance Concepts). A deviation flags a price or modeling assumption to investigate. Owned by [disciplines/difficulty-and-balance.md](disciplines/difficulty-and-balance.md).
 
 ## DDR (Design Decision Record)
 A short, immutable document stating one design decision, the context that forced it, and the consequences accepted; once accepted it is frozen and only superseded, never edited. The design-side counterpart of an ADR. Owned by [decisions/design-decision-records.md](decisions/design-decision-records.md); skeleton in [templates/ddr-template.md](templates/ddr-template.md).
@@ -71,6 +71,9 @@ A physical, code-free prototype whose rules can change mid-test — the fastest,
 
 ## Playcentric process
 Fullerton's iteration contract from *Game Design Workshop*: set experience goals first, then prototype → playtest → revise continuously against those goals, never against taste alone. Owned by [quality/playtesting.md](quality/playtesting.md); prototyping side in [quality/prototyping.md](quality/prototyping.md).
+
+## Scenario
+A repeatable starting situation, set of actions or policy, and expected outcomes used to compare rules or builds. Owned by [quality/simulation-and-scenario-testing.md](quality/simulation-and-scenario-testing.md).
 
 ## Skill atom
 Daniel Cook's atomic feedback loop ("The Chemistry of Game Design"): the smallest unit in which a player performs an action, gets feedback, and gains a skill. Mapping skill atoms shows where players get lost and fail to master the game. Owned by [foundations/core-loops.md](foundations/core-loops.md).

@@ -13,10 +13,11 @@ For routing a change to its recipe and related obligations, start at the Change 
 
 - [tune-a-difficulty-curve.md](tune-a-difficulty-curve.md) - adjust challenge pacing against the flow channel using playtest evidence and telemetry, not intuition alone. Governed by [../disciplines/difficulty-and-balance.md](../disciplines/difficulty-and-balance.md).
 - [balance-an-economy.md](balance-an-economy.md) - balance resource faucets and sinks with a cost-curve spreadsheet and a simulated model before shipping values. Governed by [../disciplines/economy-and-progression.md](../disciplines/economy-and-progression.md) and [../templates/balance-spreadsheet-spec.md](../templates/balance-spreadsheet-spec.md).
+- [run-a-balance-experiment.md](run-a-balance-experiment.md) - compare the same cases across revisions with the [scenario template](../templates/scenario.md). Governed by [scenario testing](../quality/simulation-and-scenario-testing.md).
 
 ## Validation Recipes
 
-- [run-a-playtest.md](run-a-playtest.md) - script, run, and report a structured playtest with fresh testers and observation over interrogation. Governed by [../quality/playtesting.md](../quality/playtesting.md); uses [../templates/playtest-script.md](../templates/playtest-script.md) and [../templates/playtest-report.md](../templates/playtest-report.md).
+- [run-a-playtest.md](run-a-playtest.md) - script, run, and report a structured playtest with testers matched to the question and observation over interrogation. Governed by [../quality/playtesting.md](../quality/playtesting.md); uses [../templates/playtest-script.md](../templates/playtest-script.md) and [../templates/playtest-report.md](../templates/playtest-report.md).
 
 ## Documentation Recipes
 

@@ -45,7 +45,7 @@ The APX stance is the rule: accessibility is addressed during design, not retrof
 
 ## Common Mistakes And Forbidden Patterns
 
-- Treating difficulty modes as the accessibility plan — easy mode tunes challenge for players who can already execute the inputs; it accommodates nothing ([difficulty-and-balance.md](difficulty-and-balance.md)).
+- Relying on easy mode alone. The [basic guidelines](https://gameaccessibilityguidelines.com/offer-a-wide-choice-of-difficulty-levels/) say “Offer a wide choice of difficulty levels”. Check remapping, text, signals and subtitles across those settings.
 - Deferring accessibility to a post-launch patch, then discovering the input system and UI were never architected for remapping or scaling.
 - Shipping partial remapping: a handful of preset layouts, or "rebind everything except these actions."
 - Gameplay-critical information carried by color alone or sound alone, with a colorblind filter or a patch note offered as the fix instead of a redundant signal channel.

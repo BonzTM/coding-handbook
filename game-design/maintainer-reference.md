@@ -16,6 +16,7 @@ game-repo/
     <system>-one-pager.md   one-page GDDs, one per system
     decisions/              design decision records (DDRs)
     playtests/              one script + one report per session
+    scenarios/              repeatable comparisons and regression cases
     balance/                balance spreadsheet specs and exports
   data/                     tunable values as data, not code constants
 ```
@@ -48,6 +49,7 @@ Use the fast path for most tasks. Use this file when a change crosses discipline
 | [disciplines/multiplayer-and-social.md](disciplines/multiplayer-and-social.md) | PvP fairness, matchmaking, asymmetric modes, disruptive-behavior prevention, spectator design | netcode and transport, competitive balance rules, motivation models |
 | [quality/prototyping.md](quality/prototyping.md) | prototype fidelity ladder, paper-first default, one-question rule | funding milestones, playtest protocol |
 | [quality/playtesting.md](quality/playtesting.md) | session protocol, Kleenex-tester rule, observation-over-interrogation | telemetry, prototype construction |
+| [quality/simulation-and-scenario-testing.md](quality/simulation-and-scenario-testing.md) | controlled comparisons, replay inputs and limits | player experience verdicts, engine tooling |
 | [operations/scoping-and-production.md](operations/scoping-and-production.md) | milestone ladder, vertical-slice decision, cut policy | design content of any system |
 | [operations/live-tuning-and-telemetry.md](operations/live-tuning-and-telemetry.md) | remote config, A/B testing, cohort metrics, the what-not-why caveat | initial balance, playtest protocol |
 
@@ -58,7 +60,7 @@ The design lifecycle this handbook assumes is Fullerton's playcentric process (s
 1. Concept intake: pillars, experience goals, and a one-page concept, gated by [checklists/concept-intake.md](checklists/concept-intake.md).
 2. Prototype the core loop at the cheapest fidelity that can answer one named design question — paper first ([quality/prototyping.md](quality/prototyping.md)).
 3. Playtest against the experience goals, revise, and repeat until the loop proves out or the concept is killed ([quality/playtesting.md](quality/playtesting.md)).
-4. First playable, then vertical slice only when a funding or derisking gate demands it — the slice is a pipeline and funding proof, not an automatic best practice ([operations/scoping-and-production.md](operations/scoping-and-production.md)).
+4. Prove the first playable. Use a vertical slice for funding or pipeline risk. Document an alternative in a DDR per [scoping and production](operations/scoping-and-production.md).
 5. Production: content is built against proven systems, gated by [checklists/design-review.md](checklists/design-review.md); irreversible decisions get DDRs ([decisions/design-decision-records.md](decisions/design-decision-records.md)).
 6. Launch and live tuning: telemetry paired with qualitative playtesting; tunable values change via data, not client patches ([operations/live-tuning-and-telemetry.md](operations/live-tuning-and-telemetry.md)).
 
@@ -75,6 +77,7 @@ Design claims are proven with play evidence, not argument. Each proof type answe
 | Kleenex test (fresh tester, used once) | onboarding and tutorial work | first-contact comprehension; a used tester can never be first-time again |
 | structured playtest | every iteration | observed behavior against written experience goals |
 | spreadsheet or Machinations simulation | balance and economy work | resource flows and cost curves before content is built |
+| [repeatable scenario](templates/scenario.md) | [balance experiments](recipes/run-a-balance-experiment.md) and regressions | what changed under specified inputs and what stayed intact |
 | vertical slice | funding gate | all major systems integrating at intended final quality |
 | telemetry and A/B cohort | live | what players do at scale — never why they do it |
 
@@ -136,5 +139,5 @@ The Kleenex-tester rule is Will Wright's (`masterclass.com/classes/will-wright-t
 - Pillars and vision: [foundations/design-pillars-and-vision.md](foundations/design-pillars-and-vision.md)
 - Core loops: [foundations/core-loops.md](foundations/core-loops.md)
 - Documentation practice: [foundations/design-documentation.md](foundations/design-documentation.md)
-- Prototyping and playtesting: [quality/prototyping.md](quality/prototyping.md), [quality/playtesting.md](quality/playtesting.md)
+- Prototyping and playtesting: [quality/prototyping.md](quality/prototyping.md), [quality/playtesting.md](quality/playtesting.md), [quality/simulation-and-scenario-testing.md](quality/simulation-and-scenario-testing.md)
 - Frameworks the handbook has standardized on: [decisions/frameworks-and-models.md](decisions/frameworks-and-models.md)
