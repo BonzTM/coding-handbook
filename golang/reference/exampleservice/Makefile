@@ -42,7 +42,7 @@ fmt: ## Format all Go source in place (gofumpt + gci, per .golangci.yml).
 	go tool golangci-lint fmt
 
 fmt-check: ## Fail if any file is not formatted (gofumpt + gci; CI-safe, no writes).
-	@out="$$(go tool golangci-lint fmt --diff || true)"; \
+	@out="$$(go tool golangci-lint fmt --diff)" || { echo "$$out"; exit 1; }; \
 	if [ -n "$$out" ]; then \
 		echo "not formatted (gofumpt/gci):"; echo "$$out"; \
 		echo "run: make fmt"; \

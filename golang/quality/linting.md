@@ -31,7 +31,7 @@ make fmt-check # read-only formatter gate: fails if `make fmt` would produce a d
 make verify    # the full ordered gate, which includes fmt-check and lint
 ```
 
-`go tool golangci-lint run` is the raw equivalent. The formatter half (`gofumpt`, `gci`) is applied in place by `make fmt`; its read-only CI counterpart is `make fmt-check` (`golangci-lint fmt --diff`), which fails without writing anything. The linter half is a read-only gate in `make lint`. Keep formatting out of the lint gate so a CI lint failure always means a real defect, not whitespace; `verify` runs `fmt-check` as its own step for the same reason.
+`go tool golangci-lint run` is the raw equivalent. The formatter half (`gofumpt`, `gci`) is applied in place by `make fmt`; its read-only CI counterpart is `make fmt-check` (`golangci-lint fmt --diff`), which fails on a formatting diff or a formatter error, even if the tool writes only to stderr. The linter half is a read-only gate in `make lint`. Keep formatting out of the lint gate so a CI lint failure always means a real defect, not whitespace; `verify` runs `fmt-check` as its own step for the same reason.
 
 ### Enabled-Linter Policy And Why
 
