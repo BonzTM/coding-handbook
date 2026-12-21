@@ -1,0 +1,5 @@
+extend = "../python/reference/exampleservice/pyproject.toml"
+
+# The bootstrap suite runs with the standard library before installing pytest.
+[lint.per-file-ignores]
+"test_checks.py" = ["PT009", "PT027"]

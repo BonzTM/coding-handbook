@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Run handbook contracts and, optionally, the language reference gates."""
+
+import argparse
+import logging
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from checks.handbook import GATES, projects, verify_docs
+from checks.probes import check_csharp, check_python, check_typescript
+
+
+def run(folder: Path, *args: str) -> None:
+    logging.info("[%s] %s", folder.name, " ".join(args))
+    env = os.environ.copy()
+    if folder.parent.parent.name == "golang":
+        env["GOWORK"] = "off"
+    # Commands come from fixed package gates. No shell or user-provided flags.
+    subprocess.run(args, cwd=folder, env=env, check=True, timeout=900)  # noqa: S603 -- fixed argument lists above
+
+
+def references(domain: Path) -> None:
+    for package in projects(domain):
+        if domain.name == "typescript":
+            run(package, "npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
+        run(package, *GATES[domain.name].split())
+    probes = {"typescript": check_typescript, "csharp": check_csharp, "python": check_python}
+    if domain.name in probes:
+        logging.info("[%s] architecture fixtures", domain.name)
+        probes[domain.name](domain)
+    if domain.name == "python":
+        tools = domain / "reference/exampleservice/.venv/bin"
+        files = ("checks", "verify")
+        for mode in ("check", "format"):
+            flags = ("--check",) if mode == "format" else ()
+            run(
+                domain.parent,
+                str(tools / "ruff"),
+                mode,
+                "--config",
+                "checks/ruff.toml",
+                *flags,
+                *files,
+            )
+        run(domain.parent, str(tools / "mypy"), "--strict", "--python-version", "3.11", *files)
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("scope", choices=["docs", *GATES, "all"], default="docs", nargs="?")
+    scope = parser.parse_args().scope
+    root = Path(__file__).resolve().parent
+    run(root, sys.executable, "-B", "-m", "unittest", "discover", "-s", "checks")
+    verify_docs(root)
+    for name in GATES:
+        if scope in (name, "all"):
+            references(root / name)
+    logging.info("Handbook verification passed (%s)", scope)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        sys.exit(f"Handbook verification failed: {error}")
