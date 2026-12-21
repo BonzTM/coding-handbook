@@ -24,7 +24,7 @@ Direct publish is acceptable only when loss and inconsistency are explicitly tol
 
 ### Consumer Ownership
 
-Limit concurrent handlers and prefetched messages. Pass a process-lifetime `AbortSignal`; on shutdown stop intake, drain owned handlers within the deadline, then close the broker client.
+Limit concurrent handlers and prefetched messages. Bound each batch and retry budget. Keep healthy subscriptions and outbox polling alive until shutdown or a terminal failure. Never treat a lifetime delivery count as an error. Pass a process-lifetime `AbortSignal`; on shutdown stop intake, drain owned handlers within the deadline, then close the broker client.
 
 Acknowledge only after the required durable effect completes. Classify validation, authorization, permanent business, transient dependency, and cancellation failures. Retry only transient failures with bounded exponential backoff and jitter.
 

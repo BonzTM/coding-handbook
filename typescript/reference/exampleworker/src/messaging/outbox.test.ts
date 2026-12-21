@@ -76,6 +76,29 @@ class MarkFailsOnceStore implements OutboxStore {
 }
 
 describe("OutboxRelay", () => {
+  it("keeps polling past a million empty batches until shutdown", async () => {
+    const lifetime = new AbortController();
+    let polls = 0;
+    const waiter: Waiter = {
+      wait: () => {
+        polls += 1;
+        if (polls === 1_000_001) lifetime.abort();
+        if (polls > 1_000_001) throw new Error("polled after shutdown");
+        return Promise.resolve();
+      },
+    };
+    const idle = relay(new MemoryOutboxStore(), new RecordingBroker(), waiter);
+    await expect(idle.run(lifetime.signal)).resolves.toBeUndefined();
+    expect(polls).toBe(1_000_001);
+  });
+
+  it("propagates a failed wait before shutdown", async () => {
+    const failing = relay(new MemoryOutboxStore(), new RecordingBroker(), {
+      wait: () => Promise.reject(new Error("timer failed")),
+    });
+    await expect(failing.run(activeSignal())).rejects.toThrow("timer failed");
+  });
+
   it("leaves a committed record pending when publish fails and relays it after restart", async () => {
     const store = new MemoryOutboxStore();
     const failingBroker = new RecordingBroker();
@@ -122,14 +145,18 @@ describe("OutboxRelay", () => {
   });
 });
 
-function relay(store: OutboxStore, broker: Broker): OutboxRelay {
+function relay(
+  store: OutboxStore,
+  broker: Broker,
+  waiter: Waiter = new NoSleepWaiter(),
+): OutboxRelay {
   return new OutboxRelay({
     pollIntervalMs: 1_000,
     batchSize: 10,
     store,
     broker,
     clock: new FakeClock(new Date("2026-08-09T12:00:00.000Z")),
-    waiter: new NoSleepWaiter(),
+    waiter,
     metrics: new CounterMetrics(),
     logger: pino({ level: "silent" }),
   });
