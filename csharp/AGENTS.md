@@ -96,7 +96,7 @@ Use this when you know what kind of change you are making but not the file set. 
 
 - `Program.cs` owns composition and process lifetime; it should not hold business rules.
 - `src/<App>.Core/` owns domain behavior and the ports (interfaces) consumed from the outside; it references nothing app-level.
-- `src/<App>.Api/Endpoints/` translates transport concerns into Core calls; an endpoint that touches a `DbContext` or typed client directly has broken the boundary even though it compiles.
+- `src/<App>.Api/Endpoints/` translates transport concerns into Core calls. The [API boundary build](templates/ApiBoundary.targets) checks that API code outside Program compiles without the Infrastructure project. Review direct framework clients separately.
 - `src/<App>.Infrastructure/Data/` owns the `DbContext`, migrations, repositories, and storage-specific mapping.
 - `src/<App>.Infrastructure/Clients/` owns typed outbound HTTP clients and their resilience handlers.
 - `src/<App>.Api/Telemetry/` owns logging, OpenTelemetry, and health wiring behind `AddServiceTelemetry()`.

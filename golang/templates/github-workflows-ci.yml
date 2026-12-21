@@ -32,7 +32,7 @@ jobs:
       - run: make verify # the entire gate: tidy/fmt-check/lint/vet/test/race/vuln/build
 
   # Second gate: prove the real SQL path, not just the offline in-memory store.
-  # 'verify' above is the OFFLINE gate (no network, no DB) and stays the
+  # 'verify' above uses no database but may need network access and stays the
   # required check. This job spins up a real Postgres service container and runs
   # the //go:build integration tests against it, so the database path the
   # service ships is exercised in CI instead of only at deploy time.

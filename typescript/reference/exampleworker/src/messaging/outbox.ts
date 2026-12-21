@@ -75,8 +75,6 @@ export type OutboxRelayOptions = Readonly<{
   logger: Logger;
 }>;
 
-const MAX_RELAY_CYCLES = 1_000_000;
-
 export class OutboxRelay {
   readonly #options: OutboxRelayOptions;
 
@@ -96,14 +94,14 @@ export class OutboxRelay {
 
   async run(signal: AbortSignal): Promise<void> {
     try {
-      for (let cycle = 0; cycle < MAX_RELAY_CYCLES && !signal.aborted; cycle += 1) {
+      while (!signal.aborted) {
         await this.#options.waiter.wait(this.#options.pollIntervalMs, signal);
+        signal.throwIfAborted();
         await this.#flushOrLog(signal);
       }
     } catch (error: unknown) {
       if (!signal.aborted) throw error;
     }
-    if (!signal.aborted) throw new Error("outbox relay cycle bound exceeded");
   }
 
   async #publish(record: OutboxRecord, signal: AbortSignal): Promise<void> {

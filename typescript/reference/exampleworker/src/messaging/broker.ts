@@ -29,8 +29,6 @@ interface TopicState {
   readonly waiting: Deferred<PublishedMessage | undefined>[];
 }
 
-const MAX_DELIVERIES_PER_SUBSCRIPTION = 1_000_000;
-
 export class MemoryBroker implements Broker {
   readonly #topics = new Map<string, TopicState>();
   readonly #settlements = new Map<string, Deferred<Settlement>>();
@@ -63,12 +61,11 @@ export class MemoryBroker implements Broker {
   }
 
   async *subscribe(topic: string, signal: AbortSignal): AsyncIterable<BrokerMessage> {
-    for (let count = 0; count < MAX_DELIVERIES_PER_SUBSCRIPTION; count += 1) {
+    while (!signal.aborted && !this.#closed) {
       const message = await this.#next(topic, signal);
       if (message === undefined) return;
       yield this.#delivery(topic, message);
     }
-    throw new Error("subscription delivery bound exceeded");
   }
 
   async waitForSettlement(deliveryId: string): Promise<Settlement> {

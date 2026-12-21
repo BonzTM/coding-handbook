@@ -15,7 +15,7 @@ Prefer few projects with compiler-enforced boundaries and a minimal public surfa
 | `Orders.Infrastructure` | `Orders.Core` (to implement its ports), EF Core and the Npgsql provider, external client SDKs | `Orders.Api`, anything transport-shaped |
 | `Orders.UnitTests` / `Orders.IntegrationTests` | the projects under test; internals via `InternalsVisibleTo` | nothing references test projects, ever |
 
-`Orders.Api` holding a reference to `Orders.Infrastructure` exists solely so `Program.cs` can bind implementations to Core ports. An endpoint that touches a `DbContext` or a typed client directly has broken the boundary even though it compiles.
+`Orders.Api` holding a reference to `Orders.Infrastructure` exists solely so `Program.cs` can bind implementations to Core ports. An endpoint that touches a concrete infrastructure type violates this boundary. During the build stage, `verify.ps1` compiles each `src/*/*.Api.csproj` again with [ApiBoundary.targets](../templates/ApiBoundary.targets) in a separate configuration. That build excludes `Program.cs` and sibling `*.Infrastructure` project references. A reference to an infrastructure class in an endpoint must fail compilation. Keep the normal Release build to check composition. Review direct third-party clients separately, since this check only removes project references.
 
 ### Interface Placement
 

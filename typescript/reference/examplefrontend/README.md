@@ -45,7 +45,7 @@ Vite proxies `/widgets` to `http://localhost:3000` by default. To work entirely 
 
 ## Verification
 
-The canonical offline gate runs formatting, ESLint with React Hooks and jsx-a11y at zero warnings, strict type checking, Jest with at most two workers, the high-severity npm audit policy, and the Vite production build:
+Unit tests run offline. [npm audit](https://docs.npmjs.com/cli/v11/commands/npm-audit/) requires registry access. The canonical gate runs formatting, ESLint with React Hooks and jsx-a11y at zero warnings, strict type checking, Jest with at most two workers, the high-severity npm audit policy, and the Vite production build:
 
 ```bash
 npm run verify

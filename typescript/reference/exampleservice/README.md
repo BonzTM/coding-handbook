@@ -80,7 +80,7 @@ Only `src/config/index.ts` reads runtime environment state. Migrations run as an
 
 ## Verification
 
-The canonical offline gate runs formatting, ESLint with zero warnings, strict type checking, Jest with at most two workers, the high-severity npm audit policy, and the production TypeScript build:
+Unit tests run offline. [npm audit](https://docs.npmjs.com/cli/v11/commands/npm-audit/) requires registry access. The canonical gate runs formatting, ESLint with zero warnings, strict type checking, Jest with at most two workers, the high-severity npm audit policy, and the production TypeScript build:
 
 ```bash
 npm run verify

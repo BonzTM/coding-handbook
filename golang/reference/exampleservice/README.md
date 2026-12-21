@@ -255,7 +255,7 @@ unsafe writes. All libraries are pure-Go (`github.com/golang-jwt/jwt/v5`,
   `//go:build integration` tests (`go test -tags=integration ./internal/db/...`
   with `TEST_DATABASE_DSN` set) that open the real store, migrate, round-trip a
   widget + the keyset list, and assert the unique-violation → `ErrAlreadyExists`
-  mapping; they are kept out of the default offline `make verify`.
+  mapping; they are kept out of the default `make verify`.
 - **errgroup**: lifecycle orchestration uses `golang.org/x/sync/errgroup`,
   matching the canonical
   [templates/cmd-app-main.go.txt](../../templates/cmd-app-main.go.txt).

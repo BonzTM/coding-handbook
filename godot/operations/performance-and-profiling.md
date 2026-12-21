@@ -53,14 +53,14 @@ First-use pipeline compilation is the classic Godot hitch: the GPU driver conver
 
 ### Object Pooling Policy
 
-- Default: no object pools. Godot is reference-counted, not garbage-collected, so the GC-pressure rationale imported from Unity does not apply; pooling pays off only at extreme spawn rates — bullet-hell volumes, thousands of short-lived objects — or when the profiler shows instantiation spikes (`forum.godotengine.org/t/what-is-the-best-way-to-do-object-pooling/28960`, `popcar.bearblog.dev/unity-to-godot-what-to-expect/`).
+- Default to no object pools. [Nodes](https://docs.godotengine.org/en/stable/classes/class_node.html) have explicit lifetimes. [RefCounted](https://docs.godotengine.org/en/stable/classes/class_refcounted.html) uses reference counting. C# also uses managed garbage collection and may delay releasing native references. Measure managed allocations and GC pauses separately from scene instantiation and rendering. Record the device, workload and frame budget before setting limits on a hot path.
 - A pool may be introduced only when a profiler capture attributes a frame spike to instantiation, and the pool ships with that capture plus an ADR recording the threshold that justified it.
 - A pool is shared mutable state with a lifecycle; it trades the scene-tree's ownership model for manual reset bugs. Scene ownership rules are owned by [../foundations/scene-and-node-architecture.md](../foundations/scene-and-node-architecture.md).
 
 ## Common Mistakes And Forbidden Patterns
 
 - Optimizing without a profiler capture, or shipping an "optimization" with no before/after numbers.
-- Porting Unity-style object pools by reflex into a reference-counted engine.
+- Porting Unity-style object pools by reflex across runtimes without measuring.
 - Duplicating materials per instance so every object breaks batching.
 - One world-spanning `MultiMesh` that defeats frustum culling for every instance at once.
 - Physics-engine work in `_process`, or cosmetic per-frame work in `_physics_process`.

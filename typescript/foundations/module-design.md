@@ -47,35 +47,9 @@ Top-level module evaluation must be deterministic and side-effect-light. Do not 
 
 ### Boundary Enforcement
 
-Apply a core-specific flat-config block in addition to repository cycle analysis:
+Copy [eslint.config.mjs](../templates/eslint.config.mjs) and [check-imports.mjs](../templates/check-imports.mjs) together. Run `npm run lint`. ESLint blocks framework imports and ambient `process` use in core. The graph check uses the project's TypeScript resolver for relative paths and aliases. It follows static imports, re-exports, type imports and literal dynamic imports in `src/`. Keep core module paths literal.
 
-```js
-export default [
-  {
-    files: ["src/core/**/*.ts"],
-    rules: {
-      "no-restricted-imports": [
-        "error",
-        {
-          paths: [
-            { name: "fastify", message: "core must not import HTTP" },
-            { name: "pino", message: "core must use an owned logging port" },
-            { name: "pg", message: "core must not import persistence" },
-          ],
-          patterns: [
-            {
-              group: ["../api/**", "../db/**", "../telemetry/**"],
-              message: "dependency direction points toward core",
-            },
-          ],
-        },
-      ],
-    },
-  },
-];
-```
-
-Relative depth varies with layout; keep the groups proven by lint fixtures. Use a dedicated boundaries plugin when pattern complexity starts hiding the architecture.
+Production core may use other core modules and approved packages. Keep application adapters outside core. Production modules cannot import test files or helpers. Test modules may use fixtures. Check a nested adapter import and a two-file cycle alongside a valid inward import when changing these rules. Keep type checking enabled for unresolved modules.
 
 ### Public Libraries
 

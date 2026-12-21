@@ -80,7 +80,7 @@ Configure void-return callback checks so event handlers cannot silently lose rej
 
 ### Imports And Architecture
 
-Enforce import cycles with an established import-cycle plugin or dedicated analyzer. Also enforce the repository dependency direction: API and DB may import core; core may not import adapters, Fastify, React, Pino, `pg`, environment state, or test utilities.
+Run the [project graph check](../templates/check-imports.mjs) after ESLint through `npm run lint`. Reject cycles including type-only edges. See [boundary enforcement](../foundations/module-design.md#boundary-enforcement). Also enforce the repository dependency direction: API and DB may import core; core may not import adapters, Fastify, React, Pino, `pg`, environment state, or test utilities.
 
 For NodeNext, lint import extensions and unresolved paths using a resolver proven against the repository tsconfig. For libraries, prevent deep imports outside declared package exports.
 
@@ -124,7 +124,7 @@ Measure lint performance before splitting configs or dropping type information. 
 
 ## Verification And Proof
 
-- `prettier --check .`, `eslint . --max-warnings 0`, and `tsc --noEmit` all pass.
+- `prettier --check .`, `npm run lint`, and `tsc --noEmit` all pass.
 - A known floating promise, misused promise callback, and non-exhaustive switch fail a lint fixture or config test.
 - A deliberate import cycle and forbidden core-to-adapter import are rejected.
 - Frontend fixtures prove invalid hook usage and inaccessible JSX fail lint.

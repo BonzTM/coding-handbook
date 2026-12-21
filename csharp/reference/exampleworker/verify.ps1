@@ -91,6 +91,17 @@ function Invoke-BuildStage {
     # -warnaserror backstops TreatWarningsAsErrors even if a project opts out.
     dotnet build -c Release -warnaserror --no-restore
     Assert-LastExitCode 'build'
+    $apis = Get-ChildItem -Path 'src/*/*.Api.csproj' -File
+    foreach ($api in $apis) {
+        $targets = Join-Path $PSScriptRoot 'ApiBoundary.targets'
+        if (-not (Test-Path -LiteralPath $targets -PathType Leaf)) {
+            throw "Missing API boundary check: $targets"
+        }
+        Write-Stage "compile $($api.BaseName) without Program or Infrastructure"
+        dotnet build $api.FullName -c ApiBoundary --no-restore -warnaserror `
+            "-p:CustomAfterMicrosoftCommonTargets=$targets"
+        Assert-LastExitCode 'API boundary'
+    }
 }
 
 # Unit tests always; tests/*IntegrationTests* only behind -Integration.

@@ -34,6 +34,7 @@ Where the destination contains a name you choose (`<App>`), pick it when you cop
 | Template | Destination in a new repo | Governing handbook doc |
 |---|---|---|
 | [global.json](global.json) | `global.json` | [foundations/project-setup.md](../foundations/project-setup.md) |
+| [ApiBoundary.targets](ApiBoundary.targets) | `ApiBoundary.targets` for API hosts | [Dependency direction](../foundations/solution-and-project-design.md#dependency-direction) |
 | [Directory.Build.props](Directory.Build.props) | `Directory.Build.props` | [foundations/project-setup.md](../foundations/project-setup.md) |
 | [Directory.Packages.props](Directory.Packages.props) | `Directory.Packages.props` | [foundations/project-setup.md](../foundations/project-setup.md) |
 | [nuget.config](nuget.config) | `nuget.config` | [foundations/project-setup.md](../foundations/project-setup.md) |

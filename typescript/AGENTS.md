@@ -48,7 +48,7 @@ Read this file first; use [maintainer-reference.md](maintainer-reference.md) for
 | Change Type | Start Here | Also Update | Verify Or Confirm |
 |---|---|---|---|
 | Node, npm, TypeScript, ESM, or repository layout | `package.json`, `.nvmrc`, tsconfig, [foundations/project-setup.md](foundations/project-setup.md) | lockfile, CI, Dockerfile, onboarding | `npm ci`; typecheck; build |
-| Module boundary, import direction, alias, or export surface | [foundations/module-design.md](foundations/module-design.md) | package exports, lint cycle rules, consumers | lint; build; import smoke test |
+| Module boundary, import direction, alias, or export surface | [foundations/module-design.md](foundations/module-design.md) | package exports, [import check](templates/check-imports.mjs), ESLint, consumers | lint; build; import smoke test |
 | Type strictness, assertion, generic, or augmentation | [foundations/type-system.md](foundations/type-system.md) | tsconfig, lint rules, public types, tests | typecheck and negative type proof |
 | Domain types, branded IDs, optionality, or collections | [foundations/data-modeling.md](foundations/data-modeling.md) | serialization, DB mapping, contracts | construction and round-trip tests |
 | JSON or other wire serialization | [foundations/serialization.md](foundations/serialization.md) | schemas, DTO mappers, golden fixtures | parse, round-trip, golden, rejection tests |
@@ -128,13 +128,13 @@ Read this file first; use [maintainer-reference.md](maintainer-reference.md) for
 |---|---|---|
 | lockfile honesty | clean-checkout `npm ci` | `package.json` and committed lockfile agree; install succeeds without rewriting |
 | formatting | `prettier --check .` | no diff |
-| lint correctness | `eslint .` | flat config and type-aware rules pass with zero warnings |
+| lint correctness | `npm run lint` | ESLint passes without warnings and the [import check](templates/check-imports.mjs) accepts the module graph |
 | type safety | `tsc --noEmit` or project references/build type gate | zero diagnostics |
 | tests | `jest` | deterministic unit/component suites pass offline |
 | integration | explicit integration flag/script | real dependencies pass where available; CI runs the gated suite |
 | supply chain | `npm audit` with repository threshold | no unaccepted blocking advisories |
 | build | backend `tsc` emit or frontend `vite build` | production artifact builds from a clean install |
-| canonical gate | `npm run verify` | all stages above run in stable order and fail fast |
+| canonical gate | `npm run verify` | format, lint, types, unit tests, audit and build pass after installation. Integration runs separately |
 
 The [templates/Makefile](templates/Makefile) keeps `verify` as a one-line shim: `verify: ; npm run verify`. The npm script is canonical; Make does not duplicate policy.
 

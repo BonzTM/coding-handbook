@@ -15,6 +15,8 @@ code. The language baseline is **.NET 10 / C# 14** (`global.json` pins the SDK).
 > and a `Set-StrictMode` array pitfall in `verify.ps1`); the fixes live in this
 > module's copies, commented inline, and are flagged for upstreaming.
 
+The build also compiles the API without Program.cs or the Infrastructure project through [ApiBoundary.targets](ApiBoundary.targets). Endpoints must use Core ports.
+
 ## What it is
 
 - ASP.NET Core **Minimal APIs** with `TypedResults`, one endpoint group

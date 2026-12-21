@@ -7,6 +7,7 @@ This root file is routing-only. It is not a second source of truth for any langu
 1. Identify the language or domain: Go tasks read `golang/AGENTS.md`; C#/.NET tasks read `csharp/AGENTS.md`; Python tasks read `python/AGENTS.md`; TypeScript tasks read `typescript/AGENTS.md`; engine-agnostic game design tasks read `game-design/AGENTS.md`; Godot tasks read `godot/AGENTS.md`. If the task names no language or domain, ask or infer from the target repo before proceeding.
 2. Use the Change Routing table in that handbook's `AGENTS.md` to route the change.
 3. Read the relevant topical docs under that handbook before editing or answering.
+4. For handbook maintenance, follow the domain contribution guide. Run [the repository checks](README.md#verify-the-handbook) and the affected reference gates. Keep negative fixtures with the check they exercise.
 
 ## Current Handbooks
 

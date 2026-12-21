@@ -33,8 +33,6 @@ export type RunSignals = Readonly<{
   handlers: AbortSignal;
 }>;
 
-const MAX_DELIVERIES_PER_RUN = 1_000_000;
-
 export class Consumer {
   readonly #options: ConsumerOptions;
   readonly #inFlight = new Set<Promise<void>>();
@@ -46,7 +44,6 @@ export class Consumer {
   }
 
   async run(signals: RunSignals): Promise<void> {
-    let deliveries = 0;
     for await (const message of this.#options.broker.subscribe(
       this.#options.topic,
       signals.intake,
@@ -59,10 +56,6 @@ export class Consumer {
         await Promise.race(this.#inFlight);
       }
       this.#track(this.processDelivery(message, signals.handlers));
-      deliveries += 1;
-      if (deliveries >= MAX_DELIVERIES_PER_RUN) {
-        throw new Error("consumer delivery bound exceeded");
-      }
     }
     await Promise.all(this.#inFlight);
   }

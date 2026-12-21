@@ -98,7 +98,7 @@ Keep the package anatomy explicit and the gate readable:
   "scripts": {
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "lint": "eslint . --max-warnings 0",
+    "lint": "eslint . --max-warnings 0 && node check-imports.mjs",
     "typecheck": "tsc --noEmit",
     "test": "jest",
     "test:integration": "RUN_INTEGRATION=1 jest --selectProjects integration",
