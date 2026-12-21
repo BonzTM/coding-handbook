@@ -1,0 +1,11 @@
+<Project>
+  <!-- Compile the API without its composition root or infrastructure reference.
+       Use a separate configuration so a cached Release build cannot satisfy this check. -->
+  <PropertyGroup Condition="$(MSBuildProjectName.EndsWith('.Api'))">
+    <OutputType>Library</OutputType>
+  </PropertyGroup>
+  <ItemGroup Condition="$(MSBuildProjectName.EndsWith('.Api'))">
+    <Compile Remove="Program.cs" />
+    <ProjectReference Remove="../*.Infrastructure/*.csproj" />
+  </ItemGroup>
+</Project>
