@@ -14,7 +14,7 @@ Run one lockfile-honest canonical gate locally and in CI, then release the exact
 |---|---|---|
 | install honesty | clean-checkout `npm ci` | manifest and lockfile agree without rewrite |
 | format | `prettier --check .` | repository formatting is canonical |
-| lint | `eslint . --max-warnings 0` | flat, type-aware policy passes |
+| lint | `npm run lint` | flat, type-aware policy passes |
 | types | `tsc --noEmit` | strict compiler reports zero diagnostics |
 | tests | `jest` | deterministic unit/component suites pass |
 | audit | repository `npm audit` policy | no unaccepted blocking advisory |
@@ -71,7 +71,7 @@ An urgent vulnerability release preserves reproducibility, review, and artifact 
 - `npm install` in CI, missing lockfile, or dependency state rewritten during verification.
 - Separate CI commands drifting from `npm run verify` or a Makefile duplicating policy.
 - Jest passing while the production ESM artifact is never built or started.
-- Integration tests skipped indefinitely because the offline gate is green.
+- Integration tests skipped indefinitely because the unit suite is green.
 - Floating actions, Node, database, or base image versions.
 - Dependency bot changes merged without lockfile and advisory review.
 - Environment-specific rebuilds, mutable tags, or release from an unverified commit.

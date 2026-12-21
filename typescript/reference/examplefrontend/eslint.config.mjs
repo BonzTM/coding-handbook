@@ -57,5 +57,38 @@ export default tseslint.config(
     files: ["**/*.mjs"],
     languageOptions: { globals: globals.nodeBuiltin },
   },
+  {
+    files: ["src/core/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-globals": [
+        "error",
+        { name: "process", message: "Inject configuration at composition." },
+      ],
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "fastify",
+                "fastify/*",
+                "pino",
+                "pino/*",
+                "pg",
+                "pg/*",
+                "react",
+                "react/*",
+                "react-dom",
+                "react-dom/*",
+                "process",
+                "node:process",
+              ],
+              message: "Use a core port.",
+            },
+          ],
+        },
+      ],
+    },
+  },
   eslintConfigPrettier,
 );

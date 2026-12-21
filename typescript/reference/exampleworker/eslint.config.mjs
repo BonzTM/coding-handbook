@@ -26,32 +26,45 @@ export default tseslint.config(
     },
   },
   {
-    files: ["src/core/**/*.ts"],
-    rules: {
-      "no-restricted-imports": [
-        "error",
-        {
-          paths: [
-            { name: "fastify", message: "core must not import HTTP" },
-            { name: "pino", message: "core must not import logging" },
-          ],
-          patterns: [
-            {
-              group: ["../health/**", "../messaging/**", "../telemetry/**"],
-              message: "dependency direction points toward core",
-            },
-          ],
-        },
-      ],
-    },
-  },
-  {
     files: ["**/*.cjs"],
     languageOptions: { globals: globals.node },
   },
   {
     files: ["**/*.mjs"],
     languageOptions: { globals: globals.nodeBuiltin },
+  },
+  {
+    files: ["src/core/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-globals": [
+        "error",
+        { name: "process", message: "Inject configuration at composition." },
+      ],
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "fastify",
+                "fastify/*",
+                "pino",
+                "pino/*",
+                "pg",
+                "pg/*",
+                "react",
+                "react/*",
+                "react-dom",
+                "react-dom/*",
+                "process",
+                "node:process",
+              ],
+              message: "Use a core port.",
+            },
+          ],
+        },
+      ],
+    },
   },
   eslintConfigPrettier,
 );

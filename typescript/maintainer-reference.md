@@ -41,6 +41,8 @@ React follows the same ownership principle. Routes translate navigation, compone
 | `src/features/` | feature-owned UI behavior | unrelated shared utilities |
 | `src/routes/` | navigation boundaries | server authorization |
 
+The [import checker](templates/check-imports.mjs) runs with ESLint in `npm run lint`. Keep the template and all standalone copies identical. Test resolved imports at multiple depths and include an intentional cycle.
+
 ## Process Lifecycle
 
 Startup follows one direction:
@@ -62,7 +64,7 @@ Shutdown reverses ownership:
 5. close servers, consumers, pools, workers, and exporters;
 6. exit zero for a clean signal or nonzero for fatal failure.
 
-Every promise is awaited, returned, or supervised by a lifecycle object that observes rejection. Every queue, batch, page loop, retry, timer, stream, and subprocess has a hard bound. No work starts merely because a module was imported.
+Every promise is awaited, returned, or supervised by a lifecycle object that observes rejection. Bound each queue, batch, page traversal, retry and wait. Supervise service loops until cancellation or terminal failure. Keep lifetime delivery counts out of shutdown decisions. No work starts merely because a module was imported.
 
 ## Contract And Data Lifecycle
 
