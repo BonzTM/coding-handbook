@@ -61,6 +61,7 @@ func TestCreateWidgetValidatesTheName(t *testing.T) {
 	for name, code := range map[string]string{
 		"":                            core.CodeRequired,
 		strings.Repeat("n", 129):      core.CodeTooLong,
+		"a\x00b":                      core.CodeInvalidFormat,
 		strings.Repeat("\u00e9", 128): "",
 	} {
 		_, err := service.CreateWidget(as(t.Context(), core.RoleWriter), store, name)

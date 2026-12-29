@@ -21,6 +21,8 @@ from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import Event, ReadableSpan, Span, SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.trace import Status
+from sqlalchemy import event
+from sqlalchemy.engine import ExceptionContext
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.types import Scope
 
@@ -90,6 +92,8 @@ class Telemetry:
 
     def instrument_engine(self, engine: AsyncEngine) -> None:
         """Add a span for each statement. The library ignores a second call in the process."""
+        # This listener must come first, because the library ends the span in its own one.
+        event.listen(engine.sync_engine, "handle_error", _name_error)
         SQLAlchemyInstrumentor().instrument(
             engine=engine.sync_engine,
             tracer_provider=self.tracer_provider,
@@ -155,7 +159,7 @@ def _redact(span: ReadableSpan) -> ReadableSpan:
         parent=span.parent,
         resource=span.resource,
         attributes=attributes,
-        events=[_redact_event(event) for event in span.events],
+        events=[_redact_event(item) for item in span.events],
         links=span.links,
         kind=span.kind,
         status=Status(span.status.status_code),
@@ -165,10 +169,18 @@ def _redact(span: ReadableSpan) -> ReadableSpan:
     )
 
 
-def _redact_event(event: Event) -> Event:
+def _redact_event(item: Event) -> Event:
     hidden = {"exception.message", "exception.stacktrace"}
-    attributes = {k: v for k, v in (event.attributes or {}).items() if k not in hidden}
-    return Event(event.name, attributes, event.timestamp)
+    attributes = {k: v for k, v in (item.attributes or {}).items() if k not in hidden}
+    return Event(item.name, attributes, item.timestamp)
+
+
+def _name_error(context: ExceptionContext) -> None:
+    """Set `error.type`. The library records only the text, which `_redact` removes."""
+    span = getattr(context.execution_context, "_otel_span", None)
+    if span is not None:
+        error = context.original_exception
+        span.set_attribute("error.type", getattr(error, "sqlstate", None) or type(error).__name__)
 
 
 def _is_probe(scope: Scope) -> bool:

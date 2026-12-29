@@ -219,8 +219,9 @@ func (c *Consumer) handle(ctx context.Context, m message) {
 	defer span.End()
 	outcome, err := c.process(ctx, m)
 	if err != nil {
-		span.RecordError(err)
-		span.SetStatus(codes.Error, outcome)
+		// The text of an error stays in the log.
+		span.SetAttributes(attribute.String("error.type", telemetry.ErrorType(err)), attribute.String("outcome", outcome))
+		span.SetStatus(codes.Error, "")
 	}
 	labels := metric.WithAttributes(attribute.String("messaging.destination.name", topic), attribute.String("outcome", outcome))
 	c.processed.Add(ctx, 1, labels)

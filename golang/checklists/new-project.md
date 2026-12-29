@@ -17,6 +17,7 @@ From an empty directory to a service that builds, tests and runs.
   cd <directory> && make verify
   ```
 
+  For a service of a suite, name its directory in the module path, for example `github.com/<org>/<repo>/services/orders`, with `-dest <root>/services/orders`. The generator then puts its workflows into the root of the repository. The other files of `.github/` exist once in the root. Add the directory of the service to `dependabot.yml`.
 - [ ] Commit this state before you change it. The next diff then shows only your work.
 
 ## Replace The Example

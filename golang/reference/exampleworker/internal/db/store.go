@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -20,7 +19,9 @@ const (
 	relayLock = 7_301_001
 	// inboxRetention must be longer than the broker keeps a message.
 	inboxRetention = 30 * 24 * time.Hour
-	purgeBatch     = 1000
+	// publishIdleLimit is longer than the longest publish inside a transaction.
+	publishIdleLimit = messaging.MaxPublishTime + 9*time.Second
+	purgeBatch       = 1000
 )
 
 // Postgres holds the catalog, the inbox, the outbox and the dead letters.
@@ -46,7 +47,7 @@ func NewPostgres(pool *sql.DB, consumer string, now func() time.Time) *Postgres 
 // Ping reports whether the database answers.
 func (p *Postgres) Ping(ctx context.Context) error {
 	if err := p.pool.PingContext(ctx); err != nil {
-		return fmt.Errorf("ping the database: %w", err)
+		return failed("ping the database", err)
 	}
 	return nil
 }
@@ -55,14 +56,14 @@ func (p *Postgres) Ping(ctx context.Context) error {
 func (p *Postgres) inTx(ctx context.Context, work func(*sqlcgen.Queries) error) error {
 	tx, err := p.pool.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin: %w", err)
+		return failed("begin", err)
 	}
 	defer func() { _ = tx.Rollback() }() //nolint:errcheck // after a commit this does nothing; a failed rollback closes the connection
 	if err := work(sqlcgen.New(tx)); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit: %w", err)
+		return failed("commit", err)
 	}
 	return nil
 }
@@ -71,7 +72,7 @@ func (p *Postgres) inTx(ctx context.Context, work func(*sqlcgen.Queries) error) 
 func (p *Postgres) Count(ctx context.Context, source, id string) (int, bool, error) {
 	row, err := sqlcgen.New(p.pool).CountAttempt(ctx, sqlcgen.CountAttemptParams{Consumer: p.consumer, Source: source, ID: id})
 	if err != nil {
-		return 0, false, fmt.Errorf("count the attempt: %w", err)
+		return 0, false, failed("count the attempt", err)
 	}
 	return int(row.Attempts), row.Processed, nil
 }
@@ -79,7 +80,7 @@ func (p *Postgres) Count(ctx context.Context, source, id string) (int, bool, err
 // TakeBack implements messaging.Inbox.
 func (p *Postgres) TakeBack(ctx context.Context, source, id string) error {
 	if err := sqlcgen.New(p.pool).TakeBackAttempt(ctx, sqlcgen.TakeBackAttemptParams{Consumer: p.consumer, Source: source, ID: id}); err != nil {
-		return fmt.Errorf("take the attempt back: %w", err)
+		return failed("take the attempt back", err)
 	}
 	return nil
 }
@@ -90,7 +91,7 @@ func (p *Postgres) ProcessOnce(ctx context.Context, source, id string, apply fun
 	err := p.inTx(ctx, func(q *sqlcgen.Queries) error {
 		marked, err := q.MarkProcessed(ctx, sqlcgen.MarkProcessedParams{Consumer: p.consumer, Source: source, ID: id})
 		if err != nil {
-			return fmt.Errorf("mark the event: %w", err)
+			return failed("mark the event", err)
 		}
 		if marked == 0 {
 			duplicate = true
@@ -112,7 +113,7 @@ func (t transaction) PutEntry(ctx context.Context, c core.Change) (bool, error) 
 		TenantID: c.TenantID, WidgetID: c.WidgetID, Version: c.Version, Name: c.Name, Deleted: c.Deleted,
 	})
 	if err != nil {
-		return false, fmt.Errorf("write the entry: %w", err)
+		return false, failed("write the entry", err)
 	}
 	return changed == 1, nil
 }
@@ -123,9 +124,19 @@ func (t transaction) Announce(ctx context.Context, f core.Fact) error {
 		return err
 	}
 	if err := t.queries.AddToOutbox(ctx, sqlcgen.AddToOutboxParams{ID: event.ID, Topic: event.Type, Body: event.Body}); err != nil {
-		return fmt.Errorf("write the outbox: %w", err)
+		return failed("write the outbox", err)
 	}
 	return nil
+}
+
+// inPublishTx is inTx for a transaction that waits for the broker.
+func (p *Postgres) inPublishTx(ctx context.Context, work func(*sqlcgen.Queries) error) error {
+	return p.inTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := q.LimitIdleTime(ctx, millis(publishIdleLimit)); err != nil {
+			return failed("set the idle limit", err)
+		}
+		return work(q)
+	})
 }
 
 // Drain implements messaging.Outbox. After a failed publish it commits what
@@ -133,14 +144,17 @@ func (t transaction) Announce(ctx context.Context, f core.Fact) error {
 func (p *Postgres) Drain(ctx context.Context, limit int, publish func(context.Context, messaging.Message) error) (messaging.Drained, error) {
 	var done messaging.Drained
 	var publishErr error
-	err := p.inTx(ctx, func(q *sqlcgen.Queries) error {
+	err := p.inPublishTx(ctx, func(q *sqlcgen.Queries) error {
 		locked, err := q.TryLockRelay(ctx, relayLock)
-		if err != nil || !locked {
-			return err
+		if err != nil {
+			return failed("lock the relay", err)
+		}
+		if !locked {
+			return nil
 		}
 		rows, err := q.NextInOutbox(ctx, int32(limit)) //nolint:gosec // the caller passes a small constant
 		if err != nil {
-			return fmt.Errorf("read the outbox: %w", err)
+			return failed("read the outbox", err)
 		}
 		for _, row := range rows {
 			failure := publish(ctx, messaging.Message{ID: row.ID, Topic: row.Topic, Body: row.Body})
@@ -160,7 +174,7 @@ func (p *Postgres) Drain(ctx context.Context, limit int, publish func(context.Co
 			// Delete exactly this row. A transaction with a lower position can
 			// commit while the relay runs, so a range could delete an unsent event.
 			if err := q.DeleteFromOutbox(ctx, row.Position); err != nil {
-				return fmt.Errorf("delete an event from the outbox: %w", err)
+				return failed("delete an event from the outbox", err)
 			}
 		}
 		return nil
@@ -176,7 +190,7 @@ func giveUpRefused(ctx context.Context, q *sqlcgen.Queries, row sqlcgen.NextInOu
 	}
 	refusals, err := q.CountRefusal(ctx, row.Position)
 	if err != nil {
-		return false, fmt.Errorf("count the refusal: %w", err)
+		return false, failed("count the refusal", err)
 	}
 	if refusals < messaging.MaxRefusals {
 		return false, nil
@@ -185,7 +199,7 @@ func giveUpRefused(ctx context.Context, q *sqlcgen.Queries, row sqlcgen.NextInOu
 		Topic: row.Topic, Body: row.Body, Class: messaging.ClassExhausted, Reason: text(failure.Error()), Attempts: refusals,
 	})
 	if err != nil {
-		return false, fmt.Errorf("write the dead letter: %w", err)
+		return false, failed("write the dead letter", err)
 	}
 	return true, nil
 }
@@ -195,7 +209,7 @@ func giveUpRefused(ctx context.Context, q *sqlcgen.Queries, row sqlcgen.NextInOu
 func (p *Postgres) Store(ctx context.Context, d messaging.DeadLetter) error {
 	return p.inTx(ctx, func(q *sqlcgen.Queries) error {
 		if err := q.ResetAttempts(ctx, sqlcgen.ResetAttemptsParams{Consumer: p.consumer, Source: d.Source, ID: d.ID}); err != nil {
-			return fmt.Errorf("reset the attempts: %w", err)
+			return failed("reset the attempts", err)
 		}
 		err := q.AddDeadLetter(ctx, sqlcgen.AddDeadLetterParams{
 			Topic: d.Topic, Body: append([]byte{}, d.Body...), // an empty message is not NULL
@@ -203,7 +217,7 @@ func (p *Postgres) Store(ctx context.Context, d messaging.DeadLetter) error {
 			Attempts: int32(d.Attempts), //nolint:gosec // at most the attempt limit
 		})
 		if err != nil {
-			return fmt.Errorf("write the dead letter: %w", err)
+			return failed("write the dead letter", err)
 		}
 		return nil
 	})
@@ -219,17 +233,23 @@ func text(s string) string {
 func (p *Postgres) Redrive(ctx context.Context, limit int, publish func(context.Context, messaging.Message) error) (int, error) {
 	for sent := range limit {
 		found := false
-		err := p.inTx(ctx, func(q *sqlcgen.Queries) error {
+		err := p.inPublishTx(ctx, func(q *sqlcgen.Queries) error {
 			rows, err := q.NextDeadLetters(ctx, 1)
-			if err != nil || len(rows) == 0 {
-				return err
+			if err != nil {
+				return failed("read the dead letters", err)
+			}
+			if len(rows) == 0 {
+				return nil
 			}
 			found = true
 			// No message ID: the broker must not take this for a duplicate.
 			if err := publish(ctx, messaging.Message{Topic: rows[0].Topic, Body: rows[0].Body}); err != nil {
 				return err
 			}
-			return q.DeleteDeadLetter(ctx, rows[0].Position)
+			if err := q.DeleteDeadLetter(ctx, rows[0].Position); err != nil {
+				return failed("delete the dead letter", err)
+			}
+			return nil
 		})
 		if err != nil || !found {
 			return sent, err
@@ -245,7 +265,7 @@ func (p *Postgres) PurgeInbox(ctx context.Context) error {
 			SeenAt: p.now().Add(-inboxRetention), Limit: purgeBatch,
 		})
 		if err != nil {
-			return fmt.Errorf("purge the inbox: %w", err)
+			return failed("purge the inbox", err)
 		}
 		if deleted < purgeBatch {
 			return nil

@@ -34,8 +34,13 @@ Python rules for trust boundaries, secrets and dependencies.
 
 ### Outbound Destinations
 
-- The host comes from settings. A user never supplies it.
-- If a feature must fetch a user URL, allow only `https` and the expected ports, resolve the name, accept an address only when `ip.is_global` is true and `ip.is_multicast` is false, connect to the checked address, limit the number of redirects, and check each one again. A list of private, loopback and link-local ranges misses shared address space, where a cloud metadata service can be. Never send credentials to a new host. The NetworkPolicy is the second barrier. The [OWASP SSRF guidance](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html) has the threat model.
+[Platform security](../../platform/security.md#outbound-requests) owns the rules. In Python:
+
+- Accept an address only when `ip.is_global` is true and `ip.is_multicast` is false. A list of single checks, such as `is_private`, misses shared address space, where a cloud metadata service can be.
+- `httpx2` resolves the name again. To connect to the checked address, put the address into the URL, and set the `Host` header and the `sni_hostname` extension to the name.
+- `httpx2` does not follow redirects by default. Keep it so, and follow each one yourself after the check.
+- Never send credentials to a new host. The NetworkPolicy is the second barrier.
+- The [OWASP SSRF guidance](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html) has the threat model.
 
 ### Secrets
 

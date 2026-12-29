@@ -62,7 +62,7 @@ func Start(ctx context.Context, id Identity, logger *slog.Logger) (*Providers, e
 		if err != nil {
 			return nil, err
 		}
-		traces = append(traces, sdktrace.WithBatcher(WithoutQuery(spans)))
+		traces = append(traces, sdktrace.WithBatcher(WithoutData(spans)))
 		metrics = append(metrics, sdkmetric.WithReader(metricReader))
 	}
 

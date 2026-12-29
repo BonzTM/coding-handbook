@@ -6,6 +6,11 @@
 //	go run <handbook>/golang/templates/new-project.go \
 //	    -shape http -module github.com/acme/orders -dest ~/git/orders
 //
+// For a service of a suite, name its directory in the module path. The command then
+// puts the workflows into the root of the repository:
+//
+//	-module github.com/acme/shop/services/orders -dest ~/git/shop/services/orders
+//
 // The shapes are http, grpc, worker, cli and library. The destination must be
 // absent or empty. The next steps are in golang/checklists/new-project.md.
 package main
@@ -59,6 +64,8 @@ type project struct {
 	shape   shape
 	golang  string // the golang/ directory of the handbook
 	dest    string
+	app     string
+	subdir  string // services/orders in a suite, and empty in a repository of its own
 	replace *strings.Replacer
 }
 
@@ -96,10 +103,14 @@ func run() error {
 // finish makes the project consistent after the replacements. Generated code
 // can hold the old module path in a form that text replacement breaks.
 func (p *project) finish() error {
-	commands := [][]string{{"git", "init", "--quiet"}, {"go", "mod", "tidy"}, {"make", "fmt"}}
-	if p.shape.code {
-		commands = slices.Insert(commands, 1, []string{"make", "gen"})
+	var commands [][]string
+	if p.subdir == "" {
+		commands = append(commands, []string{"git", "init", "--quiet"})
 	}
+	if p.shape.code {
+		commands = append(commands, []string{"make", "gen"})
+	}
+	commands = append(commands, []string{"go", "mod", "tidy"}, []string{"make", "fmt"})
 	for _, command := range commands {
 		if err := p.run(command); err != nil {
 			return err
@@ -112,8 +123,12 @@ func (p *project) finish() error {
 func newProject(name, module, dest, ref string) (*project, error) {
 	s, ok := shapes[name]
 	parts := strings.Split(module, "/")
-	if !ok || len(parts) != 3 || dest == "" {
+	if !ok || len(parts) < 3 || dest == "" {
 		return nil, errors.New("set -shape, a -module of the form host/organization/repository, and -dest; see -help")
+	}
+	subdir := strings.Join(parts[3:], "/")
+	if subdir != "" && !strings.HasSuffix(filepath.ToSlash(filepath.Clean(dest)), "/"+subdir) {
+		return nil, fmt.Errorf("the module is in %s of its repository, so -dest must end in it", subdir)
 	}
 	if entries, err := os.ReadDir(dest); err == nil && len(entries) > 0 {
 		return nil, fmt.Errorf("%s is not empty", dest)
@@ -122,12 +137,12 @@ func newProject(name, module, dest, ref string) (*project, error) {
 	if !ok {
 		return nil, errors.New("cannot find the handbook")
 	}
-	app := parts[2]
+	app := parts[len(parts)-1]
 	return &project{
-		shape: s, golang: filepath.Dir(filepath.Dir(self)), dest: dest,
+		shape: s, golang: filepath.Dir(filepath.Dir(self)), dest: dest, app: app, subdir: subdir,
 		replace: strings.NewReplacer(
 			"github.com/org/repo", module, "github.com/example/"+s.reference, module, s.reference, app,
-			"<app>", app, "<org>", strings.ToLower(parts[1]), "<repo>", strings.ToLower(app),
+			"<app>", app, "<org>", strings.ToLower(parts[1]), "<repo>", strings.ToLower(parts[2]),
 			"<HANDBOOK_URL>", "https://github.com/BonzTM/coding-handbook/blob/"+ref+"/golang",
 		),
 	}, nil
@@ -174,11 +189,38 @@ func (p *project) install() error {
 		if err != nil {
 			return err
 		}
-		if err := p.write(p.replace.Replace(row[2]), p.selectRegions(string(text))); err != nil {
+		target, content := p.place(p.replace.Replace(row[2]), p.selectRegions(string(text)))
+		if target == "" {
+			continue
+		}
+		if err := p.write(target, content); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// place returns where a file goes. GitHub reads .github only in the root of a
+// repository, so a service of a suite puts its workflows there and has no other
+// file of that directory.
+func (p *project) place(target, content string) (string, string) {
+	if p.subdir == "" {
+		return target, content
+	}
+	// The release workflow of a suite publishes one image for each service.
+	content = strings.ReplaceAll(content, "ghcr.io/<org>/<repo>@", "ghcr.io/<org>/<repo>/<app>@")
+	if !strings.HasPrefix(target, ".github/") {
+		return target, content
+	}
+	name, isWorkflow := strings.CutPrefix(target, ".github/workflows/")
+	if !isWorkflow {
+		return "", ""
+	}
+	root := strings.Repeat("../", strings.Count(p.subdir, "/")+1)
+	content = strings.ReplaceAll(content, "SERVICE_DIR: .\n", "SERVICE_DIR: "+p.subdir+"\n")
+	content = strings.ReplaceAll(content, `tags: ["v*"]`, fmt.Sprintf("tags: [%q]", p.app+"/v*"))
+	content = strings.Replace(content, "\nname: ", "\nname: "+p.app+"-", 1)
+	return root + ".github/workflows/" + p.app + "-" + name, content
 }
 
 // selectRegions keeps the lines of the wanted regions and drops the others. A

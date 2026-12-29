@@ -127,15 +127,26 @@ def _error(record: logging.LogRecord) -> dict[str, Scalar]:
 
 
 def _message(error: BaseException) -> str:
-    """Keep the first line, without a query string.
+    """Keep the first line, without a query string. Pydantic puts the input on the next one.
 
-    PostgreSQL puts the failing row on the second line, and Pydantic the input. A
-    `DataError` of a database driver quotes the refused value on the first line.
+    A database error quotes data even on its first line, so only its code is kept.
     """
-    if any(base.__name__ == "DataError" for base in type(error).__mro__):
-        return "the database refused a value"
+    database_code = _database_code(error)
+    if database_code is not None:
+        return database_code
     first_line = str(error).partition("\n")[0]
     return _QUERY_STRING.sub(r"\1", first_line)[:_MAX_MESSAGE_LENGTH]
+
+
+def _database_code(error: BaseException) -> str | None:
+    """Name the SQLSTATE and the constraint. SQLAlchemy wraps the error of the driver twice."""
+    adapted = getattr(error, "orig", None)
+    layers = (error, adapted, getattr(adapted, "__cause__", None))
+    states = [state for layer in layers if (state := getattr(layer, "sqlstate", None))]
+    if not states:
+        return None
+    names = [name for layer in layers if (name := getattr(layer, "constraint_name", None))]
+    return f"SQLSTATE {states[0]}" + (f", constraint {names[0]}" if names else "")
 
 
 def _stack(error: BaseException, seen: set[int]) -> Iterator[str]:

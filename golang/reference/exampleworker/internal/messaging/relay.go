@@ -53,11 +53,18 @@ type Drained struct {
 }
 
 const (
-	relayBatch   = 100
-	relayTimeout = 10 * time.Second
-	// publishTimeout leaves time in the batch to ask the broker after a failure.
+	relayBatch = 100
+	// batchTime ends a batch early. The commit still has time after it. Without that,
+	// a slow broker would undo every batch, and the relay would send it again.
+	batchTime  = 10 * time.Second
+	commitTime = 5 * time.Second
+	// publishTimeout limits one publish, and the question to the broker after it.
 	publishTimeout = 3 * time.Second
+	// MaxPublishTime is the longest time that a call of publish takes in Drain.
+	MaxPublishTime = 2 * publishTimeout
 )
+
+var errBatchOver = errors.New("the time of the batch is over")
 
 // Relay publishes the outbox. Run is a runtime.Task.
 type Relay struct {
@@ -97,11 +104,20 @@ func (r *Relay) Run(ctx context.Context) error {
 // drain sends full batches until the outbox is empty.
 func (r *Relay) drain(ctx context.Context) error {
 	for {
-		batch, cancel := context.WithTimeout(ctx, relayTimeout)
-		done, err := r.outbox.Drain(batch, relayBatch, r.publish)
+		end := time.Now().Add(batchTime)
+		batch, cancel := context.WithTimeout(ctx, batchTime+MaxPublishTime+commitTime)
+		done, err := r.outbox.Drain(batch, relayBatch, func(ctx context.Context, m Message) error {
+			if time.Now().After(end) {
+				return errBatchOver
+			}
+			return r.publish(ctx, m)
+		})
 		cancel()
 		if done.DeadLettered > 0 {
 			r.logger.LogAttrs(ctx, slog.LevelError, "outbox events dead-lettered", slog.Int("count", done.DeadLettered))
+		}
+		if errors.Is(err, errBatchOver) {
+			continue
 		}
 		if err != nil {
 			return fmt.Errorf("drain the outbox: %w", err)

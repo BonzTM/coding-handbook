@@ -32,7 +32,7 @@ Use [CloudEvents 1.0](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevent
 - Write the event to an outbox table in the same transaction as the state change.
 - Lock the row of the entity before you insert the event. The outbox order then matches the order of the changes.
 - One relay publishes at a time. It takes an advisory lock and reads the rows in order. Two relays with `SKIP LOCKED` can publish a later event of a `subject` first.
-- The relay may publish inside its transaction. This is the only exception to "no network call in a transaction": no request waits for its lock, and each batch has a time limit. Set `idle_in_transaction_session_timeout` in this transaction above the time of one publish and one broker check, for example 15 seconds. The shorter limit of the pool ends the session in between, and PostgreSQL then undoes the marks and the refusal counts.
+- The relay may publish inside its transaction. This is the only exception to "no network call in a transaction": no request waits for its lock, and each batch has a time limit. Set `idle_in_transaction_session_timeout` in this transaction above the time of one publish and one broker check, for example 15 seconds. The shorter limit of the pool ends the session in between, and PostgreSQL then undoes the marks and the refusal counts. The time limit of the batch stops the next publish, but it must not cancel the commit. A cancelled commit sends the same events again on every run.
 - If the broker answers but refuses one row five times, move the row to the dead letters and alert. Otherwise it blocks every row behind it.
 - Delivery is at least once. A relay can publish a row twice after a crash.
 
@@ -96,6 +96,7 @@ Take the broker from the specification. If the specification is silent, use NATS
 - Deliver the same event twice. Confirm one effect.
 - Deliver one event to two consumers that share a database. Confirm that both apply it.
 - Let the broker refuse one outbox row. Confirm that later rows are published.
+- Slow the broker until a batch reaches its time limit. Confirm that the events already sent are not sent again.
 - Fail the first attempt. Confirm that the second attempt applies the change.
 - Fail the dead-letter write. Confirm that the message is delivered again.
 - Stop the database for longer than the retry schedule while messages arrive. Confirm no dead letters, and that every message is processed after the restart.

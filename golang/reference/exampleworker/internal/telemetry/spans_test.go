@@ -1,29 +1,40 @@
 package telemetry_test
 
 import (
+	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/example/exampleworker/internal/telemetry"
 )
 
-func TestSpansHaveNoQueryString(t *testing.T) {
+// The span has everything that an instrumentation library writes by itself.
+func TestSpansHaveNoData(t *testing.T) {
+	const data = "ada@example.com"
 	exported := tracetest.NewInMemoryExporter()
-	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(telemetry.WithoutQuery(exported)))
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(telemetry.WithoutData(exported)))
 	_, span := provider.Tracer("test").Start(t.Context(), "call")
 	span.SetAttributes(
-		attribute.String("url.path", "/widgets"), attribute.String("url.query", "email=a@example.com"),
-		attribute.String("url.full", "https://api.example.com/users?email=a@example.com"),
+		attribute.String("url.path", "/widgets"), attribute.String("url.query", "email="+data),
+		attribute.String("url.full", "https://api.example.com/users?email="+data),
+		attribute.String("db.query.text", "SELECT '"+data+"'"),
 	)
+	err := errors.New("duplicate key " + data)
+	span.RecordError(err)
+	span.SetStatus(codes.Error, err.Error())
 	span.End()
-	got := map[string]string{}
-	for _, a := range exported.GetSpans()[0].Attributes {
-		got[string(a.Key)] = a.Value.AsString()
+
+	got := exported.GetSpans()[0]
+	if text := fmt.Sprintf("%+v", got); strings.Contains(text, data) {
+		t.Errorf("the span has the data: %s", text)
 	}
-	if len(got) != 2 || got["url.path"] != "/widgets" || got["url.full"] != "https://api.example.com/users" {
-		t.Errorf("attributes = %v", got)
+	if len(got.Attributes) != 2 || got.Status.Code != codes.Error || len(got.Events) != 1 || got.Events[0].Attributes[0].Key != "exception.type" {
+		t.Errorf("the span lost more than the data: %+v", got)
 	}
 }
