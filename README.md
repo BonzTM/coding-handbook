@@ -47,7 +47,7 @@ Run `./verify all` for the full reference suite, or select one row below. These 
 | `./verify typescript` | Node.js from [.nvmrc](typescript/templates/.nvmrc) and npm | A valid inward import passes. Nested, aliased, dynamic, cyclic and ambient process examples must fail |
 | `./verify godot` | Godot from [pins.env](godot/reference/examplegame/tools/pins.env) in `GODOT` or on `PATH`, its export templates, Git LFS and [gdtoolkit](godot/reference/examplegame/requirements-dev.txt) | Ten broken copies of the example must fail, and a missing Godot must stop the gate. A new project must pass and build its release files |
 
-Each command then proves the templates. `golang` and `typescript` create a project of each shape with their generator ([new-project.go](golang/templates/new-project.go), [new-project.mjs](typescript/templates/new-project.mjs)) and run the gate of each one. `godot` creates one project. The other commands install the templates over a copy of `exampleservice`, run the gate and compile the source templates.
+Each command then proves the templates. `golang`, `csharp` and `typescript` create a project of each shape with their generator ([new-project.go](golang/templates/new-project.go), [new-project.ps1](csharp/templates/new-project.ps1), [new-project.mjs](typescript/templates/new-project.mjs)) and run the gate of each one. `godot` creates one project. `python` and `typescript` install the templates over a copy of `exampleservice`, run the gate and compile the source templates.
 
 Run `./verify <language> --integration` for the database suites only. They need Docker. The Go suite also needs `TEST_DATABASE_URL`. [CI](.github/workflows/verify.yml) shows a working database.
 

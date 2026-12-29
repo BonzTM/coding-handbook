@@ -179,9 +179,19 @@ CSHARP = Language(
         "test": r"dotnet test",
         "audit": r"dotnet (?:list package|package list) .*--vulnerable",
     },
-    values={"<App>": "Orders", "<app>": "orders", "<org>": "example", "<repo>": "orders"},
-    relock=("dotnet restore --force-evaluate",),
-    compile=("dotnet build src/Orders.Api/Orders.Api.csproj -c Release",),
+    values={
+        "<HANDBOOK_URL>": "csharp",
+        "<App>": "Orders",
+        "<app>": "orders",
+        "<org>": "example",
+        "<repo>": "orders",
+    },
+    generator=Generator(
+        "templates/new-project.ps1",
+        r"(?m)^    (\w+) += @\{",
+        "pwsh {source} -Shape {shape} -Name Shop"
+        " -Repository acme/orders-{shape} -Destination {project}",
+    ),
     copies=(
         "verify.ps1",
         "ApiBoundary.targets",
@@ -190,8 +200,9 @@ CSHARP = Language(
         "global.json",
         "nuget.config",
         ".gitattributes",
+        ".dockerignore",
     ),
-    mirrors=(".editorconfig",),
+    mirrors=(".editorconfig", "Dockerfile", "docker-compose.yml"),
     manifest=Manifest(
         "Directory.Packages.props",
         "Directory.Packages.props",
