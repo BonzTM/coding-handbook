@@ -34,6 +34,9 @@ pub struct Cli {
     /// Largest accepted request message, in bytes.
     #[arg(long, env = "GRPC_MAX_MESSAGE_BYTES", default_value = "65536")]
     grpc_max_message_bytes: NonZeroUsize,
+    /// Largest number of open connections. More clients wait.
+    #[arg(long, env = "GRPC_MAX_CONNECTIONS", default_value = "1024")]
+    grpc_max_connections: NonZeroUsize,
     /// Serve the reflection API, which publishes the contract to any client.
     #[arg(long, env = "GRPC_REFLECTION", default_value_t = false)]
     grpc_reflection: bool,
@@ -77,6 +80,8 @@ pub struct GrpcConfig {
     pub call_timeout: Duration,
     /// Largest accepted request message, in bytes.
     pub max_message_bytes: NonZeroUsize,
+    /// Largest number of open connections.
+    pub max_connections: NonZeroUsize,
     /// Whether to serve the reflection API.
     pub reflection: bool,
     /// Transport security. `None` serves plaintext.
@@ -101,6 +106,7 @@ impl TryFrom<Cli> for Config {
                 addr: cli.grpc_addr,
                 call_timeout: cli.grpc_call_timeout,
                 max_message_bytes: cli.grpc_max_message_bytes,
+                max_connections: cli.grpc_max_connections,
                 reflection: cli.grpc_reflection,
                 tls: cli.tls.validate()?,
                 auth,

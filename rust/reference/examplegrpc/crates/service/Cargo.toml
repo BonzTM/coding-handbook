@@ -41,6 +41,7 @@ uuid.workspace = true
 [dev-dependencies]
 rcgen.workspace = true
 tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util", "test-util"] }
 tonic-prost.workspace = true
 
 # One integration test binary links once instead of once per file.

@@ -1,5 +1,6 @@
 //! gRPC transport: decode, call the service, encode.
 
+mod admission;
 mod authenticate;
 mod error;
 mod observe;
@@ -17,7 +18,7 @@ use tonic::{
     Status,
     server::NamedService,
     service::{Routes, interceptor::InterceptedService},
-    transport::{Certificate, Identity, ServerTlsConfig, server::TcpIncoming},
+    transport::{Certificate, Identity, ServerTlsConfig},
 };
 use tower_http::catch_panic::CatchPanicLayer;
 use tracing::warn;
@@ -97,8 +98,7 @@ impl<S: WidgetStore> Server<S> {
                 observe::call,
             ));
 
-        // Small frames must not wait for the acknowledgement of earlier ones.
-        let incoming = TcpIncoming::from(listener).with_nodelay(Some(true));
+        let incoming = admission::admit(listener, self.config.max_connections.get());
         let mut server = tonic::transport::Server::builder()
             .timeout(self.config.call_timeout)
             .http2_keepalive_interval(Some(KEEP_ALIVE))

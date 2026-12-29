@@ -45,6 +45,7 @@ No `protoc` is needed. The build script compiles the contract in Rust.
 - **Metric labels come from the contract.** Any other method name is counted as `unknown`.
 - **Health watches end when the server drains.** An open stream would hold up the shutdown.
 - **One shared token identifies one internal client.** It has at least 32 characters. To identify users, verify tokens as `exampleservice` does.
+- **The number of connections is limited.** `tonic` has no setting for that, so `grpc/admission.rs` holds a permit for each connection.
 - **Connections are closed after 30 minutes.** Clients then reconnect and spread over new replicas.
 
 ## What It Leaves Out

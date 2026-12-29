@@ -223,3 +223,19 @@ async fn undeclared_methods_share_one_label() {
     assert!(!metrics.contains("Junk"), "{metrics}");
     assert!(metrics.contains(r#"method="unknown""#), "{metrics}");
 }
+
+#[tokio::test]
+async fn connections_over_the_limit_wait_for_a_slot() {
+    let server = start_local(MemoryStore::default(), &["--grpc-max-connections=1"]).await;
+    let mut first = server.client().await;
+    first.get_widget(get("w1")).await.unwrap_err();
+
+    // The connection is accepted, but the server does not serve it yet.
+    let mut second = server.client().await;
+    let waiting = timeout(Duration::from_millis(200), second.get_widget(get("w1")));
+    assert!(waiting.await.is_err(), "the second client must wait");
+
+    drop(first);
+    let reply = timeout(PATIENCE, second.get_widget(get("w1"))).await;
+    assert_eq!(reply.unwrap().unwrap_err().code(), Code::NotFound);
+}
