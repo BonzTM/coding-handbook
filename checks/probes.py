@@ -122,6 +122,7 @@ def check_yaml(root: Path) -> None:
         file = Path(scratch) / "deployment.yaml"
         for text, failure in (
             ("a: 1\nb: [2]\n", ""),
+            ("a: &base {b: 1}\nc:\n  <<: *base\n  b: 2\n", ""),
             ("a: [1\n", "expected"),
             ("a: 1\na: 2\n", "repeated"),
         ):

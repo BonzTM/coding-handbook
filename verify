@@ -11,8 +11,9 @@ from pathlib import Path
 
 from checks.bootstrap import check_templates
 from checks.commands import run
-from checks.handbook import projects, suite_packages, verify_docs
+from checks.handbook import blocks, find_problems, projects, suite_packages
 from checks.languages import LANGUAGES
+from checks.new_projects import check_new_projects
 
 
 def references(domain: Path) -> None:
@@ -27,6 +28,7 @@ def references(domain: Path) -> None:
         check_own_code(domain)
     if language.compile:
         check_templates(domain, language)
+    check_new_projects(domain, language)
 
 
 def integration(domain: Path) -> None:
@@ -56,6 +58,21 @@ def check_own_code(python: Path) -> None:
         run(root, f"{tools}/{command} checks verify")
 
 
+def verify(root: Path, selected: list[str]) -> None:
+    """Report every finding. Run the stages of each language that has none in its own scope."""
+    run(root, f"{sys.executable} -B -m unittest discover -s checks")
+    problems = find_problems(root)
+    for problem in problems:
+        logging.error("%s", problem)
+    for name in selected:
+        if blocking := sum(blocks(problem, name) for problem in problems):
+            logging.error("[%s] stages skipped: %d findings in its scope", name, blocking)
+        else:
+            references(root / name)
+    if problems:
+        raise ValueError(f"{len(problems)} findings, listed above")
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(description=__doc__)
@@ -72,10 +89,7 @@ def main() -> None:
         for name in selected:
             integration(root / name)
     else:
-        run(root, f"{sys.executable} -B -m unittest discover -s checks")
-        verify_docs(root)
-        for name in selected:
-            references(root / name)
+        verify(root, selected)
     logging.info("Handbook verification passed (%s)", options.scope)
 
 
