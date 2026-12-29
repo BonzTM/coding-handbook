@@ -26,6 +26,7 @@ Defaults for designing internal economies and progression systems: model every r
 
 - Diagram and **simulate** the economy before writing game code. The Machinations diagram language — pools, sources, drains, converters, gates — exists precisely so an economy's dynamic behavior can be simulated and stress-tested before implementation (Joris Dormans, 2012; Adams & Dormans ch. 5; Ernest Adams, "Machinations, A New Way to Design Game Mechanics", `gamedeveloper.com/design/the-designer-s-notebook-machinations-a-new-way-to-design-game-mechanics`). Tool selection (machinations.io vs. a spreadsheet simulation) is routed through [../decisions/frameworks-and-models.md](../decisions/frameworks-and-models.md).
 - Minimum simulation set before any economy ships: a median player at intended pace, a no-spend floor player, and a maximum-efficiency optimizer running every faucet at cap. If the optimizer's pool curve diverges upward without bound, the economy is broken before launch.
+- Record the spending policy separately from session frequency. A no-spend run skips optional purchases. Include unavoidable costs. For the optimizer, respect mutually exclusive actions and time limits. State the horizon and an acceptable pool range for each profile before the [comparison](../quality/simulation-and-scenario-testing.md).
 - Simulate in game-hours and sessions, not abstract ticks, so the output answers real questions: "how many sessions to afford the tier-2 upgrade?" is a designable number, not an emergent surprise.
 - The simulation is a living artifact: it lives alongside the [balance spreadsheet spec](../templates/balance-spreadsheet-spec.md) and every faucet or sink change re-runs it before the change merges. Simulation predicts; only playtests confirm — validate the modeled pace against real players per [../quality/playtesting.md](../quality/playtesting.md).
 
@@ -38,6 +39,8 @@ Defaults for designing internal economies and progression systems: model every r
 - Difficulty must rise with player power or progression cancels itself into a flat experience; the challenge-side curve is owned by [difficulty-and-balance.md](difficulty-and-balance.md) and tuned via [../recipes/tune-a-difficulty-curve.md](../recipes/tune-a-difficulty-curve.md).
 
 ### Inflation Watchpoints
+
+These rollout and monitoring steps apply to live economies. For offline games, use model output and observed play to check resource flows.
 
 - Instrument the economy's design questions from day one, per [../operations/live-tuning-and-telemetry.md](../operations/live-tuning-and-telemetry.md): per-currency faucet volume, sink volume, and net flow per cohort; pool size distribution over time; sink participation rate.
 - Watch the top-wealth cohort, not the median. Inflation starts where optimizers concentrate, then repricing against their stockpiles punishes everyone else.
@@ -63,11 +66,11 @@ Defaults for designing internal economies and progression systems: model every r
 
 - Every resource in the design has a completed row in the [balance spreadsheet spec](../templates/balance-spreadsheet-spec.md): faucets, sinks, intended net flow, terminal player value.
 - A Machinations diagram or spreadsheet simulation exists for the economy, is checked in alongside the spec, and was re-run for the current change.
-- Simulation output for median, no-spend, and optimizer profiles shows bounded pool curves — no divergent stockpile at any profile.
+- Plot pools and check drift for median, no-spend and optimizer runs against the declared limits. For an indefinitely repeating source, identify the cap, expiry or other rule bounding accumulation. A finite run alone cannot prove that bound.
 - Time-to-unlock per milestone at simulated median pace is charted against the intended interest curve, with no unplanned flat stretch.
 - Playtest evidence ([../quality/playtesting.md](../quality/playtesting.md)) confirms real-player pace lands within tolerance of the simulated median.
-- Telemetry emits per-currency faucet, sink, and net-flow measures per cohort, and the live dashboard shows sink participation rate ([../operations/live-tuning-and-telemetry.md](../operations/live-tuning-and-telemetry.md)).
-- Economy values load from tunable configuration, proven by changing one rate without a client rebuild.
+- For live economies, telemetry emits per-currency faucet, sink, and net-flow measures per cohort, and the live dashboard shows sink participation rate ([../operations/live-tuning-and-telemetry.md](../operations/live-tuning-and-telemetry.md)).
+- For live economies, values load from tunable configuration, proven by changing one rate without a client rebuild.
 - Design review ([../checklists/design-review.md](../checklists/design-review.md)) signed off that each transformation step in every value chain creates a decision, not a click.
 
 ## Related

@@ -1,5 +1,5 @@
 <!--
-Playtest report template. Copy to the PROJECT repo as design/playtests/<YYYY-MM-DD>-<focus>-report.md.
+Playtest report template. Copy to the PROJECT repo as design/playtests/<YYYY-MM-DD>-<focus>-<session>-report.md.
 One report per session, written the same day while observations are fresh.
 The session it reports on follows [playtest-script.md](playtest-script.md); process rules live in
 [quality/playtesting.md](<HANDBOOK_URL>/quality/playtesting.md) and [recipes/run-a-playtest.md](<HANDBOOK_URL>/recipes/run-a-playtest.md).
@@ -8,8 +8,11 @@ Delete this comment block when installing.
 
 # Playtest Report: <FOCUS> — YYYY-MM-DD
 
+- **Session ID** <SAME ID AS SCRIPT>
+- **Owner** `<COORDINATOR>` · **Last updated** `<DATE>` · **Sync trigger** <SESSION CLOSE OR CORRECTION>
+
 - **Build:** `<commit / tag / build id>`
-- **Script:** link to the filled copy of [playtest-script.md](playtest-script.md) used for this session.
+- **Script** <LINK TO THIS SESSION’S FILLED SCRIPT>
 - **Facilitator / observers:** <NAMES>
 - **Experience goals under test:** <GOALS> <!-- Copy verbatim from the one-page GDD ([one-page-gdd.md](one-page-gdd.md)). A session without a stated goal produces anecdotes, not findings — Fullerton's playcentric process tests against experience goals, never "see if they like it" (`gamedesignworkshop.com`). -->
 
@@ -21,12 +24,18 @@ Delete this comment block when installing.
 - Goal 1: <VERDICT> (F<N>, F<N>)
 - Goal 2: <VERDICT> (F<N>)
 
+## Questions And Verdicts
+
+| Script question | Criteria set before play | Outcome and assistance | Answered / partial / open | Evidence and next step |
+|---|---|---|---|---|
+| <ID AND QUESTION> | <OBSERVED BEHAVIOR REQUIRED> | <UNAIDED / ASSISTED / INCOMPLETE> | <VERDICT> | <EVIDENCE IDS OR GAP AND FOLLOW-UP> |
+
 ## Participants
 
 <!-- Anonymize: IDs only, no names in the committed report. Track first-exposure status — a tester who
-     has seen the build can never be a first-time tester again (Will Wright's "Kleenex testing";
+     has seen the game can never be a first-time tester again (Will Wright's "Kleenex testing";
      `masterclass.com/classes/will-wright-teaches-game-design-and-theory/chapters/playtesting`).
-     Onboarding and clarity findings from repeat testers are marked as weak evidence in Findings below. -->
+     Exclude repeat testers from first-exposure findings. Report their feedback separately. -->
 
 | ID | Profile (target audience fit) | First-time tester? | Prior sessions | Notes |
 |----|-------------------------------|--------------------|----------------|-------|
@@ -41,15 +50,16 @@ Delete this comment block when installing.
      Observation — pattern worth watching; not yet actionable.
      One block per finding, ordered Blocker -> Observation. A finding records what participants DID,
      not what they (or you) think should change — observation over interrogation (Fullerton).
-     Findings with no Evidence ID are opinions; delete them or demote to Observation. -->
+     Every finding needs an evidence ID. Move unsupported hypotheses to follow-up questions. -->
 
 ### F1: <SHORT FINDING TITLE>
 
 - **Severity:** Blocker | Major | Minor | Observation
-- **Observed:** <behavior, verbatim — what participants did or failed to do, where, at what point in the session>
+- **Observed:** <OBSERVED ACTION, LOCATION AND TIMESTAMP, WITHOUT IDENTIFYING DETAILS>
 - **Participants affected:** <n> of <N> (P1, P3)
 - **Evidence:** E1, E2
-- **Hypothesis:** <usability failure (signs, feedback, clarity, cognitive load) or engage-ability failure (motivation, flow) — Hodent's split in *The Gamer's Brain* (`thegamersbrain.com`); name which, do not blend>
+- **Interpretation** <SUSPECTED CAUSE, ALTERNATIVE AND HOW TO DISTINGUISH THEM>
+- **Decision** <CHANGE / INVESTIGATE / ACCEPT, OWNER AND ROUTED DOC>
 - **Goal or pillar hit:** <which experience goal or design pillar this threatens>
 
 ## Evidence
@@ -59,9 +69,9 @@ Delete this comment block when installing.
      with an observed behavior or quote before it backs a finding
      ([operations/live-tuning-and-telemetry.md](<HANDBOOK_URL>/operations/live-tuning-and-telemetry.md)). -->
 
-| ID | Type (quote / timestamp / observer note / metric) | Content or link | Participant |
+| ID | Type (quote / timestamp / observer note / metric) | Redacted content or restricted reference | Participant ID |
 |----|---------------------------------------------------|-----------------|-------------|
-| E1 | quote | "<VERBATIM>" | P1 |
+| E1 | <TYPE, TASK AND TIMESTAMP> | <OBSERVATION WITHOUT PERSONAL DETAILS> | P1 |
 
 ## Recommended Changes
 

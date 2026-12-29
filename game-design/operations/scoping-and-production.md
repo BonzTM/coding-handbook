@@ -21,7 +21,7 @@ The default ladder is prototype -> first playable -> vertical slice -> productio
 | Vertical slice | Can we make this? | One small portion with all major systems working together at intended final quality | Final quality, narrow scope |
 | Production | Can we make this repeatably? | Content pipeline produces shippable units at a measured, sustainable rate against a frozen systems roster | Shippable |
 
-- Do not skip rungs. Entering slice work before a prototype has answered the "should" question means polishing an unproven loop — the most expensive way to discover it is not fun.
+- Prove the loop before starting a slice. If the project skips the slice, record the alternative and its exit criteria in a DDR under the policy below.
 - Each milestone exit is a design review; run [../checklists/design-review.md](../checklists/design-review.md) against the build, and gate playtest-driven exits on [../checklists/playtest-readiness.md](../checklists/playtest-readiness.md).
 
 ## Vertical Slice Policy
@@ -44,7 +44,7 @@ The default ladder is prototype -> first playable -> vertical slice -> productio
 
 - Classify every line item as loop (system) or arc (content) using Cook's "Loops and Arcs" (`lostgarden.com/2012/04/30/loops-and-arcs/`). The classification is the budget: arcs cost roughly per minute of play and are consumed once; loops cost up front and pay back across every session the player masters them in.
 - Systems generate play only while they still have patterns to teach — a game with no more patterns to learn becomes boring (Koster, *A Theory of Fun for Game Design*, `theoryoffun.com/press.shtml`). Depth budgets belong on the loops that carry the game, not spread thin across many shallow ones; the owning doc is [../foundations/mechanics-and-systems.md](../foundations/mechanics-and-systems.md).
-- Freeze the systems roster at slice exit — a convention this handbook adopts. Production adds content against frozen systems; a new system added mid-production reopens integration, balance, and tutorialization work across everything already built, and therefore requires a DDR.
+- Freeze the systems roster at slice exit or the documented equivalent before production. Production adds content against frozen systems; a new system added mid-production reopens integration, balance, and tutorialization work across everything already built, and therefore requires a DDR.
 - Content quantity is decided late, systems count early. Level and content targets flex with the cut list; the systems roster does not flex without a DDR.
 
 ## Common Mistakes And Forbidden Patterns
@@ -64,9 +64,9 @@ The default ladder is prototype -> first playable -> vertical slice -> productio
 
 - every milestone has entry and exit criteria written before it started, and the current build is being checked against them, not against the date
 - the prototype's "should" answer exists as a playtest report per [../templates/playtest-report.md](../templates/playtest-report.md) before any slice work is scheduled
-- the slice demonstrates all major systems together in one playable path, and a first-time player can traverse it unaided per [../checklists/playtest-readiness.md](../checklists/playtest-readiness.md)
+- the slice or its documented alternative meets the agreed exit criteria. For a playable slice, link the [session report](../templates/playtest-report.md) showing unaided traversal by a fresh tester.
 - the cut list exists, is ranked against the pillars, and every executed cut has a DDR
-- the systems roster in production matches the slice-exit roster, or the diff is covered by DDRs
+- the systems roster in production matches the approved pre-production roster, or the diff is covered by DDRs
 - each milestone's one-page scope statement is current and matches the build a reviewer can play
 
 ## Related

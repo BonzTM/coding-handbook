@@ -12,7 +12,7 @@ the fill-in procedure is [recipes/write-a-one-page-gdd.md](<HANDBOOK_URL>/recipe
 
 # <Game Or System Name> — One-Page Design
 
-<One sentence: what this is (game concept | system inside <game>) and its current status (concept | prototyping | in production). Owner: <name>. Last updated: <date>.>
+<One sentence: what this is (game concept | system inside <game>) and its current status (concept | prototyping | in production). Owner: <name>. Last updated: <date>. Sync trigger: <change that requires a review>.>
 
 <!-- Game concept only: if single-player/multiplayer or premium/live-service was defaulted, say so
 here in bold. The requester must see it first. -->
@@ -25,7 +25,7 @@ retell the hook after one read, rewrite it.>
 
 ## Pillars
 
-<!-- 3-5 maximum. Each pillar is a decision filter, not a feature: it must be able to
+<!-- Use three to five pillars on the game overview. On a system page, name the pillars it serves. Each pillar is a decision filter, not a feature: it must be able to
 kill a proposed feature. Shape and rules are owned by
 ../foundations/design-pillars-and-vision.md — do not restate them here, just fill in. -->
 
@@ -35,8 +35,8 @@ kill a proposed feature. Shape and rules are owned by
 
 ## Core Loop Diagram
 
-<!-- Zoomed-out view of the repeatable action cycle, not a detailed spec — verb-first
-player actions, with the reward of one step feeding the next. Loop construction rules
+<!-- At intake, write the hypothesized loop in one sentence. Draw the diagram when loop design starts.
+Show the player actions, with the reward of one step feeding the next. Loop construction rules
 are owned by ../foundations/core-loops.md; the procedure is
 ../recipes/design-a-core-loop.md. Replace the sketch below with your loop; a photo of
 a whiteboard drawing is acceptable, an accurate diagram is required. -->
@@ -58,7 +58,7 @@ Fullerton's playcentric process (*Game Design Workshop*, 5th ed.,
 Motivation vocabulary is owned by ../foundations/player-psychology.md. -->
 
 - **Target player**: <who, described by motivation (e.g. Quantic Foundry dimensions), not demographics.>
-- **Experience goal**: <the feeling the player should report unprompted after a session; this is what playtests verify.>
+- **Experience goals** — <TWO TO FOUR FOR THE GAME, RELEVANT SUBSET FOR A SYSTEM. NAME THE BEHAVIOR THAT WOULD SUPPORT OR REFUTE EACH.>
 - **Session shape**: <expected session length and where a session naturally ends.>
 - **Reference points**: <up to two existing games and the single element borrowed from each — no "X meets Y" pitches without naming the element.>
 
@@ -72,6 +72,8 @@ assumption is not done. -->
 - **Next proof**: <prototype | first playable | vertical slice> — <what it must demonstrate, by <date>.>
 - **Team and budget**: <people x time available for the next proof.>
 - **Out of scope**: <two or three tempting features this one-pager explicitly excludes.>
+- **Decisions** — <LINKS TO RELEVANT DDRs AND WORKBOOK KEYS>
+- **Open questions** — <UNRESOLVED QUESTION AND NEXT TEST>
 - **Open risks**: <ordered list, worst first; each with the mechanism that retires it (prototype, paper test, spike).>
 
 ## Assumptions

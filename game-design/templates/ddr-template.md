@@ -1,15 +1,16 @@
 <!--
 DDR template (MADR-style, adapted for design decisions). Copy to the PROJECT repo as design/decisions/NNNN-kebab-title.md.
 NNNN is the next zero-padded, monotonically increasing number. Never reuse or renumber.
-Once Accepted, do not edit this record — supersede it with a new DDR.
-A DDR without playtest evidence is a hypothesis, not a decision; record it as Proposed until evidence lands.
+Once accepted, change only the status. Record a replacement decision in a new DDR.
+Use Proposed during review. Identify pre-prototype bets and the evidence that would reopen them.
 Process: ../decisions/design-decision-records.md
 -->
 
 # NNNN. Short Imperative Title
 
 - **Status:** Proposed | Accepted | Superseded by NNNN | Deprecated
-- **Date:** YYYY-MM-DD
+- **Date** `<YYYY-MM-DD>` · **Owner** `<PROPOSER>`
+- **Last updated** <DATE AT ACCEPTANCE> · **Sync trigger** <DECISION OR CHANGE REQUIRING A SUCCESSOR>
 - **Pillar(s) affected:** <PILLAR NAME(S)> — see the project's pillar doc, per [design-pillars-and-vision.md](<HANDBOOK_URL>/foundations/design-pillars-and-vision.md)
 
 ## Context
@@ -18,7 +19,7 @@ The design forces in play: the player problem, the pillar tension, the constrain
 
 ## Decision
 
-The decision, stated in one clear sentence, then any detail needed to act on it: the tuned values chosen, the systems it touches, the content it obligates. Write it as a settled choice ("Stamina regenerates only out of combat"), not a proposal.
+The decision, stated in one clear sentence, then any detail needed to act on it: the affected workbook keys, the systems it touches, the content it obligates. Write it as a settled choice ("Stamina regenerates only out of combat"), not a proposal.
 
 ## Alternatives Considered
 
@@ -48,12 +49,12 @@ The evidence this decision rests on. Every entry names its source and its limits
 - **Session(s):** link the playtest report(s) — [playtest-report.md](playtest-report.md) instances in the project repo, run per [quality/playtesting.md](<HANDBOOK_URL>/quality/playtesting.md).
 - **What was tested:** the prototype or build, the variant(s) compared, tester count and freshness (first-time testers or returning).
 - **What was observed:** the finding that discriminates between the alternatives above, quoted or measured — not a general "players liked it".
-- **Confidence and gaps:** sample size, tester bias, untested populations. If evidence is absent, write "None — accepted on design judgment" and keep Status at Proposed until a scheduled playtest confirms or kills it.
+- **Confidence and gaps** <LIMITS OF EVIDENCE>. For a pre-prototype bet, name the assumption, missing evidence and specific re-evaluation trigger. Leave the experience claim open until tested.
 
 ## Links
 
 - **Supersedes:** NNNN (and flip that DDR's status to `Superseded by` this one), or "None".
-- **Superseded by:** NNNN, or leave absent until replaced.
+- Use the status field above for the forward link to any successor.
 - Related DDRs, playtest reports, balance sheets, issues, or PRs.
 - Handbook references: record process in
   [design-decision-records.md](<HANDBOOK_URL>/decisions/design-decision-records.md);
