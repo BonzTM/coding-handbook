@@ -15,7 +15,9 @@ build
 htmlcov
 .coverage
 coverage.xml
+.audit-requirements.txt
 tests
+api
 *.md
 !README.md
 Dockerfile
@@ -23,3 +25,4 @@ Dockerfile
 .idea
 .vscode
 .DS_Store
+docker-compose.yml

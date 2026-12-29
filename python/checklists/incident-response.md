@@ -30,7 +30,7 @@ Stabilize before root cause. Use the service [runbook](../templates/runbook.md),
 - [ ] Correlate impact with deploy/migration/config/dependency/platform timelines and version markers.
 - [ ] Read SLI/error-class/latency, event-loop lag, task/queue/pool saturation, dependency, RSS/OOM, and restart signals.
 - [ ] Query structured logs for the incident window and pivot through request/correlation/trace IDs without exposing PII.
-- [ ] Follow traces across FastAPI, HTTPX, SQLAlchemy, and worker boundaries; distinguish self from downstream latency/failure.
+- [ ] Follow traces across FastAPI, httpx2, SQLAlchemy, and worker boundaries; distinguish self from downstream latency/failure.
 - [ ] Check `/readyz`, PostgreSQL, brokers, downstreams, certificate/DNS, and platform events with bounded safe diagnostics.
 - [ ] Form one falsifiable hypothesis and test it against evidence; avoid speculative production changes after stabilization.
 
@@ -64,7 +64,7 @@ Stabilize before root cause. Use the service [runbook](../templates/runbook.md),
 ```bash
 # After stabilization, run the project's production-safe smoke/reconciliation commands.
 make verify
-uv run pytest -m integration
+make test-integration
 ```
 
 - [ ] Incident record contains UTC timeline, named IC, user impact, mitigation, and the exact point burn responded.

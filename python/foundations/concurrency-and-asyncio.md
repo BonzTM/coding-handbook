@@ -1,76 +1,79 @@
-# Concurrency and Asyncio
+# Concurrency And Asyncio
 
-Cancellation, structured concurrency, and task-ownership rules for Python code that behaves correctly under load and on shutdown.
+Task ownership, limits and shutdown for asynchronous code.
 
 ## Default Approach
 
-Use asyncio for concurrent I/O in services and workers. Keep simple CLIs and libraries synchronous unless their boundary is already async.
+Use asyncio for concurrent I/O in services and workers. Keep a simple CLI synchronous. A library does not force asyncio on its callers, unless asynchronous I/O is its purpose. Concurrency does not repair a slow query or algorithm.
 
-### Structured Concurrency
+### Ownership
 
-Use `asyncio.TaskGroup` for sibling work that succeeds or fails as one scope. Exiting the context awaits every child; the first non-cancellation failure cancels siblings and failures emerge as an `ExceptionGroup`. This behavior is defined by the [Python 3.11 asyncio task documentation](https://docs.python.org/3.11/library/asyncio-task.html#task-groups).
+- Run sibling work in an `asyncio.TaskGroup`. Leaving the block waits for every child. One failure cancels the others and raises an `ExceptionGroup`.
+- Every task has an owner: a request, a task group or the lifespan. If you must use `asyncio.create_task()`, keep the reference, because the event loop [keeps only a weak one](https://docs.python.org/3/library/asyncio-task.html#asyncio.create_task). Cancel the task at shutdown, await it, and look at its result.
+- A long-lived loop runs until a stop event. It catches a failed pass, records it and goes on. One bad item or a fixed count must never end it.
+- If the loop itself dies, fail `/livez`. Otherwise the pod stays alive and useless.
 
-Every task has an owner: request, TaskGroup, worker supervisor, or application root. Bare fire-and-forget is forbidden. If `asyncio.create_task()` is necessary for independently supervised work, retain a strong reference, observe its result, cancel it during shutdown, and await it; the event loop keeps only weak task references, as the [`create_task` documentation](https://docs.python.org/3.11/library/asyncio-task.html#asyncio.create_task) warns.
+[`workers/polling.py`](../reference/exampleservice/src/exampleservice/workers/polling.py) is the pattern to copy.
 
 ### Deadlines And Cancellation
 
-- Wrap bounded work in `asyncio.timeout(...)`; propagate a caller's shorter budget rather than replacing it.
-- Cleanup belongs in `finally`. If `CancelledError` is caught, re-raise it after cleanup. TaskGroup and timeout use cancellation internally and can misbehave when it is swallowed.
-- `asyncio.shield()` requires a comment naming the must-complete operation, owner, and outer deadline. Shield only the smallest operation and still retain/await its task.
-- A retry consumes one overall deadline; it does not grant a fresh unbounded timeout per attempt.
+- Bound work with `asyncio.timeout()`. A retry uses what is left of the total. If the caller has a shorter limit, that limit wins.
+- The time that a task waits for a semaphore is part of the total. Enter the timeout first.
+- Clean up in `finally`. If you catch `CancelledError`, raise it again.
+- `asyncio.shield()` needs a comment that names the owner and the outer limit. Shield only the smallest step, and still await it.
 
-### Bound All Fan-Out
+### Limits
 
-Use `asyncio.Semaphore` around dependency calls and bounded `asyncio.Queue(maxsize=...)` for producer/consumer pipelines. User-sized input never becomes unbounded tasks or `gather` arguments. State the concurrency limit in config, cap it to a safe range, and emit saturation telemetry.
+- Bound fan-out with a semaphore, and pipelines with `asyncio.Queue(maxsize=...)`.
+- Do not create one task for each input item. Start a fixed number of consumers.
+- Make each limit a setting with a safe maximum, and measure how often it is reached.
+- `Queue.shutdown()` ends consumers. A sentinel value for each consumer is not necessary.
 
-### Blocking Work In Async Paths
+### Blocking And CPU Work
 
-No blocking network, database, filesystem, process, or sleep call runs on the event loop. Use an async-native client. Move a small unavoidable blocking function through `asyncio.to_thread`; use `loop.run_in_executor` only when selecting and owning an executor explicitly. Ruff `ASYNC` rules enforce common violations.
+- No blocking call runs on the event loop. Use an async client, or `asyncio.to_thread()` for a small unavoidable call.
+- The interpreter waits for executor threads at exit. A call that can hang needs a daemon thread and a limit, as in `Telemetry.shutdown()`.
+- CPU work needs a process pool or a separate worker. Threads do not make it parallel on the default build. The free-threaded build needs an ADR, because each compiled package must support it.
 
-CPU-bound work does not belong in threads expecting parallel speedup. Use a bounded `ProcessPoolExecutor`, an external worker, or a synchronous design, and include serialization/cancellation cost in the decision.
+### Resources And Generators
 
-### Async Iterators And Resources
+- Open a client, a stream or a session with `async with`.
+- When you stop an asynchronous generator early, wrap it in `contextlib.aclosing()`. Cleanup then runs now and in the same context.
+- Never leave a response, a cursor or a generator for the garbage collector.
 
-Consume async context managers with `async with`. When stopping an async generator early and its owner does not already close it, use `contextlib.aclosing()` so cleanup runs in the same context. Never leave an HTTP response stream, DB result, generator, or task for garbage collection to close.
+### Shared State
 
-### Locks And Shared State
+Prefer immutable values with one owner. Hold an `asyncio.Lock` only for a short step, or for the one refresh that all callers wait for. It does not protect against other threads or processes. To hand work to another task, use a queue.
 
-Prefer immutable messages and single-owner state. Use `asyncio.Lock` only for short event-loop critical sections; never hold it across external I/O. An asyncio lock does not protect access from threads or processes. Use a queue when the workflow is ownership transfer rather than shared mutation.
+### Shutdown
 
-### Graceful Shutdown And Draining
+[Platform operations](../../platform/operations.md#deadlines) owns the order and the budgets.
 
-The composition root installs loop signal handlers for SIGINT/SIGTERM and cancels the root task. Shutdown is ordered and bounded:
+| Step | Mechanism |
+|---|---|
+| readiness fails, workers take no new pass | `DrainingServer.shutdown()` sets `Lifecycle.draining` |
+| the listener still accepts | uvicorn `timeout_lame_duck` |
+| accepted requests finish, then late ones are cancelled | uvicorn `timeout_graceful_shutdown` |
+| the worker finishes or is cancelled, clients and pool close, telemetry flushes | lifespan, with `shutdown_close_seconds` |
 
-1. Flip readiness to unready; liveness remains healthy.
-2. Stop accepting new work and drain in-flight HTTP/message work under a fresh shutdown timeout.
-3. Cancel and await worker/root task groups.
-4. Close database engines and external clients after their users stop.
-5. Flush telemetry last.
-
-The configured grace stays below the platform termination grace. A second signal restores hard termination. Signal portability and platform behavior belong in the deployment proof, not hidden in a helper.
-
-### When Not To Use Asyncio
-
-A command that performs sequential local work stays synchronous. A public library does not force asyncio on callers unless its core job is async I/O. CPU-heavy algorithms use processes or a separate service after measurement. Concurrency is not a treatment for slow design.
+A second SIGINT ends the drain delay. It is for a person at a terminal. The platform sends SIGKILL when the grace period ends.
 
 ## Common Mistakes And Forbidden Patterns
 
-- Unowned `create_task`, never-awaited coroutine, or task whose exception is never retrieved.
-- Swallowed `CancelledError`, broad exception handling that catches cancellation intent, or unbounded shield.
-- `gather` or task creation sized directly by external input.
-- Blocking calls or `time.sleep()` in an async path.
-- A semaphore acquired without guaranteed release, or a lock held across I/O.
-- Closing clients/engines before dependent work drains; flushing telemetry before shutdown completes.
-- An unbounded drain or grace longer than the platform termination window.
+- A task that nobody awaits.
+- `except Exception` around an `await` without a decision for the failure.
+- A timeout around "request the stop" and not around "wait for the end".
+- `time.sleep()` in asynchronous code.
+- A client or engine that closes before its users finish.
+- A lock that is held during unrelated I/O.
 
 ## Verification And Proof
 
 ```bash
-PYTHONASYNCIODEBUG=1 uv run pytest -W error
-uv run ruff check .
-make verify
+uv run pytest tests/unit/workers tests/unit/test_server.py
+PYTHONASYNCIODEBUG=1 uv run pytest
 ```
 
-Add deterministic tests for sibling failure, cancellation propagation, deadline expiry, semaphore/queue bounds, early async-generator close, and shutdown ordering. A process smoke test sends SIGTERM during a slow request, proves readiness changes first, the request drains, resources close, and the process exits within grace. No pending-task or unclosed-resource warning is acceptable.
+Test a failed item, a hung item, a stop during work, a stop that runs out of time, and a full limit. A warning about a pending task or an unclosed resource is a failure.
 
-Related: [time](time.md), [resilience](../operations/resilience.md), and [background-worker recipe](../recipes/add-background-worker.md).
+Related: [time](time.md), [add background worker](../recipes/add-background-worker.md).

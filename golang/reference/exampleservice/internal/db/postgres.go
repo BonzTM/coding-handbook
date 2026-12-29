@@ -2,185 +2,220 @@ package db
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
+	"encoding/binary"
 	"errors"
 	"fmt"
-	"math"
-	"time"
+	"net"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/example/exampleservice/internal/config"
 	"github.com/example/exampleservice/internal/core"
 	"github.com/example/exampleservice/internal/db/sqlcgen"
 )
 
-// pgUniqueViolation is the Postgres SQLSTATE for a unique_violation (a duplicate
-// key). The storage layer maps it to core.ErrAlreadyExists; the code is matched
-// on the driver's typed *pgconn.PgError, never on the error string, so a message
-// change in the driver or database locale cannot silently break the mapping.
-const pgUniqueViolation = "23505"
+// purgeBatch limits one purge statement, so it does not hold many row locks.
+const purgeBatch = 1000
 
-// Postgres is a database/sql-backed core.Store implementation. It is a
-// reference for golang/services/database.md: it talks to the database through
-// the standard library's database/sql, with the pgx "pgx" driver registered by
-// a blank import in main (and in the integration test). It imports pgconn only
-// for the driver's typed error (*pgconn.PgError) so the unique-violation mapping
-// keys on the SQLSTATE code, not a fragile error-string match — pgconn is the
-// pure-Go wire/error package, not the database/sql driver registration itself.
-//
-// Wire the driver in main with a blank import and pass its name to OpenDB:
-//
-//	import _ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" driver
-//	...
-//	pool, err := db.OpenDB(ctx, "pgx", cfg.Database)
-//
-// The handbook starts with database/sql, hand-written SQL, and explicit pool
-// sizing; this file demonstrates exactly that while keeping the binary pure-Go
-// (the pgx stack needs no cgo).
-type Postgres struct {
-	db *sql.DB
-}
+// Postgres stores widgets and the responses of idempotent writes.
+type Postgres struct{ pool *sql.DB }
 
-// Compile-time proof that *Postgres satisfies the consumer-defined core.Store
-// contract, enforced here at the implementation rather than only at the wiring
-// site in main.
-var _ core.Store = (*Postgres)(nil)
+var (
+	_ core.Reader           = (*Postgres)(nil)
+	_ core.IdempotentWrites = (*Postgres)(nil)
+)
 
-// OpenDB opens a *sql.DB for the given driver name and DSN, applies all four
-// pool limits from config (never the database/sql defaults, per
-// golang/services/database.md), and verifies connectivity with PingContext so
-// a service that cannot reach its store fails fast instead of reporting ready.
-//
-// The driver must already be registered (blank-imported) by the caller; with
-// no driver linked, sql.Open returns an "unknown driver" error — which is why
-// the default wiring uses the in-memory store.
-func OpenDB(ctx context.Context, driverName string, cfg config.DatabaseConfig) (*sql.DB, error) {
-	db, err := sql.Open(driverName, cfg.DSN)
-	if err != nil {
-		return nil, fmt.Errorf("open database: %w", err)
-	}
+// NewPostgres returns a store on a pool from Open.
+func NewPostgres(pool *sql.DB) *Postgres { return &Postgres{pool: pool} }
 
-	// Pool sizing is mandatory and explicit. The *sql.DB is a pool, not a
-	// connection; the zero-value defaults are wrong for production.
-	db.SetMaxOpenConns(cfg.MaxOpenConns)       // cap total open connections
-	db.SetMaxIdleConns(cfg.MaxIdleConns)       // idle floor; must be <= MaxOpenConns
-	db.SetConnMaxLifetime(cfg.ConnMaxLifetime) // bound age (required behind LB/proxy/failover)
-	db.SetConnMaxIdleTime(cfg.ConnMaxIdleTime) // reap idle connections under low load
+// Ping reports whether the database answers.
+func (p *Postgres) Ping(ctx context.Context) error { return mapError(p.pool.PingContext(ctx)) }
 
-	// Verify connectivity under a bounded context so startup does not hang.
-	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	if err := db.PingContext(pingCtx); err != nil {
-		// Best-effort close; the open failed so the pool is unusable.
-		_ = db.Close()
-		return nil, fmt.Errorf("ping database: %w", err)
-	}
-	return db, nil
-}
-
-// NewPostgres wraps an already-opened pool. Open the pool with OpenDB so the
-// limits and ping are applied consistently.
-func NewPostgres(db *sql.DB) *Postgres {
-	return &Postgres{db: db}
-}
-
-// Stats exposes the pool statistics that golang/services/database.md requires
-// be exported as metrics so saturation (WaitCount/WaitDuration) is visible
-// before it becomes a timeout.
-func (p *Postgres) Stats() sql.DBStats { return p.db.Stats() }
-
-// Close releases the pool. Call it during shutdown only after in-flight
-// requests have drained.
-func (p *Postgres) Close() error { return p.db.Close() }
-
-// queries is the sqlc-generated query set, bound to the same *sql.DB pool. The
-// hand-written methods below delegate to it so the SQL is type-checked and
-// generated from internal/db/queries.sql against the goose migration schema,
-// per golang/services/database.md (sqlc for the typed query layer). Keeping the
-// methods thin lets them map driver/scan errors to the core sentinels — the one
-// responsibility sqlc deliberately leaves to the storage layer.
-func (p *Postgres) queries() *sqlcgen.Queries { return sqlcgen.New(p.db) }
-
-// Create inserts a widget. A duplicate (tenant_id, id) primary-key collision is
-// mapped to core.ErrAlreadyExists by inspecting the driver's typed error: the
-// SQLSTATE code on *pgconn.PgError is matched against 23505 (unique_violation),
-// not the error message, so the mapping survives driver/locale message changes.
-// Any other error is wrapped and propagated as an internal failure.
-func (p *Postgres) Create(ctx context.Context, w core.Widget) error {
-	// Context is threaded through the generated method per the database doc.
-	err := p.queries().CreateWidget(ctx, sqlcgen.CreateWidgetParams{
-		ID:        w.ID,
-		TenantID:  w.TenantID,
-		Name:      w.Name,
-		CreatedAt: w.CreatedAt.UTC(),
-	})
-	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == pgUniqueViolation {
-			// Wrap with %w so callers can still errors.Is the sentinel while the
-			// driver detail (constraint name) stays available in the chain for logs.
-			return fmt.Errorf("insert widget: %w", core.ErrAlreadyExists)
-		}
-		return fmt.Errorf("insert widget: %w", err)
-	}
-	return nil
-}
-
-// Get loads a widget by ID within tenantID, mapping sql.ErrNoRows to
-// core.ErrNotFound. The tenant_id predicate means a widget under another tenant
-// is reported as not found, never returned.
+// Get implements core.Reader.
 func (p *Postgres) Get(ctx context.Context, tenantID, id string) (core.Widget, error) {
-	row, err := p.queries().GetWidget(ctx, sqlcgen.GetWidgetParams{TenantID: tenantID, ID: id})
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return core.Widget{}, core.ErrNotFound
-	case err != nil:
-		return core.Widget{}, fmt.Errorf("select widget: %w", err)
+	row, err := sqlcgen.New(p.pool).GetWidget(ctx, sqlcgen.GetWidgetParams{TenantID: tenantID, ID: id})
+	if err != nil {
+		return core.Widget{}, mapError(err)
 	}
-	return core.Widget{
-		ID:        row.ID,
-		TenantID:  row.TenantID,
-		Name:      row.Name,
-		CreatedAt: row.CreatedAt,
-	}, nil
+	return toWidget(row), nil
 }
 
-// ListPage returns up to limit widgets WITHIN tenantID after the given keyset
-// cursor, ordered by the stable (created_at, id) key — the index the migration
-// creates leads with tenant_id so each page is a per-tenant index range. The
-// generated query uses a row-comparison boundary so a zero cursor lists from the
-// beginning and a non-zero one resumes strictly after the previous page's last
-// row, with id as the tiebreaker so pages neither overlap nor skip rows under
-// concurrent writes.
-func (p *Postgres) ListPage(ctx context.Context, tenantID string, after core.Cursor, limit int) ([]core.Widget, error) {
-	if limit <= 0 {
-		return nil, nil
-	}
-	// Clamp to int32 before passing to the generated query: the SQL LIMIT is an
-	// int32 and an over-large request would otherwise wrap on conversion. The
-	// service already clamps to a small page size, so this is a defensive belt.
-	if limit > math.MaxInt32 {
-		limit = math.MaxInt32
-	}
-	rows, err := p.queries().ListWidgets(ctx, sqlcgen.ListWidgetsParams{
-		TenantID:        tenantID,
-		FromStart:       after.IsZero(),
-		CursorCreatedAt: after.CreatedAt.UTC(),
-		CursorID:        after.ID,
-		PageLimit:       int32(limit),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("query widgets: %w", err)
-	}
-	out := make([]core.Widget, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, core.Widget{
-			ID:        row.ID,
-			TenantID:  row.TenantID,
-			Name:      row.Name,
-			CreatedAt: row.CreatedAt,
+// List implements core.Reader.
+func (p *Postgres) List(ctx context.Context, tenantID string, after *core.Cursor, limit int) ([]core.Widget, error) {
+	queries := sqlcgen.New(p.pool)
+	var rows []sqlcgen.Widget
+	var err error
+	if after == nil {
+		rows, err = queries.ListFirstWidgets(ctx, sqlcgen.ListFirstWidgetsParams{
+			TenantID: tenantID,
+			Limit:    int32(limit), //nolint:gosec // core limits the page size to 101
+		})
+	} else {
+		rows, err = queries.ListWidgetsAfter(ctx, sqlcgen.ListWidgetsAfterParams{
+			TenantID:       tenantID,
+			AfterCreatedAt: after.CreatedAt,
+			AfterID:        after.ID,
+			Limit:          int32(limit), //nolint:gosec // core limits the page size to 101
 		})
 	}
-	return out, nil
+	if err != nil {
+		return nil, mapError(err)
+	}
+	widgets := make([]core.Widget, len(rows))
+	for i, row := range rows {
+		widgets[i] = toWidget(row)
+	}
+	return widgets, nil
+}
+
+// Execute implements core.IdempotentWrites with one transaction: lock the
+// scope, look for a stored response, apply the change, store the response.
+func (p *Postgres) Execute(ctx context.Context, scope core.IdempotencyScope, bodyHash []byte, change core.Change) (core.StoredResponse, bool, error) {
+	none := core.StoredResponse{}
+	tx, err := p.pool.BeginTx(ctx, nil)
+	if err != nil {
+		return none, false, mapError(err)
+	}
+	defer func() { _ = tx.Rollback() }() //nolint:errcheck // after a commit this does nothing; a failed rollback closes the connection
+
+	queries := sqlcgen.New(tx)
+	// An INSERT of a duplicate key would wait for the first transaction. The
+	// try-lock returns at once, so the client gets "in progress".
+	locked, err := queries.TryLockIdempotencyScope(ctx, lockID(scope))
+	if err != nil {
+		return none, false, mapError(err)
+	}
+	if !locked {
+		return none, false, core.ErrIdempotencyInProgress
+	}
+	stored, found, err := findResponse(ctx, queries, scope, bodyHash)
+	if err != nil || found {
+		return stored, found, err
+	}
+
+	resp, err := change(ctx, writer{queries})
+	if err != nil {
+		return none, false, err
+	}
+	if err := storeResponse(ctx, queries, scope, bodyHash, resp); err != nil {
+		return none, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return none, false, mapError(err)
+	}
+	return resp, false, nil
+}
+
+func findResponse(ctx context.Context, queries *sqlcgen.Queries, scope core.IdempotencyScope, bodyHash []byte) (core.StoredResponse, bool, error) {
+	row, err := queries.GetIdempotencyRecord(ctx, sqlcgen.GetIdempotencyRecordParams{
+		TenantID:       scope.TenantID,
+		Subject:        scope.Subject,
+		Operation:      scope.Operation,
+		IdempotencyKey: scope.Key,
+	})
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return core.StoredResponse{}, false, nil
+	case err != nil:
+		return core.StoredResponse{}, false, mapError(err)
+	case string(row.RequestHash) != string(bodyHash):
+		return core.StoredResponse{}, false, core.ErrIdempotencyKeyReused
+	default:
+		return core.StoredResponse{Status: int(row.ResponseStatus), Body: row.ResponseBody}, true, nil
+	}
+}
+
+func storeResponse(ctx context.Context, queries *sqlcgen.Queries, scope core.IdempotencyScope, bodyHash []byte, resp core.StoredResponse) error {
+	return mapError(queries.PutIdempotencyRecord(ctx, sqlcgen.PutIdempotencyRecordParams{
+		TenantID:         scope.TenantID,
+		Subject:          scope.Subject,
+		Operation:        scope.Operation,
+		IdempotencyKey:   scope.Key,
+		RequestHash:      bodyHash,
+		ResponseStatus:   int32(resp.Status), //nolint:gosec // an HTTP status fits
+		ResponseBody:     resp.Body,
+		RetentionSeconds: int32(core.IdempotencyRetention.Seconds()),
+	}))
+}
+
+// lockID hashes the scope to the 64-bit key of an advisory lock. Each part has
+// a length prefix, so ("a", "bc") and ("ab", "c") differ. A collision causes at
+// most one needless "in progress".
+func lockID(scope core.IdempotencyScope) int64 {
+	h := sha256.New()
+	for _, part := range []string{scope.TenantID, scope.Subject, scope.Operation, scope.Key} {
+		_ = binary.Write(h, binary.BigEndian, uint64(len(part))) //nolint:errcheck // a hash never returns an error
+		h.Write([]byte(part))
+	}
+	return int64(binary.BigEndian.Uint64(h.Sum(nil))) //nolint:gosec // every bit pattern is a valid lock ID
+}
+
+// PurgeExpired deletes expired responses in batches.
+func (p *Postgres) PurgeExpired(ctx context.Context) error {
+	for {
+		deleted, err := sqlcgen.New(p.pool).PurgeIdempotencyRecords(ctx, purgeBatch)
+		if err != nil {
+			return mapError(err)
+		}
+		if deleted < purgeBatch {
+			return nil
+		}
+	}
+}
+
+// writer implements core.Writer inside the transaction of Execute.
+type writer struct{ queries *sqlcgen.Queries }
+
+func (w writer) Create(ctx context.Context, widget core.Widget) error {
+	return mapError(w.queries.CreateWidget(ctx, sqlcgen.CreateWidgetParams{
+		ID:        widget.ID,
+		TenantID:  widget.TenantID,
+		Name:      widget.Name,
+		CreatedAt: widget.CreatedAt,
+	}))
+}
+
+func toWidget(row sqlcgen.Widget) core.Widget {
+	return core.Widget{ID: row.ID, TenantID: row.TenantID, Name: row.Name, CreatedAt: row.CreatedAt.UTC()}
+}
+
+// mapError adds the domain meaning to a driver error and keeps the cause. It
+// matches on types and SQLSTATE codes, never on text.
+func mapError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return core.ErrNotFound
+	}
+	if pg, ok := errors.AsType[*pgconn.PgError](err); ok {
+		switch {
+		case pg.ConstraintName == "widgets_tenant_name_key":
+			return core.ErrNameTaken
+		case pg.Code == "57014": // query_canceled, by statement_timeout or by us
+			return fmt.Errorf("%w: %w", context.DeadlineExceeded, err)
+		case unavailable(pg.Code):
+			return fmt.Errorf("%w: %w", core.ErrUnavailable, err)
+		}
+		return err
+	}
+	if lostConnection(err) {
+		return fmt.Errorf("%w: %w", core.ErrUnavailable, err)
+	}
+	return err
+}
+
+// unavailable reports SQLSTATE classes 08 (connection), 53 (resources) and the
+// 57P codes that a server sends while it starts or stops.
+func unavailable(code string) bool {
+	return strings.HasPrefix(code, "08") || strings.HasPrefix(code, "53") || strings.HasPrefix(code, "57P")
+}
+
+func lostConnection(err error) bool {
+	_, connect := errors.AsType[*pgconn.ConnectError](err)
+	netErr, network := errors.AsType[net.Error](err)
+	return connect || errors.Is(err, driver.ErrBadConn) || (network && !netErr.Timeout())
 }

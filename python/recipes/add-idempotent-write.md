@@ -1,34 +1,37 @@
 # Recipe: Add Idempotent Write
 
-Use this when a non-GET HTTP operation must survive client retries without repeating its effect.
+Use this for every `POST` that creates something or starts work. [The HTTP contract](../../platform/http-contract.md#idempotent-writes) owns the semantics. The reference has the mechanism, so a new write reuses it.
 
 ## Files To Touch
 
-- HTTP idempotency dependency/adapter and core coordinating port
-- Alembic revision plus SQLAlchemy idempotency repository
-- write path and real-PostgreSQL integration tests
+- the router, which builds an `IdempotencyClaim`
+- the use case and the repository method
+- unit and integration tests
 
 ## Steps
 
-1. Require and bound `Idempotency-Key`; scope storage by principal/tenant, route, and key.
-2. Hash a canonical fingerprint of method, route, relevant headers, and request body.
-3. In one transaction, claim the unique key, perform the domain write, and store status, content type, and exact response bytes.
-4. Replay a matching completed key byte-identically. Reject a mismatched fingerprint with `422`; reject an in-flight duplicate with the documented `409` or `425`.
-5. Define a client-visible retention window and a bounded reaper.
+1. Take the key with the `IdempotencyKey` type.
+2. Build the claim with a new `operation` name and a hash of the parsed command.
+3. In the use case, authorize, then call `find_recorded(claim)` and return a hit before any other work.
+4. Call other services before the transaction. Never call them inside it.
+5. In the repository, use one `transaction()` and this order:
+   1. `idempotency.lock_claim`
+   2. `idempotency.find_recorded`, because another request can finish between the first check and the lock
+   3. the change
+   4. `idempotency.store` with the rendered success response
+6. Return the stored bytes. Add `Idempotency-Replayed: true` to a replay.
 
 ## Invariants To Preserve
 
-- Domain write and completed idempotency record commit atomically.
-- Exactly one concurrent claimant executes the effect; conflicts use the database constraint.
-- Responses never cross tenant/principal scope and are replayed from stored bytes, not regenerated state.
-- Expiry exceeds the supported client retry window and cleanup is observable.
+- The claim, the change and the response commit together.
+- Only a success is stored.
+- The scope contains tenant and subject.
 
 ## Proof
 
 ```bash
-uv run pytest -k idempotency
-uv run pytest -m integration -k idempotency
-make verify
+uv run pytest tests/unit/api/http -k replay
+make test-integration
 ```
 
-Prove sequential replay, concurrent first use, mismatched body, missing key, expiry, rollback, and crash-window semantics against real PostgreSQL. Governing docs: [HTTP services](../services/http-services.md) and [database](../services/database.md).
+On PostgreSQL, prove a replay, a different body, a claim in progress, concurrent requests, a rollback, a cancellation and expiry. Copy [`test_orders.py`](../reference/exampleservice/tests/integration/test_orders.py).

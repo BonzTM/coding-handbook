@@ -52,6 +52,7 @@ Every failure that the application produces uses [RFC 9457](https://www.rfc-edit
 | rate limit | 429 with `Retry-After` | `rate_limited` |
 | unhandled error | 500 | `internal_error` |
 | required dependency unavailable | 503 | `dependency_unavailable` |
+| too many requests in progress in this instance | 503 with `Retry-After` | `overloaded` |
 | request deadline exceeded | 504 | `deadline_exceeded` |
 
 If the client disconnects, no response can reach it. Write status 499 and `client_closed_request` to the access log.
@@ -60,7 +61,9 @@ If the client disconnects, no response can reach it. Write status 499 and `clien
 
 - Response: `{"items": [...], "nextCursor": "..."}`. `nextCursor` is a string, or `null` on the last page.
 - Query: `pageSize` and `cursor`. The default page size is 20. The maximum is 100. Clamp a larger value. A value below 1 or not a number returns 400.
-- A cursor is opaque and stable under inserts. Do not use offsets.
+- A cursor is opaque and stable under inserts. Do not use offsets: they skip or repeat rows when data changes, and each page costs more than the last.
+- Sort by a unique key. Add the identifier as the last sort column, or rows with equal values are lost between pages.
+- Do not return a total count. Counting a large table is slow.
 
 ### Versions And Compatibility
 
@@ -80,7 +83,7 @@ A `POST` that creates something or starts work requires `Idempotency-Key`. The s
 - At the start of the transaction, take `pg_try_advisory_xact_lock` on a hash of the scope. If it returns false, return 409. Without the lock, a duplicate `INSERT` waits for the first transaction and never reports "in progress".
 - Return the stored status and body on a replay. Add `Idempotency-Replayed: true`.
 - Store only a 2xx response. After any other result or a cancelled request, the client can retry with the same key.
-- Keep records for 24 hours.
+- Keep records for 24 hours. The same key runs again after that, so a client must not retry later.
 
 ### Concurrent Updates
 
@@ -96,7 +99,7 @@ Responses for mutable resources carry an integer `version`. An update sends `exp
 
 ### Middleware Order
 
-From outside to inside: request ID, security headers, access log and metrics, panic or exception recovery, body limit, deadline, authentication, rate limit, authorization, idempotency, handler. An error response at any layer therefore has a request ID, the security headers, a log record and a metric. Write the security headers when the response starts, because some frameworks clear headers when they handle an exception.
+From outside to inside: request ID, security headers, access log and metrics, panic or exception recovery, concurrency limit, body limit, deadline, authentication, rate limit, authorization, idempotency, handler. An error response at any layer therefore has a request ID, the security headers, a log record and a metric. Write the security headers when the response starts, because some frameworks clear headers when they handle an exception.
 
 ## Common Mistakes And Forbidden Patterns
 

@@ -1,416 +1,286 @@
-// Package config loads, defaults, and validates all process configuration in
-// one place. Precedence is flags > environment > hard-coded defaults, per
-// golang/foundations/configuration.md. Validation is fail-fast: Load returns a
-// fully validated Config or an actionable error, and main aborts before
-// opening listeners or external clients.
-//
-// There are no package-level globals and no init(): everything is wired through
-// Load and passed explicitly. Every supported key is documented in .env.example
-// and the README.
+// Package config reads and validates the process configuration. The names of
+// shared keys come from platform/operations.md. Every key is an environment
+// variable, because a secret in a command-line argument is visible to other
+// processes. Load returns a valid Config or an error that names each bad key.
 package config
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/netip"
+	"net/url"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
-// Config is the closed, required-together set of process settings. It is built
-// once by Load and threaded explicitly; it is never read from ambiently.
+// Config is the complete configuration. Load builds it once.
 type Config struct {
-	// HTTP holds the listener and server-hardening settings.
-	HTTP HTTPConfig
-	// Database holds the connection string and pool sizing.
-	Database DatabaseConfig
-	// Telemetry holds logging and metrics configuration.
-	Telemetry TelemetryConfig
-	// Auth holds the bearer-token authentication settings.
-	Auth AuthConfig
-	// Idempotency holds the Idempotency-Key middleware settings.
-	Idempotency IdempotencyConfig
-	// Migrate selects the one-shot migration mode: apply the embedded goose
-	// migrations against Database.DSN and exit instead of serving. It is set by
-	// the -migrate flag only (no env key): it is an invocation mode, not ambient
-	// configuration — a deployment passes it as a container arg
-	// (args: ["-migrate"]) so the same image backs a migration Job.
-	Migrate bool
-	// ShutdownGrace bounds ordered shutdown. It must exceed worst-case
-	// in-flight work and stay under the platform termination grace.
-	ShutdownGrace time.Duration
+	// Environment is the deployment name. Only "development" and "test" relax a
+	// security rule.
+	Environment string
+	LogLevel    slog.Level
+	HTTP        HTTPConfig
+	Database    DatabaseConfig
+	Auth        AuthConfig
+	Shutdown    ShutdownConfig
 }
 
-// AuthConfig configures bearer-token (JWT/JWKS) authentication. Auth is
-// config-gated: with Enabled false the service boots in a local/dev mode that
-// skips token verification (handlers see no principal and tenant-scoped
-// operations fail closed), so the reference runs offline without an identity
-// provider. With Enabled true the issuer, audience, and JWKSURL are required and
-// every API request must carry a valid Bearer token.
+// HTTPConfig configures the listener and the request limits.
+type HTTPConfig struct {
+	Host string
+	Port int
+	// RequestTimeout is the server-side deadline of one request.
+	RequestTimeout time.Duration
+	// MaxBodyBytes limits every read of a request body.
+	MaxBodyBytes int64
+	// MaxConcurrentRequests limits the requests in progress. Above it, the
+	// service refuses a request at once.
+	MaxConcurrentRequests int
+	// TrustedProxies are the networks whose X-Forwarded-For the audit trail
+	// believes. Without one, the source is the address of the connection.
+	TrustedProxies []netip.Prefix
+}
+
+// Addr returns the listen address.
+func (c HTTPConfig) Addr() string { return net.JoinHostPort(c.Host, strconv.Itoa(c.Port)) }
+
+// DatabaseConfig configures the PostgreSQL pool.
+type DatabaseConfig struct {
+	// URL is empty only in development and test. The service then keeps its data
+	// in memory.
+	URL             string
+	MaxOpenConns    int
+	MaxIdleConns    int
+	ConnMaxLifetime time.Duration
+	ConnMaxIdleTime time.Duration
+}
+
+// AuthConfig configures bearer token validation.
 type AuthConfig struct {
-	// Enabled gates the auth middleware. When false the service runs without
-	// authentication (local/dev); when true a valid Bearer JWT is required.
-	Enabled bool
-	// Issuer is the expected "iss" claim and identity-provider identity.
-	Issuer string
-	// Audience is the expected "aud" claim (this service's identifier).
+	Enabled  bool
+	Issuer   string
 	Audience string
-	// JWKSURL is the JSON Web Key Set endpoint the verifier fetches signing keys
-	// from, e.g. "https://idp.example.com/.well-known/jwks.json".
+	// JWKSURL is optional. Without it, the issuer publishes the address.
 	JWKSURL string
 }
 
-// IdempotencyConfig configures the Idempotency-Key middleware for unsafe writes.
-type IdempotencyConfig struct {
-	// TTL bounds how long a stored idempotency record is replayable. After it
-	// lapses the key may be reused and abandoned in-flight keys are reclaimed.
-	TTL time.Duration
+// ShutdownConfig holds the shutdown budgets. Their sum must stay below the
+// termination grace of the platform.
+type ShutdownConfig struct {
+	// DrainDelay is how long /readyz returns 503 while the listener still accepts.
+	DrainDelay time.Duration
+	// Grace is how long accepted requests may run after the listener closes.
+	Grace time.Duration
+	// Close is the budget to close resources and flush telemetry.
+	Close time.Duration
 }
 
-// HTTPConfig configures the HTTP server and its hardening timeouts.
-type HTTPConfig struct {
-	// Addr is the listen address, e.g. ":8080".
-	Addr string
-	// ReadHeaderTimeout bounds how long reading request headers may take.
-	ReadHeaderTimeout time.Duration
-	// ReadTimeout bounds reading the entire request including the body.
-	ReadTimeout time.Duration
-	// WriteTimeout bounds writing the response. Disable only for streaming.
-	WriteTimeout time.Duration
-	// IdleTimeout bounds how long an idle keep-alive connection lives.
-	IdleTimeout time.Duration
-	// MaxBodyBytes caps non-streaming request bodies before decoding.
-	MaxBodyBytes int64
-}
-
-// DatabaseConfig configures the database pool. All four pool limits are set
-// explicitly from config per golang/services/database.md; the defaults here
-// are deliberate, not the database/sql zero values.
-type DatabaseConfig struct {
-	// DSN is the data source name. Empty selects the in-memory store.
-	DSN string
-	// MaxOpenConns caps total open connections (server capacity / instances).
-	MaxOpenConns int
-	// MaxIdleConns is the idle floor; must be <= MaxOpenConns.
-	MaxIdleConns int
-	// ConnMaxLifetime bounds connection age (required behind LB/proxy/failover).
-	ConnMaxLifetime time.Duration
-	// ConnMaxIdleTime reaps idle connections so the pool shrinks under low load.
-	ConnMaxIdleTime time.Duration
-	// MigrateOnStartup applies pending goose migrations from the embedded FS
-	// before the service accepts traffic. It is off by default: schema changes
-	// are usually a separate, gated deploy step, but the reference exposes the
-	// hook so a single-instance dev/CI build can self-migrate. Ignored when DSN
-	// is empty (the in-memory store has no schema).
-	MigrateOnStartup bool
-}
-
-// TelemetryConfig configures structured logging, tracing, and the metrics seam.
-type TelemetryConfig struct {
-	// LogLevel is the minimum slog level.
-	LogLevel slog.Level
-	// LogJSON selects JSON output (production) over text (local dev).
-	LogJSON bool
-	// OTLPEndpoint is the OTLP/HTTP trace collector endpoint (host:port, no
-	// scheme), e.g. "otel-collector:4318". Empty disables span export: the
-	// service installs a never-sampling provider so it runs offline. This is the
-	// config gate the observability doc describes.
-	OTLPEndpoint string
-	// OTLPInsecure sends spans over plaintext HTTP rather than TLS. Only for
-	// in-cluster collectors / local development.
-	OTLPInsecure bool
-	// TraceSampleRatio is the head-based parent sampling ratio in [0,1]. 1.0
-	// samples every trace; 0.0 samples none. Ignored when OTLPEndpoint is empty.
-	TraceSampleRatio float64
-}
-
-// Default values. Kept as named constants so the defaults are a single,
-// reviewable source of truth rather than scattered literals.
 const (
-	defaultAddr              = ":8080"
-	defaultReadHeaderTimeout = 5 * time.Second
-	defaultReadTimeout       = 15 * time.Second
-	defaultWriteTimeout      = 15 * time.Second
-	defaultIdleTimeout       = 60 * time.Second
-	defaultMaxBodyBytes      = 1 << 20 // 1 MiB
-	defaultMaxOpenConns      = 25
-	defaultMaxIdleConns      = 25
-	defaultConnMaxLifetime   = 30 * time.Minute
-	defaultConnMaxIdleTime   = 5 * time.Minute
-	defaultShutdownGrace     = 15 * time.Second
-	defaultTraceSampleRatio  = 1.0
-	defaultIdempotencyTTL    = 24 * time.Hour
+	envDevelopment = "development"
+	envTest        = "test"
+	envProduction  = "production"
+
+	defaultPort = 8080
+	maxPort     = 65535
 )
 
-// Load reads configuration from flags and the environment, applies defaults,
-// and validates the result. Precedence is flags > environment > defaults: each
-// flag's default is seeded from the environment (or the hard-coded default), so
-// an explicit flag wins, an unset flag falls back to the env value, and an
-// unset env falls back to the default.
-//
-// args are the process arguments excluding the program name (os.Args[1:]).
-// Passing them in keeps Load testable without mutating global flag state.
-func Load(args []string) (Config, error) {
-	fs := flag.NewFlagSet("exampleservice", flag.ContinueOnError)
+// Port returns the HTTP port. The health check mode needs no other setting.
+func Port() (int, error) {
+	env := &reader{}
+	port := env.number("HTTP_PORT", defaultPort)
+	return port, errors.Join(env.errs...)
+}
 
-	// Seed each flag default from the environment (or the hard-coded default).
-	// A malformed env value is fail-fast: env collects the parse error keyed by
-	// the offending variable and Load aborts before any flag parsing, naming the
-	// bad key — it is never silently coerced to the default. This mirrors the
-	// LOG_LEVEL path, which has always rejected garbage rather than defaulting.
-	env := newEnvReader()
-
-	addr := fs.String("http-addr", env.string("HTTP_ADDR", defaultAddr), "HTTP listen address")
-	readHeaderTimeout := fs.Duration("http-read-header-timeout", env.duration("HTTP_READ_HEADER_TIMEOUT", defaultReadHeaderTimeout), "HTTP read-header timeout")
-	readTimeout := fs.Duration("http-read-timeout", env.duration("HTTP_READ_TIMEOUT", defaultReadTimeout), "HTTP read timeout")
-	writeTimeout := fs.Duration("http-write-timeout", env.duration("HTTP_WRITE_TIMEOUT", defaultWriteTimeout), "HTTP write timeout")
-	idleTimeout := fs.Duration("http-idle-timeout", env.duration("HTTP_IDLE_TIMEOUT", defaultIdleTimeout), "HTTP idle timeout")
-	maxBodyBytes := fs.Int64("http-max-body-bytes", env.int64("HTTP_MAX_BODY_BYTES", defaultMaxBodyBytes), "max request body size in bytes")
-
-	dsn := fs.String("db-dsn", env.string("DB_DSN", ""), "database DSN (empty uses the in-memory store)")
-	maxOpenConns := fs.Int("db-max-open-conns", env.int("DB_MAX_OPEN_CONNS", defaultMaxOpenConns), "max open DB connections")
-	maxIdleConns := fs.Int("db-max-idle-conns", env.int("DB_MAX_IDLE_CONNS", defaultMaxIdleConns), "max idle DB connections")
-	connMaxLifetime := fs.Duration("db-conn-max-lifetime", env.duration("DB_CONN_MAX_LIFETIME", defaultConnMaxLifetime), "max DB connection lifetime")
-	connMaxIdleTime := fs.Duration("db-conn-max-idle-time", env.duration("DB_CONN_MAX_IDLE_TIME", defaultConnMaxIdleTime), "max DB connection idle time")
-	migrateOnStartup := fs.Bool("db-migrate-on-startup", env.bool("DB_MIGRATE_ON_STARTUP", false), "apply embedded goose migrations on startup (DB-backed builds only)")
-
-	logLevel := fs.String("log-level", env.string("LOG_LEVEL", "info"), "log level (debug|info|warn|error)")
-	logJSON := fs.Bool("log-json", env.bool("LOG_JSON", true), "emit JSON logs (false for text)")
-	otlpEndpoint := fs.String("otlp-endpoint", env.string("OTLP_ENDPOINT", ""), "OTLP/HTTP trace endpoint host:port (empty disables span export)")
-	otlpInsecure := fs.Bool("otlp-insecure", env.bool("OTLP_INSECURE", false), "send spans over plaintext HTTP instead of TLS")
-	traceSampleRatio := fs.Float64("trace-sample-ratio", env.float64("TRACE_SAMPLE_RATIO", defaultTraceSampleRatio), "head-based trace sampling ratio in [0,1]")
-
-	authEnabled := fs.Bool("auth-enabled", env.bool("AUTH_ENABLED", false), "require a valid Bearer JWT on API requests (off for local/dev)")
-	authIssuer := fs.String("auth-issuer", env.string("AUTH_ISSUER", ""), "expected JWT issuer (iss) claim")
-	authAudience := fs.String("auth-audience", env.string("AUTH_AUDIENCE", ""), "expected JWT audience (aud) claim")
-	authJWKSURL := fs.String("auth-jwks-url", env.string("AUTH_JWKS_URL", ""), "JWKS endpoint URL the token verifier fetches signing keys from")
-
-	idempotencyTTL := fs.Duration("idempotency-ttl", env.duration("IDEMPOTENCY_TTL", defaultIdempotencyTTL), "how long a stored Idempotency-Key response is replayable")
-
-	// Deliberately flag-only (no env seed): -migrate is how a one-shot
-	// migration Job invokes the binary, not a setting that varies by env.
-	migrateMode := fs.Bool("migrate", false, "apply the embedded goose migrations against DB_DSN and exit (DB_DSN required)")
-
-	shutdownGrace := fs.Duration("shutdown-grace", env.duration("SHUTDOWN_GRACE", defaultShutdownGrace), "graceful shutdown budget")
-
-	// Abort before parsing flags if any env value was malformed: a bad default
-	// would otherwise be silently masked by an explicit flag or, worse, accepted.
-	if err := env.err(); err != nil {
-		return Config{}, err
+// Environment returns the deployment name. An absent or empty name means
+// production, so a forgotten setting cannot relax a rule.
+func Environment() string {
+	if name := os.Getenv("APP_ENV"); name != "" {
+		return name
 	}
+	return envProduction
+}
 
-	if err := fs.Parse(args); err != nil {
-		return Config{}, fmt.Errorf("parse flags: %w", err)
-	}
+// Load reads the environment and validates everything the service needs.
+func Load() (Config, error) { return load(Config.validate) }
 
-	level, err := parseLevel(*logLevel)
-	if err != nil {
-		return Config{}, err
-	}
+// LoadMigration validates only what the migration mode needs, so a migration
+// Job does not need the settings of the service.
+func LoadMigration() (Config, error) { return load(Config.validateMigration) }
 
+func load(validate func(Config) []error) (Config, error) {
+	env := &reader{}
 	cfg := Config{
+		Environment: Environment(),
+		LogLevel:    env.level("LOG_LEVEL", slog.LevelInfo),
 		HTTP: HTTPConfig{
-			Addr:              *addr,
-			ReadHeaderTimeout: *readHeaderTimeout,
-			ReadTimeout:       *readTimeout,
-			WriteTimeout:      *writeTimeout,
-			IdleTimeout:       *idleTimeout,
-			MaxBodyBytes:      *maxBodyBytes,
+			Host:                  env.text("HTTP_HOST", "127.0.0.1"),
+			Port:                  env.number("HTTP_PORT", defaultPort),
+			RequestTimeout:        env.duration("HTTP_REQUEST_TIMEOUT", 10*time.Second),
+			MaxBodyBytes:          int64(env.number("HTTP_MAX_BODY_BYTES", 1<<20)),
+			MaxConcurrentRequests: env.number("HTTP_MAX_CONCURRENT_REQUESTS", 1000),
+			TrustedProxies:        env.networks("HTTP_TRUSTED_PROXIES"),
 		},
 		Database: DatabaseConfig{
-			DSN:              *dsn,
-			MaxOpenConns:     *maxOpenConns,
-			MaxIdleConns:     *maxIdleConns,
-			ConnMaxLifetime:  *connMaxLifetime,
-			ConnMaxIdleTime:  *connMaxIdleTime,
-			MigrateOnStartup: *migrateOnStartup,
-		},
-		Telemetry: TelemetryConfig{
-			LogLevel:         level,
-			LogJSON:          *logJSON,
-			OTLPEndpoint:     *otlpEndpoint,
-			OTLPInsecure:     *otlpInsecure,
-			TraceSampleRatio: *traceSampleRatio,
+			URL:             env.text("DATABASE_URL", ""),
+			MaxOpenConns:    env.number("DATABASE_MAX_OPEN_CONNS", 25),
+			MaxIdleConns:    env.number("DATABASE_MAX_IDLE_CONNS", 25),
+			ConnMaxLifetime: env.duration("DATABASE_CONN_MAX_LIFETIME", 30*time.Minute),
+			ConnMaxIdleTime: env.duration("DATABASE_CONN_MAX_IDLE_TIME", 5*time.Minute),
 		},
 		Auth: AuthConfig{
-			Enabled:  *authEnabled,
-			Issuer:   *authIssuer,
-			Audience: *authAudience,
-			JWKSURL:  *authJWKSURL,
+			Enabled:  env.flag("AUTH_ENABLED", true),
+			Issuer:   env.text("AUTH_ISSUER", ""),
+			Audience: env.text("AUTH_AUDIENCE", ""),
+			JWKSURL:  env.text("AUTH_JWKS_URL", ""),
 		},
-		Idempotency: IdempotencyConfig{
-			TTL: *idempotencyTTL,
+		Shutdown: ShutdownConfig{
+			DrainDelay: env.duration("SHUTDOWN_DRAIN_DELAY", 5*time.Second),
+			Grace:      env.duration("SHUTDOWN_GRACE", 15*time.Second),
+			Close:      env.duration("SHUTDOWN_CLOSE_TIMEOUT", 5*time.Second),
 		},
-		Migrate:       *migrateMode,
-		ShutdownGrace: *shutdownGrace,
 	}
-
-	if err := cfg.Validate(); err != nil {
-		return Config{}, err
+	if err := errors.Join(append(env.errs, validate(cfg)...)...); err != nil {
+		return Config{}, fmt.Errorf("invalid configuration: %w", err)
 	}
 	return cfg, nil
 }
 
-// Validate enforces the invariants that must hold before the process opens
-// listeners or external clients. It reports the first violation with an
-// actionable message; it never silently corrects a bad value.
-func (c Config) Validate() error {
-	if c.HTTP.Addr == "" {
-		return errors.New("config: HTTP_ADDR must not be empty")
+func (c Config) validateMigration() []error {
+	if c.Database.URL == "" {
+		return []error{errors.New("DATABASE_URL is required to migrate")}
 	}
-	if c.HTTP.ReadHeaderTimeout <= 0 {
-		return fmt.Errorf("config: HTTP_READ_HEADER_TIMEOUT must be positive, got %s", c.HTTP.ReadHeaderTimeout)
-	}
-	if c.HTTP.MaxBodyBytes <= 0 {
-		return fmt.Errorf("config: HTTP_MAX_BODY_BYTES must be positive, got %d", c.HTTP.MaxBodyBytes)
-	}
-	if c.Database.MaxOpenConns <= 0 {
-		return fmt.Errorf("config: DB_MAX_OPEN_CONNS must be positive, got %d", c.Database.MaxOpenConns)
-	}
-	// The pool invariant from golang/services/database.md: an idle floor above
-	// the open cap is nonsensical and database/sql would silently clamp it.
-	if c.Database.MaxIdleConns > c.Database.MaxOpenConns {
-		return fmt.Errorf("config: DB_MAX_IDLE_CONNS (%d) must be <= DB_MAX_OPEN_CONNS (%d)", c.Database.MaxIdleConns, c.Database.MaxOpenConns)
-	}
-	if c.Database.ConnMaxLifetime <= 0 {
-		return fmt.Errorf("config: DB_CONN_MAX_LIFETIME must be positive, got %s", c.Database.ConnMaxLifetime)
-	}
-	if c.ShutdownGrace <= 0 {
-		return fmt.Errorf("config: SHUTDOWN_GRACE must be positive, got %s", c.ShutdownGrace)
-	}
-	// Sampling ratio is a probability; an out-of-range value is operator error,
-	// not something to silently clamp.
-	if c.Telemetry.TraceSampleRatio < 0 || c.Telemetry.TraceSampleRatio > 1 {
-		return fmt.Errorf("config: TRACE_SAMPLE_RATIO must be in [0,1], got %v", c.Telemetry.TraceSampleRatio)
-	}
-	// When auth is enabled the verifier's pins are required: booting with an
-	// empty issuer/audience/JWKS would accept or reject tokens unpredictably, so
-	// it is a fail-fast configuration error rather than a permissive default.
-	if c.Auth.Enabled {
-		if c.Auth.Issuer == "" {
-			return errors.New("config: AUTH_ISSUER must be set when AUTH_ENABLED=true")
-		}
-		if c.Auth.Audience == "" {
-			return errors.New("config: AUTH_AUDIENCE must be set when AUTH_ENABLED=true")
-		}
-		if c.Auth.JWKSURL == "" {
-			return errors.New("config: AUTH_JWKS_URL must be set when AUTH_ENABLED=true")
-		}
-	}
-	if c.Idempotency.TTL <= 0 {
-		return fmt.Errorf("config: IDEMPOTENCY_TTL must be positive, got %s", c.Idempotency.TTL)
-	}
-	// Migration mode needs a database: running -migrate without a DSN is a
-	// deployment mistake (a migration Job with nothing to migrate), so it is a
-	// fail-fast error, never a silent no-op.
-	if c.Migrate && c.Database.DSN == "" {
-		return errors.New("config: DB_DSN must be set when running with -migrate")
-	}
-	return nil
+	return c.validateDatabaseTLS()
 }
 
-func parseLevel(s string) (slog.Level, error) {
-	var level slog.Level
-	// slog.Level implements encoding.TextUnmarshaler and accepts
-	// debug/info/warn/error (case-insensitive).
-	if err := level.UnmarshalText([]byte(s)); err != nil {
-		return 0, fmt.Errorf("config: invalid LOG_LEVEL %q: %w", s, err)
-	}
-	return level, nil
-}
-
-// envReader reads typed values from the environment and accumulates parse
-// errors instead of swallowing them. A malformed value (e.g. DB_MAX_OPEN_CONNS=abc)
-// is a fail-fast condition per golang/foundations/configuration.md ("no silent
-// fallback when a value is malformed"): each getter records an actionable,
-// key-named error and returns the fallback so default seeding can proceed, then
-// Load checks err() and aborts before opening listeners. The fallback is used
-// only to keep building the flag set; it is never the accepted config when an
-// error was recorded.
-type envReader struct {
-	errs []error
-}
-
-func newEnvReader() *envReader { return &envReader{} }
-
-// err returns the joined parse errors, or nil if every read succeeded.
-func (e *envReader) err() error {
-	if len(e.errs) == 0 {
+// validateDatabaseTLS refuses a URL with which the driver can fall back to
+// plaintext or accept another server. The default of pgx is "prefer".
+func (c Config) validateDatabaseTLS() []error {
+	u, err := url.Parse(c.Database.URL)
+	if c.relaxed() || c.Database.URL == "" || (err == nil && u.Query().Get("sslmode") == "verify-full") {
 		return nil
 	}
-	return fmt.Errorf("config: invalid environment: %w", errors.Join(e.errs...))
+	return []error{fmt.Errorf("DATABASE_URL must be a URL with sslmode=verify-full when APP_ENV is %q", c.Environment)}
 }
 
-func (e *envReader) string(key, fallback string) string {
+func (c Config) relaxed() bool {
+	return c.Environment == envDevelopment || c.Environment == envTest
+}
+
+func (c Config) validate() []error {
+	var errs []error
+	fail := func(bad bool, format string, args ...any) {
+		if bad {
+			errs = append(errs, fmt.Errorf(format, args...))
+		}
+	}
+	fail(c.HTTP.Port < 0 || c.HTTP.Port > maxPort, "HTTP_PORT must be from 0 to %d, got %d", maxPort, c.HTTP.Port)
+	fail(c.HTTP.RequestTimeout <= 0, "HTTP_REQUEST_TIMEOUT must be positive")
+	fail(c.HTTP.MaxConcurrentRequests <= 0, "HTTP_MAX_CONCURRENT_REQUESTS must be positive")
+	fail(c.HTTP.MaxBodyBytes <= 0, "HTTP_MAX_BODY_BYTES must be positive")
+	fail(c.Shutdown.DrainDelay < 0, "SHUTDOWN_DRAIN_DELAY must not be negative")
+	fail(c.Shutdown.Grace <= 0, "SHUTDOWN_GRACE must be positive")
+	fail(c.Shutdown.Close <= 0, "SHUTDOWN_CLOSE_TIMEOUT must be positive")
+
+	fail(c.Database.URL == "" && !c.relaxed(), "DATABASE_URL is required when APP_ENV is %q", c.Environment)
+	fail(c.Database.MaxOpenConns <= 0, "DATABASE_MAX_OPEN_CONNS must be positive")
+	fail(c.Database.MaxIdleConns < 0 || c.Database.MaxIdleConns > c.Database.MaxOpenConns,
+		"DATABASE_MAX_IDLE_CONNS must be from 0 to DATABASE_MAX_OPEN_CONNS")
+	fail(c.Database.ConnMaxLifetime <= 0, "DATABASE_CONN_MAX_LIFETIME must be positive")
+	fail(c.Database.ConnMaxIdleTime <= 0, "DATABASE_CONN_MAX_IDLE_TIME must be positive")
+
+	return slices.Concat(errs, c.validateDatabaseTLS(), c.validateAuth())
+}
+
+func (c Config) validateAuth() []error {
+	if !c.Auth.Enabled {
+		if c.relaxed() {
+			return nil
+		}
+		return []error{fmt.Errorf("AUTH_ENABLED=false is not allowed when APP_ENV is %q", c.Environment)}
+	}
+	var errs []error
+	for _, required := range []struct{ key, value string }{
+		{"AUTH_ISSUER", c.Auth.Issuer},
+		{"AUTH_AUDIENCE", c.Auth.Audience},
+	} {
+		if required.value == "" {
+			errs = append(errs, fmt.Errorf("%s is required when AUTH_ENABLED=true", required.key))
+		}
+	}
+	for key, value := range map[string]string{"AUTH_ISSUER": c.Auth.Issuer, "AUTH_JWKS_URL": c.Auth.JWKSURL} {
+		if value != "" && !c.relaxed() && !strings.HasPrefix(value, "https://") {
+			errs = append(errs, fmt.Errorf("%s must be an https URL", key))
+		}
+	}
+	return errs
+}
+
+// reader collects parse errors, so one failed start reports every bad key. An
+// error names the key and the expected form, but not the value, because the
+// value can be a secret in the wrong place.
+type reader struct{ errs []error }
+
+func (r *reader) text(key, fallback string) string {
 	if v, ok := os.LookupEnv(key); ok {
 		return v
 	}
 	return fallback
 }
 
-func (e *envReader) int(key string, fallback int) int {
-	v, ok := os.LookupEnv(key)
-	if !ok {
-		return fallback
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil {
-		e.errs = append(e.errs, fmt.Errorf("%s must be an integer, got %q", key, v))
-		return fallback
-	}
-	return n
+func (r *reader) number(key string, fallback int) int {
+	return parse(r, key, fallback, "an integer", strconv.Atoi)
 }
 
-func (e *envReader) int64(key string, fallback int64) int64 {
-	v, ok := os.LookupEnv(key)
-	if !ok {
-		return fallback
-	}
-	n, err := strconv.ParseInt(v, 10, 64)
-	if err != nil {
-		e.errs = append(e.errs, fmt.Errorf("%s must be a 64-bit integer, got %q", key, v))
-		return fallback
-	}
-	return n
+func (r *reader) duration(key string, fallback time.Duration) time.Duration {
+	return parse(r, key, fallback, "a duration with a unit, for example 15s", time.ParseDuration)
 }
 
-func (e *envReader) duration(key string, fallback time.Duration) time.Duration {
-	v, ok := os.LookupEnv(key)
-	if !ok {
-		return fallback
-	}
-	d, err := time.ParseDuration(v)
-	if err != nil {
-		e.errs = append(e.errs, fmt.Errorf("%s must be a duration like 15s or 1m, got %q", key, v))
-		return fallback
-	}
-	return d
+func (r *reader) flag(key string, fallback bool) bool {
+	return parse(r, key, fallback, "true or false", strconv.ParseBool)
 }
 
-func (e *envReader) float64(key string, fallback float64) float64 {
-	v, ok := os.LookupEnv(key)
-	if !ok {
-		return fallback
-	}
-	f, err := strconv.ParseFloat(v, 64)
-	if err != nil {
-		e.errs = append(e.errs, fmt.Errorf("%s must be a number, got %q", key, v))
-		return fallback
-	}
-	return f
+func (r *reader) level(key string, fallback slog.Level) slog.Level {
+	return parse(r, key, fallback, "debug, info, warn or error", func(v string) (slog.Level, error) {
+		var level slog.Level
+		err := level.UnmarshalText([]byte(v))
+		return level, err
+	})
 }
 
-func (e *envReader) bool(key string, fallback bool) bool {
-	v, ok := os.LookupEnv(key)
+func (r *reader) networks(key string) []netip.Prefix {
+	return parse(r, key, nil, "a list of proxy networks, for example 10.0.0.0/8,fd00::/8", func(v string) ([]netip.Prefix, error) {
+		var networks []netip.Prefix
+		for part := range strings.SplitSeq(v, ",") {
+			if part = strings.TrimSpace(part); part == "" {
+				continue
+			}
+			network, err := netip.ParsePrefix(part)
+			if err != nil {
+				return nil, err
+			}
+			if network.Bits() == 0 {
+				return nil, errors.New("this network holds every client") // like "*"
+			}
+			networks = append(networks, network)
+		}
+		return networks, nil
+	})
+}
+
+func parse[T any](r *reader, key string, fallback T, expected string, convert func(string) (T, error)) T {
+	raw, ok := os.LookupEnv(key)
 	if !ok {
 		return fallback
 	}
-	b, err := strconv.ParseBool(v)
+	value, err := convert(raw)
 	if err != nil {
-		e.errs = append(e.errs, fmt.Errorf("%s must be a boolean (true/false/1/0), got %q", key, v))
+		r.errs = append(r.errs, fmt.Errorf("%s must be %s", key, expected))
 		return fallback
 	}
-	return b
+	return value
 }

@@ -1,0 +1,85 @@
+// Command <app> is a command-line tool. Replace the hello command.
+//
+//	<app> [flags] <command>
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"syscall"
+)
+
+// version is set by the release build: -ldflags "-X main.version=v1.2.3".
+var version = "dev"
+
+// errUsage means that the caller used the command line incorrectly.
+var errUsage = errors.New("incorrect usage")
+
+const (
+	exitFailure = 1
+	exitUsage   = 2
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// After the first signal, restore the default, so a second signal kills the
+	// process.
+	context.AfterFunc(ctx, stop)
+	os.Exit(exitCode(run(ctx, os.Args[1:], os.Stdout, os.Stderr), os.Stderr))
+}
+
+// exitCode prints a failure once and returns the code for the shell.
+func exitCode(err error, stderr io.Writer) int {
+	switch {
+	case err == nil, errors.Is(err, flag.ErrHelp):
+		return 0
+	case errors.Is(err, errUsage):
+		fmt.Fprintf(stderr, "<app>: %v\n", err)
+		return exitUsage
+	default:
+		fmt.Fprintf(stderr, "<app>: %v\n", err)
+		return exitFailure
+	}
+}
+
+// run holds everything that a test needs to control. Results go to stdout and
+// messages to stderr, so a caller can pipe the result.
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	flags := flag.NewFlagSet("<app>", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	showVersion := flags.Bool("version", false, "print the version and exit")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return err
+		}
+		return fmt.Errorf("%w: %w", errUsage, err)
+	}
+	if *showVersion {
+		return writeLine(stdout, version)
+	}
+	switch command := flags.Arg(0); command {
+	case "hello":
+		return hello(ctx, stdout)
+	default:
+		return fmt.Errorf("%w: unknown command %q", errUsage, command)
+	}
+}
+
+func hello(ctx context.Context, stdout io.Writer) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("hello: %w", err)
+	}
+	return writeLine(stdout, "hello")
+}
+
+func writeLine(w io.Writer, text string) error {
+	if _, err := fmt.Fprintln(w, text); err != nil {
+		return fmt.Errorf("write the result: %w", err)
+	}
+	return nil
+}

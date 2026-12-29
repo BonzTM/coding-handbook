@@ -27,8 +27,9 @@ Validate all of these. Reject the token if one fails.
 | `exp`, `nbf` | current time, with at most 60 seconds of clock skew |
 | `sub`, `tenant_id` | present and not empty |
 
-- Cache the JWKS. Refresh it on an unknown `kid`, at most once per minute.
-- A provider outage must not stop validation with cached keys. Set the cache lifetime of the library to at least 24 hours, because common defaults are minutes.
+- Cache the JWKS. Refresh it every hour, so that a withdrawn key stops working. Also refresh on an unknown `kid`, at most once per minute.
+- Refresh in the background. A request with a known key never waits for the provider, or a provider that hangs stalls every request.
+- When the provider is down, use the cached keys for at most 24 hours. Many libraries expire them after minutes.
 - Report "not ready" until the first JWKS fetch succeeds.
 - Return 401 for every failure. Do not say which check failed.
 
@@ -60,7 +61,8 @@ Validate all of these. Reject the token if one fails.
 
 - Secrets come from the platform secret store at run time.
 - Never put them in source, images, logs, URLs, error bodies or command-line arguments.
-- Every secret has an owner and a rotation procedure.
+- Every secret has an owner and a rotation procedure. Rehearse the rotation once before release.
+- Prefer short-lived credentials from the identity of the workload over stored keys.
 
 ### Audit
 
@@ -68,6 +70,7 @@ Validate all of these. Reject the token if one fails.
 - Add the fields `source` (client address, or service name for an event), `actor`, `tenant`, `action`, `resource`, `result` (`success`, `failure`, `denied`, or `unknown` for a write that was cut off before its result was known).
 - Write the records to standard output in the [log format](operations.md#logs) with `"stream": "audit"`. The platform routes them by that field to a store with its own retention and access control. The operators of the application cannot change it.
 - Use a logger that the application log level does not affect.
+- `source` is the address of the direct peer. Read `X-Forwarded-For` only from the proxies in `HTTP_TRUSTED_PROXIES`, a list of networks. Refuse `*`, because each caller could then choose its own address.
 
 ## Common Mistakes And Forbidden Patterns
 

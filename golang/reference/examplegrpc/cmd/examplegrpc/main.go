@@ -1,231 +1,155 @@
-// Command examplegrpc is the gRPC service entrypoint. It mirrors the canonical
-// thin-main contract: main does nothing but wire process lifecycle. All fallible
-// work lives in run so it can return an error and so tests can exercise startup.
-// The root context is cancelled on SIGINT/SIGTERM; everything downstream stops
-// by observing that single cancellation. Shutdown is ordered and bounded: flip
-// health to NOT_SERVING, GracefulStop the gRPC server (bounded, falling back to
-// Stop), drain the sidecar, close the store, flush telemetry.
+// Command examplegrpc is the gRPC service. It has two modes:
+//
+//	examplegrpc               serve
+//	examplegrpc -healthcheck  exit 0 if the local service is alive
 package main
 
 import (
+	"cmp"
 	"context"
-	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
-
-	"golang.org/x/sync/errgroup"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/health"
-	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"uuid"
 
 	grpcapi "github.com/example/examplegrpc/internal/api/grpc"
-	"github.com/example/examplegrpc/internal/buildinfo"
+	"github.com/example/examplegrpc/internal/auth"
 	"github.com/example/examplegrpc/internal/config"
 	"github.com/example/examplegrpc/internal/core"
+	"github.com/example/examplegrpc/internal/db"
+	"github.com/example/examplegrpc/internal/runtime"
 	"github.com/example/examplegrpc/internal/telemetry"
 )
 
-func main() {
-	// One root context for the whole process. Cancelled on the first signal;
-	// stop() restores default signal handling so a second signal kills hard.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+const (
+	name               = "examplegrpc"
+	healthcheckTimeout = 2 * time.Second
+	readHeaderTimeout  = 5 * time.Second
+	usageError         = 2
+)
 
-	err := run(ctx)
-	stop()
-	if err != nil {
-		// Boundary log: errors are wrapped with %w on the way up and logged
-		// exactly once, here, before the process exits non-zero.
-		slog.Error("startup failed", "error", err)
-		os.Exit(1)
-	}
+// The release build sets both: -ldflags "-X main.version=v1.2.3 -X main.commit=...".
+var (
+	version = "dev"
+	commit  = "unknown"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// After the first signal, restore the default, so a second signal kills the
+	// process while it drains.
+	context.AfterFunc(ctx, stop)
+	os.Exit(run(ctx, os.Args[1:], os.Stdout))
 }
 
-// systemClock is the production core.Clock, wired here in main. No core package
-// reads the wall clock directly.
-type systemClock struct{}
+// run selects the mode and returns the exit code. It logs the final error once.
+func run(ctx context.Context, args []string, stdout io.Writer) int {
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
+	healthMode := flags.Bool("healthcheck", false, "check the local service and exit")
+	if err := flags.Parse(args); err != nil {
+		return usageError
+	}
+	mode := serve
+	if *healthMode {
+		mode = healthcheck
+	}
+	id := telemetry.Identity{
+		Service:     cmp.Or(os.Getenv("OTEL_SERVICE_NAME"), name),
+		Version:     version,
+		Environment: config.Environment(),
+	}
+	if err := mode(ctx, stdout, id); err != nil {
+		telemetry.NewLogger(stdout, id, slog.LevelInfo).
+			LogAttrs(ctx, slog.LevelError, "process failed", telemetry.ErrorAttrs(err)...)
+		return 1
+	}
+	return 0
+}
 
-func (systemClock) Now() time.Time { return time.Now() }
-
-func run(ctx context.Context) error {
-	cfg, err := config.Load(os.Args[1:])
+// healthcheck lets a container without a shell check itself.
+func healthcheck(ctx context.Context, _ io.Writer, _ telemetry.Identity) error {
+	ctx, cancel := context.WithTimeout(ctx, healthcheckTimeout)
+	defer cancel()
+	port, err := config.Port()
 	if err != nil {
-		return fmt.Errorf("load config: %w", err)
+		return err
 	}
-
-	logger := telemetry.NewLogger(os.Stdout, cfg.Telemetry.LogLevel, cfg.Telemetry.LogJSON)
-	logger.Info("starting",
-		"service", buildinfo.Name,
-		"version", buildinfo.Version,
-		"commit", buildinfo.Commit,
-	)
-
-	metrics := telemetry.NewPromMetrics(buildinfo.Name)
-
-	tracerProvider, err := telemetry.NewTracerProvider(ctx, cfg.Telemetry, buildinfo.Name, buildinfo.Version)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/livez", port), http.NoBody)
 	if err != nil {
-		return fmt.Errorf("init tracing: %w", err)
+		return fmt.Errorf("build the health request: %w", err)
 	}
-
-	readiness := telemetry.NewReadiness(false)
-
-	// Store -> core service.
-	st := core.NewMemory()
-	svc := core.NewService(st, systemClock{})
-
-	// Auth seam. Local/dev injects a synthetic principal so the service boots
-	// offline; AUTH_ENABLED wires the static-token authenticator (a real build
-	// swaps in a JWKS verifier behind the same seam).
-	var authn grpcapi.Authenticator
-	if cfg.Auth.Enabled {
-		authn = grpcapi.NewStaticTokenAuthenticator(cfg.Auth.Token, core.Principal{
-			Subject:  "static-token",
-			TenantID: "default",
-			Roles:    []core.Role{core.RoleReader, core.RoleWriter},
-		})
-		logger.Info("auth enabled (static token)")
-	} else {
-		authn = grpcapi.NewSyntheticAuthenticator(core.Principal{
-			Subject:  "local-dev",
-			TenantID: "default",
-			Roles:    []core.Role{core.RoleReader, core.RoleWriter},
-		})
-		logger.Warn("auth disabled (local/dev mode); requests run as a synthetic principal")
-	}
-
-	// Transport security seam. ServerTransportCredentials returns nil when no
-	// cert/key is configured (local/dev): we then serve insecure and warn loudly.
-	// Production MUST configure TLS, and mTLS (client-cert verification) is the
-	// default posture for internal service-to-service traffic unless a mesh
-	// terminates TLS. A configured-but-unloadable cert is fail-fast here.
-	creds, err := grpcapi.ServerTransportCredentials(cfg.GRPC.TLS)
+	resp, err := (&http.Client{}).Do(req)
 	if err != nil {
-		return fmt.Errorf("load tls credentials: %w", err)
+		return fmt.Errorf("call the service: %w", err)
 	}
-	switch {
-	case cfg.GRPC.TLS.MutualTLS():
-		logger.Info("grpc transport security: mTLS (client certificates required)")
-	case cfg.GRPC.TLS.Enabled():
-		logger.Info("grpc transport security: server TLS (no client-cert verification)")
-	default:
-		logger.Warn("grpc transport security DISABLED (insecure listener; local/dev only) — production requires TLS, and mTLS is the default posture for internal service-to-service traffic")
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("the service answered %d", resp.StatusCode)
 	}
-
-	grpcSrv, healthSrv := grpcapi.NewGRPCServer(cfg.GRPC, grpcapi.Deps{
-		Service: svc,
-		Logger:  logger,
-		Metrics: metrics,
-		Authn:   authn,
-		Creds:   creds,
-	})
-	sidecar := grpcapi.NewSidecar(cfg.HTTP, metrics.Handler(), readiness)
-
-	lis, err := grpcapi.Listen(cfg.GRPC.Addr)
-	if err != nil {
-		return fmt.Errorf("bind gRPC listener: %w", err)
-	}
-
-	g, gctx := errgroup.WithContext(ctx)
-
-	g.Go(func() error {
-		readiness.Set(true)
-		logger.Info("grpc listening", "addr", cfg.GRPC.Addr)
-		if err := grpcSrv.Serve(lis); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
-			return fmt.Errorf("grpc serve: %w", err)
-		}
-		return nil
-	})
-
-	g.Go(func() error {
-		logger.Info("sidecar listening", "addr", sidecar.Addr())
-		if err := sidecar.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			return fmt.Errorf("sidecar serve: %w", err)
-		}
-		return nil
-	})
-
-	g.Go(func() error {
-		// Shutdown supervisor. Blocks until the root context (signal) or a
-		// sibling failure cancels gctx, then drives ordered teardown.
-		<-gctx.Done()
-		return shutdown(shutdownDeps{
-			grpcSrv:        grpcSrv,
-			healthSrv:      healthSrv,
-			sidecar:        sidecar,
-			store:          st,
-			readiness:      readiness,
-			tracerProvider: tracerProvider,
-			logger:         logger,
-			grace:          cfg.ShutdownGrace,
-		})
-	})
-
-	if err := g.Wait(); err != nil {
-		return fmt.Errorf("run: %w", err)
-	}
-	logger.Info("stopped")
 	return nil
 }
 
-type shutdownDeps struct {
-	grpcSrv        *grpc.Server
-	healthSrv      *health.Server
-	sidecar        *grpcapi.Sidecar
-	store          *core.Memory
-	readiness      *telemetry.Readiness
-	tracerProvider *telemetry.TracerProvider
-	logger         *slog.Logger
-	grace          time.Duration
+func serve(ctx context.Context, stdout io.Writer, id telemetry.Identity) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	logger := telemetry.NewLogger(stdout, id, cfg.LogLevel)
+	logger.LogAttrs(ctx, slog.LevelInfo, "process starts", slog.String("commit", commit))
+	signals, err := telemetry.Start(ctx, id, logger)
+	if err != nil {
+		return err
+	}
+	process := &runtime.Process{
+		Budget: cfg.Shutdown, Logger: logger,
+		Closers: []runtime.Closer{{Name: "telemetry", Close: signals.Shutdown}},
+	}
+	deps := grpcapi.Deps{
+		Widgets: core.NewService(&db.Memory{}, time.Now, func() string { return uuid.NewV7().String() }),
+		Logger:  logger, Audit: telemetry.NewAuditLogger(stdout, id), Tracer: signals.Tracer, Meter: signals.Meter,
+	}
+	var checks []telemetry.Check
+	if cfg.Auth.Enabled {
+		verifier := auth.NewVerifier(cfg.Auth, &http.Client{}, time.Now, logger)
+		deps.Verifier = verifier
+		checks = append(checks, verifier.Ready)
+		process.Tasks = append(process.Tasks, verifier.Run)
+	} else {
+		logger.LogAttrs(ctx, slog.LevelWarn, "authentication is off; every call runs as the development caller")
+	}
+	process.Readiness = telemetry.NewReadiness(checks...)
+	if err := listen(ctx, cfg, deps, process); err != nil {
+		return err
+	}
+	return process.Run(ctx)
 }
 
-// shutdown drains and releases resources in reverse dependency order under a
-// bounded grace budget: flip health/readiness to unready, GracefulStop the gRPC
-// server (bounded; fall back to a hard Stop), drain the sidecar, close the
-// store, then flush telemetry last.
-func shutdown(d shutdownDeps) error {
-	d.logger.Info("shutting down", "grace", d.grace)
-
-	ctx, cancel := context.WithTimeout(context.Background(), d.grace)
-	defer cancel()
-
-	// 1. Stop accepting: flip health to NOT_SERVING and readiness to false so
-	//    load balancers and probes stop routing new traffic while RPCs drain.
-	d.healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_NOT_SERVING)
-	d.readiness.Set(false)
-
-	// 2. GracefulStop drains in-flight RPCs but can block indefinitely if a
-	//    handler hangs, so bound it: race it against the grace deadline and fall
-	//    back to a hard Stop that cancels in-flight RPCs.
-	done := make(chan struct{})
-	go func() {
-		d.grpcSrv.GracefulStop()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-ctx.Done():
-		d.logger.Warn("graceful stop exceeded grace; forcing stop")
-		d.grpcSrv.Stop()
-		<-done
+// listen opens both ports and adds the servers to the process.
+func listen(ctx context.Context, cfg config.Config, deps grpcapi.Deps, process *runtime.Process) error {
+	server, health, err := grpcapi.New(cfg.GRPC, deps)
+	if err != nil {
+		return err
 	}
-
-	// 3. Drain the metrics/probes sidecar.
-	if err := d.sidecar.Shutdown(ctx); err != nil {
-		return fmt.Errorf("sidecar shutdown: %w", err)
+	process.OnDrain = health.Shutdown
+	var sockets net.ListenConfig
+	calls, err := sockets.Listen(ctx, "tcp", cfg.GRPC.Addr)
+	if err != nil {
+		return fmt.Errorf("listen for gRPC: %w", err)
 	}
-
-	// 4. Close the store now that no RPC can still be using it.
-	if err := d.store.Close(); err != nil {
-		return fmt.Errorf("store close: %w", err)
+	probes, err := sockets.Listen(ctx, "tcp", cfg.ProbeAddr)
+	if err != nil {
+		return fmt.Errorf("listen for probes: %w", err)
 	}
-
-	// 5. Flush telemetry last so the steps above are recorded.
-	if err := d.tracerProvider.Shutdown(ctx); err != nil {
-		return fmt.Errorf("telemetry flush: %w", err)
+	process.Servers = []runtime.Server{
+		runtime.GRPC(server, calls),
+		runtime.HTTP(&http.Server{Handler: runtime.Probes(process.Readiness), ReadHeaderTimeout: readHeaderTimeout}, probes),
 	}
 	return nil
 }

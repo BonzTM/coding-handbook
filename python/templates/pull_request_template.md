@@ -1,36 +1,21 @@
-<!-- Install at .github/pull_request_template.md. -->
+<!-- Copy to .github/pull_request_template.md. -->
 
 ## Summary
 
-- <what changed and why; link the issue>
+<what changed and why, with the issue link>
 
-## Change Type
+## Checks
 
-- [ ] Feature
-- [ ] Bug fix
-- [ ] Refactor
-- [ ] Performance
-- [ ] Documentation/tooling
-- [ ] Dependency update
-- [ ] Breaking public/wire/schema/config/event change
+- [ ] `make verify` passes. `make test-integration` passes if SQL, migrations or transactions changed.
+- [ ] A test fails without this change and passes with it.
+- [ ] Settings, contracts, migrations, operator documents and `CHANGELOG.md` match the code.
+- [ ] Each new dependency has a reason. The `uv.lock` diff is reviewed.
+- [ ] An ADR exists for a decision that is hard to reverse.
 
-## Gates
+## Compatibility And Rollback
 
-- [ ] `make verify` is green locally: lock-check, frozen sync, format-check, lint, imports, types, test, audit.
-- [ ] Focused tests prove the behavior and negative/error paths; real boundaries have integration proof.
-- [ ] Settings, `.env.example`, README, deployment, migrations, and contracts are synchronized where affected.
-- [ ] `CHANGELOG.md` records every operator/caller-visible change.
-- [ ] Dependency rationale and `uv.lock` diff are reviewed where affected.
-- [ ] ADR is linked for a hard-to-reverse architecture/default change.
+<breaking change, migration, rollout order and rollback, or "None">
 
-## Compatibility / Migration / Rollback
+## Security And Operations
 
-<impact, staged migration, rollback, or None.>
-
-## Security / Operations
-
-<trust-boundary, secret, telemetry, capacity, rollout, and alert impact, or None.>
-
-## ADR
-
-<link or N/A>
+<effect on trust boundaries, secrets, telemetry, capacity and alerts, or "None">

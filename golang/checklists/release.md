@@ -1,34 +1,23 @@
 # Release Checklist
 
-Release checklist for Go artifacts that should be traceable, reproducible enough, and safe to deploy.
+For an image or a binary. A library follows [release-library-version.md](../recipes/release-library-version.md).
 
-## Source And CI
+## Before The Tag
 
-- [ ] `go mod tidy` and `go mod verify` are clean.
-- [ ] Required CI stages passed on the release commit.
-- [ ] `govulncheck ./...` and any repo-mandated static analysis checks are green.
-- [ ] Migrations, compatibility notes, and operator-facing config changes are documented.
+- [ ] CI is green on the commit of `main` that you release.
+- [ ] `CHANGELOG.md` has the version, the date and every change that an operator or a client can see.
+- [ ] The previous version runs with the new schema. A new setting has a default, or the manifest sets it.
+- [ ] You know the digest of the running version for a rollback.
 
-## Artifact Quality
+## Release
 
-- [ ] Build uses `-trimpath` and the intended VCS metadata policy.
-- [ ] Binaries or containers report correct version/build info.
-- [ ] VCS release tags use the canonical `v1.2.3` form (the `v` prefix is required for Go module versions); a changelog or display string may drop the `v`, but the tag must not.
-- [ ] If `default.pgo` is used, it came from representative profiles and is still current.
-- [ ] Container images are built with a reviewed multi-stage flow when containers are part of the release.
-
-## Deploy Safety
-
-- [ ] Readiness and shutdown behavior were smoke-tested on the release artifact.
-- [ ] Schema or API changes have a backward-compatibility or rollback story.
-- [ ] Release notes mention new env vars, migration requirements, port changes, or dependency changes that matter to operators.
-- [ ] Event or message contract changes have a compatibility, replay, and DLQ or rollback story that operators understand.
+- [ ] Push the tag. The [workflow](../templates/github-workflows-release.yml) runs the gate, builds, scans, pushes and attests.
+- [ ] Copy the digest from the summary of the workflow into the manifests.
 
 ## Verification
 
-```bash
-go mod verify
-go test -race ./...
-go build -trimpath ./...
-go version -m <binary>
-```
+- [ ] `gh attestation verify oci://<image>@<digest> --repo <org>/<repo>` succeeds.
+- [ ] The image starts in a test environment. `/readyz` returns 200, and the start record has the version.
+- [ ] A `SIGTERM` during a request loses nothing.
+
+Continue with [rollout-and-slo-readiness.md](rollout-and-slo-readiness.md).

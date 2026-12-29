@@ -1,35 +1,39 @@
 # Recipe: Deprecate And Remove A Contract
 
-Use this to retire an HTTP, gRPC, event, public Python, or database contract over multiple releases.
+Use this to retire an HTTP, gRPC, event, database or public Python contract over several releases. [Contracts and compatibility](../foundations/contracts-and-compatibility.md#deprecate-then-remove) has the rules.
 
 ## Files To Touch
 
-- contract source and adapter serving it
-- low-cardinality deprecation usage telemetry
-- changelog/release notes and mixed-version compatibility tests
-- Alembic revision only in the later contract phase for schema removal
+- the contract source and its adapter
+- a counter for the use of the old surface
+- the changelog and the compatibility tests
+- a migration, but only in the last release
 
 ## Steps
 
-1. Ship the additive replacement before or with deprecation; keep old behavior compatible.
-2. For HTTP, add standards-compliant deprecation documentation and a `Sunset` HTTP-date header; pin any `Deprecation` header form only after verifying the current standard. For protobuf, mark deprecated; for Python public APIs, emit a documented warning; for DB, stop new writes before drop.
-3. Measure usage at the exact serving/reading boundary with finite labels and announce replacement, window, and earliest removal release.
-4. Remove only after observed zero use for the full window across supported consumers.
-5. Reserve removed protobuf names/numbers; stage database drops through expand/contract; announce the breaking removal and bump version appropriately.
+1. Ship the replacement first or together with the deprecation. The old behavior stays.
+2. Mark the old surface.
+   - HTTP: send `Deprecation` ([RFC 9745](https://www.rfc-editor.org/rfc/rfc9745)) and `Sunset` ([RFC 8594](https://www.rfc-editor.org/rfc/rfc8594)), and set `deprecated=True` on the operation.
+   - gRPC: set the `deprecated` option.
+   - Python: raise a `DeprecationWarning` that names the replacement.
+   - Database: follow [the four releases](../../platform/operations.md#data).
+3. Count the use where the old surface is served. Use attributes with fixed values, never a caller identity or a secret.
+4. Announce the replacement, the window and the earliest removal.
+5. Remove it when the counter was zero for the whole window, and every supported consumer has moved.
+6. Reserve removed protobuf names and numbers. Release a breaking version, and name the removal in the changelog.
 
 ## Invariants To Preserve
 
-- A calendar date alone never authorizes removal; telemetry and supported-consumer evidence do.
-- Old/new clients and mixed application versions work throughout the window.
-- Removal preserves a migration path, rollback story, and immutable schema/protobuf history.
-- Deprecated secrets or PII never become telemetry labels.
+- A date alone never permits a removal.
+- Old and new clients, and mixed versions of the service, work during the window.
+- The removal has a rollback. Applied revisions and used field numbers never change.
 
 ## Proof
 
 ```bash
-uv run pytest -k 'deprecat or compat'
-uv run pytest -m integration -k migration
+uv run pytest tests/unit/api/http
+make test-integration
 make verify
 ```
 
-For HTTP, assert the `Sunset` value and later `404`/documented `410`; cite the zero-usage query in the removal change. Governing doc: [contracts and compatibility](../foundations/contracts-and-compatibility.md).
+Test both headers, the warning, and later the 404 or 410. Put the query that shows zero use into the pull request of the removal.
