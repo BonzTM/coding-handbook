@@ -176,8 +176,13 @@ mod tests {
         let name = WidgetName::parse("One").unwrap();
         for announcement in [Announcement::Added(name), Announcement::Removed] {
             let sent = encode(&announcement, &event, None, Timestamp::UNIX_EPOCH).unwrap();
-            let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../api/events");
-            let file = format!("{folder}/{}.schema.json", sent.message.topic);
+            // `env!` would keep the folder of the first build when several checkouts
+            // share one target folder.
+            let folder = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+            let file = format!(
+                "{folder}/../../api/events/{}.schema.json",
+                sent.message.topic
+            );
             let schema: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
             let body: Value = serde_json::from_slice(&sent.message.body).unwrap();
             let members = |value: &Value| -> Vec<String> {

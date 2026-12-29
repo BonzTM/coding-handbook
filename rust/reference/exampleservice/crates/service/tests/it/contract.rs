@@ -1,16 +1,20 @@
 //! The published contract, and the shapes that the platform fixes.
 
-use std::{env, fs, path::Path};
+use std::{env, fs, path::PathBuf};
 
 use serde_json::{Value, json};
 
 use crate::support::App;
 
-const DOCUMENT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../api/openapi.json");
+/// Returns a path in the crate. `env!` would keep the folder of the first build
+/// when several checkouts share one target folder.
+fn in_crate(path: &str) -> PathBuf {
+    PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join(path)
+}
 
 /// Reads a fixture of the platform.
 pub(crate) fn fixture(name: &str) -> Value {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/platform-fixtures");
+    let folder = in_crate("tests/platform-fixtures");
     serde_json::from_slice(&fs::read(folder.join(name)).unwrap()).unwrap()
 }
 
@@ -51,11 +55,12 @@ async fn problems_and_pages_have_the_shape_of_the_platform() {
 /// Run `make openapi` after a change of the contract, and review the result.
 #[test]
 fn the_openapi_document_is_current() {
+    let document = in_crate("../../api/openapi.json");
     let current = exampleservice::http::openapi().unwrap() + "\n";
     if env::var_os("UPDATE_OPENAPI").is_some() {
-        fs::write(DOCUMENT, &current).unwrap();
+        fs::write(&document, &current).unwrap();
     }
-    let committed = fs::read_to_string(DOCUMENT).unwrap_or_default();
+    let committed = fs::read_to_string(&document).unwrap_or_default();
     assert!(committed == current, "run `make openapi`");
 }
 
