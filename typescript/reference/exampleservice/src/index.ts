@@ -86,6 +86,7 @@ export async function buildApplication(
     audit: new LogAuditSink(options.identity),
     cancelSignal: requests.signal,
     requestTimeoutMs: config.http.requestTimeoutMs,
+    concurrency: config.http.concurrency,
     trustedProxies: config.http.trustedProxies,
     rateLimitPerMinute: config.rateLimitPerMinute,
     telemetryPlugin: telemetry.fastifyPlugin,

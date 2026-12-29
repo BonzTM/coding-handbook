@@ -48,22 +48,23 @@ npm start
 
 `src/config/index.ts` is the only module that reads the environment. It also passes `OTEL_*` to the OpenTelemetry SDK. Every name that several services share comes from [operations.md](../../../platform/operations.md#configuration-names).
 
-| Key                                                          | Default                            | Meaning                                                                        |
-| ------------------------------------------------------------ | ---------------------------------- | ------------------------------------------------------------------------------ |
-| `APP_ENV`                                                    | `production`                       | only `development` and `test` relax a security rule                            |
-| `APP_VERSION`                                                | `0.0.0-dev`                        | set by the image build                                                         |
-| `HTTP_HOST`, `HTTP_PORT`                                     | `127.0.0.1`, `8080`                | the image sets the host to `0.0.0.0`                                           |
-| `TRUSTED_PROXIES`                                            | none                               | comma-separated addresses or ranges whose `X-Forwarded-For` header is believed |
-| `LOG_LEVEL`                                                  | `info`                             | does not affect audit records                                                  |
-| `DATABASE_URL`                                               | required, secret                   | needs `sslmode=verify-full` outside development and test                       |
-| `DATABASE_TIMEOUT_MS`, `DATABASE_POOL_SIZE`                  | `3000`, `10`                       | limit for one statement; connections for each replica                          |
-| `AUTH_ENABLED`                                               | `true`                             | `false` is rejected outside development and test                               |
-| `AUTH_ISSUER`, `AUTH_AUDIENCE`                               | required when authentication is on | provider and this service                                                      |
-| `AUTH_JWKS_URL`                                              | none                               | replaces discovery from the issuer                                             |
-| `REQUEST_TIMEOUT_MS`                                         | `10000`                            | request deadline                                                               |
-| `RATE_LIMIT_PER_MINUTE`                                      | `600`                              | for each caller and replica                                                    |
-| `DRAIN_DELAY_MS`, `IN_FLIGHT_TIMEOUT_MS`, `CLOSE_TIMEOUT_MS` | `5000`, `15000`, `5000`            | shutdown phases; the total must stay under 30 seconds                          |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`                                | none                               | without it, nothing is exported                                                |
+| Key                                                          | Default                            | Meaning                                                                                                    |
+| ------------------------------------------------------------ | ---------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `APP_ENV`                                                    | `production`                       | only `development` and `test` relax a security rule                                                        |
+| `APP_VERSION`                                                | `0.0.0-dev`                        | set by the image build                                                                                     |
+| `HTTP_HOST`, `HTTP_PORT`                                     | `127.0.0.1`, `8080`                | the image sets the host to `0.0.0.0`                                                                       |
+| `HTTP_CONCURRENCY`                                           | `100`                              | requests in progress in one replica; above it, the answer is 503 `overloaded`                              |
+| `HTTP_TRUSTED_PROXIES`                                       | none                               | comma-separated networks whose `X-Forwarded-For` header is believed; `*` is refused                        |
+| `LOG_LEVEL`                                                  | `info`                             | does not affect audit records                                                                              |
+| `DATABASE_URL`                                               | required, secret                   | needs `sslmode=verify-full` outside development and test; add `sslrootcert=<path>` for a private authority |
+| `DATABASE_TIMEOUT_MS`, `DATABASE_POOL_SIZE`                  | `3000`, `10`                       | limit for one statement; connections for each replica                                                      |
+| `AUTH_ENABLED`                                               | `true`                             | `false` is rejected outside development and test                                                           |
+| `AUTH_ISSUER`, `AUTH_AUDIENCE`                               | required when authentication is on | provider and this service                                                                                  |
+| `AUTH_JWKS_URL`                                              | none                               | replaces discovery from the issuer                                                                         |
+| `REQUEST_TIMEOUT_MS`                                         | `10000`                            | request deadline                                                                                           |
+| `RATE_LIMIT_PER_MINUTE`                                      | `600`                              | for each caller and replica                                                                                |
+| `DRAIN_DELAY_MS`, `IN_FLIGHT_TIMEOUT_MS`, `CLOSE_TIMEOUT_MS` | `5000`, `15000`, `5000`            | shutdown phases; the total must stay under 30 seconds                                                      |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`                                | none                               | without it, nothing is exported                                                                            |
 
 ## Verify
 

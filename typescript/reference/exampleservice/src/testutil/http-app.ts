@@ -54,6 +54,7 @@ export type TestAppOptions = Readonly<{
   repository?: WidgetRepository;
   logs?: DestinationStream;
   requestTimeoutMs?: number;
+  concurrency?: number;
   trustedProxies?: readonly string[];
   rateLimitPerMinute?: number;
 }>;
@@ -84,6 +85,7 @@ export async function buildTestApp(
     readiness,
     cancelSignal: requests.signal,
     requestTimeoutMs: options.requestTimeoutMs ?? 10_000,
+    concurrency: options.concurrency ?? 100,
     trustedProxies: options.trustedProxies ?? [],
     rateLimitPerMinute: options.rateLimitPerMinute ?? 1_000,
   });

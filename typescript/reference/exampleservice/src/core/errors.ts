@@ -11,6 +11,7 @@ export type ErrorCode =
   | "idempotency_key_reused"
   | "rate_limited"
   | "dependency_unavailable"
+  | "overloaded"
   | "shutting_down"
   | "deadline_exceeded";
 
@@ -73,6 +74,9 @@ export const dependencyUnavailable = (
     "A required dependency is unavailable.",
     { cause, outcomeUnknown },
   );
+
+export const overloaded = (): AppError =>
+  new AppError("overloaded", "Too many requests are in progress. Try again.");
 
 export const deadlineExceeded = (): AppError =>
   new AppError("deadline_exceeded", "The request did not finish in time.");

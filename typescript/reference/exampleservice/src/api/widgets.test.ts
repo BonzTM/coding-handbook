@@ -204,23 +204,25 @@ describe("widget API", () => {
     });
   });
 
-  it("believes the forwarded address from a trusted proxy only", async () => {
-    const { app, audit } = await buildTestApp({
-      trustedProxies: ["10.0.0.0/8"],
-    });
-    for (const remoteAddress of ["10.0.0.5", "203.0.113.50"]) {
+  it.each([
+    ["a trusted proxy", ["10.0.0.0/8"], "10.0.0.5", "198.51.100.7"],
+    ["another peer", ["10.0.0.0/8"], "203.0.113.50", "203.0.113.50"],
+    ["any peer by default", undefined, "10.0.0.5", "10.0.0.5"],
+  ])(
+    "takes the client address from %s",
+    async (_name, trustedProxies, remoteAddress, source) => {
+      const { app, audit } = await buildTestApp(
+        trustedProxies === undefined ? {} : { trustedProxies },
+      );
       await app.inject({
         method: "GET",
         url: "/widgets",
         remoteAddress,
-        headers: { "x-forwarded-for": "198.51.100.7" },
+        headers: { "x-forwarded-for": "192.0.2.66, 198.51.100.7" },
       });
-    }
-    await app.close();
+      await app.close();
 
-    expect(audit.map(({ source }) => source)).toEqual([
-      "198.51.100.7",
-      "203.0.113.50",
-    ]);
-  });
+      expect(audit).toMatchObject([{ source }]);
+    },
+  );
 });

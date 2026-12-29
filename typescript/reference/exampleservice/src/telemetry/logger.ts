@@ -14,6 +14,21 @@ const LEVEL_NAMES: Readonly<Record<string, LogLevel>> = {
   fatal: "error",
 };
 
+const SECRET_KEYS = [
+  "authorization",
+  "cookie",
+  "password",
+  "token",
+  "databaseUrl",
+  "connectionString",
+];
+/** A second defense, for objects up to two levels deep. Do not log secrets. */
+const SECRET_PATHS = SECRET_KEYS.flatMap((key) => [
+  key,
+  `*.${key}`,
+  `*.*.${key}`,
+]);
+
 export function createLogger(
   identity: LogIdentity,
   level: LogLevel,
@@ -29,10 +44,7 @@ export function createLogger(
         level: (label) => ({ level: LEVEL_NAMES[label] ?? label }),
       },
       mixin: activeSpanFields,
-      redact: {
-        paths: ["authorization", "*.authorization", "*.cookie", "*.password"],
-        censor: "[REDACTED]",
-      },
+      redact: { paths: SECRET_PATHS, censor: "[REDACTED]" },
     },
     destination,
   );

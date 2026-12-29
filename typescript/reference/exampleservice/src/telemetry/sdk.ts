@@ -32,9 +32,13 @@ export function startTelemetry(
   env: NodeJS.ProcessEnv,
 ): Telemetry {
   if (env.OTEL_EXPORTER_OTLP_ENDPOINT === undefined) return disabled;
+  // Both instrumentations record the query string. It can contain personal data.
   const fastify = new FastifyOtelInstrumentation({
     instrumentHooks: false,
     instrumentHandler: false,
+    requestHook: (span, { url }) => {
+      span.setAttribute("url.path", url.split("?", 1)[0] ?? "");
+    },
   });
   const sdk = new NodeSDK({
     serviceName: identity.service,
@@ -45,6 +49,7 @@ export function startTelemetry(
     instrumentations: [
       new HttpInstrumentation({
         ignoreIncomingRequestHook: (request) => PROBE_PATHS.has(request.url),
+        startIncomingSpanHook: () => ({ "url.query": undefined }),
       }),
       new PgInstrumentation(),
       fastify,

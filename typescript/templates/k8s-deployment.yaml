@@ -44,7 +44,7 @@ spec:
             - { name: APP_ENV, value: production }
             - { name: HTTP_HOST, value: 0.0.0.0 }
             - { name: HTTP_PORT, value: "8080" }
-            - { name: TRUSTED_PROXIES, value: <INGRESS_CIDR> }
+            - { name: HTTP_TRUSTED_PROXIES, value: <INGRESS_CIDR> }
             - { name: AUTH_ENABLED, value: "true" }
             - { name: AUTH_ISSUER, value: <AUTH_ISSUER_URL> }
             - { name: AUTH_AUDIENCE, value: <APP_NAME> }
@@ -52,8 +52,8 @@ spec:
             - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: <COLLECTOR_URL> }
             - { name: OTEL_TRACES_SAMPLER, value: parentbased_traceidratio }
             - { name: OTEL_TRACES_SAMPLER_ARG, value: "0.1" }
-            # The URL needs sslmode=verify-full. For a private CA, mount the
-            # certificate and set NODE_EXTRA_CA_CERTS to its path.
+            # The URL needs sslmode=verify-full. For a private authority, mount
+            # its certificate and add sslrootcert=<path> to the URL.
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef: { name: <APP_NAME>-database, key: url }

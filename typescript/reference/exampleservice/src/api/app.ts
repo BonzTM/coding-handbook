@@ -15,6 +15,7 @@ import {
   validatorCompiler,
 } from "fastify-type-provider-zod";
 import type { Readiness } from "../lib/lifecycle/readiness.js";
+import { limitConcurrency } from "./concurrency-limit.js";
 import { createErrorHandler } from "./error-handler.js";
 import { healthRoutes } from "./health-routes.js";
 import { createRequestSignal } from "./request-signal.js";
@@ -23,6 +24,8 @@ import { widgetRoutes, type WidgetRoutesOptions } from "./widgets-routes.js";
 
 const REQUEST_ID = /^[A-Za-z0-9._-]{1,64}$/;
 const BODY_LIMIT_BYTES = 1_048_576;
+/** Longer than the idle timeout of common proxies. The default is 72 s. */
+const KEEP_ALIVE_TIMEOUT_MS = 120_000;
 /** Not a registered status. Many proxies log it for a client that left. */
 const CLIENT_CLOSED_REQUEST = 499;
 
@@ -31,6 +34,7 @@ export type HttpAppOptions = WidgetRoutesOptions &
     logger: FastifyBaseLogger;
     readiness: Readiness;
     requestTimeoutMs: number;
+    concurrency: number;
     trustedProxies: readonly string[];
     telemetryPlugin?: FastifyPluginCallback | undefined;
   }>;
@@ -46,7 +50,9 @@ export async function buildHttpApp(
       requestIdLogLabel: "request_id",
     }),
     bodyLimit: BODY_LIMIT_BYTES,
-    // Decides the client address in audit records.
+    keepAliveTimeout: KEEP_ALIVE_TIMEOUT_MS,
+    // Decides the client address in audit records. Never `true`: each caller
+    // could then choose its own address.
     trustProxy: [...options.trustedProxies],
     requestIdHeader: false,
     genReqId: requestId,
@@ -75,6 +81,7 @@ export async function buildHttpApp(
   if (options.telemetryPlugin !== undefined) {
     await app.register(options.telemetryPlugin);
   }
+  app.addHook("onRequest", limitConcurrency(options.concurrency));
   await app.register(swagger, {
     openapi: {
       openapi: "3.1.0",

@@ -72,6 +72,28 @@ describe("loadConfig", () => {
     ).toBe(url);
   });
 
+  it.each(["*", "true", "0.0.0.0/0", "::/0", "10.0.0.0/33", "proxy.internal"])(
+    "refuses the trusted proxy %j",
+    (HTTP_TRUSTED_PROXIES) => {
+      expect(() => loadConfig({ ...secure, HTTP_TRUSTED_PROXIES })).toThrow(
+        /HTTP_TRUSTED_PROXIES must list addresses or networks/,
+      );
+    },
+  );
+
+  it("reads the trusted proxies as a list", () => {
+    const { http } = loadConfig({
+      ...secure,
+      HTTP_TRUSTED_PROXIES: "10.0.0.0/8, 2001:db8::/32,192.0.2.7",
+    });
+
+    expect(http.trustedProxies).toEqual([
+      "10.0.0.0/8",
+      "2001:db8::/32",
+      "192.0.2.7",
+    ]);
+  });
+
   it("never puts a rejected value in the message", () => {
     const load = (): string => {
       try {

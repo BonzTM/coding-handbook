@@ -10,6 +10,7 @@ import { ProviderKeys } from "./provider-keys.js";
 import { TokenAuthenticator } from "./token-authenticator.js";
 
 const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
 const invalid = { code: "unauthenticated" };
 
 let provider: IdentityProvider;
@@ -114,16 +115,50 @@ describe("ProviderKeys", () => {
     expect(fresh.isLoaded()).toBe(true);
   });
 
-  it("keeps validating with cached keys during a long outage", async () => {
-    const token = await provider.sign({
-      expiresAt: new Date(Date.now() + 72 * 60 * MINUTE_MS),
-    });
+  it("uses the cached keys for a day while the provider is down", async () => {
+    const expiresAt = new Date(clock.now().getTime() + 72 * HOUR_MS);
+    const header = `Bearer ${await provider.sign({ expiresAt })}`;
     provider.available = false;
-    clock.advance(48 * 60 * MINUTE_MS);
+    clock.advance(24 * HOUR_MS - 1);
+    await expect(authenticator.authenticate(header)).resolves.toMatchObject({
+      subject: "user-1",
+    });
+    clock.advance(1);
 
-    await expect(
-      authenticator.authenticate(`Bearer ${token}`),
-    ).resolves.toMatchObject({ subject: "user-1" });
+    await expect(authenticator.authenticate(header)).rejects.toMatchObject(
+      invalid,
+    );
+    expect(authenticator.isReady()).toBe(false);
+    provider.available = true;
+    await keys.refresh();
+    await expect(authenticator.authenticate(header)).resolves.toMatchObject({
+      subject: "user-1",
+    });
+  });
+
+  it("answers a known key while a refresh hangs", async () => {
+    provider.hanging = true;
+    let settled = false;
+    const refresh = keys.refresh().catch(() => {
+      settled = true;
+    });
+
+    await expect(authenticate()).resolves.toMatchObject({ subject: "user-1" });
+    expect(settled).toBe(false);
+    await provider.stop();
+    await refresh;
+  });
+
+  it("rejects a withdrawn key after the next refresh", async () => {
+    const withdrawn = await provider.publishKey("key-2");
+    await keys.refresh();
+    await expect(authenticate({ key: withdrawn })).resolves.toBeDefined();
+    provider.withdrawKey("key-2");
+    await keys.refresh();
+
+    await expect(authenticate({ key: withdrawn })).rejects.toMatchObject(
+      invalid,
+    );
   });
 
   it("loads a rotated key once per minute at most", async () => {

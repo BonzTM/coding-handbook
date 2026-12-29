@@ -160,12 +160,18 @@ describe("the built service", () => {
 
   it("exports traces and metrics with the route template", async () => {
     await create("measured");
+    const list = await fetch(`${service.url}/widgets?cursor=private-value`, {
+      headers,
+    });
     await fetch(`${service.url}/livez`);
     service.terminate();
     await service.exitCode;
     const metrics = collector.received("/v1/metrics");
     const traces = collector.received("/v1/traces");
 
+    expect(list.headers.get("keep-alive")).toBe("timeout=120");
+    expect(traces).toContain('"url.path","value":{"stringValue":"/widgets"}');
+    expect(traces).not.toContain("private-value");
     expect(metrics).toContain("http.server.request.duration");
     expect(metrics).toContain('"stringValue":"/widgets"');
     expect(metrics).not.toContain("/livez");

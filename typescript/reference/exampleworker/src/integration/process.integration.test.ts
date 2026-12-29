@@ -23,7 +23,9 @@ const probe = async (path: string) =>
   (await fetch(`${worker.url}${path}`)).status;
 
 it("answers the probes, drains on SIGTERM and exits 0", async () => {
-  expect(await probe("/livez")).toBe(200);
+  const live = await fetch(`${worker.url}/livez`);
+  expect(live.status).toBe(200);
+  expect(live.headers.get("keep-alive")).toBe("timeout=120");
   expect(await probe("/readyz")).toBe(200);
   expect(await probe("/metrics")).toBe(404);
   worker.terminate();

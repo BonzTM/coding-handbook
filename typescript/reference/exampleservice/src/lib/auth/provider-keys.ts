@@ -11,6 +11,8 @@ import { fetchJson } from "../http/fetch-json.js";
 const FETCH_TIMEOUT_MS = 3_000;
 const MAX_DOCUMENT_BYTES = 256 * 1_024;
 const REFRESH_COOLDOWN_MS = 60_000;
+/** An outage may last this long. Then a withdrawn key must stop working. */
+const MAX_AGE_MS = 24 * 60 * 60_000;
 
 const metadataSchema = z.object({ issuer: z.string(), jwks_uri: z.url() });
 const keySetSchema = z.object({
@@ -32,22 +34,27 @@ export type ProviderKeysOptions = Readonly<{
 }>;
 
 /**
- * Holds the signing keys of one OpenID Connect provider. Keys never expire
- * here, so a provider outage does not stop validation. The time limit applies
- * to attempts, not to successes, so unknown key IDs cannot flood the provider.
+ * Holds the signing keys of one OpenID Connect provider. The composition calls
+ * `refresh` every hour. A request with a known key never waits for the
+ * provider. The cooldown applies to attempts, not to successes, so unknown key
+ * IDs cannot flood the provider.
  */
 export class ProviderKeys {
   readonly #options: ProviderKeysOptions;
   #resolver: KeyResolver | undefined;
   #lastAttempt = Number.NEGATIVE_INFINITY;
+  #lastSuccess = Number.NEGATIVE_INFINITY;
   #pending: Promise<void> | undefined;
 
   constructor(options: ProviderKeysOptions) {
     this.#options = options;
   }
 
+  /** False before the first load, and after a day without a refresh. */
   isLoaded(): boolean {
-    return this.#resolver !== undefined;
+    return (
+      this.#resolver !== undefined && this.#age(this.#lastSuccess) < MAX_AGE_MS
+    );
   }
 
   /** Loads the current keys. Concurrent callers share one request. */
@@ -73,13 +80,18 @@ export class ProviderKeys {
   };
 
   #current(): KeyResolver {
-    if (this.#resolver === undefined) throw new errors.JWKSNoMatchingKey();
+    if (this.#resolver === undefined || !this.isLoaded()) {
+      throw new errors.JWKSNoMatchingKey();
+    }
     return this.#resolver;
   }
 
   #coolingDown(): boolean {
-    const elapsed = this.#options.clock.now().getTime() - this.#lastAttempt;
-    return elapsed < REFRESH_COOLDOWN_MS;
+    return this.#age(this.#lastAttempt) < REFRESH_COOLDOWN_MS;
+  }
+
+  #age(time: number): number {
+    return this.#options.clock.now().getTime() - time;
   }
 
   async #load(): Promise<void> {
@@ -87,6 +99,7 @@ export class ProviderKeys {
     const jwksUrl = this.#options.jwksUrl ?? (await this.#discover());
     const keySet = await this.#fetch(new URL(jwksUrl));
     this.#resolver = createLocalJWKSet(keySetSchema.parse(keySet));
+    this.#lastSuccess = this.#options.clock.now().getTime();
   }
 
   async #discover(): Promise<string> {

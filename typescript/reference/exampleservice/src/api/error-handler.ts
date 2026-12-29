@@ -5,6 +5,10 @@ import { errorFields } from "../telemetry/logger.js";
 import { toProblem } from "./problems.js";
 
 const RETRY_AFTER_SECONDS = "1";
+const RETRY_SOON: ReadonlySet<string> = new Set([
+  "idempotency_in_progress",
+  "overloaded",
+]);
 
 export function createErrorHandler(audit: AuditSink) {
   return async (
@@ -14,10 +18,14 @@ export function createErrorHandler(audit: AuditSink) {
   ): Promise<void> => {
     const body = toProblem(error, request.id);
     auditDenial(error, request, audit);
-    if (body.status >= 500 && !isClientDisconnect(error, reply)) {
+    // The access record shows a refusal. An error record for each one would
+    // flood the log during an overload.
+    const expected =
+      body.code === "overloaded" || isClientDisconnect(error, reply);
+    if (body.status >= 500 && !expected) {
       request.log.error(errorFields(error), "request failed");
     }
-    if (body.code === "idempotency_in_progress") {
+    if (RETRY_SOON.has(body.code)) {
       void reply.header("retry-after", RETRY_AFTER_SECONDS);
     }
     await reply.code(body.status).type("application/problem+json").send(body);

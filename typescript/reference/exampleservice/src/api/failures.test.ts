@@ -237,3 +237,31 @@ describe("failures", () => {
     expect(Number(limited.headers["retry-after"])).toBeGreaterThan(0);
   });
 });
+
+describe("overload", () => {
+  it("refuses a request above the limit, but never a probe", async () => {
+    const repository = new SlowRepository();
+    const logs = new LogCapture();
+    const { app, cancelRequests } = await setUp({
+      repository,
+      logs,
+      concurrency: 1,
+    });
+    const list = { method: "GET", url: "/widgets", headers: writer } as const;
+    const accepted = app.inject(list);
+    await repository.started.promise;
+    const refused = await app.inject({ method: "GET", url: "/widgets" });
+
+    expect(refused.statusCode).toBe(503);
+    expect(refused.headers["retry-after"]).toBe("1");
+    expect(refused.json()).toMatchObject({ code: "overloaded" });
+    expect(logs.records()).toMatchObject([
+      { message: "request completed", http_status: 503 },
+    ]);
+    expect((await app.inject("/livez")).statusCode).toBe(200);
+    cancelRequests(shuttingDown());
+    await accepted;
+    const next = await app.inject({ method: "GET", url: "/nope" });
+    expect(next.statusCode).toBe(404);
+  });
+});

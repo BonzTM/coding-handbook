@@ -24,9 +24,12 @@ export class IdentityProvider {
   readonly #published: SigningKey[] = [];
   keySetRequests = 0;
   available = true;
+  /** Accepts connections and never answers. */
+  hanging = false;
 
   private constructor() {
     this.#server = createServer((request, response) => {
+      if (this.hanging) return;
       if (!this.available) {
         response.writeHead(503).end();
         return;
@@ -59,6 +62,11 @@ export class IdentityProvider {
     const key = await createKey(kid);
     this.#published.push(key);
     return key;
+  }
+
+  withdrawKey(kid: string): void {
+    const index = this.#published.findIndex((key) => key.kid === kid);
+    this.#published.splice(index, 1);
   }
 
   sign(overrides: TokenOverrides = {}): Promise<string> {

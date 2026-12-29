@@ -34,6 +34,26 @@ afterEach(() => {
 });
 
 describe("log records", () => {
+  it.each([
+    "authorization",
+    "cookie",
+    "password",
+    "token",
+    "databaseUrl",
+    "connectionString",
+  ])("hides %s at every depth that a caller can log by mistake", (key) => {
+    const logs = new LogCapture();
+    const logger = createLogger(testIdentity, "info", logs);
+    const leaf = { [key]: "s3cret", kept: "visible" };
+    logger.info(leaf, "top");
+    logger.info({ request: leaf }, "nested");
+    logger.info({ request: { headers: leaf } }, "deep");
+    const text = JSON.stringify(logs.records());
+
+    expect(text).not.toContain("s3cret");
+    expect(text.match(/visible/g)).toHaveLength(3);
+  });
+
   it("writes the access record in the shared shape", async () => {
     const logs = new LogCapture();
     const { app } = await buildTestApp({ logs });

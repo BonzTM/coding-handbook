@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { z } from "zod";
 
 const PLATFORM_GRACE_MS = 30_000;
@@ -26,6 +27,17 @@ const envSchema = z
     OTEL_SERVICE_NAME: z.string().min(1).max(100).default("widgets"),
     HTTP_HOST: z.string().min(1).max(255).default("127.0.0.1"),
     HTTP_PORT: integerString(1, 65_535).prefault("8080"),
+    HTTP_CONCURRENCY: integerString(1, 10_000).prefault("100"),
+    // Only these peers may name another client address in X-Forwarded-For.
+    HTTP_TRUSTED_PROXIES: z
+      .string()
+      .max(1_000)
+      .default("")
+      .transform((list) => list.split(",").map((entry) => entry.trim()))
+      .transform((entries) => entries.filter((entry) => entry !== ""))
+      .refine((entries) => entries.every(isNetwork), {
+        error: "must list addresses or networks, without * and without /0",
+      }),
     LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
     DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
     DATABASE_TIMEOUT_MS: integerString(100, 9_000).prefault("3000"),
@@ -37,12 +49,6 @@ const envSchema = z
     AUTH_ISSUER: z.url({ protocol: /^https?$/ }).optional(),
     AUTH_AUDIENCE: z.string().min(1).max(255).optional(),
     AUTH_JWKS_URL: z.url({ protocol: /^https?$/ }).optional(),
-    // Addresses or CIDR ranges whose X-Forwarded-For header is believed.
-    TRUSTED_PROXIES: z
-      .string()
-      .max(1_000)
-      .default("")
-      .transform((list) => list.split(",").filter((entry) => entry !== "")),
     REQUEST_TIMEOUT_MS: integerString(100, 60_000).prefault("10000"),
     RATE_LIMIT_PER_MINUTE: integerString(1, 1_000_000).prefault("600"),
     DRAIN_DELAY_MS: integerString(0, 20_000).prefault("5000"),
@@ -83,6 +89,16 @@ const envSchema = z
     }
   });
 
+/** A prefix of 0 trusts every caller, like `*`. */
+function isNetwork(entry: string): boolean {
+  const [address = "", prefix, ...rest] = entry.split("/");
+  const version = isIP(address);
+  if (version === 0 || rest.length > 0) return false;
+  if (prefix === undefined) return true;
+  const bits = /^\d{1,3}$/.test(prefix) ? Number(prefix) : 0;
+  return bits >= 1 && bits <= (version === 4 ? 32 : 128);
+}
+
 /** `pg` connects without TLS when the URL does not ask for it. */
 function verifiesServer(databaseUrl: string): boolean {
   const { searchParams } = new URL(databaseUrl);
@@ -118,6 +134,7 @@ export type Config = Readonly<{
     host: string;
     port: number;
     requestTimeoutMs: number;
+    concurrency: number;
     trustedProxies: readonly string[];
   }>;
   logLevel: Environment["LOG_LEVEL"];
@@ -157,7 +174,8 @@ function toConfig(value: Environment): Config {
       host: value.HTTP_HOST,
       port: value.HTTP_PORT,
       requestTimeoutMs: value.REQUEST_TIMEOUT_MS,
-      trustedProxies: value.TRUSTED_PROXIES,
+      concurrency: value.HTTP_CONCURRENCY,
+      trustedProxies: value.HTTP_TRUSTED_PROXIES,
     },
     logLevel: value.LOG_LEVEL,
     database: {

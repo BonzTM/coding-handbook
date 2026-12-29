@@ -3,6 +3,12 @@ import type { Readiness } from "../lib/lifecycle/readiness.js";
 
 export type HealthRoutesOptions = Readonly<{ readiness: Readiness }>;
 
+const PATHS: ReadonlySet<string | undefined> = new Set(["/livez", "/readyz"]);
+
+export function isProbe(route: string | undefined): boolean {
+  return PATHS.has(route);
+}
+
 // logLevel "silent" keeps probes out of the access log.
 const probe = { logLevel: "silent", schema: { hide: true } } as const;
 

@@ -31,6 +31,7 @@ const definitions = {
   rate_limited: { status: 429, title: "Too many requests" },
   internal_error: { status: 500, title: "Internal error" },
   dependency_unavailable: { status: 503, title: "Dependency unavailable" },
+  overloaded: { status: 503, title: "Service overloaded" },
   shutting_down: { status: 503, title: "Service stopping" },
   deadline_exceeded: { status: 504, title: "Deadline exceeded" },
 } as const satisfies Readonly<Record<ProblemCode, Definition>>;
