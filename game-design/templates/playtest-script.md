@@ -1,18 +1,21 @@
 <!--
-Destination: design/playtests/<YYYY-MM-DD>-<FOCUS>-script.md
+Destination: design/playtests/<YYYY-MM-DD>-<FOCUS>-<SESSION>-script.md
 
 Playtest session script for <GAME/BUILD>. Contract:
 - Every moderated playtest runs from a filled copy of this file; an unscripted session
   produces anecdotes, not evidence.
 - Fill this file BEFORE recruiting; the readiness gate is
   game-design/checklists/playtest-readiness.md. Session results land in
-  game-design/templates/playtest-report.md — one report per session, same date and focus.
-- The protocol this template implements (recruit, script, observe over interrogate,
+  game-design/templates/playtest-report.md — one report per session, same date, focus and session ID.
+- The protocol this template implements (script, recruit, observe over interrogate,
   iterate) is Fullerton's playcentric process; see game-design/quality/playtesting.md.
 - Replace every <PLACEHOLDER>. Delete sections that genuinely do not apply, and say why.
 -->
 
 # Playtest Script: <FOCUS> — <YYYY-MM-DD>
+
+- **Session ID** <UNIQUE NON-IDENTIFYING ID>
+- **Owner** `<COORDINATOR>` · **Last updated** `<DATE>` · **Sync trigger** <SESSION OR BUILD CHANGE>
 
 One-line purpose: test <WHICH SYSTEM, LEVEL, OR LOOP> against <WHICH EXPERIENCE GOAL OR DESIGN QUESTION>.
 
@@ -32,13 +35,14 @@ State what this session must answer before it starts. A session without a falsif
 
 ## Setup
 
-- **Roles:** facilitator <NAME>, observer/note-taker <NAME>. One person cannot do both for more than <N> testers; recruit a second observer above that.
+- **Roles** — facilitator <NAME> and separate observer <NAME>.
 - **Location / remote tooling:** <ROOM OR SCREEN-SHARE + RECORDING TOOL>.
-- **Recording:** <SCREEN CAPTURE / FACE CAM / NONE> — consent obtained via <CONSENT FORM / VERBAL, LOGGED>.
+- **Recording** <SCREEN / FACE CAM / NONE>. Confirm written consent for data use and any recording before play. Check guardian consent for minors. Keep forms outside the report.
+- **Capture plan** <RESTRICTED LOCATION, ACCESS LIST AND DELETION DATE>
 - **Build state:** installed and smoke-tested on the test machine <WHEN>; save/checkpoint prepared at <STARTING STATE>; debug overlays and cheats <DISABLED / ENABLED FOR: REASON>.
 - **Telemetry:** <EVENTS THIS SESSION SHOULD CAPTURE, IF INSTRUMENTED>. Telemetry records what testers do; this session exists to observe why — pair both, trust neither alone (see game-design/operations/live-tuning-and-telemetry.md).
 - **Session length:** <MINUTES> play + <MINUTES> debrief. Hard stop at <TIME>.
-- **Facilitator opening statement (read verbatim):** "<WE ARE TESTING THE GAME, NOT YOU. NOTHING YOU DO IS WRONG. PLEASE THINK ALOUD AS YOU PLAY. WE WILL NOT HELP UNLESS YOU ARE STUCK FOR SEVERAL MINUTES — THAT SILENCE IS US LEARNING, NOT RUDENESS.>"
+- **Facilitator opening statement (read verbatim):** "<WE ARE TESTING THE GAME, NOT YOU. NOTHING YOU DO IS WRONG. PLEASE THINK ALOUD AS YOU PLAY. GETTING STUCK HELPS US LEARN. YOU CAN STOP AT ANY TIME.>"
 
 ## Warm-Up
 
@@ -60,7 +64,7 @@ Order tasks from open to directed: free play first (what do testers do unprompte
 - **Prompt (verbatim):** "<PLAY HOWEVER YOU LIKE. THINK ALOUD.>"
 - **Duration:** <MINUTES>.
 - **Watching for:** <WHICH DESIGN QUESTION THIS FEEDS; EXPECTED VS INTERESTING BEHAVIOR>.
-- **Intervention rule:** help only after <N> minutes stuck; log the intervention and the words used.
+- **Stopping rule** — stop after <N> minutes stuck. Log the task as incomplete. Record any assistance and its wording.
 
 ### Task 2: <DIRECTED TASK NAME — e.g. Reach The End Of Level 2>
 
@@ -83,11 +87,11 @@ Order tasks from open to directed: free play first (what do testers do unprompte
 
 Structure the note-taking before the session so observers record behavior, not opinions. Watching what testers do outweighs asking what they think — the protocol is observation over interrogation (Fullerton, *Game Design Workshop*, `routledge.com/Game-Design-Workshop-A-Playcentric-Approach-to-Creating-Innovative-Games/Fullerton/p/book/9781032607009`).
 
-| Timestamp | Task | Observed behavior (verbatim quote or action) | Maps to question # | Severity <blocker/friction/note> |
+| Timestamp | Task | Observed behavior (verbatim quote or action) | Maps to question # | Assistance or stop reason |
 |---|---|---|---|---|
 | <MM:SS> | <TASK> | <WHAT HAPPENED, NOT WHAT IT MEANS> | <1/2/3> | <...> |
 
-- **Always log:** deaths/failures and where; hesitations longer than <SECONDS>; every facilitator intervention and its wording; misreads of UI or feedback (usability signal — signs and feedback, per Hodent, *The Gamer's Brain*, `amazon.com/Gamers-Brain-Neuroscience-Impact-Design/dp/1498775500`); moments the tester stops thinking aloud (often absorption or confusion — note which it looks like).
+- **Always log:** deaths/failures and where; hesitations longer than <SECONDS>; every facilitator intervention and its wording; misreads of UI or feedback (usability signal — signs and feedback, per Hodent, *The Gamer's Brain*, `amazon.com/Gamers-Brain-Neuroscience-Impact-Design/dp/1498775500`); when the tester stops thinking aloud.
 - **Do not log interpretations mid-session.** Diagnosis happens in the report, not the note sheet.
 
 ## Debrief Questions
@@ -108,7 +112,7 @@ Ask after play ends, open questions first, specifics after. Answers are self-rep
 ## Related
 
 - Protocol and cadence this script implements: game-design/quality/playtesting.md
-- Go/no-go gate before scheduling: game-design/checklists/playtest-readiness.md
+- Dry run and pre-session checks: game-design/checklists/playtest-readiness.md
 - Where findings land: game-design/templates/playtest-report.md
 - End-to-end walkthrough: game-design/recipes/run-a-playtest.md
 - Onboarding-specific comprehension testing: game-design/disciplines/ux-and-onboarding.md

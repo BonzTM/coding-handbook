@@ -11,8 +11,8 @@ Balance work is downstream of the resource model. The flows a cost curve prices 
 ### Cost Curves
 
 - **Enumerate costs and benefits for every balanceable object.** Everything the player gives up is a cost (resource price, opportunity cost, drawback, setup requirement); everything gained is a benefit. Hidden costs and benefits are the usual source of "mystery" imbalance — list them explicitly in the balance sheet.
-- **Plot cost against benefit and fit the curve.** The fitted curve is the pricing contract: a new object is placed on the curve first and hand-tuned second. An object above the curve is undercosted (dominant); below it is overcosted (dead content).
-- **Expect benefits to outpace costs late-game.** Schreiber's observation from CCG data is that in transitive systems the curve steepens — top-end objects deliver disproportionate benefit for their cost — so late-game pricing needs its own fit, not a linear extrapolation of early-game values.
+- **Plot cost against benefit and fit the curve.** The fitted curve is the pricing contract: a new object is placed on the curve first and hand-tuned second. A point above the curve buys more modeled benefit than expected. Check omitted costs and actual choices before concluding that an option dominates.
+- **Check the late game separately.** Schreiber describes several possible curves, including “sudden jumps or changes at certain thresholds” ([Level 3](https://gamebalanceconcepts.wordpress.com/2010/07/21/level-3-transitive-mechanics-and-cost-curves/)). Fit a separate segment only when the intended pacing and evidence support a different slope or threshold.
 - **One curve per resource domain.** Objects priced in different currencies or acquisition paths need an explicit exchange assumption before they can share a curve; that exchange rate is an economy decision owned by [economy-and-progression.md](economy-and-progression.md).
 - **The curve is a committed artifact.** It lives in the balance spreadsheet with named columns for every cost and benefit term, so a reviewer can recompute any object's position. Changing the curve is a design decision recorded per [../decisions/design-decision-records.md](../decisions/design-decision-records.md).
 
@@ -21,7 +21,7 @@ Balance work is downstream of the resource model. The flows a cost curve prices 
 - **Many viable options is the goal; a dominant option is the failure.** Sirlin's rule: a strictly-dominant move destroys strategy, because every decision that included it stops being a decision. Balance passes hunt dominance first, dead options second.
 - **Fairness is defined at the start line.** Sirlin: "players of equal skill have an equal chance to win, no matter their start conditions." Asymmetric starts (characters, factions, loadouts) are allowed; asymmetric win chances at equal skill are not.
 - **Build intransitive (counter) relationships on purpose.** A rock-paper-scissors structure among options is Schreiber's tool for keeping multiple options viable without pricing them identically: each option's weakness is another option's job.
-- **Keep the counter-cycle at least three deep.** Sirlin's Yomi-layer construction — a counter, a counter to the counter, and a third option that beats the second — keeps mind-games live even when tuning is imperfect. A two-option counter pair collapses into a coin flip; a three-plus cycle is resilient to tuning error.
+- **Check the response to the counter.** For a designed counter-cycle, this handbook asks for three live options across the interaction. Count the responses available to both sides. [Sirlin](https://www.sirlin.net/articles/balancing-multiplayer-games-part-2-viable-options) describes the layers of prediction and gives an example where “you and your opponent each have two options”.
 - **Counterplay must be executable, not just theoretical.** A counter the player cannot see coming, cannot afford, or cannot execute at realistic skill is not a counter; readability of the threat is a [../foundations/game-feel.md](../foundations/game-feel.md) and [ux-and-onboarding.md](ux-and-onboarding.md) concern that balance depends on.
 
 ### Difficulty Curve Design
@@ -30,7 +30,7 @@ Balance work is downstream of the resource model. The flows a cost curve prices 
 - **Teach before you test.** Per-level pacing follows the kishōtenketsu introduce → develop → twist → prove structure owned by [level-design.md](level-design.md); a difficulty spike is only legitimate after the skill it tests has been introduced and practiced.
 - **Design self-selection points into the game.** Jenova Chen's "Flow in Games" thesis (`jenovachen.com/flowingames/Flow_in_games_final.pdf`) argues for offering in-fiction choices that let players adjust challenge themselves (optional hard routes, skippable challenges, loadout risk). Prefer these embedded choices over relying solely on a menu setting.
 - **Tune the curve from evidence, not intuition.** Fail-point clustering, completion times, and quit points come from playtests ([../quality/playtesting.md](../quality/playtesting.md)) and, post-launch, telemetry ([../operations/live-tuning-and-telemetry.md](../operations/live-tuning-and-telemetry.md)). The working procedure is [../recipes/tune-a-difficulty-curve.md](../recipes/tune-a-difficulty-curve.md).
-- **Difficulty options are not accessibility features.** Difficulty modes tune challenge for players who can already execute the inputs; input, presentation, and cognitive accommodations are owned by [accessibility.md](accessibility.md) and are never gated behind a difficulty setting.
+- **Difficulty options can improve access.** The [Game Accessibility Guidelines](https://gameaccessibilityguidelines.com/offer-a-wide-choice-of-difficulty-levels/) call them a “good first step in accessibility”. Keep [accommodations](accessibility.md) available independently at every difficulty.
 
 ### Dynamic Difficulty Policy
 
@@ -45,9 +45,9 @@ Dynamic difficulty adjustment is contested among practitioners — hidden DDA ca
 
 - Balancing transitive content by feel with no committed cost curve, so every new object is priced by argument instead of arithmetic.
 - Pricing an object while ignoring non-resource costs (drawbacks, setup, opportunity cost), then declaring the curve broken when the object dominates.
-- Extrapolating early-game pricing linearly into the late game, where benefits outpace costs.
+- Extrapolating the early curve or forcing a late-game breakpoint without checking the data.
 - Shipping a strictly-dominant option and compensating with a price increase instead of adding a counter — dominance is a structure problem before it is a number problem.
-- Two-option counter pairs presented as depth; the cycle needs a third live option.
+- Counting menu options without checking which responses a player can execute.
 - "Balancing" by making every option identical — mirror balance is the last resort, not the goal (equal win chance, not equal stats).
 - Difficulty spikes that test a skill the game never taught (a [level-design.md](level-design.md) sequencing failure surfacing as a balance complaint).
 - Hidden DDA added without a DDR, or any DDA in a competitive or leaderboard mode.
@@ -59,7 +59,7 @@ Dynamic difficulty adjustment is contested among practitioners — hidden DDA ca
 
 - Every balanceable object appears in the balance spreadsheet with all cost and benefit terms filled in, and its position relative to the fitted curve is recomputable by a reviewer ([../templates/balance-spreadsheet-spec.md](../templates/balance-spreadsheet-spec.md)).
 - For each intended counter relationship, a playtest or simulation shows the counter actually winning the matchup at realistic skill — and the cycle has at least three live options.
-- Pick/win/usage data (playtest tallies pre-launch, telemetry post-launch) shows no option strictly dominant and no option dead; outliers have an open tuning task or a DDR explaining why they stand.
+- Inspect pick, win and usage outliers by skill and matchup. Record a [counterexample or failing scenario](../quality/simulation-and-scenario-testing.md) for suspected dominance. Resolve outliers or document why they stand.
 - Difficulty-curve evidence exists per chapter/level: fail-point and quit-point data from [../quality/playtesting.md](../quality/playtesting.md) sessions, reviewed against the intended curve in [../recipes/tune-a-difficulty-curve.md](../recipes/tune-a-difficulty-curve.md).
 - Any hidden-DDA system has a DDR on file stating scope and bounds, and its floor/ceiling values are present in the balance model.
 - Live tuning changes ship through the segment-first rollout in [../operations/live-tuning-and-telemetry.md](../operations/live-tuning-and-telemetry.md), with the metric that justified the change named in the change note.

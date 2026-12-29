@@ -12,7 +12,7 @@ Logs, metrics, traces and probes in a Python service.
 
 ### Correlation
 
-- `EnvelopeMiddleware` checks the request ID, stores it in the `request_id` context variable and resets it at the end.
+- `EnvelopeMiddleware` checks the request ID, stores it in the `request_id` context variable and resets it at the end. Two requests at once keep their own ID.
 - The `source` context variable holds the client address, or the service that sent an event. The audit sink reads it.
 - These variables serve the log sinks only. Do not carry a principal, a session or a dependency in it, except where a framework gives no other way, as in a gRPC interceptor.
 - A worker starts its own span. It takes the trace of an event from the message.
@@ -40,7 +40,7 @@ WARNING: The contributed instrumentations still emit old metric names by default
 
 Add a manual span only for a use case or a phase that no library span explains. Do not wrap a helper or repeat a client span.
 
-FastAPI records the query string in `url.query`, and the client instrumentation in `url.full`. `Telemetry` [removes it](../../platform/operations.md#traces) before export. SQL spans contain the statement text without values. Do not record headers or bodies.
+FastAPI records the query string in `url.query`, and the client instrumentation in `url.full`. The instrumentations also record exception text. `Telemetry` [removes both](../../platform/operations.md#traces) before export. `SQLAlchemyInstrumentor` accepts one engine for each process and ignores a second call. SQL spans contain the statement text without values. Do not record headers or bodies.
 
 ### Sampling
 
@@ -56,12 +56,13 @@ FastAPI measures every request, including 401, 404 and 500. A request that middl
 
 `DependencyMetrics` measures a logical outbound call: duration with the wait and all retries, outcome, and the number of retries. `http.client.request.duration` measures each attempt.
 
-SQLAlchemy reports the pool as `db.client.connection.count`. The worker counts passes as `success`, `failure` or `outage`. For a service under load, also watch event-loop lag, memory and restarts. [Operability](operability.md) turns the signals into objectives and alerts.
+SQLAlchemy reports the pool as `db.client.connection.count`. The worker counts passes as `success`, `failure` or `outage`. For a service under load, also watch event-loop lag, the number of tasks, memory and restarts. Constant lag means a blocking call or saturation. A growing number of tasks means lost ownership or missing backpressure. Watch memory in a soak test, and do not hide growth with restarts. Add data about garbage collection only when latency or CPU points to it. [Operability](../../platform/process/operability.md) turns the signals into objectives and alerts.
 
 ### Probes
 
 - `/livez` fails only when an owned task died. It calls no dependency.
 - `/readyz` combines the lifecycle with checks of the database and the signing keys. `Readiness` bounds and caches them.
+- The body says nothing about the cause. The log record does.
 - A dependency that only one route needs, such as the catalog, does not change readiness.
 
 ### Shutdown
@@ -82,6 +83,6 @@ SQLAlchemy reports the pool as `db.client.connection.count`. The worker counts p
 uv run pytest tests/unit/telemetry
 ```
 
-The tests compare an access record with the platform fixture, assert the metric names and attributes, join an incoming trace, check the histogram boundaries, and stop with a collector that never answers.
+The tests compare an access record with the platform fixture, keep the IDs of concurrent requests apart, search a failed statement for its values, assert the metric names and attributes, join an incoming trace, check the histogram boundaries, and stop with a collector that never answers.
 
-Related: [operability](operability.md), [platform operations](../../platform/operations.md).
+Related: [operability](../../platform/process/operability.md), [platform operations](../../platform/operations.md).

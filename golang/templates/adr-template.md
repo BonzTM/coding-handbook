@@ -1,10 +1,10 @@
 <!-- Copy to decisions/NNNN-short-title.md with the next free number. Do not edit an
 accepted record. Supersede it with a new one. Then delete this comment.
-Process: <HANDBOOK_URL>/decisions/architecture-decision-records.md -->
+Process: <HANDBOOK_URL>/../platform/process/decision-records.md -->
 
 # NNNN. Short Imperative Title
 
-- **Status:** Proposed, Accepted, Superseded by NNNN, or Deprecated
+- **Status:** Proposed, Accepted, Rejected, Superseded by NNNN, or Deprecated
 - **Date:** YYYY-MM-DD
 
 ## Context

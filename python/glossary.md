@@ -5,7 +5,7 @@ Terms of this handbook. Look up one entry when you need it. You do not need to r
 | Term | Meaning | Owner |
 |---|---|---|
 | Adapter | A module under `api/`, `db/`, `clients/`, `workers/` or `telemetry/` that translates one technology to a port or a core value. It has no business rules. | [package design](foundations/package-design.md) |
-| ADR | A short record of one decision, its alternatives and its consequences. A new record supersedes it. Nobody rewrites it. | [ADRs](decisions/architecture-decision-records.md) |
+| ADR | A short record of one decision, its alternatives and its consequences. A new record supersedes it. Nobody rewrites it. | [ADRs](../platform/process/decision-records.md) |
 | ASGI | The interface between uvicorn and FastAPI. Its types stop at `api/http/`. | [HTTP services](services/http-services.md) |
 | Composition root | `main.py`. It builds and connects every resource and owns no business rule. | [project setup](foundations/project-setup.md) |
 | Contract | A shape or behavior that another component depends on. | [contracts and compatibility](foundations/contracts-and-compatibility.md) |
@@ -28,7 +28,7 @@ Terms of this handbook. Look up one entry when you need it. You do not need to r
 | Relay | The worker that publishes outbox rows. | [eventing](services/eventing-and-messaging.md) |
 | Sdist, wheel | The source archive, and the installable archive that is built from it. | [CI and release](operations/ci-and-release.md) |
 | Settlement | The acknowledgement, retry or dead letter of a message, after the effect is durable. | [eventing](services/eventing-and-messaging.md) |
-| SLI, SLO | A ratio of good events that users notice, and its target over a time window. | [operability](operations/operability.md) |
+| SLI, SLO | A ratio of good events that users notice, and its target over a time window. | [operability](../platform/process/operability.md) |
 | `src/` layout | The import package is below `src/`, so tests use the installed package. | [project setup](foundations/project-setup.md) |
 | Structured concurrency | Child tasks end before the block that started them ends. | [concurrency and asyncio](foundations/concurrency-and-asyncio.md) |
 | Trust boundary | A place where data enters: HTTP, settings, files, queues, rows, caches or other services. | [security](operations/security.md) |

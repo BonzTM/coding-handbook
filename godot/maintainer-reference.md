@@ -79,6 +79,8 @@ Ordering and notification semantics: `docs.godotengine.org/en/stable/tutorials/b
 
 Default framework: GUT for GDScript-only projects. Each GUT release supports one Godot minor; gdUnit4 when C# tests or IDE integration matter — both run headless in CI (`github.com/bitwes/Gut`, `github.com/godot-gdunit-labs/gdUnit4`). The important principle is not "more tests"; it is the right tests at the right boundary — a unit test on a stats Resource does not replace a scene test proving the HUD actually reacts to `health_changed`. Selection rationale and structure are owned by [quality/testing.md](quality/testing.md).
 
+For repeated comparisons, use the [gameplay harness](quality/gameplay-harness.md) within these test categories. Keep rendered comparisons separate so a headless rule test never depends on an image.
+
 ## Runtime Contracts Worth Remembering
 
 The [repo-wide invariants](AGENTS.md#repo-wide-invariants) are the list. Two more rules follow from them:

@@ -12,7 +12,7 @@ Start with the standard library. Before you add a dependency, answer these in th
 4. How do you remove it later?
 5. Does it use global state, reflection or its own context type? Such a library reaches into code that does not call it.
 
-Everything that is not the default needs an [ADR](architecture-decision-records.md). For an escalation of the table, one paragraph is enough: which condition is true, and which code may use the library.
+Everything that is not the default needs an [ADR](../../platform/process/decision-records.md). For an escalation of the table, one paragraph is enough: which condition is true, and which code may use the library.
 
 ## Defaults
 

@@ -123,7 +123,7 @@ func redriveDeadLetters(ctx context.Context, stdout io.Writer, id telemetry.Iden
 	if err != nil {
 		return errors.Join(err, pool.Close())
 	}
-	sent, err := db.NewPostgres(pool, time.Now).Redrive(ctx, limit, queue.Publish)
+	sent, err := db.NewPostgres(pool, cfg.Broker.Consumer, time.Now).Redrive(ctx, limit, queue.Publish)
 	logger.LogAttrs(ctx, slog.LevelInfo, "dead letters published again", slog.Int("count", sent))
 	return errors.Join(err, queue.Close(ctx), pool.Close())
 }
@@ -166,7 +166,7 @@ func consume(ctx context.Context, stdout io.Writer, id telemetry.Identity) error
 	if err != nil {
 		return err
 	}
-	store := db.NewPostgres(pool, time.Now)
+	store := db.NewPostgres(pool, cfg.Broker.Consumer, time.Now)
 	queue, err := broker.Connect(cfg.Broker, id.Service, logger)
 	if err != nil {
 		return err

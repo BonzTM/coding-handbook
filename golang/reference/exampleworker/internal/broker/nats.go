@@ -111,6 +111,15 @@ func (n *NATS) Ready(context.Context) error {
 	return nil
 }
 
+// Answers implements messaging.Publisher. It asks for the stream and not only for
+// the connection, because JetStream can be down while the server answers.
+func (n *NATS) Answers(ctx context.Context) error {
+	if _, err := n.js.Stream(ctx, n.stream); err != nil {
+		return fmt.Errorf("ask for the stream: %w", err)
+	}
+	return nil
+}
+
 // Close ends the connection.
 func (n *NATS) Close(context.Context) error {
 	n.conn.Close()

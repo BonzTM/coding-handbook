@@ -7,6 +7,7 @@ import (
 	cryptorand "crypto/rand"
 	"database/sql"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"net/url"
 	"os"
@@ -68,7 +69,7 @@ func open(t *testing.T) (*db.Postgres, *sql.DB) {
 	if err := db.Migrate(t.Context(), pool); err != nil {
 		t.Fatal(err)
 	}
-	return db.NewPostgres(pool, testutil.NewClock().Now), pool
+	return db.NewPostgres(pool, "catalog", testutil.NewClock().Now), pool
 }
 
 func count(t *testing.T, pool *sql.DB, table string) int {
@@ -135,6 +136,30 @@ func TestConcurrentDeliveriesHaveOneEffect(t *testing.T) {
 	}
 	if duplicate, err := store.ProcessOnce(t.Context(), "/other", "1", apply(change("b", 2))); err != nil || duplicate {
 		t.Errorf("the same ID from another source: duplicate=%v, %v", duplicate, err)
+	}
+}
+
+// Two consumers with one database each process the event once.
+func TestTwoConsumersShareADatabase(t *testing.T) {
+	first, pool := open(t)
+	second := db.NewPostgres(pool, "search", testutil.NewClock().Now)
+	applied := 0
+	for name, store := range map[string]*db.Postgres{"catalog": first, "search": second} {
+		attempt, processed, err := store.Count(t.Context(), "/widgets", "1")
+		if err != nil || attempt != 1 || processed {
+			t.Errorf("%s: Count() = %d, %v, %v", name, attempt, processed, err)
+		}
+		for range 2 {
+			if _, err := store.ProcessOnce(t.Context(), "/widgets", "1", func(context.Context, core.Tx) error {
+				applied++
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if applied != 2 {
+		t.Errorf("the event was applied %d times, want once for each consumer", applied)
 	}
 }
 
@@ -236,14 +261,39 @@ func TestDrainKeepsWhatWasNotPublished(t *testing.T) {
 			return nil
 		}
 	}
-	if n, err := store.Drain(t.Context(), 10, publish("2")); n != 1 || !errors.Is(err, down) {
-		t.Errorf("Drain() = %d, %v", n, err)
+	if n, err := store.Drain(t.Context(), 10, publish("2")); n.Sent != 1 || !errors.Is(err, down) {
+		t.Errorf("Drain() = %+v, %v", n, err)
 	}
-	if n, err := store.Drain(t.Context(), 10, publish("")); n != 2 || err != nil {
-		t.Errorf("Drain() = %d, %v", n, err)
+	if n, err := store.Drain(t.Context(), 10, publish("")); n.Sent != 2 || err != nil {
+		t.Errorf("Drain() = %+v, %v", n, err)
 	}
 	if !slices.Equal(sent, []string{"1", "2", "3"}) || count(t, pool, "outbox_events") != 0 {
 		t.Errorf("sent %v, %d left", sent, count(t, pool, "outbox_events"))
+	}
+}
+
+func TestARefusedEventMovesToTheDeadLetters(t *testing.T) {
+	store, pool := open(t)
+	fillOutbox(t, pool, "1", "bad", "3")
+	var sent []string
+	publish := func(_ context.Context, m messaging.Message) error {
+		if m.ID == "bad" {
+			return fmt.Errorf("%w: too large", messaging.ErrRefused)
+		}
+		sent = append(sent, m.ID)
+		return nil
+	}
+	for i := 1; i < messaging.MaxRefusals; i++ {
+		if _, err := store.Drain(t.Context(), 10, publish); !errors.Is(err, messaging.ErrRefused) || count(t, pool, "outbox_events") != 2 {
+			t.Fatalf("refusal %d: %v, and the later event did not wait", i, err)
+		}
+	}
+	last, err := store.Drain(t.Context(), 10, publish)
+	if err != nil || last != (messaging.Drained{Sent: 1, DeadLettered: 1}) {
+		t.Errorf("last refusal: %+v, %v", last, err)
+	}
+	if !slices.Equal(sent, []string{"1", "3"}) || count(t, pool, "outbox_events") != 0 || count(t, pool, "dead_letters") != 1 {
+		t.Errorf("sent %v, %d dead letters", sent, count(t, pool, "dead_letters"))
 	}
 }
 
@@ -255,13 +305,13 @@ func TestOnlyOneRelayRuns(t *testing.T) {
 			t.Error("a second relay published")
 			return nil
 		})
-		if other != 0 {
-			t.Errorf("the second relay sent %d", other)
+		if other.Sent != 0 {
+			t.Errorf("the second relay sent %d", other.Sent)
 		}
 		return err
 	})
-	if n != 1 || err != nil {
-		t.Errorf("Drain() = %d, %v", n, err)
+	if n.Sent != 1 || err != nil {
+		t.Errorf("Drain() = %+v, %v", n, err)
 	}
 }
 
@@ -277,8 +327,8 @@ func TestDrainDoesNotDeleteALateCommit(t *testing.T) {
 	}
 	fillOutbox(t, pool, "early")
 	n, err := store.Drain(t.Context(), 10, func(context.Context, messaging.Message) error { return late.Commit() })
-	if n != 1 || err != nil || count(t, pool, "outbox_events") != 1 {
-		t.Errorf("Drain() = %d, %v, and %d events are left, want the late one", n, err, count(t, pool, "outbox_events"))
+	if n.Sent != 1 || err != nil || count(t, pool, "outbox_events") != 1 {
+		t.Errorf("Drain() = %+v, %v, and %d events are left, want the late one", n, err, count(t, pool, "outbox_events"))
 	}
 }
 
@@ -308,7 +358,7 @@ func TestPurgeKeepsRecentEvents(t *testing.T) {
 	store, pool := open(t)
 	now := testutil.NewClock().Now()
 	for id, at := range map[string]time.Time{"old": now.Add(-31 * 24 * time.Hour), "recent": now.Add(-29 * 24 * time.Hour)} {
-		if _, err := pool.ExecContext(t.Context(), "INSERT INTO inbox_events (source, id, attempts, seen_at) VALUES ('/w', $1, 1, $2)", id, at); err != nil {
+		if _, err := pool.ExecContext(t.Context(), "INSERT INTO inbox_events (consumer, source, id, attempts, seen_at) VALUES ('catalog', '/w', $1, 1, $2)", id, at); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -1,6 +1,6 @@
 # Checklists
 
-Executable gates for the moments where missing a step is expensive: accepting a concept into work, reviewing a design before it enters production, and confirming a build is ready to put in front of playtesters. Each checklist is a grouped set of `- [ ]` items plus a closing Proof section; run it top to bottom and do not skip items.
+Executable gates for the moments where missing a step is expensive: accepting a concept into work, reviewing a design before it enters production, and confirming a build is ready to put in front of playtesters. Each checklist is a grouped set of `- [ ]` items plus a closing Proof section; record a result for each applicable item. Mark inapplicable checks with the project shape or stage that excludes them.
 
 For routing a change to its related obligations, see the Change Routing table in [../AGENTS.md](../AGENTS.md). For the handbook overview, see [../README.md](../README.md).
 

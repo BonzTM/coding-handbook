@@ -33,7 +33,7 @@ class CatalogLimits:
 class CatalogPrice(BaseModel):
     """Tolerant DTO: the catalog may add properties."""
 
-    model_config = ConfigDict(extra="ignore", strict=True)
+    model_config = ConfigDict(extra="ignore", strict=True, hide_input_in_errors=True)
 
     amount_minor: int = Field(alias="amountMinor", ge=0)
     currency: str = Field(pattern=r"^[A-Z]{3}$")

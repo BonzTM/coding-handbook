@@ -18,8 +18,9 @@ from opentelemetry.sdk.metrics import Histogram, MeterProvider
 from opentelemetry.sdk.metrics.export import MetricReader, PeriodicExportingMetricReader
 from opentelemetry.sdk.metrics.view import ExplicitBucketHistogramAggregation, View
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import ReadableSpan, Span, SpanProcessor, TracerProvider
+from opentelemetry.sdk.trace import Event, ReadableSpan, Span, SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.trace import Status
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.types import Scope
 
@@ -69,7 +70,7 @@ class Telemetry:
             readers, resource=resource, shutdown_on_exit=False, views=[_SECONDS_VIEW]
         )
         for processor in processors:
-            self.tracer_provider.add_span_processor(_WithoutQuery(processor))
+            self.tracer_provider.add_span_processor(_Redacting(processor))
 
     def fastapi_config(self) -> TelemetryConfig:
         """Use the native FastAPI spans and `http.server.request.duration`."""
@@ -88,7 +89,7 @@ class Telemetry:
         )
 
     def instrument_engine(self, engine: AsyncEngine) -> None:
-        """Add a span for each statement."""
+        """Add a span for each statement. The library ignores a second call in the process."""
         SQLAlchemyInstrumentor().instrument(
             engine=engine.sync_engine,
             tracer_provider=self.tracer_provider,
@@ -115,8 +116,8 @@ class Telemetry:
                 await finished.wait()
 
 
-class _WithoutQuery(SpanProcessor):
-    """Remove query strings before export. The instrumentations record them.
+class _Redacting(SpanProcessor):
+    """Remove query strings and exception text before export. Instrumentations record both.
 
     An attribute cannot be deleted from a live span, so a copy goes to the inner processor.
     """
@@ -130,7 +131,7 @@ class _WithoutQuery(SpanProcessor):
 
     @override
     def on_end(self, span: ReadableSpan) -> None:
-        self._inner.on_end(_copy_without_query(span))
+        self._inner.on_end(_redact(span))
 
     @override
     def shutdown(self) -> None:
@@ -141,7 +142,8 @@ class _WithoutQuery(SpanProcessor):
         return self._inner.force_flush(timeout_millis)
 
 
-def _copy_without_query(span: ReadableSpan) -> ReadableSpan:
+def _redact(span: ReadableSpan) -> ReadableSpan:
+    """Drop what the log rules forbid. The error record has the safe message."""
     attributes = dict(span.attributes or {})
     attributes.pop("url.query", None)
     url = attributes.get("url.full")
@@ -153,14 +155,20 @@ def _copy_without_query(span: ReadableSpan) -> ReadableSpan:
         parent=span.parent,
         resource=span.resource,
         attributes=attributes,
-        events=span.events,
+        events=[_redact_event(event) for event in span.events],
         links=span.links,
         kind=span.kind,
-        status=span.status,
+        status=Status(span.status.status_code),
         start_time=span.start_time,
         end_time=span.end_time,
         instrumentation_scope=span.instrumentation_scope,
     )
+
+
+def _redact_event(event: Event) -> Event:
+    hidden = {"exception.message", "exception.stacktrace"}
+    attributes = {k: v for k, v in (event.attributes or {}).items() if k not in hidden}
+    return Event(event.name, attributes, event.timestamp)
 
 
 def _is_probe(scope: Scope) -> bool:

@@ -22,7 +22,7 @@ _RELAXED_ENVIRONMENTS = frozenset({"development", "test"})
 class DatabaseSettings(BaseSettings):
     """The part that a migration job needs."""
 
-    model_config = SettingsConfigDict(extra="forbid", frozen=True)
+    model_config = SettingsConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
 
     app_env: str = Field(default="production", pattern=r"^[a-z][a-z0-9-]*$")
     database_url: SecretStr

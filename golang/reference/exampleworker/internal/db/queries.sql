@@ -1,21 +1,21 @@
 -- name: CountAttempt :one
-INSERT INTO inbox_events (source, id, attempts) VALUES ($1, $2, 1)
-ON CONFLICT (source, id) DO UPDATE SET attempts = inbox_events.attempts + 1
+INSERT INTO inbox_events (consumer, source, id, attempts) VALUES ($1, $2, $3, 1)
+ON CONFLICT (consumer, source, id) DO UPDATE SET attempts = inbox_events.attempts + 1
 RETURNING attempts, (processed_at IS NOT NULL)::boolean AS processed;
 
 -- name: TakeBackAttempt :exec
 UPDATE inbox_events SET attempts = attempts - 1
-WHERE source = $1 AND id = $2 AND attempts > 0 AND processed_at IS NULL;
+WHERE consumer = $1 AND source = $2 AND id = $3 AND attempts > 0 AND processed_at IS NULL;
 
 -- name: ResetAttempts :exec
-UPDATE inbox_events SET attempts = 0 WHERE source = $1 AND id = $2;
+UPDATE inbox_events SET attempts = 0 WHERE consumer = $1 AND source = $2 AND id = $3;
 
 -- name: MarkProcessed :execrows
 -- A second delivery that runs at the same time waits here for the first one.
 -- The insert covers an event without a count, so it is never taken for a
 -- duplicate.
-INSERT INTO inbox_events (source, id, attempts, processed_at) VALUES ($1, $2, 0, now())
-ON CONFLICT (source, id) DO UPDATE SET processed_at = now()
+INSERT INTO inbox_events (consumer, source, id, attempts, processed_at) VALUES ($1, $2, $3, 0, now())
+ON CONFLICT (consumer, source, id) DO UPDATE SET processed_at = now()
 WHERE inbox_events.processed_at IS NULL;
 
 -- name: PutEntry :execrows
@@ -39,6 +39,9 @@ SELECT position, id, topic, body FROM outbox_events ORDER BY position LIMIT $1;
 -- name: DeleteFromOutbox :exec
 DELETE FROM outbox_events WHERE position = $1;
 
+-- name: CountRefusal :one
+UPDATE outbox_events SET refusals = refusals + 1 WHERE position = $1 RETURNING refusals;
+
 -- name: AddDeadLetter :exec
 INSERT INTO dead_letters (topic, body, class, reason, attempts) VALUES ($1, $2, $3, $4, $5);
 
@@ -55,6 +58,6 @@ SELECT
 
 -- name: PurgeInbox :execrows
 DELETE FROM inbox_events
-WHERE (source, id) IN (
-    SELECT i.source, i.id FROM inbox_events AS i WHERE i.seen_at < $1 ORDER BY i.seen_at LIMIT $2
+WHERE (consumer, source, id) IN (
+    SELECT i.consumer, i.source, i.id FROM inbox_events AS i WHERE i.seen_at < $1 ORDER BY i.seen_at LIMIT $2
 );

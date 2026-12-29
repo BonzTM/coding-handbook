@@ -32,4 +32,4 @@ Use this for a new outbound HTTP dependency. Copy [`clients/catalog.py`](../refe
 uv run pytest tests/unit/clients -k '<dependency>'
 ```
 
-Use `httpx2.MockTransport` with an injected clock and sleep. Prove retry, exhaustion, `Retry-After`, a permanent status, a malformed body, an oversized body and a full semaphore.
+Use `httpx2.MockTransport` with an injected clock and sleep. Prove retry, exhaustion, `Retry-After`, a permanent status, a malformed body, an oversized body and a full semaphore. Prove that a failure writes no response value or credential to the log, as `test_catalog.py` does.

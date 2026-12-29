@@ -7,7 +7,7 @@ Usability and onboarding rules that get players into the core loop without a man
 ### Scope
 
 - Game UX is not menus and fonts. Per Celia Hodent (*The Gamer's Brain*, CRC Press 2017, `thegamersbrain.com`), UX covers everything between the player's intent and the game's response, grounded in how perception, attention, and memory actually work — not designer intuition.
-- UX decisions are testable claims about player behavior. Every rule in this doc has a proof mechanism in [../quality/playtesting.md](../quality/playtesting.md); do not settle UX arguments by opinion when a five-person test settles them by evidence.
+- UX decisions are testable claims about player behavior. Every rule in this doc has a proof mechanism in [../quality/playtesting.md](../quality/playtesting.md); record who encountered the problem, under what conditions and which audiences remain untested.
 - Onboarding serves the core loop, not the other way around. Before designing a tutorial, the loop it teaches must already be defined in writing — see [../foundations/core-loops.md](../foundations/core-loops.md) and [../recipes/design-a-core-loop.md](../recipes/design-a-core-loop.md).
 
 ## Usability And Engage-Ability Split
@@ -73,5 +73,5 @@ Defaults from George Fan's "How I Got My Mom to Play Through Plants vs. Zombies"
 - Pass condition: the fresh tester reaches the core loop and completes it once without facilitator help, and can state in their own words what they were trying to do at each step.
 - Retention check: a returning tester uses each taught mechanic unprompted in a later session; a mechanic that must be re-taught was not taught.
 - Sweep every interactive element against the signs-and-feedback rule: actionable look before touch, visible response after. Log misses as defects with the same severity as functional bugs.
-- Instrument onboarding funnel steps (tutorial beat reached, first unprompted use of each mechanic, first loop completion) and watch drop-off per beat in [../operations/live-tuning-and-telemetry.md](../operations/live-tuning-and-telemetry.md); telemetry locates the failing beat, the next fresh-tester session explains it.
+- Track tutorial reach, first unprompted use and first loop completion in the session report. For [instrumented builds](../operations/live-tuning-and-telemetry.md), compare drop-off by step and investigate unexpected patterns in the next fresh-tester session.
 - File the outcome with [../templates/playtest-report.md](../templates/playtest-report.md); an onboarding change without a report from a fresh-tester session is unverified.

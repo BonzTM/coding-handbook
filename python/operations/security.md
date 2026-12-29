@@ -21,27 +21,28 @@ Python rules for trust boundaries, secrets and dependencies.
 ### Injection
 
 - SQL: SQLAlchemy expressions or bound values. Never an f-string.
-- Processes: an argument list, a timeout, `check=True` and bounded output. Never `shell=True` with a value from outside. `shlex.quote()` is not a substitute for an argument list ([OWASP](https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html)).
+- Processes: an argument list, a timeout, `check=True`, bounded output, and `env=` with only the variables that the program needs. Otherwise the child inherits every secret of the service. Never `shell=True` with a value from outside. `shlex.quote()` is not a substitute for an argument list ([OWASP](https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html)).
 - Paths in outbound URLs: quote each segment, and reject `.` and `..`.
 
 ### Deserialization And Files
 
 - Never load `pickle`, `marshal` or `yaml.load` data from outside. Use `defusedxml` for XML ([OWASP](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html)).
 - Never choose a class, a module or a decoder from a name in the input. Use a fixed table.
-- Create the file name for an upload yourself. Limit its size, allow a short list of types, and check the content, not only the extension.
-- Resolve a path and check `is_relative_to()` against the allowed root before you open it. An attacker who can change the directory can still win the race. For a high-risk write, use a private directory.
+- Create the file name for an upload yourself. Create the file with mode `0600`, outside every directory that the service serves. Limit its size, allow a short list of types, and check the content, not only the extension.
+- Reject a path with a NUL byte. Resolve it and check `is_relative_to()` against the allowed root before you open it. An attacker who can change the directory can still win the race. For a high-risk write, use a private directory.
 - Limit the number of members and the total extracted size of every archive. Extract a tar archive with `filter="data"`. Keep the interpreter patched, because this filter had several bypasses.
 
 ### Outbound Destinations
 
 - The host comes from settings. A user never supplies it.
-- If a feature must fetch a user URL, allow only `https` and the expected ports, resolve the name, reject private, loopback and link-local addresses, connect to the checked address, and check each redirect again. Never send credentials to a new host. The NetworkPolicy is the second barrier. The [OWASP SSRF guidance](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html) has the threat model.
+- If a feature must fetch a user URL, allow only `https` and the expected ports, resolve the name, accept an address only when `ip.is_global` is true and `ip.is_multicast` is false, connect to the checked address, limit the number of redirects, and check each one again. A list of private, loopback and link-local ranges misses shared address space, where a cloud metadata service can be. Never send credentials to a new host. The NetworkPolicy is the second barrier. The [OWASP SSRF guidance](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html) has the threat model.
 
 ### Secrets
 
 - Hold a secret in `SecretStr`. Reveal it where the client is built.
 - Print configuration errors with `describe_errors()`. Pydantic's text contains input values.
-- `hide_parameters=True` keeps values out of database errors.
+- `hide_parameters=True` hides only the bound values. The failing row and the input of a parser are also in exception text. [The log formatter](../foundations/errors-and-logging.md#logging) and `Telemetry` remove them.
+- Prefer [short-lived credentials](../../platform/security.md#secrets) of the workload.
 - Rotate a secret with a rolling restart. A process that reads a changed secret again needs a limit, a failure rule and a runbook entry.
 - Use `secrets` for tokens and `hmac.compare_digest()` for comparison. Never use `random`, and never write your own cryptography.
 
@@ -74,4 +75,4 @@ make audit
 
 For each new boundary, test malformed and oversized input, a caller without permission, another tenant, and the attack that fits it: injection, traversal, a private address, a redirect. Plant a secret, and search the logs, traces, audit records and image history for it.
 
-Related: [security review](../checklists/security-review.md), [data handling](data-handling.md).
+Related: [security review](../checklists/security-review.md), [data handling](../../platform/process/data-handling.md).

@@ -52,6 +52,7 @@ Every value from a user, a URL, the database, another service or a translation i
 - The cookie contains a random identifier from `secrets`. PostgreSQL holds the session with its tokens.
 - Give a session an idle limit and an absolute limit.
 - Create a new identifier at login and at a change of permissions. Delete the session at logout.
+- Record login, logout and each new identifier as [audit events](../../platform/security.md#audit). The identity provider does not see them.
 - A session contains references, the CSRF token and small interface state. It contains no domain records.
 - Do not use Starlette's `SessionMiddleware` for a login. The browser [can read its cookie](https://www.starlette.io/middleware/#sessionmiddleware), and the server cannot revoke it.
 
@@ -64,7 +65,7 @@ FastAPI has no protection. Use the [synchronizer token pattern](https://cheatshe
 3. Compare it with `hmac.compare_digest()` before the use case. Reject a missing or wrong one.
 
 - Protect every unsafe method that a cookie authenticates, including JSON routes.
-- Also check `Origin` and `Sec-Fetch-Site`. These checks and `SameSite` are additional barriers, not the protection.
+- Also check `Origin` and `Sec-Fetch-Site`. Refuse a request when a header is present and wrong. If it is absent, decide by the token alone, because some browsers and proxies do not send it. These checks and `SameSite` are additional barriers, not the protection.
 - A webhook has its own authentication and one narrow exemption.
 
 ### Headers

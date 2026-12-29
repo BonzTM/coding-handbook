@@ -22,6 +22,7 @@ Use this when a gRPC service gets or changes one method. [gRPC services](../serv
 - Generated types stay out of `core`.
 - An existing field keeps its number, type and meaning.
 - Status messages are stable codes, not exception text.
+- Metric attributes are the method and the status only.
 
 ## Proof
 

@@ -36,6 +36,17 @@ Use this to connect a service to its identity provider, add a role, or protect a
 4. Pass `principal.tenant_id` to every repository call. A missing row and a row of another tenant give the same `NotFound` error.
 5. Record a success audit event after a change commits.
 
+### Work with a local provider
+
+[The local identity provider](../../platform/local-identity/README.md) is a Keycloak with a tested realm. Use it to try roles and denials.
+
+1. Copy its folder and include its Compose file, as its page says. It needs 1 GB of memory.
+2. Set `AUTH_ISSUER=http://localhost:8090/realms/suite` and `AUTH_AUDIENCE=orders`, and remove `AUTH_ENABLED=false`.
+3. In a container, also set `AUTH_JWKS_URL`, because `localhost` is the service itself there.
+4. Get a token with `python3 local-identity/get_token.py writer`, and send it as a bearer token.
+
+The reference service answers 200 to `reader`, 403 to a write of `reader`, and 401 to a changed token.
+
 ### Work without a provider
 
 Set `APP_ENV=development` and `AUTH_ENABLED=false`. Every request then runs as one fixed developer. Settings refuse this in any other environment.

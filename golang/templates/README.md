@@ -38,10 +38,10 @@ The command replaces `github.com/org/repo`, `<app>`, `<org>`, `<repo>` and `<HAN
 | [dependabot.yml](dependabot.yml) | `.github/dependabot.yml` | [ci-and-release.md](../operations/ci-and-release.md) |
 | [project-readme.md](project-readme.md) | `README.md` | [README.md](../README.md) |
 | [project-agents.md](project-agents.md) | `AGENTS.md` | [AGENTS.md](../AGENTS.md) |
-| [project-contributing.md](project-contributing.md) | `CONTRIBUTING.md` | [git-workflow.md](../foundations/git-workflow.md) |
+| [project-contributing.md](project-contributing.md) | `CONTRIBUTING.md` | [git-workflow.md](../../platform/process/git-workflow.md) |
 | [pull_request_template.md](pull_request_template.md) | `.github/pull_request_template.md` | [pr-review.md](../checklists/pr-review.md) |
-| [codeowners.md](codeowners.md) | `.github/CODEOWNERS` | [git-workflow.md](../foundations/git-workflow.md) |
+| [codeowners.md](codeowners.md) | `.github/CODEOWNERS` | [git-workflow.md](../../platform/process/git-workflow.md) |
 | [security-policy.md](security-policy.md) | `.github/SECURITY.md` | [security.md](../operations/security.md) |
 | [changelog.md](changelog.md) | `CHANGELOG.md` | [ci-and-release.md](../operations/ci-and-release.md) |
-| [runbook.md](runbook.md) | `docs/runbook.md` | [operability.md](../operations/operability.md) |
-| [adr-template.md](adr-template.md) | `decisions/NNNN-<title>.md` | [architecture-decision-records.md](../decisions/architecture-decision-records.md) |
+| [runbook.md](runbook.md) | `docs/runbook.md` | [operability.md](../../platform/process/operability.md) |
+| [adr-template.md](adr-template.md) | `decisions/NNNN-<title>.md` | [architecture-decision-records.md](../../platform/process/decision-records.md) |

@@ -22,7 +22,7 @@ You need the Go version of `go.mod` and a C compiler for the race detector. Go d
 4. Run `make verify`.
 5. Open a pull request. Its title is a [Conventional Commit](https://www.conventionalcommits.org/en/v1.0.0/) subject, because the squash merge uses it.
 
-`main` accepts a pull request when the gate passes. When the project has a second maintainer, a person other than the author must also approve. The full rules are in [git-workflow.md](<HANDBOOK_URL>/foundations/git-workflow.md) and the [definition of done](<HANDBOOK_URL>/checklists/feature-definition-of-done.md).
+`main` accepts a pull request when the gate passes. When the project has a second maintainer, a person other than the author must also approve. The full rules are in [git-workflow.md](<HANDBOOK_URL>/../platform/process/git-workflow.md) and the [definition of done](<HANDBOOK_URL>/checklists/feature-definition-of-done.md).
 
 ## Report
 
