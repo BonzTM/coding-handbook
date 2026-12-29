@@ -79,13 +79,13 @@ impl App {
         }
     }
 
-    pub(crate) async fn local<S: WidgetStore>(store: S) -> Self {
-        let authenticator = Authenticator::connect(&AuthConfig::LocalDev).await.unwrap();
+    pub(crate) fn local<S: WidgetStore>(store: S) -> Self {
+        let authenticator = Authenticator::new(&AuthConfig::LocalDev).unwrap().0;
         Self::new(store, authenticator)
     }
 
-    pub(crate) async fn in_memory() -> Self {
-        Self::local(MemoryStore::default()).await
+    pub(crate) fn in_memory() -> Self {
+        Self::local(MemoryStore::default())
     }
 
     pub(crate) async fn send(&self, request: Request<Body>) -> Reply {

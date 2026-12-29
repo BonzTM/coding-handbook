@@ -35,7 +35,7 @@ let profile = cache
 - Values are cloned on read, so store `Arc<T>`.
 - Always set both a capacity and a time to live.
 
-For one value that changes rarely, such as a key set, `RwLock<Arc<T>>` is enough. See `KeyCache` in [`auth.rs`](../reference/exampleservice/crates/service/src/auth.rs).
+For one value that changes rarely, such as a key set, let one task refresh it and publish it through `tokio::sync::watch`. See [`auth/keys.rs`](../reference/exampleservice/crates/service/src/auth/keys.rs).
 
 ### Keys
 

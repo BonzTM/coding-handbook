@@ -26,7 +26,7 @@
 /crates/service/src/messaging/         <@org/team-api>
 
 # Identity.
-/crates/service/src/auth.rs            <@org/team-security>
+/crates/service/src/auth/              <@org/team-security>
 
 # Queries, migrations, and query metadata.
 /crates/service/src/db/                <@org/team-data>

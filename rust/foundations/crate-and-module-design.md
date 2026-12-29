@@ -44,7 +44,7 @@ Choose the weakest tool that works:
 | one implementation | the concrete type, no trait |
 | a real implementation and an in-memory one, chosen at startup | a generic parameter: `WidgetService<S: WidgetStore>` |
 | a value chosen at run time, with synchronous methods | `Arc<dyn Trait>`, as the references do for `Clock` |
-| a closed set of variants | an enum, as `Authenticator` in [`auth.rs`](../reference/exampleservice/crates/service/src/auth.rs) |
+| a closed set of variants | an enum, as `Authenticator` in [`auth/`](../reference/exampleservice/crates/service/src/auth/mod.rs) |
 
 This order matches the advice in Microsoft's [Pragmatic Rust Guidelines](https://microsoft.github.io/rust-guidelines/guidelines/) to prefer types over generics and generics over `dyn` traits.
 
@@ -71,7 +71,7 @@ Implementations can still use `async fn`. The explicit `Send` lets callers spawn
 
 ### Module Layout
 
-- Split files by responsibility: `widgets.rs`, `auth.rs`, `error.rs`. Do not create `types.rs`, `traits.rs`, or `utils.rs`.
+- Split files by responsibility: `widgets.rs`, `keys.rs`, `error.rs`. Do not create `types.rs`, `traits.rs`, or `utils.rs`.
 - Use `name.rs` for a leaf module. Use `name/mod.rs` when it has children. Pick one style for parents and keep it.
 - Keep unit tests in a `#[cfg(test)] mod tests` block at the end of the file they test.
 

@@ -22,7 +22,7 @@ Review checklist for Rust changes that affect behavior, boundaries, or operation
 - [ ] Each future can be dropped at any `.await` without leaving broken state.
 - [ ] Each task has an owner that waits for it.
 - [ ] No blocking call runs on an async thread.
-- [ ] No lock is held during I/O, except to share one load that has a short timeout.
+- [ ] No lock is held during I/O.
 - [ ] Channels, queues, and fan-out have limits.
 
 ## Security

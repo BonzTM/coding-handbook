@@ -74,8 +74,8 @@ An async worker thread must return to the scheduler often. As a rule, spend well
 ### Locks In Async Code
 
 - Use `std::sync::Mutex` when no `.await` happens while you hold it. It is faster, and Clippy catches misuse.
-- Use `tokio::sync::Mutex` only when the lock must span an `.await`. A refresh that one caller performs while others wait is a valid case. See `refresh` in [`auth.rs`](../reference/exampleservice/crates/service/src/auth.rs).
-- Do not hold either kind across a call to a remote system on a request path. `refresh` is the one exception: the call has a short timeout, every waiter needs its result, and it runs in its own task so that no caller can abort it.
+- Use `tokio::sync::Mutex` only when the lock must span an `.await`. First try a task that owns the state and publishes it through `tokio::sync::watch`, as [`auth/keys.rs`](../reference/exampleservice/crates/service/src/auth/keys.rs) does. Readers then never wait.
+- Do not hold either kind across a call to a remote system. Every request that needs the lock then waits for that system.
 
 ### Graceful Shutdown
 

@@ -13,14 +13,15 @@ Safe Rust rules out memory corruption and data races in your code. It does not c
 
 ### Authentication
 
-[`auth.rs`](../reference/exampleservice/crates/service/src/auth.rs) verifies JSON Web Tokens against an issuer's key set. Keep these properties if you change it:
+[`auth/`](../reference/exampleservice/crates/service/src/auth/mod.rs) verifies JSON Web Tokens against an issuer's key set. Keep these properties if you change it:
 
 - **The key picks the algorithm.** The verifier binds each key to one algorithm when it loads the set. A token cannot ask for `none` or for HMAC with a public key.
 - **Every claim is required.** `jsonwebtoken` checks `exp` by default and does not check `nbf`. It does not demand `iss` or `aud` unless you list them in `set_required_spec_claims`. The reference sets all of them.
-- **Unknown key ids cannot flood the issuer.** One refresh runs at a time, and at most one starts every 30 seconds.
-- **A caller cannot abort a refresh.** The fetch runs in its own task. A client that disconnects would otherwise use up the 30 seconds and leave new keys unknown.
-- **Revoked keys expire.** The cache is refreshed after ten minutes.
-- **An issuer outage does not reject known callers at once.** Old keys work for up to 24 hours. That limit also bounds the trust in a key revoked during the outage.
+- **Unknown key ids cannot flood the issuer.** One task owns every refresh, and an unknown key id starts at most one per minute.
+- **A known key never waits.** The refresh runs in the background, or an issuer that hangs would stall every request.
+- **A caller cannot abort a refresh.** A client that disconnects would otherwise leave new keys unknown.
+- **Revoked keys expire.** The cache is refreshed every hour.
+- **An issuer outage does not reject known callers at once.** Old keys work for up to 24 hours. After that, `/readyz` fails, because no token can be checked.
 - **Keys come over TLS.** Startup rejects a key set URL without `https`, except on loopback.
 - **The response never says which check failed.** The log does.
 

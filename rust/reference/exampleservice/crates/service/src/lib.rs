@@ -82,7 +82,7 @@ async fn serve_with<S: WidgetStore>(
     store: S,
     metrics: Metrics,
 ) -> anyhow::Result<()> {
-    let authenticator = Authenticator::connect(&config.auth).await?;
+    let (authenticator, refresher) = Authenticator::new(&config.auth)?;
     let widgets = Arc::new(WidgetService::new(
         store,
         Arc::new(SystemClock),
@@ -99,6 +99,9 @@ async fn serve_with<S: WidgetStore>(
         Arc::clone(&widgets),
         stop.clone(),
     ));
+    if let Some(refresher) = refresher {
+        tasks.spawn(refresher.run(stop.clone()));
+    }
     tasks.close();
 
     let app = http::router(

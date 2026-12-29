@@ -19,7 +19,7 @@ pub(crate) async fn live() -> StatusCode {
 
 /// Reports whether the process should receive traffic.
 pub(crate) async fn ready<S: WidgetStore>(State(state): State<AppState<S>>) -> StatusCode {
-    if state.stopping.is_cancelled() {
+    if state.stopping.is_cancelled() || !state.authenticator.is_ready() {
         return StatusCode::SERVICE_UNAVAILABLE;
     }
     match state.widgets.ready().await {

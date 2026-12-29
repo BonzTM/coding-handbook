@@ -9,7 +9,7 @@ use axum::{
     routing::get,
 };
 use exampleservice::{
-    auth::Authenticator,
+    auth::{Authenticator, KeyRefresher},
     config::{AuthConfig, JwksConfig},
 };
 use exampleservice_core::MemoryStore;
@@ -24,6 +24,7 @@ use tokio::{
     sync::{Mutex, Notify},
     time::timeout,
 };
+use tokio_util::sync::CancellationToken;
 
 use crate::support::App;
 
@@ -41,6 +42,21 @@ struct Issuer {
     key: EncodingKey,
     published: Arc<KeySet>,
     app: Arc<App>,
+}
+
+/// Starts the refresh task, which ends with the test.
+fn refresh(refresher: Option<KeyRefresher>) {
+    tokio::spawn(refresher.unwrap().run(CancellationToken::new()));
+}
+
+/// Waits until the service has loaded the published keys.
+async fn ready(app: &App) {
+    let poll = async {
+        while app.get("/readyz").await.status != StatusCode::OK {
+            tokio::task::yield_now().await;
+        }
+    };
+    timeout(PATIENCE, poll).await.unwrap();
 }
 
 fn signing_key(id: &str) -> (EncodingKey, Jwk) {
@@ -86,15 +102,20 @@ impl Issuer {
     async fn start() -> Self {
         let (key, jwk) = signing_key("k1");
         let (published, config) = serve_keys(vec![jwk]).await;
-        let verifier = Authenticator::connect(&AuthConfig::Jwks(config))
-            .await
-            .unwrap();
+        let (verifier, refresher) = Authenticator::new(&AuthConfig::Jwks(config)).unwrap();
+        let app = Arc::new(App::new(MemoryStore::default(), verifier));
+        assert_eq!(
+            app.get("/readyz").await.status,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        refresh(refresher);
+        ready(&app).await;
         // Consume the signal of the first fetch.
         published.requested.notified().await;
         Self {
             key,
             published,
-            app: Arc::new(App::new(MemoryStore::default(), verifier)),
+            app,
         }
     }
 
@@ -217,7 +238,7 @@ async fn a_rotated_key_is_found_after_the_refresh_interval() {
     let token = sign(&key, Some("k2"), &Issuer::claims());
 
     assert_eq!(issuer.list(&token).await, StatusCode::UNAUTHORIZED);
-    advance(Duration::from_secs(31)).await;
+    advance(Duration::from_secs(61)).await;
     assert_eq!(issuer.list(&token).await, StatusCode::OK);
 }
 
@@ -225,7 +246,7 @@ async fn a_rotated_key_is_found_after_the_refresh_interval() {
 async fn a_client_that_disconnects_does_not_abort_a_key_refresh() {
     let issuer = Issuer::start().await;
     let (key, jwk) = signing_key("k2");
-    advance(Duration::from_secs(31)).await;
+    advance(Duration::from_secs(61)).await;
 
     // The key set stalls while an unknown key id triggers a refresh.
     let mut keys = issuer.published.keys.lock().await;
@@ -244,22 +265,49 @@ async fn a_client_that_disconnects_does_not_abort_a_key_refresh() {
 }
 
 #[tokio::test]
+async fn an_issuer_that_hangs_does_not_delay_known_keys() {
+    let issuer = Issuer::start().await;
+    let token = issuer.token(&Issuer::claims());
+    // The hourly refresh starts and never gets an answer.
+    let stalled = issuer.published.keys.lock().await;
+    advance(Duration::from_mins(61)).await;
+    let requested = issuer.published.requested.notified();
+    timeout(PATIENCE, requested).await.unwrap();
+
+    let answer = timeout(Duration::from_secs(1), issuer.list(&token)).await;
+    assert_eq!(answer.unwrap(), StatusCode::OK);
+    drop(stalled);
+}
+
+#[tokio::test]
+async fn a_withdrawn_key_stops_working_after_the_hourly_refresh() {
+    let issuer = Issuer::start().await;
+    let token = issuer.token(&Issuer::claims());
+    *issuer.published.keys.lock().await = vec![signing_key("k2").1];
+    assert_eq!(issuer.list(&token).await, StatusCode::OK);
+
+    advance(Duration::from_mins(61)).await;
+    let withdrawn = async {
+        while issuer.list(&token).await == StatusCode::OK {
+            tokio::task::yield_now().await;
+        }
+    };
+    timeout(PATIENCE, withdrawn).await.unwrap();
+}
+
+#[tokio::test]
 async fn known_keys_outlast_an_issuer_outage_for_one_day() {
     let issuer = Issuer::start().await;
     issuer.published.keys.lock().await.clear();
     let token = issuer.token(&Issuer::claims());
 
-    advance(Duration::from_hours(1)).await;
+    advance(Duration::from_hours(2)).await;
     assert_eq!(issuer.list(&token).await, StatusCode::OK);
-    advance(Duration::from_hours(24)).await;
+    advance(Duration::from_hours(23)).await;
     assert_eq!(issuer.list(&token).await, StatusCode::UNAUTHORIZED);
-}
-
-#[tokio::test]
-async fn startup_fails_without_a_usable_key() {
-    let (_, config) = serve_keys(Vec::new()).await;
-    let error = Authenticator::connect(&AuthConfig::Jwks(config))
-        .await
-        .unwrap_err();
-    assert!(format!("{error:#}").contains("no usable signing key"));
+    // A replica that can check no token must not receive traffic.
+    assert_eq!(
+        issuer.app.get("/readyz").await.status,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
 }

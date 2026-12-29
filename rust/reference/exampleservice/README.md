@@ -45,7 +45,7 @@ make test-db             # needs DATABASE_URL
 | `crates/core` | widget rules, authorization, paging, the storage trait, the in-memory store | [foundations/crate-and-module-design.md](../../foundations/crate-and-module-design.md), [foundations/data-modeling.md](../../foundations/data-modeling.md) |
 | `crates/service/src/lib.rs` | startup, wiring, draining | [foundations/async-and-cancellation.md](../../foundations/async-and-cancellation.md) |
 | `config.rs` | flags, environment variables, validation | [foundations/configuration.md](../../foundations/configuration.md) |
-| `auth.rs` | JSON Web Token checks against a key set | [operations/security.md](../../operations/security.md) |
+| `auth/` | JSON Web Token checks, and the task that refreshes the key set | [operations/security.md](../../operations/security.md) |
 | `http/` | routes, error body, access log, audit records, connection limits | [services/http-services.md](../../services/http-services.md) |
 | `db/`, `migrations/`, `.sqlx/` | pool, checked queries, schema | [services/database.md](../../services/database.md) |
 | `maintenance.rs` | deletes expired idempotency keys | [recipes/add-background-worker.md](../../recipes/add-background-worker.md) |

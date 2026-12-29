@@ -18,7 +18,7 @@ const ONE: &str = r#"{"id":"w1","name":"One"}"#;
 
 #[tokio::test]
 async fn create_then_get_returns_the_documented_shape() {
-    let app = App::in_memory().await;
+    let app = App::in_memory();
 
     let created = app.create("k1", ONE).await;
     assert_eq!(created.status, StatusCode::CREATED);
@@ -35,7 +35,7 @@ async fn create_then_get_returns_the_documented_shape() {
 
 #[tokio::test]
 async fn retry_replays_the_same_bytes() {
-    let app = App::in_memory().await;
+    let app = App::in_memory();
     let first = app.create("k1", ONE).await;
     // Same command with different formatting and an unknown field.
     let retry = app
@@ -50,7 +50,7 @@ async fn retry_replays_the_same_bytes() {
 
 #[tokio::test]
 async fn domain_failures_map_to_their_status_and_code() {
-    let app = App::in_memory().await;
+    let app = App::in_memory();
     app.create("k1", ONE).await;
     let too_large = format!(r#"{{"id":"w1","name":"{}"}}"#, "n".repeat(70_000));
 
@@ -94,7 +94,7 @@ async fn domain_failures_map_to_their_status_and_code() {
 
 #[tokio::test]
 async fn failures_keep_the_headers_that_explain_them() {
-    let app = App::in_memory().await;
+    let app = App::in_memory();
     let request = Request::delete("/widgets").body(Body::empty()).unwrap();
     let reply = app.send(request).await;
     assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED);
@@ -104,7 +104,7 @@ async fn failures_keep_the_headers_that_explain_them() {
 
 #[tokio::test]
 async fn validation_reports_every_field() {
-    let app = App::in_memory().await;
+    let app = App::in_memory();
     let mut request = create_request("k1", r#"{"id":"bad id"}"#);
     request
         .headers_mut()
@@ -132,7 +132,7 @@ async fn validation_reports_every_field() {
 
 #[tokio::test]
 async fn create_requires_an_idempotency_key() {
-    let app = App::in_memory().await;
+    let app = App::in_memory();
     let mut request = create_request("unused", ONE);
     request.headers_mut().remove("idempotency-key");
 
@@ -143,7 +143,7 @@ async fn create_requires_an_idempotency_key() {
 
 #[tokio::test]
 async fn malformed_request_ids_are_replaced() {
-    let app = App::in_memory().await;
+    let app = App::in_memory();
     let mut request = create_request("k1", ONE);
     let long = "x".repeat(65);
     request
@@ -156,7 +156,7 @@ async fn malformed_request_ids_are_replaced() {
 
 #[tokio::test]
 async fn list_pages_until_the_cursor_is_absent() {
-    let app = App::in_memory().await;
+    let app = App::in_memory();
     for id in ["a", "b", "c"] {
         app.create(id, &format!(r#"{{"id":"{id}","name":"n"}}"#))
             .await;
@@ -180,7 +180,7 @@ async fn server_faults_stay_opaque() {
         (FaultyStore::Hangs, 503, "unavailable"),
         (FaultyStore::Panics, 500, "internal"),
     ] {
-        let reply = App::local(store).await.get("/widgets/w1").await;
+        let reply = App::local(store).get("/widgets/w1").await;
         assert_eq!(reply.status, status, "{store:?}");
         assert_eq!(reply.json()["code"], code);
         assert!(!reply.body.contains("hunter2"));
@@ -190,7 +190,7 @@ async fn server_faults_stay_opaque() {
 
 #[tokio::test]
 async fn readiness_follows_storage_and_shutdown() {
-    let app = App::in_memory().await;
+    let app = App::in_memory();
     assert_eq!(app.get("/readyz").await.status, StatusCode::OK);
     app.stopping.cancel();
     assert_eq!(
@@ -199,7 +199,7 @@ async fn readiness_follows_storage_and_shutdown() {
     );
     assert_eq!(app.get("/livez").await.status, StatusCode::OK);
 
-    let broken = App::local(FaultyStore::Unavailable).await;
+    let broken = App::local(FaultyStore::Unavailable);
     assert_eq!(
         broken.get("/readyz").await.status,
         StatusCode::SERVICE_UNAVAILABLE
@@ -209,7 +209,7 @@ async fn readiness_follows_storage_and_shutdown() {
 
 #[tokio::test(start_paused = true)]
 async fn abandoned_requests_are_still_counted() {
-    let app = App::local(FaultyStore::Hangs).await;
+    let app = App::local(FaultyStore::Hangs);
     let abandoned = timeout(Duration::from_secs(1), app.get("/widgets/w1")).await;
     assert!(abandoned.is_err());
     let labels = r#"{method="GET",route="/widgets/{id}",status="499"}"#;
@@ -218,7 +218,7 @@ async fn abandoned_requests_are_still_counted() {
 
 #[tokio::test]
 async fn metrics_label_routes_not_paths() {
-    let app = App::in_memory().await;
+    let app = App::in_memory();
     app.get("/widgets/secret-id").await;
     app.get("/unknown/path").await;
     let odd = Request::builder()
