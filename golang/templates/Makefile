@@ -82,8 +82,8 @@ vuln: ## Report known vulnerabilities in reachable code.
 build: ## Compile all packages without cgo.
 	CGO_ENABLED=0 go build ./...
 
-run: ## Run the application locally.
-	APP_ENV=development go run ./cmd/$(APP)
+run: ## Run the application locally with the settings from .env.
+	set -a; if [ -f .env ]; then . ./.env; fi; set +a; go run ./cmd/$(APP)
 
 verify: tidy-check fmt-check gen-check lint boundary-check vet test race vuln build ## Run the full gate.
 	@echo "verify: OK"

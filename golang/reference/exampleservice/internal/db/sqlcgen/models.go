@@ -5,18 +5,17 @@
 package sqlcgen
 
 import (
-	"database/sql"
 	"time"
 )
 
 type IdempotencyKey struct {
 	TenantID       string
-	Route          string
+	Subject        string
+	Operation      string
 	IdempotencyKey string
-	RequestHash    string
-	ResponseStatus sql.NullInt32
+	RequestHash    []byte
+	ResponseStatus int32
 	ResponseBody   []byte
-	CreatedAt      time.Time
 	ExpiresAt      time.Time
 }
 
