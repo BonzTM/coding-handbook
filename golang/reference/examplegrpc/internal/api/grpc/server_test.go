@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"strings"
@@ -277,7 +278,8 @@ func TestOnlyHealthSkipsAuthentication(t *testing.T) {
 			t.Fatal(err)
 		}
 		request := &reflectionpb.ServerReflectionRequest{MessageRequest: &reflectionpb.ServerReflectionRequest_ListServices{}}
-		if err := s.Send(request); err != nil {
+		// Send returns io.EOF when the server has already refused the stream. Recv has the status.
+		if err := s.Send(request); err != nil && !errors.Is(err, io.EOF) {
 			t.Fatal(err)
 		}
 		if _, err := s.Recv(); status.Code(err) != want {
