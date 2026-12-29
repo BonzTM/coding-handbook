@@ -70,7 +70,7 @@ Separate a failure of one message from an outage.
 - `invalid` and `permanent` go to the dead-letter store at once.
 - Alert on dead-letter depth. Every service has a documented redrive command.
 - An event whose type the consumer does not know is `invalid`. A consumer that skips it loses data without a trace.
-- Redrive one message in each transaction, oldest first. Give it a new broker message ID, or the broker drops it as a duplicate and the event is lost. Reset only the inbox record of the consumer that failed, or the other consumers apply the event again.
+- Redrive one message in each transaction, oldest first. Give it a new broker message ID, or the broker drops it as a duplicate and the event is lost. Reset only the inbox record of the consumer that failed, or the other consumers apply the event again. If the broker answers but refuses one message, keep it, continue with the next one, and end with a nonzero exit code that names each message that stayed. Stop at once only when the broker does not answer.
 
 ### Ordering
 

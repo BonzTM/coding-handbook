@@ -40,6 +40,8 @@ func TestLoadRejects(t *testing.T) {
 		"certificate without key":      {map[string]string{"GRPC_TLS_CERT_FILE": "tls.crt"}, "together"},
 		"client CA without TLS":        {map[string]string{"GRPC_TLS_CLIENT_CA_FILE": "ca.crt"}, "needs GRPC_TLS_CERT_FILE"},
 		"port out of range":            {map[string]string{"GRPC_PORT": "70000"}, "GRPC_PORT must be a port number"},
+		"no concurrent calls":          {map[string]string{"GRPC_MAX_CONCURRENT_CALLS": "0"}, "GRPC_MAX_CONCURRENT_CALLS must be from 1"},
+		"no connections":               {map[string]string{"GRPC_MAX_CONNECTIONS": "0"}, "GRPC_MAX_CONNECTIONS must be positive"},
 		"duration without a unit":      {map[string]string{"GRPC_CALL_TIMEOUT": "10"}, "GRPC_CALL_TIMEOUT must be a duration"},
 	} {
 		t.Run(name, func(t *testing.T) {

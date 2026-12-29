@@ -56,10 +56,42 @@ type streamWithContext struct {
 
 func (s streamWithContext) Context() context.Context { return s.ctx }
 
+// interruptible ends a stream that waits for its client at the deadline of the
+// server. The stream of gRPC knows only the deadline of the client.
+func interruptible(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+	if isHealthCheck(info.FullMethod) {
+		return handler(srv, ss)
+	}
+	return handler(srv, interruptibleStream{ss})
+}
+
+type interruptibleStream struct{ grpc.ServerStream }
+
+func (s interruptibleStream) RecvMsg(m any) error {
+	return within(s.Context(), func() error { return s.ServerStream.RecvMsg(m) })
+}
+
+func (s interruptibleStream) SendMsg(m any) error {
+	return within(s.Context(), func() error { return s.ServerStream.SendMsg(m) })
+}
+
+// within returns at the end of ctx. The work then ends with the stream, after the
+// handler returned.
+func within(ctx context.Context, work func() error) error {
+	done := make(chan error, 1)
+	go func() { done <- work() }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return status.FromContextError(ctx.Err()).Err()
+	}
+}
+
 func isHealthCheck(method string) bool { return strings.HasPrefix(method, "/grpc.health.v1.Health/") }
 
-// exceptHealth lets the platform probe the service without a token and without
-// a log record for each probe.
+// exceptHealth lets the platform probe a busy service, without a token and without a
+// log record for each probe. A Watch stays open longer than a call.
 func exceptHealth(l layer) layer {
 	return func(ctx context.Context, method string, next func(context.Context) error) error {
 		if isHealthCheck(method) {
@@ -125,6 +157,18 @@ func recovery(logger *slog.Logger) layer {
 			}
 		}()
 		return next(ctx)
+	}
+}
+
+// concurrency refuses a call when too many are in progress. A queue would make every
+// call slow.
+func (s *server) concurrency(ctx context.Context, _ string, next func(context.Context) error) error {
+	select {
+	case s.slots <- struct{}{}:
+		defer func() { <-s.slots }()
+		return next(ctx)
+	default:
+		return s.fail(ctx, errOverloaded)
 	}
 }
 

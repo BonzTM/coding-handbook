@@ -4,17 +4,24 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"time"
 
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/protoadapt"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/example/examplegrpc/internal/core"
 	"github.com/example/examplegrpc/internal/telemetry"
 )
 
-const errorDomain = "examplegrpc"
+const (
+	errorDomain        = "examplegrpc"
+	overloadRetryDelay = time.Second
+)
+
+var errOverloaded = errors.New("too many calls in progress")
 
 // toStatus is the only place that turns an error into a code. Its message is
 // fixed text, because the text of an error can hold internal detail.
@@ -40,6 +47,11 @@ func toStatus(ctx context.Context, err error) *status.Status {
 	case errors.Is(err, core.ErrNameTaken):
 		return withDetail(codes.AlreadyExists, "another widget already has this name",
 			&errdetails.ErrorInfo{Reason: "WIDGET_NAME_TAKEN", Domain: errorDomain})
+	case errors.Is(err, errOverloaded):
+		// The detail tells this from a message over the size limit, which has the same
+		// code and which no retry can help.
+		return withDetail(codes.ResourceExhausted, "too many calls are in progress",
+			&errdetails.RetryInfo{RetryDelay: durationpb.New(overloadRetryDelay)})
 	case errors.Is(err, core.ErrUnavailable):
 		return status.New(codes.Unavailable, "a required dependency does not answer")
 	default:

@@ -69,7 +69,7 @@ func consume(t *testing.T, body string) (logs, spans string) {
 	broker := &oneMessage{body: make(chan []byte, 1), returned: make(chan struct{})}
 	broker.body <- []byte(body)
 	consumer, err := messaging.NewConsumer(messaging.ConsumerDeps{
-		Receiver: broker, Inbox: store, DeadLetters: store, Workers: 1,
+		Receiver: broker, Inbox: store, DeadLetters: store, Store: openCheck(t, d.app), Workers: 1,
 		Logger: telemetry.NewLogger(lines, telemetry.Identity{Service: "exampleworker"}, slog.LevelDebug),
 		Tracer: sdktrace.NewTracerProvider(sdktrace.WithSyncer(telemetry.WithoutData(exported))), Meter: noopmetric.NewMeterProvider(),
 	})

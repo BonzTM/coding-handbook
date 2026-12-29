@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/example/exampleworker/internal/core"
 	"github.com/example/exampleworker/internal/db/sqlcgen"
@@ -42,14 +43,6 @@ var (
 // and each of them processes every event.
 func NewPostgres(pool *sql.DB, consumer string, now func() time.Time) *Postgres {
 	return &Postgres{pool: pool, consumer: consumer, now: now}
-}
-
-// Ping reports whether the database answers.
-func (p *Postgres) Ping(ctx context.Context) error {
-	if err := p.pool.PingContext(ctx); err != nil {
-		return failed("ping the database", err)
-	}
-	return nil
 }
 
 // inTx commits when work returns nil, and rolls back on an error or a panic.
@@ -246,8 +239,8 @@ func (p *Postgres) Redrive(ctx context.Context, limit int, publish func(context.
 				return nil
 			}
 			found = true
-			// No message ID: the broker must not take this for a duplicate.
-			if err := publish(ctx, messaging.Message{Topic: rows[0].Topic, Body: rows[0].Body}); err != nil {
+			// A new ID: with the ID of the event, the broker drops this as a duplicate.
+			if err := publish(ctx, messaging.Message{ID: uuid.NewV7().String(), Topic: rows[0].Topic, Body: rows[0].Body}); err != nil {
 				return err
 			}
 			if err := q.DeleteDeadLetter(ctx, rows[0].Position); err != nil {

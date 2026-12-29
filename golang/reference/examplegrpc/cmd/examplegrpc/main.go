@@ -19,6 +19,8 @@ import (
 	"time"
 	"uuid"
 
+	"golang.org/x/net/netutil"
+
 	grpcapi "github.com/example/examplegrpc/internal/api/grpc"
 	"github.com/example/examplegrpc/internal/auth"
 	"github.com/example/examplegrpc/internal/config"
@@ -125,6 +127,7 @@ func serve(ctx context.Context, stdout io.Writer, id telemetry.Identity) error {
 		logger.LogAttrs(ctx, slog.LevelWarn, "authentication is off; every call runs as the development caller")
 	}
 	process.Readiness = telemetry.NewReadiness(checks...)
+	deps.Readiness = process.Readiness
 	if err := listen(ctx, cfg, deps, process); err != nil {
 		return err
 	}
@@ -138,6 +141,7 @@ func listen(ctx context.Context, cfg config.Config, deps grpcapi.Deps, process *
 		return err
 	}
 	process.OnDrain = health.Shutdown
+	process.Tasks = append(process.Tasks, health.Run)
 	var sockets net.ListenConfig
 	calls, err := sockets.Listen(ctx, "tcp", cfg.GRPC.Addr)
 	if err != nil {
@@ -148,7 +152,7 @@ func listen(ctx context.Context, cfg config.Config, deps grpcapi.Deps, process *
 		return fmt.Errorf("listen for probes: %w", err)
 	}
 	process.Servers = []runtime.Server{
-		runtime.GRPC(server, calls),
+		runtime.GRPC(server, netutil.LimitListener(calls, cfg.GRPC.MaxConnections), health.EndWatches),
 		runtime.HTTP(&http.Server{Handler: runtime.Probes(process.Readiness), ReadHeaderTimeout: readHeaderTimeout}, probes),
 	}
 	return nil
