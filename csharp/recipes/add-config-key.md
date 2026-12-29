@@ -1,22 +1,22 @@
 # Recipe: Add Config Key
 
-Use this when a feature needs a new runtime setting (a tuning knob, a feature flag, a timeout, or a secret) that the process reads at startup.
-
-Governing doc: [`csharp/foundations/configuration.md`](../foundations/configuration.md).
+Use this for a new setting: a timeout, a limit, a flag or a secret. [configuration.md](../foundations/configuration.md) has the rules.
 
 ## Files To Touch
 
-- the owning options class — `src/Orders.Api/Options/<Area>Options.cs` for host-level settings, or the Infrastructure options class for client/database settings
-- `src/Orders.Api/Program.cs` — only if this is a brand-new options class that needs registration
-- `appsettings.json` — the key with a safe, committed default (never a secret)
-- options tests (happy path + a missing/malformed failure case)
-- the project README config-key table (same key, same description)
+- the options class of the area, or a new `<Section>Options.cs` beside the code that uses it
+- the registration, for a new class only
+- `appsettings.json`
+- the table in the project README
+- the manifest, if the deployment sets it
+- a test
 
 ## Steps
 
-1. Add the typed property to the right options class. Use `TimeSpan` for timeouts/intervals, `int`/`long` for counts/sizes, `Uri` for addresses, an enum for closed sets — never a bare `string` for something with a fixed range. Group it into the options class that owns the area (`FulfillmentOptions`, `DatabaseOptions`); create a new class only for a genuinely new area.
-2. Put the default in exactly one place: the property initializer in the options class (`public int WorkerConcurrency { get; set; } = 4;`), so defaults stay a single reviewable source of truth, not scattered literals. Omit the initializer only for genuinely required values (including all secrets) that must have no fallback.
-3. Bind it in ONE place. A new options class is registered once in the composition root:
+1. Add a typed property. Use `TimeSpan` for a time, `Uri` for an address, an enum for a choice.
+2. Give the default in the initializer of the property, and nowhere else in the code. `appsettings.json` repeats it, so that an operator sees every key. A required value has no default.
+3. Validate it with an attribute: `[Required]`, `[Range]`, `[Url]`. For a rule over two keys, write an `IValidateOptions<T>` that names both. Never repair a wrong value silently.
+4. Register a new class once:
 
    ```csharp
    builder.Services.AddOptions<FulfillmentOptions>()
@@ -25,22 +25,18 @@ Governing doc: [`csharp/foundations/configuration.md`](../foundations/configurat
        .ValidateOnStart();
    ```
 
-   Do not add `builder.Configuration["..."]` or `Environment.GetEnvironmentVariable` lookups anywhere else. Environment variables override `appsettings.json` by the standard provider order using the `Section__Key` naming (`Fulfillment__DispatchTimeout=00:00:10`).
-4. VALIDATE it fail-fast. Annotate with DataAnnotations (`[Required]`, `[Range(1, 64)]`, `[Url]`); `ValidateOnStart` aborts the host before it listens, with an `OptionsValidationException` naming the member. Cross-property invariants (`MaxIdle <= MaxOpen`) go in an `IValidateOptions<T>` implementation whose failure message names both keys. Never silently correct a bad value.
-5. Separate secrets from tuning knobs. A secret has no default, appears in `appsettings.json` **only as documentation of the key path with an empty value — or not at all**, is `[Required]`, and its VALUE is never logged or echoed — only its key name on failure. Locally it comes from `dotnet user-secrets`; in deployment, from env vars or mounted files. Define provenance and rotation per [../operations/security.md](../operations/security.md).
-6. Document it in `appsettings.json` AND the README config-key table in the same change, with a safe, realistic example value. The two must describe the same key identically.
+5. For a secret: `[Required]`, an empty value in `appsettings.json`, and "yes" in the secret column of the README. Locally it comes from `dotnet user-secrets`, and in production from the secret store ([security.md](../operations/security.md#secrets)). Decide how a new value reaches the process.
+6. Inject `IOptions<T>`.
 
 ## Invariants To Preserve
 
-- no lazy or scattered `IConfiguration`/`Environment.GetEnvironmentVariable` reads in endpoints, repositories, or workers — consumers take `IOptions<T>` (or `IOptionsMonitor<T>` where live reload is deliberate) via constructor injection
-- required values (and all secrets) fail fast at startup, before the host listens, with a message naming the key; no silent fallback on missing or malformed input
-- `appsettings.json` and the README config-key table stay in sync — same keys, same descriptions
-- secrets carry no default, never live in `appsettings.json`, and their values never reach a log line, error message, or exception dump
-- no static config classes and no config reads in static initializers
+- One place reads the key.
+- A wrong value stops the start, before the listener opens. The message names the key, never the value of a secret.
+- The options class, `appsettings.json` and the README agree on the name and the default.
+- A renamed key breaks deployments. Read the old one for one release, and announce it.
 
 ## Proof
 
-- an options test for the happy path (defaults applied, env-shaped override wins) using `ConfigurationBuilder` + `AddInMemoryCollection` and the same `Bind`/validate chain as production
-- a failure test asserting a malformed or missing-required value throws `OptionsValidationException` with the member-named message
-- run `pwsh ./verify.ps1`
-- startup smoke: launch the service with the required key unset and confirm it aborts before opening listeners with an actionable, key-named message — e.g. `Fulfillment__WorkerConcurrency=0 dotnet run --project src/Orders.Api` exits non-zero and the error names `WorkerConcurrency` and its valid range (substitute your new key)
+- A test for the default, for an environment variable in the form `Fulfillment__DispatchTimeout`, and for a value outside the range.
+- A test that starts the host without a required value and sees its name in the `OptionsValidationException`.
+- `pwsh ./verify.ps1`

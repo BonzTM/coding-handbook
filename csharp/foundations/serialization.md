@@ -37,8 +37,14 @@ builder.Services.ConfigureHttpJsonOptions(options => OrdersJsonContext.Apply(opt
 public static OrderResponse ToResponse(this Order order) => new()
 {
     Id = order.Id.ToString(),
-    Status = order.Status,
+    ExternalReference = order.ExternalReference,
+    CustomerId = order.CustomerId,
+    Quantity = order.Quantity,
     Total = new MoneyResponse(order.Total.AmountMinor, order.Total.Currency),
+    Status = order.Status,
+    Version = order.Version,
+    CreatedAt = order.CreatedAt,
+    UpdatedAt = order.UpdatedAt,
 };
 ```
 
@@ -101,7 +107,7 @@ public static OrderResponse ToResponse(this Order order) => new()
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
 [JsonDerivedType(typeof(CardPayment), "card")]
 [JsonDerivedType(typeof(BankTransferPayment), "bank_transfer")]
-public abstract record Payment
+internal abstract record Payment
 {
     public required MoneyResponse Amount { get; init; }
 }

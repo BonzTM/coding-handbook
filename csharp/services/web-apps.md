@@ -1,69 +1,34 @@
 # Web Applications (Server-Rendered)
 
-Defaults for services that return HTML to browsers: Razor Pages, static assets, auth cookies, antiforgery, and browser-facing security — layered on top of the HTTP service shape.
+What Razor Pages add to an HTTP service: HTML, cookies, forms and static files. [http-services.md](http-services.md) still applies, and so do the [browser rules](../../platform/security.md#browsers) of the platform.
 
 ## Default Approach
 
-A server-rendered web app **is** an HTTP service plus an HTML boundary. Everything in [http-services.md](http-services.md) still applies: the endpoint contract, hardening timeouts, middleware order, pagination, and the ProblemDetails rules for any JSON endpoints it also exposes. This doc covers only what the HTML boundary adds.
-
-### Scope
-
-This shape is Razor Pages on the same host: server-rendered `.cshtml` pages, `wwwroot` static assets, cookie authentication. It deliberately does **not** cover single-page apps or JavaScript build pipelines — a SPA is a separate frontend artifact talking to a JSON API per [http-services.md](http-services.md), and its toolchain lives outside the .NET repo. If the spec says "web app" without qualification, Razor Pages is the default. Blazor (Server or WebAssembly) is not the default — it earns its place only when the spec demands rich stateful interactivity, and that is an ADR per [../decisions/architecture-decision-records.md](../decisions/architecture-decision-records.md) and [../decisions/framework-selection.md](../decisions/framework-selection.md). HTMX-style progressive enhancement over Razor Pages is allowed and is the first answer to "we need some interactivity".
-
-### Minimal Layout
+- Razor Pages is the default for "a web app" without more detail. For some interactivity, add HTMX and page handlers that return a partial. Every page works without JavaScript.
+- Blazor needs an ADR and a specification that asks for rich state in the page.
+- A single-page application is another project with its own tools. It uses the JSON API.
+- One host can serve `Pages/` and `Endpoints/`. Both use the same Core.
 
 ```text
 src/Orders.Api/
   Pages/
-    _ViewImports.cshtml          # @namespace, @addTagHelper
-    _ViewStart.cshtml            # Layout = "_Layout"
-    Shared/
-      _Layout.cshtml             # base layout: head, nav, flash, @RenderBody()
-      _Flash.cshtml              # partials: header, nav, flash
-    Orders/
-      Index.cshtml               # page + PageModel pairs per resource
-      Index.cshtml.cs
-      Create.cshtml
-      Create.cshtml.cs
+    _ViewStart.cshtml  _ViewImports.cshtml
+    Shared/_Layout.cshtml  Shared/_Flash.cshtml
+    Orders/Create.cshtml  Orders/Create.cshtml.cs
     Error.cshtml
-  wwwroot/                       # css, images, small js — served via MapStaticAssets
+  wwwroot/
 ```
 
-A repo serving both HTML pages and a JSON API keeps them on one host: `Pages/` for HTML, `Endpoints/` for JSON, sharing one `Orders.Core`.
+### Pages
 
-### Razor Pages And Layout
+- `@value` encodes HTML. That is the defense against script injection. `Html.Raw` and `HtmlString` turn it off. Use them only for text that the server itself built.
+- The `PageModel` has typed properties. Do not use `ViewData`. A view shows values and decides nothing.
+- The build compiles the pages, so the gate finds a broken one. Keep that default.
 
-- Razor's `@` expressions HTML-encode by default — contextual escaping is the primary XSS defense; keep it. `Html.Raw` (and `HtmlString` around user input) is the forbidden pattern that reintroduces XSS: reach for it only on values the server itself constructed from trusted parts.
-- The `PageModel` is the page's typed contract: expose typed properties (`IReadOnlyList<OrderSummary> Orders`), never `ViewData`-bag soup, and keep decisions in the model or core — views render, they do not decide.
-- Build pages from one `_Layout.cshtml` plus partials (`_Nav`, `_Flash`); `_ViewStart.cshtml` applies the layout, `_ViewImports.cshtml` holds the tag-helper and namespace imports once.
-- A broken page fails at build, not first render: keep `<RazorCompileOnBuild>` on its default (build-time compilation) so template errors surface in `pwsh ./verify.ps1`, not in production.
-
-```csharp
-public sealed class IndexModel(IOrderService orders) : PageModel
-{
-    public IReadOnlyList<OrderSummary> Orders { get; private set; } = [];
-
-    public async Task OnGetAsync(CancellationToken cancellationToken) =>
-        Orders = await orders.ListRecentAsync(cancellationToken);
-}
-```
-
-### Static Assets
-
-- Serve `wwwroot` with `app.MapStaticAssets()` (and `.WithStaticAssets()` on the Razor Pages mapping): assets are compressed at build time, content-fingerprinted, and served with `Cache-Control: immutable` plus ETags — the fingerprint pipeline that had to be hand-built in other stacks is the framework default here.
-- Reference assets through the built-in `<link>`/`<script>`/`<img>` tag helpers with `~/` paths so the fingerprinted URLs are emitted for you. Never hardcode a fingerprinted filename, and never serve mutable content under an immutable URL.
-- HTML responses stay `no-cache` (revalidate every navigation); only fingerprinted asset URLs are long-lived.
-- Keep `X-Content-Type-Options: nosniff` on every response (see Security Headers).
-
-### Forms And The PRG Pattern
-
-- Bind with `[BindProperty]` to a form DTO carrying DataAnnotations; on `!ModelState.IsValid`, `return Page()` — re-render with field errors (`asp-validation-for`) and the user's input preserved. A validation failure is a re-render, not a redirect that loses their work.
-- Successful state-changing posts follow Post/Redirect/Get: `RedirectToPage` to the result page, so refresh never replays the write.
-- One-shot notices ("saved", "deleted") ride `TempData` — set before the redirect, cleared on first read, rendered by `_Flash.cshtml`.
-- The body-size cap and validation stance from [http-services.md](http-services.md) apply to form posts unchanged.
+### Forms
 
 ```csharp
-public sealed class CreateModel(IOrderService orders) : PageModel
+public sealed class CreateModel(OrderService orders) : PageModel
 {
     [BindProperty]
     public CreateOrderForm Form { get; set; } = new();
@@ -72,21 +37,22 @@ public sealed class CreateModel(IOrderService orders) : PageModel
     {
         if (!ModelState.IsValid)
         {
-            return Page();
+            return Page(); // the input and the messages stay
         }
 
-        var id = await orders.CreateAsync(Form.ToCommand(), cancellationToken);
+        var order = await orders.CreateAsync(User.RequiredCaller(), Form.ToDomain(), cancellationToken);
         TempData["Flash"] = "Order created.";
-        return RedirectToPage("Details", new { id });
+        return RedirectToPage("Details", new { id = order.Id });
     }
 }
 ```
 
-### Sessions And Authentication State
+- Bind to a form type with attributes, never to an entity. A client could set any property of it.
+- After a successful write, redirect. A reload then does not send the form again.
+- `TempData` holds one short message for the next page.
+- `OnGet` never changes anything. Browsers and link scanners call it without asking, and the antiforgery check does not cover it.
 
-- Default: ASP.NET Core cookie authentication. The cookie carries an encrypted, signed auth ticket (identity + claims) protected by Data Protection — no server-side session store to run, no JWT-in-cookie hazards.
-- When the app needs server-side revocation ("log out everywhere", instant privilege changes) or the claims set grows past cookie size, plug an `ITicketStore` (`CookieAuthenticationOptions.SessionStore`): the cookie shrinks to an opaque key and tickets live server-side, revocable — that is this stack's server-session escape hatch, not a reason to reach for `ISession`.
-- Cookie flags are explicit, not defaulted, set in one place in `Program.cs`:
+### Sessions
 
 ```csharp
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
@@ -95,72 +61,52 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         options.Cookie.Name = "__Host-orders";
         options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
         options.Cookie.HttpOnly = true;
-        options.Cookie.SameSite = SameSiteMode.Lax; // Strict where the UX tolerates it
+        options.Cookie.SameSite = SameSiteMode.Lax;
         options.ExpireTimeSpan = TimeSpan.FromHours(8);
-        options.SlidingExpiration = true;
-        options.LoginPath = "/Account/Login";
     });
 ```
 
-- `SignInAsync` on login issues a fresh ticket and `SignOutAsync` on logout clears it — fixation and stale-privilege defense. Call `SignInAsync` again after any privilege change so the ticket's claims match reality.
-- The auth cookie holds identity and small UI state (flash via `TempData`), not domain data. If it belongs in the database, it does not belong in a cookie. Do not enable the `ISession`/`AddSession` middleware to smuggle domain state — that is the forbidden pattern here.
-- Cookie auth, antiforgery, and `TempData` all ride the Data Protection key ring. Multi-instance deployments must persist and share the key ring, or every deploy logs out every user and breaks in-flight forms — see [../operations/deployment.md](../operations/deployment.md).
+- The cookie holds an encrypted ticket with the identity. Users sign in at the identity provider (`AddOpenIdConnect`), and the tokens stay on the server.
+- When a session must end at once, or the claims become too large, set an `ITicketStore`. The cookie then holds only a key, and you can delete the ticket.
+- Call `SignInAsync` at sign-in and after each change of rights, and `SignOutAsync` at sign-out. An old ticket would keep the old rights. [Record each of them](../../platform/security.md#audit).
+- Do not store domain data in the cookie, in `TempData` or in `ISession`. It belongs in the database.
+- Several replicas share the Data Protection keys ([security.md](../operations/security.md#data-protection)). Otherwise each deployment signs everyone out and breaks open forms.
 
 ### Antiforgery
 
-- Razor Pages ships CSRF defense on by default: the form tag helper (`<form method="post">`) injects the antiforgery token automatically, and the runtime validates it on every unsafe method (POST/PUT/DELETE) for pages. Do not turn this off; there is nothing to wire.
-- Exempt webhook-style endpoints explicitly and individually (`[IgnoreAntiforgeryToken]` on that one page, or keep webhooks on JSON endpoints where token auth applies) — never by disabling validation app-wide.
-- Minimal-API endpoints in the same host that accept form posts need `builder.Services.AddAntiforgery()` + `app.UseAntiforgery()` and an explicit token in the form; prefer keeping browser forms on Razor Pages where validation is automatic.
-- GET handlers (`OnGet*`) must not mutate state — that invariant is what makes the whole antiforgery model sound.
+- `<form method="post">` adds the token, and Razor Pages checks it for every unsafe method. Do not turn it off.
+- A webhook gets its own exception, or better a JSON endpoint with a token. Never an exception for the application.
+- A Minimal API endpoint that takes a form needs `AddAntiforgery()`, `UseAntiforgery()` and the token in the form. Prefer a page.
+
+### Static Files
+
+- `MapStaticAssets()` compresses the files, adds a hash to the names and lets browsers keep them. Link with `~/` in the tag helpers, so that the page gets the name with the hash. Never write such a name by hand.
+- An HTML page has `Cache-Control: no-cache`, and `no-store` when it shows personal data.
 
 ### Security Headers
 
-Set once, in middleware, for every HTML response:
+- `SecurityHeadersMiddleware` of the reference sets the [platform headers](../../platform/http-contract.md#headers-and-limits). Add `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'`. It is the second defense after the encoding.
+- Loosen one directive at a time, with a reason. Do not allow `unsafe-inline`.
+- A page of the same origin needs no CORS.
 
-- `Content-Security-Policy` — start at `default-src 'self'; frame-ancestors 'none'` and loosen per directive with justification; a real CSP is the second XSS layer behind Razor encoding.
-- `X-Content-Type-Options: nosniff`
-- `Referrer-Policy: strict-origin-when-cross-origin`
+### Error Pages
 
-```csharp
-app.Use(async (context, next) =>
-{
-    context.Response.Headers["Content-Security-Policy"] =
-        "default-src 'self'; frame-ancestors 'none'";
-    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
-    context.Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
-    await next(context);
-});
-```
-
-A same-origin web app needs **no CORS middleware** — the CORS stance in [http-services.md](http-services.md) applies unchanged. `UseHsts` follows the transport-security rule there: only when this host terminates TLS.
-
-### Progressive Enhancement
-
-Interactivity is added HTMX-style: small JS in `wwwroot` posting to page handlers or fetching HTML fragments, with every page still functional without it. Named page handlers (`OnGetRowAsync` returning `Partial("_OrderRow", model)`) serve the fragments. The moment someone proposes a client-side router, a bundler, or component state on the server, that is a SPA or Blazor conversation — out of this doc's scope and into an ADR.
-
-### HTML Error Pages
-
-Browser-facing errors render a friendly error page instead of the JSON envelope: `app.UseExceptionHandler("/Error")` plus `app.UseStatusCodePagesWithReExecute("/Error/{0}")` for a styled 404 and a generic 500. JSON endpoints in the same host keep ProblemDetails. The logging rule is unchanged from [../foundations/errors-and-logging.md](../foundations/errors-and-logging.md): log once at the boundary, and never leak internal detail (stack traces, SQL, dependency names) into the page body — `UseDeveloperExceptionPage` behavior must never reach production.
+`UseExceptionHandler("/Error")` and `UseStatusCodePagesWithReExecute("/Error/{0}")` show a page with the request ID and without details. JSON endpoints of the same host keep the problem format.
 
 ## Common Mistakes And Forbidden Patterns
 
-- `Html.Raw` (or `HtmlString`) applied to user-influenced values to "fix" encoding — guaranteed XSS surface.
-- String-concatenated HTML in C# instead of Razor's contextual encoding.
-- A state-changing `OnGet` handler — it breaks antiforgery, caching, and prefetch safety at once.
-- Auth cookies without `Secure`/`HttpOnly`/`SameSite`, or a ticket that survives logout or privilege changes.
-- Domain data accumulating in `TempData`, `ISession`, or ticket claims instead of the database.
-- Disabling antiforgery validation app-wide because one webhook endpoint needed an exemption.
-- An ephemeral Data Protection key ring on a multi-instance deployment — every deploy becomes a mass logout plus antiforgery failures.
-- Hand-rolled asset fingerprinting or hardcoded fingerprinted filenames next to `MapStaticAssets`, or HTML served with long-lived cache headers.
-- A JSON ProblemDetails body rendered to a browser page, or a stack trace rendered into HTML.
-- Reaching for Blazor because it is "the .NET way" without the ADR the escape hatch requires.
+- `Html.Raw` on text of a user, or HTML that C# code joins.
+- A `GET` that changes data.
+- A cookie without `Secure`, `HttpOnly` or `SameSite`.
+- Antiforgery turned off for all pages because of one webhook.
+- A key ring in the container.
 
 ## Verification And Proof
 
-- page tests through `WebApplicationFactory<Program>` asserting rendered HTML fragments and `Content-Type: text/html`
-- an antiforgery negative test: a POST without the token is rejected (`400`), and the form tag helper emits the hidden token field
-- cookie-flag assertions on the auth cookie (`Secure`, `HttpOnly`, `SameSite`, `__Host-` prefix)
-- an XSS probe test: user input containing `<script>` round-trips encoded in the rendered page
-- a PRG test: a valid POST answers with a redirect, an invalid POST re-renders with field errors and preserved input
-- negative test: no state-changing GET handler exists (route audit)
-- run `pwsh ./verify.ps1` — restore (locked), format-check, build (warnings-as-errors), test, audit; Razor build-time compilation makes template errors fail the build stage
+- `<script>` in an input appears encoded in the page.
+- A `POST` without the token gives 400.
+- The cookie has the prefix and all three flags. With a ticket store, the old cookie fails after the sign-out.
+- A valid form redirects. An invalid one shows its messages and keeps the input.
+- No `OnGet` handler changes data. Check the list of handlers.
+- Pages work with the keyboard and have labels. Run an accessibility check in the browser test.
+- Run `pwsh ./verify.ps1`.
