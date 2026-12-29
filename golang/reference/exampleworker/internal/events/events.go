@@ -60,10 +60,10 @@ type Event struct {
 func Parse(raw []byte) (Event, error) {
 	var e Event
 	if err := json.Unmarshal(raw, &e); err != nil {
-		return Event{}, fmt.Errorf("%w: %w", ErrInvalid, err)
+		return Event{}, malformed("envelope", err)
 	}
 	if e.SpecVersion != specVersion {
-		return e, fmt.Errorf("%w: specversion %q is not supported", ErrInvalid, e.SpecVersion)
+		return e, fmt.Errorf("%w: this specversion is not supported", ErrInvalid)
 	}
 	for name, value := range map[string]string{
 		"id": e.ID, "source": e.Source, "type": e.Type, "subject": e.Subject, "tenantid": e.TenantID,
@@ -76,6 +76,18 @@ func Parse(raw []byte) (Event, error) {
 		return e, fmt.Errorf("%w: attribute time is missing", ErrInvalid)
 	}
 	return e, nil
+}
+
+// malformed says where the JSON is wrong. The text of the decoder can quote the
+// data, and the dead letter has the complete message.
+func malformed(part string, err error) error {
+	if syntax, ok := errors.AsType[*jsontext.SyntacticError](err); ok {
+		return fmt.Errorf("%w: %s is not valid JSON at byte %d", ErrInvalid, part, syntax.ByteOffset)
+	}
+	if wrong, ok := errors.AsType[*json.SemanticError](err); ok {
+		return fmt.Errorf("%w: %s has a wrong value at byte %d", ErrInvalid, part, wrong.ByteOffset)
+	}
+	return fmt.Errorf("%w: %s", ErrInvalid, part)
 }
 
 const maxAttributeBytes = 255
@@ -94,11 +106,11 @@ type widgetData struct {
 // Decode returns the domain change of the event.
 func (e Event) Decode() (core.Change, error) {
 	if !slices.Contains(Consumed, e.Type) {
-		return core.Change{}, fmt.Errorf("%w: type %q is not known", ErrInvalid, e.Type)
+		return core.Change{}, fmt.Errorf("%w: this type is not known", ErrInvalid)
 	}
 	var data widgetData
 	if err := json.Unmarshal(e.Data, &data); err != nil {
-		return core.Change{}, fmt.Errorf("%w: data: %w", ErrInvalid, err)
+		return core.Change{}, malformed("data", err)
 	}
 	if data.Version < 1 {
 		return core.Change{}, fmt.Errorf("%w: data.version is missing", ErrInvalid)

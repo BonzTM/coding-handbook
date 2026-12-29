@@ -470,6 +470,12 @@ type outbox struct {
 
 func (o *outbox) Drain(ctx context.Context, limit int, publish func(context.Context, messaging.Message) error) (messaging.Drained, error) {
 	var done messaging.Drained
+	before := slices.Clone(o.messages)
+	defer func() {
+		if ctx.Err() != nil {
+			o.messages = before // the commit fails
+		}
+	}()
 	for len(o.messages) > 0 && done.Sent+done.DeadLettered < limit {
 		m := o.messages[0]
 		if err := publish(ctx, m); err == nil {
@@ -491,6 +497,7 @@ func (o *outbox) Drain(ctx context.Context, limit int, publish func(context.Cont
 
 type publisher struct {
 	down   atomic.Bool
+	takes  time.Duration
 	refuse string
 	sent   []string
 }
@@ -505,6 +512,11 @@ func (p *publisher) Answers(context.Context) error {
 func (p *publisher) Publish(ctx context.Context, m messaging.Message) error {
 	if err := p.Answers(ctx); err != nil {
 		return err
+	}
+	select {
+	case <-time.After(p.takes):
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 	if m.ID == p.refuse {
 		return errors.New("maximum payload exceeded")
@@ -556,6 +568,16 @@ func TestARefusedMessageDoesNotBlockTheOthers(t *testing.T) {
 			t.Errorf("dead letters = %v after %v refusals", o.letters, o.refusals)
 		}
 		expectOrder(t, p.sent, "120")
+	})
+}
+
+// Each publish takes two seconds, so a batch holds only some messages. Each batch
+// must commit, or the relay sends the first messages again and again.
+func TestASlowBrokerMakesProgress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &publisher{takes: 2 * time.Second}
+		relay(t, p, func() { time.Sleep(10 * time.Minute) })
+		expectOrder(t, p.sent, "")
 	})
 }
 

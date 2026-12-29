@@ -1,35 +1,35 @@
 # Checklist: PR Review
 
-Each box requires a diff, test, CI result, artifact, or linked decision.
+Each box needs evidence: a diff, a test, a CI result, an artifact or a decision.
 
 ## Intent And Architecture
 
-- [ ] PR states the user/operator outcome, scope, and excluded work.
-- [ ] Change Routing files and all sync surfaces are present in the diff.
-- [ ] `api -> core <- db`, feature ownership, and composition boundaries remain intact.
-- [ ] New dependency, public API, persistence, background work, or network behavior is justified.
-- [ ] Any invariant or hard-to-reverse change links an accepted ADR.
+- [ ] The description states the result for the user or operator, the scope, and what is not included.
+- [ ] The files of the matching [Change Routing](../AGENTS.md#change-routing) row changed together.
+- [ ] `api -> core <- db` still holds. Each feature owns its files.
+- [ ] A new dependency, public API, table, background task or network call has a reason.
+- [ ] A changed invariant or a decision that is hard to reverse links an accepted ADR.
 
 ## Correctness And Risk
 
-- [ ] External input is bounded and parsed from `unknown` before domain use.
-- [ ] Authentication, resource authorization, tenant isolation, and redaction are correct where applicable.
-- [ ] Async work has owner, timeout, cancellation, concurrency bound, and observed failure.
-- [ ] SQL is parameterized, rows parsed, transactions cleaned up, and migrations rollout-safe.
-- [ ] React behavior is semantic, keyboard accessible, and cleans up effects.
-- [ ] Compatibility, idempotency, retry, partial failure, and rollback are addressed.
+- [ ] External input is bounded and parsed before use.
+- [ ] Authentication, authorization, tenant isolation and redaction are correct.
+- [ ] Asynchronous work has an owner, a timeout, a signal, a limit and an observed failure.
+- [ ] SQL has parameters, rows are parsed, clients are released, and the migration fits the running version.
+- [ ] React uses semantic elements, works with the keyboard, and cleans up its effects.
+- [ ] Compatibility, idempotency, retries, partial failure and rollback are solved.
 
-## Maintainability And Proof
+## Maintainability
 
-- [ ] Functions have one primary responsibility and touched large functions were split or justified.
-- [ ] Names, types, comments, and exports state domain meaning without unsafe assertions.
-- [ ] Focused tests cover success plus material negative and cancellation paths.
-- [ ] Real boundary proof exists for PostgreSQL, emitted ESM, packed library, or deployed route as applicable.
-- [ ] Lockfile, generated, schema, migration, config, changelog, and runbook diffs are reviewed.
-- [ ] Suppressions are exact, local, explained, and no `@ts-ignore` or broad disable was added.
+- [ ] Each function has one responsibility. A large one that changed was split or has a reason.
+- [ ] Names, types, comments and exports carry the domain meaning. No assertion hides a gap.
+- [ ] Tests cover success, the important failures and cancellation.
+- [ ] The lockfile, generated files, schema, migration, configuration, changelog and runbook were read.
+- [ ] A suppression is exact, local and explained.
 
 ## Proof
 
-- [ ] CI clean install and `npm run verify` are green with zero warnings.
-- [ ] Required integration, security, accessibility, and rollout evidence is linked.
-- [ ] Reviewer can state how failure is detected, handled, observed, and recovered.
+- [ ] `npm run verify` is green in CI after a clean install, without a warning.
+- [ ] The real boundary is proven: PostgreSQL, the built service, the packed library or the deployed page.
+- [ ] Integration, security, accessibility and rollout evidence is linked where it applies.
+- [ ] The reviewer can say how a failure is detected, handled and repaired.

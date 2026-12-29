@@ -1,54 +1,35 @@
 # Data Modeling
 
-Domain modeling rules for preserving meaning across TypeScript, PostgreSQL, and wire boundaries.
+Domain types that keep their meaning across the database and the wire.
 
 ## Default Approach
 
-Model domain facts explicitly and translate them at every external boundary.
+Model domain facts explicitly. Translate them at each boundary.
 
 ### Domain Values
 
-- Use readonly object types for records and discriminated unions for finite states.
-- Represent absence deliberately: missing, `undefined`, `null`, and empty are different contracts.
-- With `exactOptionalPropertyTypes`, use `field?: T` only when omission is meaningful; use `field: T | null` when present-but-empty is meaningful.
-- Construct invariant-bearing values through functions that validate and return a domain value or typed failure.
-- Use branded IDs when accidental interchange between identical primitive representations is hazardous.
+- Use readonly object types, and a discriminated union for finite states. Two booleans can contradict each other.
+- A value with an invariant comes from a function that validates it.
+- Brand an identifier when a mix of two would be dangerous. See [type-system.md](type-system.md#generics-and-brands).
+- A domain object contains no Fastify request, database row, React state or Zod type.
 
-Domain objects do not carry Fastify requests, database rows, React state, or Zod internals. They represent business meaning after validation.
+### Literal Unions
 
-### Literal Unions Over Enums
-
-Use an `as const` value set when runtime iteration is required and derive the type from it. Use a plain union when runtime values are unnecessary:
+Derive the type from an `as const` list when you need the values at run time. Otherwise write a plain union:
 
 ```ts
 export const ORDER_STATUSES = ["pending", "paid", "cancelled"] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
-
-export type DeliveryChannel = "email" | "sms";
 ```
 
-Do not introduce a TypeScript `enum` by default. It emits or implies a runtime construct, can obscure the wire representation, and does not replace schema validation. Use an enum only when interoperating with an existing runtime API that requires it; isolate the conversion at that adapter.
+Do not use `enum`. It creates a runtime object, hides the wire value and validates nothing. The exception is a library that requires one. Convert it in that adapter.
 
-### Optionality Under Exact Types
+### Absent Values
 
-Omission and explicit null are separate domain facts:
+Missing, `null` and empty are different facts. Under `exactOptionalPropertyTypes`, `field?: string` permits omission, but not `undefined`.
 
-```ts
-type CreateWidget = Readonly<{
-  name: string;
-  description?: string;
-}>;
-
-type WidgetRecord = Readonly<{
-  id: WidgetId;
-  description: string | null;
-}>;
-
-const omitted: CreateWidget = { name: "Meter" };
-const cleared: WidgetRecord = { id: parseWidgetId("550e8400-e29b-41d4-a716-446655440000"), description: null };
-```
-
-Under `exactOptionalPropertyTypes`, `description?: string` permits absence, not `{ description: undefined }`. Use a patch union when an update must distinguish keep, set, and clear:
+- Use `field?: T` when omission has a meaning. Use `field: T | null` for a known empty value.
+- Use a union when an update must keep, set or clear a value:
 
 ```ts
 type DescriptionChange =
@@ -57,43 +38,23 @@ type DescriptionChange =
   | Readonly<{ kind: "clear" }>;
 ```
 
-### Collections And Mutation
+`Partial<T>` is not a patch contract. It does not say which fields are immutable.
 
-Prefer `ReadonlyArray`, `ReadonlyMap`, and readonly properties across module boundaries. Copy mutable caller-owned input when retaining it. Return new state from domain transitions unless measured performance requires controlled mutation.
+### Collections
 
-Choose a collection by semantics: array for ordered sequences, set for uniqueness, map for keyed lookup. Do not use plain objects as general-purpose maps when prototype keys or arbitrary external keys are possible.
-
-Readonly modeling makes ownership visible:
-
-```ts
-type OrderLine = Readonly<{
-  sku: string;
-  quantity: number;
-}>;
-
-type Order = Readonly<{
-  id: string;
-  lines: ReadonlyArray<OrderLine>;
-}>;
-
-export function addLine(order: Order, line: OrderLine): Order {
-  return { ...order, lines: [...order.lines, line] };
-}
-```
-
-Readonly is shallow. Copy nested input before retaining it, and do not expose a mutable alias through a supposedly immutable aggregate.
+- Expose `ReadonlyArray`, `ReadonlyMap` and readonly properties across a module boundary.
+- `Readonly` is shallow. Copy nested input that you keep, and return no mutable alias.
+- Return a new state from a transition: `{ ...order, lines: [...order.lines, line] }`. Mutate only for a measured reason.
+- Use a `Set` for uniqueness and a `Map` for lookup. A plain object with external keys can hit a prototype key.
 
 ### Identifiers And Money
 
-Treat identifiers as opaque strings after format validation; never infer authorization or chronology from an identifier unless that is its documented contract.
+- The server creates identifiers with `randomUUIDv7()` from `node:crypto`. An identifier is opaque. Derive no permission and no order from it.
+- Money is an integer in the minor unit plus an ISO 4217 code. The [HTTP contract](../../platform/http-contract.md#json) defines the wire form. Never use floating point. Define rounding at the business boundary.
 
-Represent money as an integer minor-unit amount plus an ISO currency code, or use an approved decimal representation. Binary floating point is forbidden for exact monetary arithmetic. Define rounding at the business boundary.
+### Results
 
-### State And Results
-
-Use discriminated unions so each state contains only valid fields. Expected business outcomes may return a result union; exceptional infrastructure failures use typed errors. Keep result alternatives finite and exhaustively handled.
-
-Use a result for an expected alternative the caller must branch on:
+Return a result when the caller must branch on an expected alternative. Keep the failures finite:
 
 ```ts
 type Result<T, E> =
@@ -102,56 +63,29 @@ type Result<T, E> =
 
 type ReserveFailure =
   | Readonly<{ code: "out_of_stock"; available: number }>
-  | Readonly<{ code: "unknown_sku" }>
-  | Readonly<{ code: "invalid_quantity" }>;
-
-type Reservation = Readonly<{ sku: string; quantity: number }>;
-
-export function reserve(
-  sku: string,
-  requested: number,
-  available: number | null,
-): Result<Reservation, ReserveFailure> {
-  if (!Number.isSafeInteger(requested) || requested < 1) {
-    return { ok: false, error: { code: "invalid_quantity" } };
-  }
-  if (available === null) {
-    return { ok: false, error: { code: "unknown_sku" } };
-  }
-  if (requested > available) {
-    return { ok: false, error: { code: "out_of_stock", available } };
-  }
-  return { ok: true, value: { sku, quantity: requested } };
-}
+  | Readonly<{ code: "unknown_sku" }>;
 ```
 
-Throw a typed error when PostgreSQL, the network, or an internal invariant prevents the function from evaluating the expected domain alternatives. Do not wrap every return in `Result`; reserve it for finite, actionable outcomes.
+Throw a typed error when the database, the network or an invariant prevents an answer. Do not wrap every return value.
 
-### Boundary Models
+### Boundary Models And Evolution
 
-Maintain separate wire DTO, database-row, and domain models when their meanings differ. Parse rows and payloads with Zod, then map explicitly. Duplication at a trust boundary is cheaper than coupling domain evolution to storage or transport accidents.
-
-### Evolution
-
-Add fields compatibly: readers tolerate allowed older shapes before writers require new ones. Migrations and API changes follow expand/migrate/contract. Define defaulting in one mapper, not differently across consumers.
+- Keep the wire DTO, the database row and the domain model apart when their meanings differ. Parse, then map. The duplication costs less than a domain that follows a storage detail.
+- A reader accepts the old shape before a writer requires the new one. See [contracts-and-compatibility.md](contracts-and-compatibility.md).
+- Set a default in one mapper, not in the route, the database and the UI.
 
 ## Common Mistakes And Forbidden Patterns
 
-- Reusing a database row or API DTO as the domain type.
-- `Partial<T>` as a patch contract without rules for omitted, null, and immutable fields.
-- Boolean pairs that permit contradictory state instead of one discriminant.
-- Mutable arrays or maps shared across owners.
-- Floating-point money or locale-formatted values in storage.
-- A branded type created solely through unchecked assertion at the boundary.
-- Defaults scattered among route, database, and UI code.
+- A database row or an API DTO as the domain type.
+- A mutable array or map that two owners share.
+- A locale-formatted value in storage.
+- A brand that comes from an unchecked assertion.
 
 ## Verification And Proof
 
-- Construction tests cover valid values and every invariant violation.
-- State transition tests prove impossible combinations cannot be produced.
-- Serialization and database mapping tests cover omission, null, empty, limits, and unknown fields.
-- Typecheck proves exhaustive handling of result and state unions.
-- Round-trip tests preserve domain meaning rather than incidental object identity.
-- Compatibility tests cover old-reader/new-writer and new-reader/old-writer cases where versions overlap.
+- Construction tests cover valid values and each violated invariant.
+- Transition tests prove that an impossible combination cannot exist. The type check proves that each union is handled completely.
+- Mapping tests cover omission, `null`, empty, limits and unknown members. A round trip keeps the meaning.
+- Where versions overlap, test the old reader with the new writer, and the reverse.
 
-Related: [type-system.md](type-system.md), [serialization.md](serialization.md), and [../services/database.md](../services/database.md).
+Related: [serialization](serialization.md) and [database](../services/database.md).

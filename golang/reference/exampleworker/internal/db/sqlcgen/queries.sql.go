@@ -119,6 +119,17 @@ func (q *Queries) DeleteFromOutbox(ctx context.Context, position int64) error {
 	return err
 }
 
+const limitIdleTime = `-- name: LimitIdleTime :exec
+SELECT set_config('idle_in_transaction_session_timeout', $1::text, true)
+`
+
+// This transaction only. The limit of the pool would end the session while the
+// broker is slow, and PostgreSQL would undo the deletions and the refusals.
+func (q *Queries) LimitIdleTime(ctx context.Context, milliseconds string) error {
+	_, err := q.db.ExecContext(ctx, limitIdleTime, milliseconds)
+	return err
+}
+
 const markProcessed = `-- name: MarkProcessed :execrows
 INSERT INTO inbox_events (consumer, source, id, attempts, processed_at) VALUES ($1, $2, $3, 0, now())
 ON CONFLICT (consumer, source, id) DO UPDATE SET processed_at = now()

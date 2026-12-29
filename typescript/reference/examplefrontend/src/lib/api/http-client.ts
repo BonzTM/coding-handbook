@@ -1,4 +1,4 @@
-import type { output, ZodType } from "zod/v4";
+import type { output, ZodType } from "zod";
 import { ApiError, mapHttpError } from "./errors.js";
 
 const MAX_RESPONSE_BYTES = 1_000_000;
@@ -16,13 +16,7 @@ export class ApiClient {
   readonly #timeoutMs: number;
 
   constructor(baseUrl: URL, timeoutMs = DEFAULT_TIMEOUT_MS) {
-    if (baseUrl.protocol !== "http:" && baseUrl.protocol !== "https:") {
-      throw new TypeError("API base URL must use HTTP or HTTPS");
-    }
-    if (!Number.isInteger(timeoutMs) || timeoutMs < 1) {
-      throw new TypeError("API timeout must be a positive integer");
-    }
-    this.#baseUrl = normalizeBaseUrl(baseUrl);
+    this.#baseUrl = baseUrl;
     this.#timeoutMs = timeoutMs;
   }
 
@@ -66,6 +60,8 @@ export class ApiClient {
       const requestInit: RequestInit = {
         method: options.method ?? "GET",
         headers: buildHeaders(options),
+        // The session cookie goes only to this application's own origin.
+        credentials: "same-origin",
         signal,
       };
       if (options.body !== undefined) {
@@ -108,14 +104,6 @@ function buildHeaders(options: RequestOptions): Headers {
     headers.set("content-type", "application/json");
   }
   return headers;
-}
-
-function normalizeBaseUrl(baseUrl: URL): URL {
-  const normalized = new URL(baseUrl);
-  if (!normalized.pathname.endsWith("/")) {
-    normalized.pathname = `${normalized.pathname}/`;
-  }
-  return normalized;
 }
 
 function assertJsonContentType(response: Response): void {

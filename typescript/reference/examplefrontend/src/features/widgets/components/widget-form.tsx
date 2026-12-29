@@ -5,6 +5,7 @@ import {
   type RefObject,
   type SyntheticEvent,
 } from "react";
+import { ApiError } from "../../../lib/api/errors.js";
 import {
   createWidgetFormSchema,
   type CreateWidgetForm,
@@ -12,35 +13,54 @@ import {
 import { useCreateWidget } from "../hooks/widget-queries.js";
 
 type FormErrors = Partial<Record<keyof CreateWidgetForm, string>>;
+type Submission = Readonly<{ content: string; idempotencyKey: string }>;
 
 export function WidgetForm(): ReactNode {
   const mutation = useCreateWidget();
   const [errors, setErrors] = useState<FormErrors>({});
   const nameRef = useRef<HTMLInputElement>(null);
+  const descriptionRef = useRef<HTMLTextAreaElement>(null);
+  const submission = useRef<Submission>(undefined);
+
+  /** A retry of the same values keeps the key, so it cannot create twice. */
+  function idempotencyKeyFor(values: CreateWidgetForm): string {
+    const content = JSON.stringify(values);
+    if (submission.current?.content !== content) {
+      submission.current = { content, idempotencyKey: crypto.randomUUID() };
+    }
+    return submission.current.idempotencyKey;
+  }
 
   function handleSubmit(
     event: SyntheticEvent<HTMLFormElement, SubmitEvent>,
   ): void {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const parsed = createWidgetFormSchema.safeParse({
-      name: form.get("name"),
-      description: form.get("description"),
-    });
+    const form = event.currentTarget;
+    const parsed = createWidgetFormSchema.safeParse(
+      Object.fromEntries(new FormData(form)),
+    );
     if (!parsed.success) {
-      setErrors(readErrors(parsed.error));
-      nameRef.current?.focus();
+      const found = readErrors(parsed.error);
+      setErrors(found);
+      const firstInvalid = found.name === undefined ? descriptionRef : nameRef;
+      firstInvalid.current?.focus();
       return;
     }
     setErrors({});
-    const id = crypto.randomUUID();
-    mutation.mutate({
-      id,
-      idempotencyKey: `create-${id}`,
-      name: parsed.data.name,
-      description:
-        parsed.data.description.length === 0 ? null : parsed.data.description,
-    });
+    const { name, description } = parsed.data;
+    mutation.mutate(
+      {
+        idempotencyKey: idempotencyKeyFor(parsed.data),
+        name,
+        description: description === "" ? null : description,
+      },
+      {
+        onSuccess: () => {
+          submission.current = undefined;
+          form.reset();
+        },
+      },
+    );
   }
 
   return (
@@ -49,11 +69,13 @@ export function WidgetForm(): ReactNode {
       {Object.keys(errors).length > 0 ? (
         <p role="alert">Correct the highlighted fields.</p>
       ) : null}
-      {mutation.isError ? (
-        <p role="alert">The widget could not be created. Try again.</p>
-      ) : null}
+      {mutation.isError ? <SubmitError error={mutation.error} /> : null}
       <form onSubmit={handleSubmit} noValidate>
-        <WidgetFields errors={errors} nameRef={nameRef} />
+        <WidgetFields
+          errors={errors}
+          nameRef={nameRef}
+          descriptionRef={descriptionRef}
+        />
         <button type="submit" disabled={mutation.isPending}>
           {mutation.isPending ? "Creating…" : "Create widget"}
         </button>
@@ -62,48 +84,67 @@ export function WidgetForm(): ReactNode {
   );
 }
 
+function SubmitError({ error }: Readonly<{ error: Error }>): ReactNode {
+  const problem = error instanceof ApiError ? error : undefined;
+  if (problem?.code === "widget_name_taken") {
+    return (
+      <p role="alert">A widget with that name exists. Use another name.</p>
+    );
+  }
+  return (
+    <p role="alert">
+      The widget could not be created. Try again.
+      {problem?.requestId === undefined
+        ? null
+        : ` Reference: ${problem.requestId}`}
+    </p>
+  );
+}
+
 function WidgetFields({
   errors,
   nameRef,
+  descriptionRef,
 }: Readonly<{
   errors: FormErrors;
   nameRef: RefObject<HTMLInputElement | null>;
+  descriptionRef: RefObject<HTMLTextAreaElement | null>;
 }>): ReactNode {
   return (
     <>
-      <div>
-        <label htmlFor="widget-name">Name</label>
-        <input
-          id="widget-name"
-          ref={nameRef}
-          name="name"
-          aria-invalid={errors.name === undefined ? undefined : true}
-          aria-describedby={
-            errors.name === undefined ? undefined : "name-error"
-          }
-          maxLength={100}
-        />
-        {errors.name === undefined ? null : (
-          <span id="name-error">{errors.name}</span>
-        )}
-      </div>
-      <div>
-        <label htmlFor="widget-description">Description</label>
-        <textarea
-          id="widget-description"
-          name="description"
-          aria-invalid={errors.description === undefined ? undefined : true}
-          aria-describedby={
-            errors.description === undefined ? undefined : "description-error"
-          }
-          maxLength={500}
-        />
-        {errors.description === undefined ? null : (
-          <span id="description-error">{errors.description}</span>
-        )}
-      </div>
+      <label htmlFor="widget-name">Name</label>
+      <input
+        id="widget-name"
+        ref={nameRef}
+        name="name"
+        maxLength={100}
+        {...describeError("name-error", errors.name)}
+      />
+      <FieldError id="name-error" message={errors.name} />
+      <label htmlFor="widget-description">Description</label>
+      <textarea
+        id="widget-description"
+        ref={descriptionRef}
+        name="description"
+        maxLength={500}
+        {...describeError("description-error", errors.description)}
+      />
+      <FieldError id="description-error" message={errors.description} />
     </>
   );
+}
+
+function describeError(id: string, message: string | undefined) {
+  return message === undefined
+    ? {}
+    : { "aria-invalid": true, "aria-describedby": id };
+}
+
+function FieldError({
+  id,
+  message,
+}: Readonly<{ id: string; message: string | undefined }>): ReactNode {
+  return message === undefined ? null : <span id={id}>{message}</span>;
 }
 
 function readErrors(error: {
@@ -113,11 +154,9 @@ function readErrors(error: {
   }[];
 }): FormErrors {
   const errors: FormErrors = {};
-  for (const issue of error.issues.slice(0, 10)) {
-    const field = issue.path[0];
-    if (field === "name" || field === "description") {
-      errors[field] ??= issue.message;
-    }
+  for (const { path, message } of error.issues) {
+    const field = path[0];
+    if (field === "name" || field === "description") errors[field] ??= message;
   }
   return errors;
 }

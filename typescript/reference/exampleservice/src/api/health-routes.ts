@@ -1,42 +1,28 @@
-import type { FastifyPluginAsync } from "fastify";
-import type { ZodTypeProvider } from "fastify-type-provider-zod";
-import type { Readiness } from "../telemetry/readiness.js";
-import { probeResponseSchema } from "./schemas.js";
+import type { FastifyPluginCallback } from "fastify";
+import type { Readiness } from "../lib/lifecycle/readiness.js";
 
-export type HealthRoutesOptions = Readonly<{
-  readiness: Readiness;
-  ready: (signal: AbortSignal) => Promise<boolean>;
-  timeoutMs: number;
-}>;
+export type HealthRoutesOptions = Readonly<{ readiness: Readiness }>;
 
-export const healthRoutes: FastifyPluginAsync<HealthRoutesOptions> = (
+const PATHS: ReadonlySet<string | undefined> = new Set(["/livez", "/readyz"]);
+
+export function isProbe(route: string | undefined): boolean {
+  return PATHS.has(route);
+}
+
+// logLevel "silent" keeps probes out of the access log.
+const probe = { logLevel: "silent", schema: { hide: true } } as const;
+
+export const healthRoutes: FastifyPluginCallback<HealthRoutesOptions> = (
   app,
-  options,
+  { readiness },
+  done,
 ) => {
-  const typed = app.withTypeProvider<ZodTypeProvider>();
-  typed.get(
-    "/livez",
-    { schema: { response: { 200: probeResponseSchema } } },
-    async (_request, reply) => reply.code(200).send({ status: "ok" }),
-  );
-  typed.get(
-    "/readyz",
-    {
-      schema: {
-        response: {
-          200: probeResponseSchema,
-          503: probeResponseSchema,
-        },
-      },
-    },
-    async (_request, reply) => {
-      const signal = AbortSignal.timeout(options.timeoutMs);
-      const ready =
-        options.readiness.isReady() && (await options.ready(signal));
-      return ready
-        ? reply.code(200).send({ status: "ready" })
-        : reply.code(503).send({ status: "not_ready" });
-    },
-  );
-  return Promise.resolve();
+  app.get("/livez", probe, () => ({ status: "ok" }));
+  app.get("/readyz", probe, async (_request, reply) => {
+    const ready = await readiness.isReady();
+    return reply
+      .code(ready ? 200 : 503)
+      .send({ status: ready ? "ready" : "not_ready" });
+  });
+  done();
 };

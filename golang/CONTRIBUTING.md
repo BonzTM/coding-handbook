@@ -27,7 +27,7 @@ Write short active sentences. Put one instruction in a sentence. Put a warning b
 |---|---|
 | a rule | its page, its reference, its recipe, its test |
 | a file in `templates/` | the copy in each reference |
-| `internal/runtime`, `internal/telemetry`, `internal/testutil`, `internal/auth` | the same package in the other references |
+| `internal/runtime`, `internal/telemetry`, `internal/testutil`, `internal/auth`, `internal/db/driver_error.go` | the same package in the other references |
 | a new page | the routing table in [AGENTS.md](AGENTS.md#change-routing), the index of its directory, the map in [README.md](README.md) |
 | the shape of a new project | [new-project.go](templates/new-project.go) and [new-project.md](checklists/new-project.md) |
 

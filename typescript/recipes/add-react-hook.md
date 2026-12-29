@@ -1,47 +1,36 @@
 # Recipe: Add React Hook
 
-Use this when reusable stateful behavior belongs in a hook.
-
-Reference implementation: [examplefrontend](../reference/examplefrontend/).
+Use this when reusable state belongs in a hook. Rules: [hooks](../services/react-applications.md#components-and-hooks). Copy the pattern of [the widgets hooks](../reference/examplefrontend/src/features/widgets/hooks/).
 
 ## Files To Touch
 
-- `src/hooks/use-<name>.ts` for genuinely shared behavior, or the owning `src/features/<feature>/` directory
-- colocated `use-<name>.test.tsx`
-- call sites and their behavior tests
-- `src/lib/` adapter code when the hook calls an external boundary
+- `src/features/<feature>/hooks/use-<name>.ts` and its test, or `src/hooks/` for shared behavior
+- its call sites and their tests
+- an adapter in `src/lib/` when the hook calls an external system
 
 ## Steps
 
-1. State the hook's single owned behavior; do not extract it merely to shorten JSX.
-2. Keep derived values in render and event-driven work in event handlers.
-3. Put only external synchronization in effects.
-4. Include every reactive dependency; restructure instead of suppressing analysis.
-5. Create and abort owned requests in cleanup, or pass TanStack Query's supplied signal.
-6. Return the smallest stable readonly result and typed actions.
-7. Avoid module state and mutable singleton caches.
-8. Test initial render, rerender with changed inputs, action, error, and unmount.
-9. Confirm Strict Mode setup/cleanup repetition cannot duplicate an irreversible effect.
+1. Name the one behavior that the hook owns. Do not extract a hook to shorten JSX.
+2. Compute derived values in the render. Do event work in the event handler. Use an effect only for an external system.
+3. List every dependency. Change the design instead of suppressing the rule.
+4. Abort your own request in the cleanup, or pass the signal of TanStack Query.
+5. Return a small readonly result and typed actions.
 
 ```bash
-npm test -- --runInBand src/hooks/use-<name>.test.tsx
-npm run lint
-npm run typecheck
+npm test -- use-<name>.test.tsx
+npm run verify
 ```
 
 ## Invariants To Preserve
 
-- Hooks are called only at component or hook top level.
-- Server state remains owned by TanStack Query.
-- Every subscription, timer, observer, and request has cleanup.
-- No `isMounted` flag substitutes for cancellation.
-- Promise outcomes are awaited, returned, or owned and observed.
-- Hook results do not leak mutable internal state.
+- Call a hook only at the top level of a component or a hook.
+- TanStack Query owns server state. The hook has no module state and no singleton cache.
+- Each subscription, timer, observer and request has a cleanup.
+- Somebody observes every promise.
 
 ## Proof
 
-- Tests prove rerender behavior and dependency changes.
-- Unmount tests prove abort and cleanup exactly once per setup.
-- Error and cancellation outcomes remain distinguishable.
-- Hooks lint rules pass without suppression.
+- Tests cover the first render, a changed input, an action, an error, and the unmount with one cleanup for each setup.
+- An error and a cancellation give different results.
+- The hooks rules pass without a suppression.
 - `npm run verify` is green.

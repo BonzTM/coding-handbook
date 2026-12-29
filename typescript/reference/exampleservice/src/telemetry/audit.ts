@@ -1,17 +1,20 @@
-import type { Logger } from "pino";
+import type { DestinationStream, Logger } from "pino";
+import { createLogger, type LogIdentity } from "./logger.js";
 
 export type AuditEvent = Readonly<{
+  /** The client address. */
+  source: string;
   actor: string;
-  tenantId: string;
+  tenant: string;
   action:
     | "authenticate"
     | "authorize"
     | "widget.create"
     | "widget.update"
     | "widget.delete";
-  targetId: string;
-  result: "success" | "failure" | "denied";
-  occurredAt: string;
+  resource: string;
+  /** `unknown` is a write whose connection broke before the result. */
+  result: "success" | "failure" | "denied" | "unknown";
   requestId: string;
 }>;
 
@@ -19,14 +22,17 @@ export interface AuditSink {
   emit(event: AuditEvent): void;
 }
 
-export class PinoAuditSink implements AuditSink {
+export class LogAuditSink implements AuditSink {
   readonly #logger: Logger;
 
-  constructor(logger: Logger) {
-    this.#logger = logger;
+  // The level is fixed. LOG_LEVEL must not silence the audit trail.
+  constructor(identity: LogIdentity, destination?: DestinationStream) {
+    this.#logger = createLogger(identity, "info", destination).child({
+      stream: "audit",
+    });
   }
 
-  emit(event: AuditEvent): void {
-    this.#logger.info({ event }, "security audit event");
+  emit({ requestId, ...event }: AuditEvent): void {
+    this.#logger.info({ ...event, request_id: requestId }, "audit event");
   }
 }

@@ -1,92 +1,65 @@
 # CI And Release
 
-Reproducible verification, dependency automation, artifact, changelog, and rollback rules.
+One gate, one artifact, one record of how it was made.
 
 ## Default Approach
 
-Run one lockfile-honest canonical gate locally and in CI, then release the exact verified artifact.
+Run the same gate locally and in CI. Then release the artifact that passed it.
 
-### Canonical Gate
+### Gate
 
-`npm run verify` is the project contract. Its stable fail-fast sequence covers:
-
-| Stage | Command or behavior | Proof |
-|---|---|---|
-| install honesty | clean-checkout `npm ci` | manifest and lockfile agree without rewrite |
-| format | `prettier --check .` | repository formatting is canonical |
-| lint | `npm run lint` | flat, type-aware policy passes |
-| types | `tsc --noEmit` | strict compiler reports zero diagnostics |
-| tests | `jest` | deterministic unit/component suites pass |
-| audit | repository `npm audit` policy | no unaccepted blocking advisory |
-| build | backend `tsc` or frontend `vite build` | production artifact is reproducible |
-
-CI performs `npm ci` before invoking repository scripts; the canonical pipeline must include and report lockfile honesty even when the install cannot literally be nested inside the running npm process. A Makefile is only `verify: ; npm run verify`; it does not duplicate commands or policy.
-
-Integration is explicit, normally `npm run test:integration`, and runs in a separate required CI job with pinned real dependencies. It does not silently depend on a developer's Docker availability during the offline inner loop.
+- `npm run verify` runs the format check, lint, type check, tests, audit and build, and stops at the first failure. Run `npm ci` before it. It fails when the manifest and the lockfile disagree.
+- `npm run test:integration` is a separate required job, because it needs Docker. It builds first, then tests `dist/` as a process against a real PostgreSQL.
+- Copy [the CI workflow](../templates/github-workflows-ci.yml). Its third job starts the container and calls the probes.
+- CI calls the npm scripts. It repeats no command.
 
 ### CI Environment
 
-Pin Node 24, the package manager behavior, runner image, actions, PostgreSQL image, and container builder. Grant least permissions, isolate untrusted pull requests from release secrets, and use short-lived identity for publishing where supported.
+- `setup-node` reads `.nvmrc`. Pin every action to a full commit SHA with a version comment. Pin the runner and the images.
+- Grant each job the least permission. Give it a timeout and a concurrency group.
+- Cache npm downloads in CI only. The result must be the same without the cache. A release job uses none, because another job could write to it.
 
-Cache only content addressed by lockfile, runtime, platform, and tool version. Cache is an accelerator, never required state. Generated artifacts and builds reproduce after cache deletion.
+### Dependency Updates
 
-### Dependency Automation
+- Copy [dependabot.yml](../templates/dependabot.yml). It covers npm, actions and images, waits three days for a new version like `.npmrc`, and groups packages that must move together. Review a major version and a security fix on their own.
+- Each update gets the same gate and review as other changes. Read the lockfile, install scripts, license, maintenance, advisories, Node.js support and changelog.
+- An automatic merge needs a written policy. It never skips the audit.
 
-Use Dependabot by default on GitHub or the platform-approved equivalent. Schedule npm, action, and container-base updates. Group low-risk compatible changes; isolate majors and security changes for focused review.
+### Versions And Changelog
 
-Every dependency PR reviews manifest, lockfile, transitive graph, install scripts, license, maintenance, advisories, Node/ESM compatibility, and changelog. It runs the same gate as human changes. Auto-merge requires explicit repository policy and never bypasses audit or ownership.
+- An application release has a version and a source revision. A library follows semantic versioning. A breaking export, declaration, behavior or platform change needs a major version.
+- Keep `CHANGELOG.md` in the form of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+- Record everything that an operator sees: configuration, secrets, ports, migrations, resources, contracts, replays, timeouts, defaults and manual steps. A breaking change includes the migration and its time window.
 
-### Release Versioning
+### Release
 
-Applications tag immutable releases and images with a semantic version or organization-approved release identifier plus source revision. Published libraries follow semantic versioning; incompatible exports, declarations, runtime behavior, or supported-platform changes require a major version.
+The [operations contract](../../platform/operations.md#release-evidence) owns the evidence. Copy [the release workflow](../templates/github-workflows-release.yml).
 
-Build once after verification, attach provenance/SBOM where required, sign according to platform policy, and promote by digest. Do not rebuild separately for each environment.
+- Release only a commit that passed both suites. `release-version.mjs` compares the tag with the package version.
+- In a suite, follow the comments at the top of the workflow and the [suite rules](../../platform/suite.md#ci-and-release).
+- **Image:** build once, push by digest, scan, attest, then add the version tag. A failed scan leaves no tag. Promote the digest through a controlled stage with smoke tests and a condition that stops it.
+- **Package:** inspect `npm pack` and install the file in a clean consumer. Then publish as [security.md](security.md#dependencies) describes.
+- The `image` job runs in the environment `release`, and the `package` job in `npm`. Create both with a rule for the release tags, and with a reviewer when the project has a second maintainer. A pull request from a fork never reaches it. Publish and deploy actions leave an audit trail.
+- An urgent fix keeps the gate and the evidence. Publish the advisory after the fixed version is available.
 
-### Changelog And Release Notes
+### Rollback
 
-Maintain `CHANGELOG.md` in [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) form with `Unreleased`, then `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`, and `Security` sections as applicable.
-
-Operator-visible changes require entries: configuration, secrets/rotation, ports, migrations, resource requirements, contracts, message replay, timeouts, defaults, and manual steps. Breaking changes include consumer migration and compatibility window.
-
-### Release Pipeline
-
-Release only from an approved green commit. Verify version consistency, build immutable artifacts, scan, publish, deploy to a controlled stage, run smoke/contract checks, then promote with observation and abort criteria.
-
-Published libraries run `npm pack`, inspect included files, and install the tarball into a clean consumer before publish. Protect provenance by using trusted publishing or short-lived scoped credentials.
-
-### Rollback And Recovery
-
-Every release identifies the prior artifact digest and compatibility of config, database schema, messages, caches, and external effects. Prefer rollback of code or forward repair according to the migration plan; never assume a destructive down migration is safe.
-
-After rollback, verify SLO symptoms, data consistency, queue/backlog, migrations, and version identity. Record incident and follow-up when release automation or gates failed to prevent impact.
-
-### Release Security
-
-Release jobs are protected environments with required review, minimal write permissions, immutable tags where supported, and no secret exposure to forked code. Audit publish and deploy actions.
-
-An urgent vulnerability release preserves reproducibility, review, and artifact traceability. Coordinated disclosure notes publish only after affected artifacts and mitigations are available.
+- Each release names the previous digest and says whether configuration, schema, messages, caches and external effects still fit it. See [deployment](deployment.md#rollback).
+- After a rollback, check the symptoms, the data, the queues, the migrations and the running version.
+- When the gate missed the defect, record the incident and improve the gate.
 
 ## Common Mistakes And Forbidden Patterns
 
-- `npm install` in CI, missing lockfile, or dependency state rewritten during verification.
-- Separate CI commands drifting from `npm run verify` or a Makefile duplicating policy.
-- Jest passing while the production ESM artifact is never built or started.
-- Integration tests skipped indefinitely because the unit suite is green.
-- Floating actions, Node, database, or base image versions.
-- Dependency bot changes merged without lockfile and advisory review.
-- Environment-specific rebuilds, mutable tags, or release from an unverified commit.
-- Operator-visible changes missing from changelog and rollback plan.
-- Publishing credentials exposed to untrusted pull requests.
+- `npm install` in CI.
+- A build for each environment, or a tag that moves.
+- An integration suite that somebody turned off.
+- An operator-visible change that the changelog does not mention.
 
 ## Verification And Proof
 
-- A clean checkout on Node 24 completes the canonical install, format, lint, type, test, audit, and build sequence.
-- CI invokes repository scripts and the Makefile remains a one-line shim.
-- Required Testcontainers integration runs against pinned PostgreSQL.
-- Cache deletion does not change generated output, tests, build, or packed library contents.
-- Release artifact digest maps to source revision, lockfile, build metadata, provenance, and scan result.
-- Library tarball installs and runs from a clean consumer fixture before publish.
-- Changelog covers every operator-visible and breaking change.
-- Rollback drill or staged proof covers artifact, configuration, schema, messages, caches, and validation of recovery.
+- A clean checkout passes both suites on the pinned release.
+- The digest leads to the revision, the lockfile, the provenance and the scan.
+- The packed library works in a clean consumer.
+- A rollback exercise covers the artifact, configuration, schema, messages and caches.
 
-Related: [deployment.md](deployment.md), [security.md](security.md), and [../foundations/git-workflow.md](../foundations/git-workflow.md).
+Related: [deployment](deployment.md), [security](security.md), and [git workflow](../../platform/process/git-workflow.md).

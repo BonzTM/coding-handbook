@@ -46,11 +46,25 @@ func newValidator(issuer, audience string, now func() time.Time) validator {
 	)}
 }
 
+// reason returns the fixed error of the library for a failure. The complete text can
+// quote a claim or the key ID of the token.
+func reason(err error) error {
+	for _, known := range []error{
+		jwt.ErrTokenExpired, jwt.ErrTokenNotValidYet, jwt.ErrTokenUsedBeforeIssued, jwt.ErrTokenInvalidIssuer, jwt.ErrTokenInvalidAudience,
+		jwt.ErrTokenRequiredClaimMissing, jwt.ErrTokenSignatureInvalid, jwt.ErrTokenUnverifiable, jwt.ErrTokenMalformed, jwt.ErrTokenInvalidClaims,
+	} {
+		if errors.Is(err, known) {
+			return known
+		}
+	}
+	return errors.New("the token does not pass the validation")
+}
+
 func (v validator) validate(raw string, key jwt.Keyfunc) (core.Principal, error) {
 	var c claims
 	token, err := v.parser.ParseWithClaims(raw, &c, key)
 	if err != nil {
-		return core.Principal{}, fmt.Errorf("%w: %w", ErrInvalidToken, err)
+		return core.Principal{}, fmt.Errorf("%w: %w", ErrInvalidToken, reason(err))
 	}
 	if !isAccessToken(token) {
 		return core.Principal{}, fmt.Errorf("%w: typ is not at+jwt", ErrInvalidToken)

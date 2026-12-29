@@ -5,7 +5,7 @@ package db
 import (
 	"context"
 	"database/sql"
-	"fmt"
+	"errors"
 	"maps"
 	"strconv"
 	"time"
@@ -41,8 +41,7 @@ func OpenForMigration(ctx context.Context, cfg config.DatabaseConfig) (*sql.DB, 
 func open(ctx context.Context, cfg config.DatabaseConfig, params map[string]string) (*sql.DB, error) {
 	conn, err := pgx.ParseConfig(cfg.URL)
 	if err != nil {
-		// The driver removes the password from this error.
-		return nil, fmt.Errorf("parse DATABASE_URL: %w", err)
+		return nil, errors.New("DATABASE_URL is not valid") // the text of the driver quotes the URL
 	}
 	maps.Copy(conn.RuntimeParams, params)
 	pool := stdlib.OpenDB(*conn)
@@ -55,7 +54,7 @@ func open(ctx context.Context, cfg config.DatabaseConfig, params map[string]stri
 	defer cancel()
 	if err := pool.PingContext(ctx); err != nil {
 		_ = pool.Close() // the ping error is the one to report
-		return nil, fmt.Errorf("connect to the database: %w", err)
+		return nil, failed("connect to the database", err)
 	}
 	return pool, nil
 }

@@ -60,7 +60,7 @@ An operator starts a replay. It has a filter, a rate limit, a dry run, a stop sw
 
 ### Telemetry
 
-Log connect, receive, retry, dead-letter and stop events. Give publish, process and settle their own spans. Record received, succeeded, retried and dead-lettered messages, duplicates, failed acknowledgements, the handling time, the age of the oldest message and the age of the oldest outbox row. Mark replayed messages, so that they do not look like a delay. The message ID goes into logs, not into metric attributes.
+Log connect, receive, retry, dead-letter and stop events. Each record about one event has [`event_id`, `event_type` and `event_subject`](../../platform/operations.md#logs) in `extra`. Give publish, process and settle their own spans. Record received, succeeded, retried and dead-lettered messages, duplicates, failed acknowledgements, the handling time, the age of the oldest message and the age of the oldest outbox row. Mark replayed messages, so that they do not look like a delay. These three fields go into logs, never into metric attributes.
 
 ## Common Mistakes And Forbidden Patterns
 

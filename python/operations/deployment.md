@@ -41,7 +41,7 @@ The defaults are 5 seconds of drain delay, 15 seconds for accepted requests and 
 3. If it fails, stop. The old version still runs.
 4. Apply the Deployment.
 
-The Job uses its own database user, which can change the schema. The application user cannot. A new table belongs to the user of the Job, and nobody else [can use it](https://www.postgresql.org/docs/current/ddl-priv.html). Run this once as the user of the Job, or the first query after the rollout fails:
+The Job uses its own database user, which can change the schema. The application user cannot. A new table belongs to the user of the Job, and nobody else [can use it](https://www.postgresql.org/docs/current/ddl-priv.html). The integration tests use two users for this reason. Run this once as the user of the Job, or the first query after the rollout fails:
 
 ```sql
 ALTER DEFAULT PRIVILEGES IN SCHEMA public

@@ -3,7 +3,6 @@ package http
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -129,7 +128,7 @@ func (s *Server) recovery(next http.Handler) http.Handler {
 			}
 			s.logger.LogAttrs(r.Context(), slog.LevelError, "handler panicked",
 				slog.String("error_type", "panic"),
-				slog.String("error_message", fmt.Sprint(cause)),
+				slog.String("error_message", telemetry.PanicText(cause)),
 				slog.String("error_stack", string(debug.Stack())),
 			)
 			if rec.status != 0 {

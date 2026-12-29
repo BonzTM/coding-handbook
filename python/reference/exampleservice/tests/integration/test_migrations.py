@@ -9,6 +9,8 @@ from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from exampleservice.db.engine import create_engine
 
@@ -77,3 +79,12 @@ async def _recorded_timeouts(url: str) -> dict[str, str]:
         found = {row.step: row.seconds for row in rows}
     await engine.dispose()
     return found
+
+
+@pytest.mark.asyncio
+async def test_application_user_cannot_change_the_schema(engine: AsyncEngine) -> None:
+    for statement in ("CREATE TABLE extra (id int)", "ALTER TABLE orders ADD COLUMN extra int"):
+        with pytest.raises(DBAPIError) as refused:
+            async with engine.begin() as connection:
+                await connection.execute(text(statement))
+        assert getattr(refused.value.orig, "sqlstate", None) == "42501"  # insufficient privilege

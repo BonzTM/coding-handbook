@@ -1,6 +1,5 @@
 """Thin order endpoints: parse, call one use case, map the result."""
 
-import hashlib
 from http import HTTPStatus
 from typing import Annotated, Any
 from uuid import UUID
@@ -17,9 +16,10 @@ from exampleservice.api.http.dto import (
     to_order_body,
     to_page_body,
 )
+from exampleservice.api.http.idempotency import build_claim
 from exampleservice.api.http.problems import ProblemBody
 from exampleservice.core.identity import Principal
-from exampleservice.core.models import IdempotencyClaim, Order, OrderId, RecordedResponse, Sku
+from exampleservice.core.models import Order, OrderId, RecordedResponse, Sku
 from exampleservice.core.service import OrderService
 
 _MAX_PAGE_SIZE = 100
@@ -65,9 +65,9 @@ def build_orders_router(orders: OrderService) -> APIRouter:
         "", operation_id="createOrder", status_code=HTTPStatus.CREATED, response_model=OrderBody
     )
     async def create_order(
-        command: CreateOrderRequest, caller: Caller, key: IdempotencyKey
+        command: CreateOrderRequest, request: Request, caller: Caller, key: IdempotencyKey
     ) -> Response:
-        claim = _claim("order.create", key, caller, command)
+        claim = build_claim(request, "order.create", key, caller, command)
         recorded = await orders.create(caller, Sku(command.sku), claim, _render_created)
         headers = {"Idempotency-Replayed": "true"} if recorded.replayed else None
         return Response(recorded.body, recorded.status, headers, "application/json")
@@ -85,14 +85,6 @@ def build_orders_router(orders: OrderService) -> APIRouter:
         return to_order_body(await orders.get(caller, OrderId(id)))
 
     return router
-
-
-def _claim(
-    operation: str, key: str, caller: Principal, command: CreateOrderRequest
-) -> IdempotencyClaim:
-    # The parsed command ignores key order and white space, which a retry can change.
-    fingerprint = hashlib.sha256(command.model_dump_json(by_alias=True).encode()).hexdigest()
-    return IdempotencyClaim(caller.tenant_id, caller.subject, operation, key, fingerprint)
 
 
 def _render_created(order: Order) -> RecordedResponse:

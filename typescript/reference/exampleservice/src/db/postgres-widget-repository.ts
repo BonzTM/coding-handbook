@@ -2,24 +2,32 @@ import { DatabaseError, type Pool, type PoolClient } from "pg";
 import type { WidgetCursor } from "../core/cursor.js";
 import {
   AppError,
-  DependencyError,
-  DuplicateWidgetNameError,
-  IdempotencyConflictError,
-  WidgetNotFoundError,
-  WidgetVersionConflictError,
+  dependencyUnavailable,
+  notFound,
+  versionConflict,
+  widgetNameTaken,
 } from "../core/errors.js";
 import type {
   CreateResult,
   IdempotencyClaim,
   OperationOptions,
+  StoredResponse,
   WidgetRepository,
 } from "../core/widget-repository.js";
 import type { CreateWidget, UpdateWidget, Widget } from "../core/widget.js";
 import type { WidgetId } from "../core/widget-id.js";
+import { claimKey, purgeExpired, storeResponse } from "./idempotency.js";
 import { parseWidgetRow } from "./rows.js";
-import { inTransaction } from "./transaction.js";
+import {
+  CommitUnknownError,
+  inTransaction,
+  isConnectionLoss,
+} from "./transaction.js";
 
 type UnknownRow = Record<string, unknown>;
+
+const COLUMNS = "id, name, description, created_at, updated_at, version";
+const NAME_CONSTRAINT = "widgets_tenant_name_key";
 
 export class PostgresWidgetRepository implements WidgetRepository {
   readonly #pool: Pool;
@@ -28,191 +36,105 @@ export class PostgresWidgetRepository implements WidgetRepository {
     this.#pool = pool;
   }
 
-  async create(
+  create(
     tenantId: string,
     input: CreateWidget,
     claim: IdempotencyClaim,
-    options: OperationOptions,
+    respond: (widget: Widget) => StoredResponse,
+    { signal }: OperationOptions,
   ): Promise<CreateResult> {
-    try {
-      return await inTransaction(this.#pool, options.signal, async (client) => {
-        const claimed = await claimIdempotency(client, tenantId, claim);
-        if (!claimed) {
-          return replayCreate(client, tenantId, claim);
+    return translateErrors(signal, () =>
+      inTransaction(this.#pool, signal, async (client) => {
+        const replay = await claimKey(client, tenantId, claim);
+        if (replay !== undefined) {
+          return { response: replay, created: undefined };
         }
-        const widget = await insertWidget(client, tenantId, input);
-        await completeIdempotency(client, tenantId, claim.key, widget.id);
-        return { widget, replayed: false };
-      });
-    } catch (error: unknown) {
-      throw mapDatabaseError("create widget failed", error);
-    }
+        const created = await insertWidget(client, tenantId, input);
+        const response = respond(created);
+        await storeResponse(client, tenantId, claim, response);
+        return { response, created };
+      }),
+    );
   }
 
-  async get(
+  get(
     tenantId: string,
     id: WidgetId,
-    options: OperationOptions,
-  ): Promise<Widget | null> {
-    options.signal.throwIfAborted();
-    try {
-      const result = await this.#pool.query<UnknownRow>({
-        text: `${WIDGET_COLUMNS} WHERE tenant_id = $1 AND id = $2`,
-        values: [tenantId, id],
-      });
-      options.signal.throwIfAborted();
+    { signal }: OperationOptions,
+  ): Promise<Widget | undefined> {
+    return translateErrors(signal, async () => {
+      const result = await this.#pool.query<UnknownRow>(
+        `SELECT ${COLUMNS} FROM widgets WHERE tenant_id = $1 AND id = $2`,
+        [tenantId, id],
+      );
       const row = result.rows[0];
-      return row === undefined ? null : parseWidgetRow(row);
-    } catch (error: unknown) {
-      throw mapDatabaseError("get widget failed", error);
-    }
+      return row === undefined ? undefined : parseWidgetRow(row);
+    });
   }
 
-  async list(
+  list(
     tenantId: string,
     cursor: WidgetCursor | undefined,
     limit: number,
-    options: OperationOptions,
+    { signal }: OperationOptions,
   ): Promise<readonly Widget[]> {
-    options.signal.throwIfAborted();
-    assertLimit(limit);
-    try {
-      const result =
-        cursor === undefined
-          ? await this.#pool.query<UnknownRow>({
-              text: `${WIDGET_COLUMNS} WHERE tenant_id = $1 ORDER BY created_at, id LIMIT $2`,
-              values: [tenantId, limit],
-            })
-          : await this.#pool.query<UnknownRow>({
-              text: `${WIDGET_COLUMNS} WHERE tenant_id = $1 AND (created_at, id) > ($2, $3) ORDER BY created_at, id LIMIT $4`,
-              values: [tenantId, cursor.createdAt, cursor.id, limit],
-            });
-      options.signal.throwIfAborted();
+    const after = cursor === undefined ? "" : "AND (created_at, id) > ($3, $4)";
+    const position = cursor === undefined ? [] : [cursor.createdAt, cursor.id];
+    return translateErrors(signal, async () => {
+      const result = await this.#pool.query<UnknownRow>(
+        `SELECT ${COLUMNS} FROM widgets WHERE tenant_id = $1 ${after}
+         ORDER BY created_at, id LIMIT $2`,
+        [tenantId, limit, ...position],
+      );
       return result.rows.map(parseWidgetRow);
-    } catch (error: unknown) {
-      throw mapDatabaseError("list widgets failed", error);
-    }
+    });
   }
 
-  async update(
+  // A single statement commits by itself. Its result is final, so neither
+  // update nor delete checks the signal afterwards.
+  update(
     tenantId: string,
     id: WidgetId,
     input: UpdateWidget,
     options: OperationOptions,
   ): Promise<Widget> {
-    options.signal.throwIfAborted();
-    try {
-      const result = await this.#pool.query<UnknownRow>({
-        text: `UPDATE widgets SET name = $3, description = $4, updated_at = $5, version = version + 1 WHERE tenant_id = $1 AND id = $2 AND version = $6 RETURNING id, name, description, created_at, updated_at, version`,
-        values: [
-          tenantId,
-          id,
-          input.name,
-          input.description,
-          input.updatedAt,
-          input.expectedVersion,
-        ],
-      });
-      options.signal.throwIfAborted();
+    const { name, description, updatedAt, expectedVersion } = input;
+    return translateWriteErrors(options.signal, async () => {
+      const result = await this.#pool.query<UnknownRow>(
+        `UPDATE widgets
+         SET name = $3, description = $4, updated_at = $5, version = version + 1
+         WHERE tenant_id = $1 AND id = $2 AND version = $6
+         RETURNING ${COLUMNS}`,
+        [tenantId, id, name, description, updatedAt, expectedVersion],
+      );
       const row = result.rows[0];
-      if (row !== undefined) {
-        return parseWidgetRow(row);
-      }
-      await this.#throwUpdateMiss(tenantId, id, options);
-      throw new WidgetVersionConflictError();
-    } catch (error: unknown) {
-      throw mapDatabaseError("update widget failed", error);
-    }
+      if (row !== undefined) return parseWidgetRow(row);
+      const current = await this.get(tenantId, id, options);
+      throw current === undefined ? notFound() : versionConflict();
+    });
   }
 
-  async delete(
+  delete(
     tenantId: string,
     id: WidgetId,
-    options: OperationOptions,
+    { signal }: OperationOptions,
   ): Promise<void> {
-    options.signal.throwIfAborted();
-    try {
-      const result = await this.#pool.query({
-        text: "DELETE FROM widgets WHERE tenant_id = $1 AND id = $2",
-        values: [tenantId, id],
-      });
-      options.signal.throwIfAborted();
-      if (result.rowCount !== 1) {
-        throw new WidgetNotFoundError();
-      }
-    } catch (error: unknown) {
-      throw mapDatabaseError("delete widget failed", error);
-    }
+    return translateWriteErrors(signal, async () => {
+      const result = await this.#pool.query(
+        "DELETE FROM widgets WHERE tenant_id = $1 AND id = $2",
+        [tenantId, id],
+      );
+      if (result.rowCount !== 1) throw notFound();
+    });
   }
 
-  async ready(options: OperationOptions): Promise<boolean> {
-    options.signal.throwIfAborted();
-    try {
-      await this.#pool.query("SELECT 1");
-      options.signal.throwIfAborted();
-      return true;
-    } catch {
-      options.signal.throwIfAborted();
-      return false;
-    }
+  purgeExpiredRecords(now: Date, limit: number): Promise<number> {
+    return purgeExpired(this.#pool, now, limit);
   }
 
-  async #throwUpdateMiss(
-    tenantId: string,
-    id: WidgetId,
-    options: OperationOptions,
-  ): Promise<void> {
-    const existing = await this.get(tenantId, id, options);
-    if (existing === null) {
-      throw new WidgetNotFoundError();
-    }
+  async ping(): Promise<void> {
+    await this.#pool.query("SELECT 1");
   }
-}
-
-const WIDGET_COLUMNS =
-  "SELECT id, name, description, created_at, updated_at, version FROM widgets";
-
-async function claimIdempotency(
-  client: PoolClient,
-  tenantId: string,
-  claim: IdempotencyClaim,
-): Promise<boolean> {
-  await client.query({
-    text: "DELETE FROM idempotency_keys WHERE tenant_id = $1 AND operation = 'widget.create' AND idempotency_key = $2 AND expires_at <= CURRENT_TIMESTAMP",
-    values: [tenantId, claim.key],
-  });
-  const result = await client.query({
-    text: "INSERT INTO idempotency_keys (tenant_id, operation, idempotency_key, request_hash, widget_id, expires_at) VALUES ($1, 'widget.create', $2, $3, NULL, $4) ON CONFLICT DO NOTHING",
-    values: [tenantId, claim.key, claim.fingerprint, claim.expiresAt],
-  });
-  return result.rowCount === 1;
-}
-
-async function replayCreate(
-  client: PoolClient,
-  tenantId: string,
-  claim: IdempotencyClaim,
-): Promise<CreateResult> {
-  const result = await client.query<UnknownRow>({
-    text: "SELECT request_hash, widget_id FROM idempotency_keys WHERE tenant_id = $1 AND operation = 'widget.create' AND idempotency_key = $2 FOR UPDATE",
-    values: [tenantId, claim.key],
-  });
-  const row = result.rows[0];
-  if (
-    row?.request_hash !== claim.fingerprint ||
-    typeof row.widget_id !== "string"
-  ) {
-    throw new IdempotencyConflictError();
-  }
-  const widgetResult = await client.query<UnknownRow>({
-    text: `${WIDGET_COLUMNS} WHERE tenant_id = $1 AND id = $2`,
-    values: [tenantId, row.widget_id],
-  });
-  const widgetRow = widgetResult.rows[0];
-  if (widgetRow === undefined) {
-    throw new WidgetNotFoundError();
-  }
-  return { widget: parseWidgetRow(widgetRow), replayed: true };
 }
 
 async function insertWidget(
@@ -220,54 +142,49 @@ async function insertWidget(
   tenantId: string,
   input: CreateWidget,
 ): Promise<Widget> {
-  const result = await client.query<UnknownRow>({
-    text: "INSERT INTO widgets (tenant_id, id, name, description, created_at, updated_at, version) VALUES ($1, $2, $3, $4, $5, $5, 1) RETURNING id, name, description, created_at, updated_at, version",
-    values: [
-      tenantId,
-      input.id,
-      input.name,
-      input.description,
-      input.createdAt,
-    ],
-  });
-  const row = result.rows[0];
-  if (row === undefined) {
-    throw new DependencyError("create widget returned no row", undefined);
-  }
-  return parseWidgetRow(row);
+  const result = await client.query<UnknownRow>(
+    `INSERT INTO widgets
+       (tenant_id, id, name, description, created_at, updated_at, version)
+     VALUES ($1, $2, $3, $4, $5, $5, 1)
+     RETURNING ${COLUMNS}`,
+    [tenantId, input.id, input.name, input.description, input.createdAt],
+  );
+  return parseWidgetRow(result.rows[0]);
 }
 
-async function completeIdempotency(
-  client: PoolClient,
-  tenantId: string,
-  key: string,
-  widgetId: WidgetId,
-): Promise<void> {
-  const result = await client.query({
-    text: "UPDATE idempotency_keys SET widget_id = $3 WHERE tenant_id = $1 AND operation = 'widget.create' AND idempotency_key = $2",
-    values: [tenantId, key, widgetId],
-  });
-  if (result.rowCount !== 1) {
-    throw new DependencyError("idempotency completion failed", undefined);
+async function translateErrors<T>(
+  signal: AbortSignal,
+  operation: () => Promise<T>,
+): Promise<T> {
+  signal.throwIfAborted();
+  try {
+    return await operation();
+  } catch (error: unknown) {
+    throw toAppError(error, signal);
   }
 }
 
-function mapDatabaseError(message: string, error: unknown): unknown {
-  if (error instanceof AppError || isAbortError(error)) {
-    return error;
+/** For one statement that commits by itself. A lost connection hides its result. */
+async function translateWriteErrors<T>(
+  signal: AbortSignal,
+  operation: () => Promise<T>,
+): Promise<T> {
+  signal.throwIfAborted();
+  try {
+    return await operation();
+  } catch (error: unknown) {
+    if (!(error instanceof AppError) && isConnectionLoss(error)) {
+      throw dependencyUnavailable(error, true);
+    }
+    throw toAppError(error, signal);
   }
-  if (error instanceof DatabaseError && error.code === "23505") {
-    return new DuplicateWidgetNameError();
-  }
-  return new DependencyError(message, error);
 }
 
-function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === "AbortError";
-}
-
-function assertLimit(limit: number): void {
-  if (!Number.isInteger(limit) || limit < 1 || limit > 101) {
-    throw new RangeError("repository list limit must be between 1 and 101");
+function toAppError(error: unknown, signal: AbortSignal): unknown {
+  if (error instanceof AppError) return error;
+  if (signal.aborted && error === signal.reason) return error;
+  if (error instanceof DatabaseError && error.constraint === NAME_CONSTRAINT) {
+    return widgetNameTaken();
   }
+  return dependencyUnavailable(error, error instanceof CommitUnknownError);
 }

@@ -1,40 +1,55 @@
 import { loadConfig } from "./config/index.js";
-import { buildApplication } from "./index.js";
-import { createLogger } from "./telemetry/logger.js";
-
-const SHUTDOWN_TIMEOUT_MS = <SHUTDOWN_TIMEOUT_MS>;
+import { createLogger, errorFields } from "./telemetry/logger.js";
+import { startTelemetry } from "./telemetry/sdk.js";
 
 async function run(): Promise<void> {
   const config = loadConfig(process.env);
-  const logger = createLogger(config.LOG_LEVEL);
-  const lifetime = new AbortController();
-  const application = await buildApplication({ config, logger, signal: lifetime.signal });
-  let shutdownPromise: Promise<void> | undefined;
-
-  const shutdown = (signal: NodeJS.Signals): Promise<void> => {
-    if (shutdownPromise !== undefined) return shutdownPromise;
-    shutdownPromise = application.stop({ signal, timeoutMs: SHUTDOWN_TIMEOUT_MS });
-    lifetime.abort(new Error(`received ${signal}`));
-    return shutdownPromise;
+  const identity = {
+    service: config.serviceName,
+    version: config.version,
+    environment: config.environment,
   };
+  const logger = createLogger(identity, config.logLevel);
+  const telemetry = startTelemetry(identity, process.env);
+  // Load the application after telemetry, so that Fastify and pg are patched.
+  const { buildApplication } = await import("./index.js");
+  const application = await buildApplication({
+    config,
+    identity,
+    logger,
+    telemetry,
+  });
 
+  const stop = (exitCode: number): void => {
+    application.stop({ immediate: exitCode !== 0 }).then(
+      () => process.exit(exitCode),
+      (error: unknown) => {
+        logger.error(errorFields(error), "shutdown failed");
+        process.exit(1);
+      },
+    );
+  };
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
     process.once(signal, () => {
-      void shutdown(signal).then(
-        () => process.exit(0),
-        (error: unknown) => {
-          logger.fatal({ err: error }, "shutdown failed");
-          process.exit(1);
-        },
-      );
+      logger.info({ signal }, "shutdown started");
+      stop(0);
+    });
+  }
+  for (const event of ["uncaughtException", "unhandledRejection"] as const) {
+    process.once(event, (error: unknown) => {
+      logger.error(errorFields(error), "fatal process error");
+      stop(1);
     });
   }
 
   await application.start();
+  logger.info({ port: config.http.port }, "service started");
 }
 
-void run().catch((error: unknown) => {
-  // Startup may fail before the configured logger exists; never include config values here.
-  console.error("startup failed", error instanceof Error ? error.message : "unknown error");
-  process.exitCode = 1;
+run().catch((error: unknown) => {
+  // The logger may not exist yet. The message never contains a config value.
+  process.stderr.write(
+    `startup failed: ${error instanceof Error ? error.message : "unknown error"}\n`,
+  );
+  process.exit(1);
 });

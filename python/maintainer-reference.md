@@ -39,7 +39,7 @@ Adapters do not import each other. When one needs another, `main.py` passes a fu
 | Authentication is middleware, not a dependency | FastAPI parses the body before it resolves dependencies, and a dependency protects only the routes that name it. |
 | Routes get use cases from a builder, not from `Depends` | The wiring stays in `main.py`, and mypy checks it. See [ADR 0004](decisions/0004-router-builders.md). |
 | One process, on the event loop of the standard library | Limits, drain state and pool exist once. See [ADR 0003](decisions/0003-one-process-standard-loop.md). |
-| Log records contain only the first line of an exception | Drivers and parsers put the data on the following lines. |
+| Log records contain the code of a database error, and only the first line of other exceptions | Drivers quote the data, and parsers put it on the following lines. |
 | `core` authorizes | A worker, a gRPC servicer and an HTTP route share the rule. |
 | Our own body limit, load shedding and recovery | The built-in versions answer outside user middleware, in another format. |
 | One advisory lock and one transaction for idempotency | A separate claim can stay behind after a crash. See [platform ADR 0001](../platform/decisions/0001-shared-contracts.md). |

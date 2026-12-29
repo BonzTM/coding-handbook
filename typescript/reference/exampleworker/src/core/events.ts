@@ -1,23 +1,30 @@
-export const WIDGET_CREATED = "widget.created";
-export const WIDGET_DELETED = "widget.deleted";
+import type { WidgetProjection } from "./widget-projection.js";
+import { ServiceError } from "./service-error.js";
 
-export type WidgetCreated = Readonly<{
-  type: typeof WIDGET_CREATED;
+type WidgetFact = Readonly<{
   widgetId: string;
   tenantId: string;
-  name: string;
-  occurredAt: Date;
+  /** Increases with each change of the widget. It decides the order. */
+  version: number;
 }>;
 
-export type WidgetDeleted = Readonly<{
-  type: typeof WIDGET_DELETED;
-  widgetId: string;
-  tenantId: string;
-  occurredAt: Date;
-}>;
+export type WidgetEvent =
+  | (WidgetFact & Readonly<{ kind: "created"; name: string }>)
+  | (WidgetFact & Readonly<{ kind: "deleted" }>);
 
-export type WidgetEvent = WidgetCreated | WidgetDeleted;
+/**
+ * A domain rule rejects the event. Another attempt cannot succeed. The text
+ * goes to the log and to the dead letter, so it must name no value.
+ */
+export class PermanentError extends ServiceError {
+  override readonly name = "PermanentError";
+}
 
 export interface EventProcessor {
-  process(event: WidgetEvent, signal: AbortSignal): Promise<void>;
+  /** Writes through the projection only. It belongs to the inbox transaction. */
+  process(
+    event: WidgetEvent,
+    projection: WidgetProjection,
+    signal: AbortSignal,
+  ): Promise<void>;
 }

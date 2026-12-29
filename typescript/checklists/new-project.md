@@ -1,36 +1,60 @@
 # Checklist: New Project
 
-Use this after spec intake to create a TypeScript repository.
+Use this after [spec intake](../../platform/process/spec-intake.md).
 
-## Scaffold
+## Create
 
-- [ ] Copy applicable artifacts from [../templates/README.md](../templates/README.md) and replace every `<PLACEHOLDER>`.
-- [ ] Choose backend, frontend, worker, CLI, or library shape; compare the matching [service](../reference/exampleservice/), [worker](../reference/exampleworker/), or [frontend](../reference/examplefrontend/) exemplar; and remove unused template blocks.
-- [ ] `package.json`, `.nvmrc`, CI, and Docker agree on Node 24.
-- [ ] One npm package, `type: module`, and one committed `package-lock.json` exist.
-- [ ] Backend NodeNext or frontend Bundler tsconfig matches [project setup](../foundations/project-setup.md).
-- [ ] Flat ESLint and Prettier match [linting](../quality/linting.md).
+- [ ] Clone the handbook at the ref that the project will follow. See [point a project at this handbook](../../platform/README.md#point-a-project-at-this-handbook).
+- [ ] Use the Node release that [.nvmrc](../templates/.nvmrc) pins.
+- [ ] Run the generator. The directory must be empty or absent.
 
-## Boundaries
+```bash
+node typescript/templates/new-project.mjs service orders-api ../orders-api
+```
 
-- [ ] Backend layout preserves `src/api -> src/core <- src/db` with composition in `src/index.ts`.
-- [ ] React layout uses `src/app`, `src/components`, `src/features`, `src/routes`, and `src/lib` as needed.
-- [ ] Zod parses env and each initial trust boundary.
-- [ ] Pino redaction, safe fatal handling, and signal-driven shutdown are wired.
-- [ ] `.env.example` contains safe placeholders only; `.env` is ignored.
+| Shape | Result |
+|---|---|
+| `service` | the complete HTTP and PostgreSQL example with delivery files |
+| `worker` | the complete event example with delivery files |
+| `frontend` | the complete React example |
+| `package` | a library or a CLI with one module and one test |
 
-## Proof And Operations
+- [ ] Prove the unchanged project before you edit it.
 
-- [ ] Jest 30 Babel transform config matches [testing](../quality/testing.md); production remains ESM.
-- [ ] Unit/component tests are offline; real PostgreSQL is an explicit Testcontainers integration job.
-- [ ] `/livez`, `/readyz`, ownership, SLO/runbook links, and deploy rollback exist for a service.
-- [ ] CI performs `npm ci` then `npm run verify` with least permissions.
-- [ ] Docker image runs emitted JavaScript as numeric non-root.
-- [ ] CODEOWNERS, CONTRIBUTING, SECURITY, changelog, and PR template are customized.
+```bash
+cd ../orders-api
+git init
+npm ci                      # for the package shape: npm install
+npm run verify
+npm run test:integration    # service and worker
+docker compose up --build --wait   # service
+curl --fail localhost:8080/livez localhost:8080/readyz
+docker compose down
+```
+
+## Make It Yours
+
+- [ ] Replace the placeholders in the files that the generator listed. This command finds the rest, also in hidden folders:
+
+```bash
+rg --hidden --glob '!.git' --glob '!node_modules' '<[A-Z][A-Z0-9_]+>' .
+```
+
+- [ ] Build the first real feature beside the widget example, then delete the example: its routes, use case, repository, migrations, tests and roles.
+- [ ] Delete the CI and release jobs that the shape does not use. The comments name them.
+- [ ] Run `npx prettier --write .` after you edit Markdown.
+
+## Decide
+
+- [ ] The identity provider, issuer and audience are named.
+- [ ] A worker has a real broker client in place of the in-memory one, and `DATABASE_URL`. Without it, the stores are in memory.
+- [ ] A frontend has a backend-for-frontend, or an ADR that says why it needs none.
+- [ ] Resource limits come from a load test.
+- [ ] The runbook, SLO and dashboard links work.
 
 ## Proof
 
-- [ ] `rg '<[A-Z][A-Z0-9_-]*>'` finds no unresolved required placeholder.
-- [ ] Clean Node 24 checkout completes `npm ci` without lockfile change.
-- [ ] `npm run verify` is green.
-- [ ] Built artifact starts, becomes ready, receives `SIGTERM`, drains, and exits within budget.
+- [ ] A clean clone passes `npm ci` and `npm run verify`.
+- [ ] The integration job is required in CI.
+- [ ] The container answers both probes, then exits 0 on SIGTERM inside 30 seconds.
+- [ ] The process refuses to start with `AUTH_ENABLED=false` and no `APP_ENV`.

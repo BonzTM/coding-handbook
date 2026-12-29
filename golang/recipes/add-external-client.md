@@ -58,15 +58,26 @@ Use this when the service calls another system over HTTP or gRPC. Rules: [resili
    		}
    		resp, err := c.http.Do(req)
    		if err != nil {
-   			return fmt.Errorf("%w: %w", errTransient, err)
+   			return fmt.Errorf("%w: %w", errTransient, withoutURL(err))
    		}
    		defer func() { _ = resp.Body.Close() }()
    		if resp.StatusCode != http.StatusOK {
    			return statusError(resp.StatusCode)
    		}
-   		return json.UnmarshalRead(http.MaxBytesReader(nil, resp.Body, maxResponseBytes), &order)
+   		if err := json.UnmarshalRead(http.MaxBytesReader(nil, resp.Body, maxResponseBytes), &order); err != nil {
+   			return errors.New("the answer is not the expected JSON") // the text of the decoder can quote it
+   		}
+   		return nil
    	})
    	return order, err
+   }
+
+   // withoutURL removes the address from an error. Its path and query can name a person.
+   func withoutURL(err error) error {
+   	if call, ok := errors.AsType[*url.Error](err); ok {
+   		return call.Err
+   	}
+   	return err
    }
    ```
 
@@ -77,6 +88,7 @@ Use this when the service calls another system over HTTP or gRPC. Rules: [resili
 ## Invariants
 
 - The context of the caller ends the call and the wait between attempts.
+- No error holds the URL or the body.
 - An identifier is validated before it becomes part of a path. `JoinPath` follows `..`.
 - `http.DefaultClient` and `http.Get` are not used. They have no timeout.
 - The address comes from the configuration, never from a request.

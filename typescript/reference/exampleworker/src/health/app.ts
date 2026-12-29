@@ -1,29 +1,22 @@
 import Fastify, { type FastifyInstance } from "fastify";
+import type { Readiness } from "../lib/lifecycle/readiness.js";
 
-import type { Broker } from "../messaging/broker.js";
-import type { Metrics } from "../telemetry/metrics.js";
-import { renderMetrics } from "../telemetry/metrics.js";
-import type { Readiness } from "../telemetry/readiness.js";
+/** Longer than the idle timeout of common proxies. The default is 72 s. */
+const KEEP_ALIVE_TIMEOUT_MS = 120_000;
 
-export type HealthAppOptions = Readonly<{
-  readiness: Readiness;
-  broker: Pick<Broker, "isHealthy">;
-  metrics: Metrics;
-}>;
-
-export function buildHealthApp(options: HealthAppOptions): FastifyInstance {
-  const app = Fastify({ logger: false, bodyLimit: 1_024 });
-
-  app.get("/livez", async (_request, reply) => reply.type("text/plain").send("ok"));
-  app.get("/readyz", async (_request, reply) => {
-    if (!options.readiness.isReady() || !options.broker.isHealthy()) {
-      return reply.code(503).type("text/plain").send("not ready");
-    }
-    return reply.type("text/plain").send("ready");
+/** Serves the probes. A worker has no other HTTP route. */
+export function buildHealthApp(readiness: Readiness): FastifyInstance {
+  const app = Fastify({
+    logger: false,
+    bodyLimit: 1_024,
+    keepAliveTimeout: KEEP_ALIVE_TIMEOUT_MS,
   });
-  app.get("/metrics", async (_request, reply) =>
-    reply.type("text/plain; version=0.0.4").send(renderMetrics(options.metrics)),
-  );
-
+  app.get("/livez", () => ({ status: "ok" }));
+  app.get("/readyz", async (_request, reply) => {
+    const ready = await readiness.isReady();
+    return reply
+      .code(ready ? 200 : 503)
+      .send({ status: ready ? "ready" : "not_ready" });
+  });
   return app;
 }

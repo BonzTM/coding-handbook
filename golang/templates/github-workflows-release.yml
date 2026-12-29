@@ -1,6 +1,10 @@
 # Publishes an image for a version tag. The order is: gate, build once, scan,
 # push, sign. Contract: <HANDBOOK_URL>/operations/ci-and-release.md
 # For another registry, change the login step and REGISTRY.
+#
+# In a suite, this file is .github/workflows/<service>-release.yml in the root of
+# the repository. Change two lines: SERVICE_DIR is services/<service>, and the tag
+# filter is "<service>/v*". Every command and the image build then run there.
 name: release
 
 on:
@@ -11,17 +15,21 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 env:
   REGISTRY: ghcr.io
+  SERVICE_DIR: .
 
 jobs:
   # A tag can point to a commit that CI never accepted.
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ${{ env.SERVICE_DIR }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,7 +39,7 @@ jobs:
         run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
+          go-version-file: ${{ env.SERVICE_DIR }}/go.mod
           cache-dependency-path: "**/go.sum"
       - run: make verify
 
@@ -39,6 +47,9 @@ jobs:
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ${{ env.SERVICE_DIR }}
     permissions:
       contents: read
       packages: write
@@ -49,19 +60,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # An image name has only lowercase letters. A repository name can have others.
+      # The tag v1.2.3 gives <repository>:v1.2.3. The tag orders/v1.2.3 of a suite
+      # gives <repository>/orders:v1.2.3, because an image tag cannot have a slash.
+      # An image name has only lowercase letters.
       - name: Name the image
-        run: echo "IMAGE=$REGISTRY/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+        run: |
+          version="${GITHUB_REF_NAME##*/}"
+          image="$REGISTRY/$GITHUB_REPOSITORY"
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then image="$image/${GITHUB_REF_NAME%/*}"; fi
+          echo "IMAGE=${image,,}" >> "$GITHUB_ENV"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
       - name: Build once
         run: |
-          docker build --tag "$IMAGE:$GITHUB_REF_NAME" \
-            --build-arg VERSION="$GITHUB_REF_NAME" \
+          docker build --tag "$IMAGE:$VERSION" \
+            --build-arg VERSION="$VERSION" \
             --build-arg COMMIT="$GITHUB_SHA" \
             --build-arg SOURCE="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
       - name: Block on a fixable high or critical finding
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
-          image: ${{ env.IMAGE }}:${{ github.ref_name }}
+          image: ${{ env.IMAGE }}:${{ env.VERSION }}
           severity-cutoff: high
           only-fixed: "true"
           output-format: table
@@ -73,8 +91,8 @@ jobs:
       - name: Push the image that was scanned
         id: push
         run: |
-          docker push "$IMAGE:$GITHUB_REF_NAME"
-          digest="$(docker inspect --format '{{join .RepoDigests "\n"}}' "$IMAGE:$GITHUB_REF_NAME" | grep "^$IMAGE@" | cut -d@ -f2)"
+          docker push "$IMAGE:$VERSION"
+          digest="$(docker inspect --format '{{join .RepoDigests "\n"}}' "$IMAGE:$VERSION" | grep "^$IMAGE@" | cut -d@ -f2)"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "Deploy \`$IMAGE@$digest\`" >> "$GITHUB_STEP_SUMMARY"
       - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4

@@ -1,5 +1,5 @@
 {
-  "trailingComma": "all",
-  "printWidth": 100,
-  "overrides": [{ "files": "check-imports.mjs", "options": { "printWidth": 80 } }]
+  "semi": true,
+  "singleQuote": false,
+  "trailingComma": "all"
 }

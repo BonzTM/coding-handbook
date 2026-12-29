@@ -1,46 +1,34 @@
 # Recipe: Add Background Worker
 
-Use this when a process owns long-running or queued work.
+Use this when a process owns long-running or queued work. Rules: [async and cancellation](../foundations/async-and-cancellation.md). For events, use [add-event-consumer.md](add-event-consumer.md).
 
 ## Files To Touch
 
-- `src/core/<feature>-worker.ts` for the work contract
-- adapter code under `src/lib/` or `src/db/`
-- `src/index.ts` lifecycle composition
-- config, telemetry, readiness, and runbook
-- unit and lifecycle smoke tests
+- `src/core/<feature>-worker.ts` and its test; the adapter under `src/lib/` or `src/db/`
+- `src/index.ts` for the start, readiness and shutdown
+- configuration, telemetry and runbook
 
 ## Steps
 
-1. Name the owner, input source, queue capacity, concurrency, and overflow policy.
-2. Define `start`/`run` and awaited `stop` behavior around an `AbortSignal`.
-3. Check cancellation before work and between bounded chunks.
-4. Bound batch size, pages, attempts, in-flight tasks, and dependency timeouts.
-5. Classify permanent, transient, cancellation, and poison-item outcomes.
-6. Make retryable durable effects idempotent before enabling retries.
-7. Register the worker only after config and dependencies are ready.
-8. On shutdown, stop intake, abort owned waits, drain within deadline, then close resources.
-9. Record backlog, oldest age, latency, result, and saturation with bounded attributes.
+1. Write down the owner, the input, the queue size, the concurrency and the overflow policy.
+2. Write `run(signals)`. One signal stops the intake. The other cancels running work.
+3. Classify the results: permanent, transient, cancelled and poison.
+4. Make a repeated effect idempotent. Then enable retries.
+5. Start the worker after its dependencies are ready. Add its intake and its drain to the [shutdown order](../foundations/async-and-cancellation.md#graceful-shutdown-and-drain).
+6. Record the backlog, the oldest age, the duration, the result and the saturation.
 
 ```bash
-npm test -- --runInBand src/core/<feature>-worker.test.ts
-npm run build
+npm test -- src/core/<feature>-worker.test.ts
 npm run verify
 ```
 
 ## Invariants To Preserve
 
-- No work starts during module import.
-- Every promise is awaited, returned, or supervised with observed failure.
-- Queues, concurrency, loops, retries, output, and shutdown are bounded.
-- A process-level unknown failure initiates termination; it is not ignored.
-- Readiness becomes false before intake stops.
-- Logs never contain full jobs or sensitive payloads.
+- Every batch, page, attempt, task and dependency call has a limit.
+- No log contains a complete job.
 
 ## Proof
 
-- Controlled-promise tests assert the observed concurrency maximum.
-- Tests cover pre-abort, mid-work abort, overflow, retry exhaustion, and poison input.
-- Shutdown smoke proves stop-intake, drain, close, and deadline behavior.
-- Load evidence proves memory remains bounded at capacity.
+- Tests cover the highest concurrency, an early and a late abort, a full queue, exhausted attempts and a poison item.
+- A smoke test proves the drain and the deadline. Memory stays bounded at full load.
 - `npm run verify` is green.

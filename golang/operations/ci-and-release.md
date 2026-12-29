@@ -28,6 +28,8 @@ The [CI template](../templates/github-workflows-ci.yml) has four jobs:
 
 The [release template](../templates/github-workflows-release.yml) then runs the gate, builds once, blocks on a fixable high finding, pushes the scanned image and attests its provenance and SBOM. It prints the digest. Deploy that digest to each environment. See [release evidence](../../platform/operations.md#release-evidence).
 
+For a service of a [suite](../../platform/suite.md#ci-and-release), the workflow is in the root of the repository. It sets `SERVICE_DIR: services/orders` and the tag filter `orders/v*`. Every command and the build context are then in that directory. The tag `orders/v1.2.3` gives the image `ghcr.io/<org>/<repo>/orders:v1.2.3`.
+
 Verify an image before a deployment:
 
 ```bash

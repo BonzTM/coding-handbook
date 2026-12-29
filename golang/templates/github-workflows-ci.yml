@@ -1,6 +1,9 @@
 # CI gate. Contract: <HANDBOOK_URL>/operations/ci-and-release.md
 # Another CI system needs the same three steps: `make verify`, `make integration`
 # with TEST_DATABASE_URL, and `make api-breaking` with BASE.
+#
+# In a suite, this file is .github/workflows/<service>-ci.yml in the root of the
+# repository. Change SERVICE_DIR to services/<service>. Each command then runs there.
 # region by_hand
 # When you copy this file by hand, delete the regions that the project does not
 # need, and the region comments.
@@ -16,20 +19,26 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  SERVICE_DIR: .
 
 jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ${{ env.SERVICE_DIR }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
+          go-version-file: ${{ env.SERVICE_DIR }}/go.mod
           cache-dependency-path: "**/go.sum"
       - run: make verify
   # region contract
@@ -38,6 +47,9 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ${{ env.SERVICE_DIR }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,7 +57,7 @@ jobs:
           fetch-depth: 0 # the comparison needs the base branch
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
+          go-version-file: ${{ env.SERVICE_DIR }}/go.mod
           cache-dependency-path: "**/go.sum"
       - run: make api-breaking BASE="origin/$BASE_BRANCH"
         env:
@@ -56,6 +68,9 @@ jobs:
   integration:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ${{ env.SERVICE_DIR }}
     services:
       postgres:
         image: postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
@@ -76,7 +91,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
+          go-version-file: ${{ env.SERVICE_DIR }}/go.mod
           cache-dependency-path: "**/go.sum"
       - run: make integration
         env:
@@ -87,6 +102,9 @@ jobs:
   image:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ${{ env.SERVICE_DIR }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

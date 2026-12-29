@@ -32,7 +32,7 @@ WARNING: Do not register `exception_handler(Exception)`. Starlette runs it outsi
 - The formatter adds the service, request and trace fields. Call sites do not repeat them.
 - The formatter writes only scalar fields. It replaces an object with its type name, so no `repr` leaks. It cannot recognize personal data in a string. Review each `extra` field.
 - Log an error once, where it is handled. Use `logger.exception` only inside a handler.
-- Exception text can contain personal data. The formatter therefore writes only the first line of each exception in the chain, without a query string, and no text for a `DataError` of the driver. PostgreSQL puts the failing row on the second line (`DETAIL:`), and Pydantic the input.
+- Exception text can contain personal data. For [a database error](../../platform/operations.md#logs), the formatter writes only the SQLSTATE and the constraint name. For every other exception in the chain, it writes the first line without a query string, because Pydantic puts the input on the next lines.
 - Set `hide_parameters=True` on the engine and `hide_input_in_errors=True` on every model and settings class. They also protect output that does not go through the formatter.
 - Do not put a value from outside into the text of an exception.
 - A library adds only `logging.NullHandler`.

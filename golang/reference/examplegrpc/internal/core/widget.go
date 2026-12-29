@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 	"unicode/utf8"
 	"uuid"
@@ -98,6 +99,9 @@ func (s *Service) CreateWidget(ctx context.Context, name string) (Widget, error)
 	}
 	if utf8.RuneCountInString(name) > maxNameLength {
 		return Widget{}, Invalid("name", CodeTooLong, fmt.Sprintf("Name must have at most %d characters.", maxNameLength))
+	}
+	if strings.ContainsRune(name, 0) { // PostgreSQL cannot store it in a text
+		return Widget{}, Invalid("name", CodeInvalidFormat, "Name must not contain a NUL character.")
 	}
 	w := Widget{ID: s.newID(), TenantID: p.TenantID, Name: name, CreatedAt: s.now().UTC().Truncate(time.Microsecond)}
 	if err := s.store.Create(ctx, w); err != nil {
