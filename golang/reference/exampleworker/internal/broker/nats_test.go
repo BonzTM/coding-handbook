@@ -175,3 +175,30 @@ func TestReadyFollowsTheConnection(t *testing.T) {
 		}
 	}
 }
+
+func TestAnswersNeedsTheStream(t *testing.T) {
+	client, srv := connect(t)
+	if err := client.Answers(t.Context()); err == nil {
+		t.Error("Answers() without a stream succeeded")
+	}
+	if err := client.Provision(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Answers(t.Context()); err != nil {
+		t.Errorf("Answers() = %v", err)
+	}
+	tooLarge := messaging.Message{Topic: topic, Body: make([]byte, 1<<20+1)} // over the default limit of the server
+	if err := client.Publish(t.Context(), tooLarge); err == nil {
+		t.Error("the broker took a message over its limit")
+	}
+	if err := client.Answers(t.Context()); err != nil {
+		t.Errorf("Answers() after a refusal = %v", err)
+	}
+	srv.Shutdown()
+	srv.WaitForShutdown()
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if err := client.Answers(ctx); err == nil {
+		t.Error("Answers() without a broker succeeded")
+	}
+}

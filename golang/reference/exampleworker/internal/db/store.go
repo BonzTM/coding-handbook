@@ -25,8 +25,9 @@ const (
 
 // Postgres holds the catalog, the inbox, the outbox and the dead letters.
 type Postgres struct {
-	pool *sql.DB
-	now  func() time.Time
+	pool     *sql.DB
+	consumer string
+	now      func() time.Time
 }
 
 var (
@@ -35,9 +36,11 @@ var (
 	_ messaging.DeadLetters = (*Postgres)(nil)
 )
 
-// NewPostgres returns a store on a pool from Open.
-func NewPostgres(pool *sql.DB, now func() time.Time) *Postgres {
-	return &Postgres{pool: pool, now: now}
+// NewPostgres returns a store on a pool from Open. consumer is the name of the
+// broker subscription. Consumers with different names can share one database,
+// and each of them processes every event.
+func NewPostgres(pool *sql.DB, consumer string, now func() time.Time) *Postgres {
+	return &Postgres{pool: pool, consumer: consumer, now: now}
 }
 
 // Ping reports whether the database answers.
@@ -66,7 +69,7 @@ func (p *Postgres) inTx(ctx context.Context, work func(*sqlcgen.Queries) error) 
 
 // Count implements messaging.Inbox.
 func (p *Postgres) Count(ctx context.Context, source, id string) (int, bool, error) {
-	row, err := sqlcgen.New(p.pool).CountAttempt(ctx, sqlcgen.CountAttemptParams{Source: source, ID: id})
+	row, err := sqlcgen.New(p.pool).CountAttempt(ctx, sqlcgen.CountAttemptParams{Consumer: p.consumer, Source: source, ID: id})
 	if err != nil {
 		return 0, false, fmt.Errorf("count the attempt: %w", err)
 	}
@@ -75,7 +78,7 @@ func (p *Postgres) Count(ctx context.Context, source, id string) (int, bool, err
 
 // TakeBack implements messaging.Inbox.
 func (p *Postgres) TakeBack(ctx context.Context, source, id string) error {
-	if err := sqlcgen.New(p.pool).TakeBackAttempt(ctx, sqlcgen.TakeBackAttemptParams{Source: source, ID: id}); err != nil {
+	if err := sqlcgen.New(p.pool).TakeBackAttempt(ctx, sqlcgen.TakeBackAttemptParams{Consumer: p.consumer, Source: source, ID: id}); err != nil {
 		return fmt.Errorf("take the attempt back: %w", err)
 	}
 	return nil
@@ -85,7 +88,7 @@ func (p *Postgres) TakeBack(ctx context.Context, source, id string) error {
 func (p *Postgres) ProcessOnce(ctx context.Context, source, id string, apply func(context.Context, core.Tx) error) (bool, error) {
 	duplicate := false
 	err := p.inTx(ctx, func(q *sqlcgen.Queries) error {
-		marked, err := q.MarkProcessed(ctx, sqlcgen.MarkProcessedParams{Source: source, ID: id})
+		marked, err := q.MarkProcessed(ctx, sqlcgen.MarkProcessedParams{Consumer: p.consumer, Source: source, ID: id})
 		if err != nil {
 			return fmt.Errorf("mark the event: %w", err)
 		}
@@ -125,10 +128,10 @@ func (t transaction) Announce(ctx context.Context, f core.Fact) error {
 	return nil
 }
 
-// Drain implements messaging.Outbox. After a failed publish it commits the
-// deletion of the messages that were sent, and then returns the failure.
-func (p *Postgres) Drain(ctx context.Context, limit int, publish func(context.Context, messaging.Message) error) (int, error) {
-	sent := 0
+// Drain implements messaging.Outbox. After a failed publish it commits what
+// happened before, and then returns the failure.
+func (p *Postgres) Drain(ctx context.Context, limit int, publish func(context.Context, messaging.Message) error) (messaging.Drained, error) {
+	var done messaging.Drained
 	var publishErr error
 	err := p.inTx(ctx, func(q *sqlcgen.Queries) error {
 		locked, err := q.TryLockRelay(ctx, relayLock)
@@ -140,26 +143,58 @@ func (p *Postgres) Drain(ctx context.Context, limit int, publish func(context.Co
 			return fmt.Errorf("read the outbox: %w", err)
 		}
 		for _, row := range rows {
-			if publishErr = publish(ctx, messaging.Message{ID: row.ID, Topic: row.Topic, Body: row.Body}); publishErr != nil {
-				return nil //nolint:nilerr // commit the deletions so far; Drain returns publishErr
+			failure := publish(ctx, messaging.Message{ID: row.ID, Topic: row.Topic, Body: row.Body})
+			if failure == nil {
+				done.Sent++
+			} else {
+				moved, err := giveUpRefused(ctx, q, row, failure)
+				if err != nil {
+					return err
+				}
+				if !moved {
+					publishErr = failure
+					return nil // the row keeps its place, and the rows behind it wait
+				}
+				done.DeadLettered++
 			}
 			// Delete exactly this row. A transaction with a lower position can
 			// commit while the relay runs, so a range could delete an unsent event.
 			if err := q.DeleteFromOutbox(ctx, row.Position); err != nil {
-				return fmt.Errorf("delete a sent event: %w", err)
+				return fmt.Errorf("delete an event from the outbox: %w", err)
 			}
-			sent++
 		}
 		return nil
 	})
-	return sent, errors.Join(publishErr, err)
+	return done, errors.Join(publishErr, err)
+}
+
+// giveUpRefused counts a refusal and stores a dead letter after the last one. A
+// failure without an answer of the broker does not count.
+func giveUpRefused(ctx context.Context, q *sqlcgen.Queries, row sqlcgen.NextInOutboxRow, failure error) (moved bool, err error) {
+	if !errors.Is(failure, messaging.ErrRefused) {
+		return false, nil
+	}
+	refusals, err := q.CountRefusal(ctx, row.Position)
+	if err != nil {
+		return false, fmt.Errorf("count the refusal: %w", err)
+	}
+	if refusals < messaging.MaxRefusals {
+		return false, nil
+	}
+	err = q.AddDeadLetter(ctx, sqlcgen.AddDeadLetterParams{
+		Topic: row.Topic, Body: row.Body, Class: messaging.ClassExhausted, Reason: text(failure.Error()), Attempts: refusals,
+	})
+	if err != nil {
+		return false, fmt.Errorf("write the dead letter: %w", err)
+	}
+	return true, nil
 }
 
 // Store implements messaging.DeadLetters. It also resets the attempts, so the
 // message has all of them again after a redrive.
 func (p *Postgres) Store(ctx context.Context, d messaging.DeadLetter) error {
 	return p.inTx(ctx, func(q *sqlcgen.Queries) error {
-		if err := q.ResetAttempts(ctx, sqlcgen.ResetAttemptsParams{Source: d.Source, ID: d.ID}); err != nil {
+		if err := q.ResetAttempts(ctx, sqlcgen.ResetAttemptsParams{Consumer: p.consumer, Source: d.Source, ID: d.ID}); err != nil {
 			return fmt.Errorf("reset the attempts: %w", err)
 		}
 		err := q.AddDeadLetter(ctx, sqlcgen.AddDeadLetterParams{
