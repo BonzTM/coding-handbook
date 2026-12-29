@@ -9,7 +9,7 @@ The platform contract owns the envelope, names, delivery order, retry limits, de
 ### Envelope
 
 - An event is a fact in the past tense. A command asks for an action. It has its own contract.
-- Parse with `z.object`. It drops unknown members, so an added attribute is safe. Never use `z.strictObject` for an event.
+- Parse with `z.object`. It drops unknown members, so an added attribute is safe. Never use `z.strictObject` for an event. Read an enum with [tolerantEnum](../foundations/serialization.md#unknown-enum-values).
 - Check the byte size before `JSON.parse`. Broker metadata and a generic type prove nothing about the message.
 - Subscribe only to the types that you handle. An unknown `type` is `invalid`.
 - Map the envelope and payload to a domain event. Core code never sees CloudEvents names.
@@ -47,6 +47,7 @@ Copy [consumer.ts](../reference/exampleworker/src/messaging/consumer.ts) and the
 
 ### Telemetry
 
+- Give each delivery a child logger with `event_id`, `event_type` and `event_subject`. Every record about the event then has them, also for an event with an unknown type.
 - Start a consumer span for each attempt. Continue the trace from the `traceparent` attribute. It proves no identity.
 - Record `messaging.process.duration`, a counter with the outcome, and the age of the oldest message. Outcomes are a closed set. They include duplicates, failed acknowledgements, retries, outages and each dead-letter class. Also measure the outbox backlog and count refused rows.
 

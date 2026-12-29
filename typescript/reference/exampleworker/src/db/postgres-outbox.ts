@@ -7,7 +7,12 @@ import { MAX_ATTEMPTS } from "../messaging/retry-policy.js";
 import { PostgresDeadLetterStore } from "./postgres-dead-letters.js";
 import { inTransaction } from "./transaction.js";
 
-const messageSchema = z.strictObject({ id: z.string(), body: z.string() });
+const messageSchema = z.strictObject({
+  id: z.string(),
+  type: z.string(),
+  subject: z.string(),
+  body: z.string(),
+});
 const lockSchema = z.strictObject({ locked: z.boolean() });
 const refusalSchema = z.strictObject({ refusals: z.int().positive() });
 
@@ -20,8 +25,9 @@ export async function addToOutbox(
   message: OutgoingMessage,
 ): Promise<void> {
   await client.query(
-    "INSERT INTO outbox_events (event_id, body) VALUES ($1, $2)",
-    [message.id, message.body],
+    `INSERT INTO outbox_events (event_id, event_type, event_subject, body)
+     VALUES ($1, $2, $3, $4)`,
+    [message.id, message.type, message.subject, message.body],
   );
 }
 
@@ -50,7 +56,8 @@ export class PostgresOutbox implements OutboxStore {
       );
       if (!lockSchema.parse(lock.rows[0]).locked) return undefined;
       const { rows } = await client.query<Record<string, unknown>>(
-        "SELECT event_id AS id, body FROM outbox_events ORDER BY sequence LIMIT $1",
+        `SELECT event_id AS id, event_type AS type, event_subject AS subject, body
+         FROM outbox_events ORDER BY sequence LIMIT $1`,
         [limit],
       );
       return work(this.#batch(client, z.array(messageSchema).parse(rows)));

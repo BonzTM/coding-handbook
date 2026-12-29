@@ -90,6 +90,7 @@ function setUp(
   const clock = new FakeClock(new Date("2026-08-08T12:00:00Z"));
   const broker = new LossyBroker(clock);
   const deadLetters = new MemoryDeadLetterStore();
+  const logs = new LogCapture();
   const intake = new AbortController();
   const attempts = new AbortController();
   const spy = vi.fn(process);
@@ -103,13 +104,18 @@ function setUp(
     processor: { process: spy },
     random: () => 0.5,
     instruments: new Instruments(),
-    logger: createLogger(identity, "debug", new LogCapture()),
+    logger: createLogger(identity, "debug", logs),
   });
   const signals = { intake: intake.signal, attempts: attempts.signal };
   const running = consumer.run(signals);
   const publish = (event: object) =>
     broker.publish(
-      { id: "message-1", body: JSON.stringify(event) },
+      {
+        id: "message-1",
+        type: "test",
+        subject: "test",
+        body: JSON.stringify(event),
+      },
       intake.signal,
     );
   const stop = async () => {
@@ -123,6 +129,7 @@ function setUp(
     consumer,
     deadLetters,
     inbox,
+    logs,
     publish,
     spy,
     stop,
@@ -278,6 +285,31 @@ describe("one message", () => {
     await stop();
   });
 });
+
+it.each([
+  ["a retry and a dead letter", {}, () => failWith(new Error("deadlock"))],
+  ["an unknown type", { type: "widgets.widget.moved.v1" }, () => succeed],
+  ["a wrong payload", { data: {} }, () => succeed],
+])(
+  "names the event in every record about %s",
+  async (_name, change, process) => {
+    const { logs, publish, stop } = setUp(process());
+    const event = buildEvent(change);
+    await publish(event);
+    await advance(120_000);
+    await stop();
+    const records = logs.records();
+
+    expect(records.length).toBeGreaterThan(0);
+    for (const record of records) {
+      expect(record).toMatchObject({
+        event_id: event.id,
+        event_type: event.type,
+        event_subject: event.subject,
+      });
+    }
+  },
+);
 
 describe("an outage", () => {
   it("dead-letters nothing and applies every event afterwards", async () => {

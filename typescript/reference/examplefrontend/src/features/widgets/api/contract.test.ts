@@ -1,8 +1,10 @@
 import { expect, it } from "vitest";
+import { z } from "zod";
 import { mapHttpError } from "../../../lib/api/errors.js";
+import { tolerantEnum } from "../../../lib/api/tolerant-enum.js";
 import page from "../../../test/platform-fixtures/page.json" with { type: "json" };
 import problem from "../../../test/platform-fixtures/problem.json" with { type: "json" };
-import { widgetPageSchema } from "./widget-schemas.js";
+import { widgetPageSchema, widgetSchema } from "./widget-schemas.js";
 
 const item = {
   name: "Meter",
@@ -21,6 +23,24 @@ it("reads the shared page shape and ignores unknown members", () => {
 
   expect(parsed.nextCursor).toBeNull();
   expect(parsed.items).toEqual([{ ...item, ...page.items[0] }]);
+});
+
+it("keeps the page when an item has an unknown enum value", () => {
+  const status = tolerantEnum(["active", "retired"], "unknown");
+  const schema = widgetPageSchema.extend({
+    items: z.array(widgetSchema.extend({ status })),
+  });
+  const items = ["active", "archived"].map((value) => ({
+    ...item,
+    ...page.items[0],
+    status: value,
+  }));
+  const parsed = schema.parse({ ...page, items });
+
+  expect(parsed.items.map((entry) => entry.status)).toEqual([
+    "active",
+    "unknown",
+  ]);
 });
 
 it("reads the shared error shape and ignores unknown members", () => {

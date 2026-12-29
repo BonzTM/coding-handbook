@@ -35,18 +35,17 @@ services:
 
   migrate:
     build: .
-    entrypoint: ["node_modules/.bin/node-pg-migrate"]
-    command: ["up", "--migration-file-language", "sql", "--check-order"]
+    entrypoint: ["node", "migrate.mjs"]
     environment:
-      DATABASE_URL: postgres://app:app@postgres:5432/app
+      # The user that owns the schema. The service has another one.
+      DATABASE_URL: postgres://migrator:migrator@postgres:5432/app
     depends_on:
       postgres: { condition: service_healthy }
 
   postgres:
     image: postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     environment:
-      POSTGRES_USER: app
-      POSTGRES_PASSWORD: app
+      POSTGRES_PASSWORD: postgres
       POSTGRES_DB: app
     ports: ["127.0.0.1:5432:5432"]
     healthcheck:
@@ -57,6 +56,7 @@ services:
       retries: 15
     volumes:
       - postgres-data:/var/lib/postgresql
+      - ./database/local-users.sql:/docker-entrypoint-initdb.d/users.sql:ro
 
   # Prints received telemetry: docker compose logs collector
   collector:

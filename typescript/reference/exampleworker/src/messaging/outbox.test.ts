@@ -15,6 +15,7 @@ function setUp() {
   const broker = new MemoryBroker(clock);
   const deadLetters = new MemoryDeadLetterStore();
   const store = new MemoryOutbox(deadLetters, clock);
+  const logs = new LogCapture();
   const identity = { service: "test", version: "1", environment: "test" };
   const createRelay = () =>
     new OutboxRelay({
@@ -25,9 +26,11 @@ function setUp() {
       clock,
       random: () => 0.5,
       instruments: new Instruments(),
-      logger: createLogger(identity, "error", new LogCapture()),
+      logger: createLogger(identity, "warn", logs),
     });
-  for (const id of ["one", "two", "three"]) store.add({ id, body: id });
+  for (const id of ["one", "two", "three"]) {
+    store.add({ id, type: "test", subject: "widget-1", body: id });
+  }
   const publish = vi.spyOn(broker, "publish");
   const published = () => publish.mock.calls.map(([{ id }]) => id);
   return {
@@ -35,6 +38,7 @@ function setUp() {
     clock,
     createRelay,
     deadLetters,
+    logs,
     publish,
     published,
     relay: createRelay(),
@@ -61,7 +65,7 @@ describe("OutboxRelay", () => {
   });
 
   it("dead-letters a refused message and publishes the later ones", async () => {
-    const { deadLetters, publish, published, relay, store } = setUp();
+    const { deadLetters, logs, publish, published, relay, store } = setUp();
     publish.mockImplementation(refuse("one"));
     const waits: number[] = [];
     for (let batch = 0; batch < 4; batch += 1) {
@@ -76,6 +80,14 @@ describe("OutboxRelay", () => {
     expect(deadLetters.letters).toMatchObject([
       { messageId: "one", class: "exhausted", attempts: 5 },
     ]);
+    expect(logs.records()).toHaveLength(5);
+    for (const record of logs.records()) {
+      expect(record).toMatchObject({
+        event_id: "one",
+        event_type: "test",
+        event_subject: "widget-1",
+      });
+    }
     expect(store.size).toBe(0);
   });
 

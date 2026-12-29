@@ -1,5 +1,7 @@
 // Creates a project from a reference package and the shared templates.
-// Usage: node new-project.mjs <service|worker|frontend|package> <name> <directory>
+// Usage: node new-project.mjs <service|worker|frontend|package> <name> <directory> [--suite]
+// With --suite, the directory is <repository>/services/<name>. The workflows go
+// to the root of the repository.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -50,14 +52,19 @@ const TOOL_FILES =
   /^(package\.json|tsconfig.*|check-imports\.mjs|eslint\.config\.mjs|vitest\.config\.mjs|\.npmrc|\.prettier.*|\.editorconfig|\.gitignore|\.nvmrc|Makefile)$/;
 
 function main() {
-  const [shape, name, directory] = process.argv.slice(2);
+  const [shape, name, directory, option] = process.argv.slice(2);
   const plan = shapes[shape];
-  if (!plan || !directory || !/^[a-z][a-z0-9-]{0,62}$/.test(name ?? "")) {
+  const valid = /^[a-z][a-z0-9-]{0,62}$/.test(name ?? "");
+  const suite = option === "--suite";
+  if (!plan || !directory || !valid || (option && !suite)) {
     throw new Error(
-      "usage: new-project.mjs <service|worker|frontend|package> <kebab-case-name> <directory>",
+      "usage: new-project.mjs <service|worker|frontend|package> <kebab-case-name> <directory> [--suite]",
     );
   }
   const target = path.resolve(directory);
+  if (suite && !target.endsWith(path.join("services", name))) {
+    throw new Error(`a suite keeps the project in services/${name}`);
+  }
   if (fs.existsSync(target) && fs.readdirSync(target).length > 0) {
     throw new Error(`${target} is not empty`);
   }
@@ -66,7 +73,36 @@ function main() {
   if (!plan.source) writePackage(target);
   rename(target, name);
   if (plan.identity) renameIdentity(target, name, plan.identity);
-  report(target);
+  const moved = suite ? moveWorkflows(target, name) : [];
+  report(target, moved);
+}
+
+/** One repository has one .github folder, so each service gets its own files. */
+function moveWorkflows(target, name) {
+  const root = path.resolve(target, "../..");
+  const own = path.join(target, ".github");
+  const moved = [];
+  for (const file of fs.readdirSync(path.join(own, "workflows"))) {
+    const text = fs.readFileSync(path.join(own, "workflows", file), "utf8");
+    const destination = `.github/workflows/${name}-${file}`;
+    write(root, destination, forSuite(text, name));
+    moved.push(path.join(root, destination));
+  }
+  fs.rmSync(own, { recursive: true });
+  return moved;
+}
+
+function forSuite(text, name) {
+  const folder = `services/${name}`;
+  const paths = `    paths: ["${folder}/**", ".github/workflows/${name}-*"]\n`;
+  return text
+    .replace(/^name: (.+)$/m, `name: ${name}-$1`)
+    .replace('tags: ["v*"]', `tags: ["${name}/v*"]`)
+    .replace("    branches: [main]\n", `    branches: [main]\n${paths}`)
+    .replace("  pull_request:\n", `  pull_request:\n${paths}`)
+    .replace(/^( +IMAGE: .+)$/m, `$1/${name}`)
+    .replaceAll(/ \.\/(\S+) # suite$/gm, ` ${folder}/$1`)
+    .replaceAll(/ \. # suite$/gm, ` ${folder}`);
 }
 
 function copyReference(source, target) {
@@ -192,11 +228,12 @@ function replaceIn(target, name, pattern, replacement) {
   fs.writeFileSync(file, text.replace(pattern, replacement));
 }
 
-function report(target) {
+function report(target, moved) {
   const open = fs
     .readdirSync(target, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => path.join(entry.parentPath, entry.name))
+    .concat(moved)
     .filter((file) => /<[A-Z][A-Z0-9_]+>/.test(fs.readFileSync(file, "utf8")))
     .map((file) => path.relative(target, file));
   console.log(`Created ${target}`);
