@@ -18,14 +18,15 @@ use crate::metrics::{self, Metrics};
 pub(crate) async fn serve(
     listener: TcpListener,
     metrics: Metrics,
+    is_ready: impl Fn() -> bool + Clone + Send + Sync + 'static,
     stop: CancellationToken,
 ) -> anyhow::Result<()> {
-    let readiness = stop.clone();
+    let stopping = stop.clone();
     let ready = async move || {
-        if readiness.is_cancelled() {
-            StatusCode::SERVICE_UNAVAILABLE
-        } else {
+        if is_ready() && !stopping.is_cancelled() {
             StatusCode::OK
+        } else {
+            StatusCode::SERVICE_UNAVAILABLE
         }
     };
     let app = Router::new()

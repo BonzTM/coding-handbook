@@ -7,7 +7,6 @@ use axum::{
     body::Body,
     http::{HeaderMap, Request, StatusCode},
 };
-use clap::Parser;
 use exampleservice::{
     auth::Authenticator,
     config::{AuthConfig, Cli, Config, DatabaseConfig, StorageConfig},
@@ -34,21 +33,17 @@ impl Clock for FixedClock {
 }
 
 pub(crate) fn config(flags: &[&str]) -> Config {
-    let base = [
-        "exampleservice",
-        "--app-env=test",
-        "--storage=memory",
-        "--auth-mode=local-dev",
-    ];
-    let cli = Cli::try_parse_from(base.iter().chain(flags)).unwrap();
-    Config::try_from(cli.args).unwrap()
+    let base = ["--app-env=test", "--storage=memory", "--auth-enabled=false"];
+    let cli = Cli::parse_flags(&[&base[..], flags].concat()).unwrap();
+    Config::load(cli.args, &|_| None).unwrap()
 }
 
 /// Database settings of a service that uses `PostgreSQL`.
-pub(crate) fn postgres_config(flags: &[&str]) -> DatabaseConfig {
-    let base = ["exampleservice", "--app-env=test", "--auth-mode=local-dev"];
-    let cli = Cli::try_parse_from(base.iter().chain(flags)).unwrap();
-    match Config::try_from(cli.args).unwrap().storage {
+pub(crate) fn postgres_config(url: &str, flags: &[&str]) -> DatabaseConfig {
+    let base = ["--app-env=test", "--auth-enabled=false"];
+    let cli = Cli::parse_flags(&[&base[..], flags].concat()).unwrap();
+    let config = Config::load(cli.args, &|_| Some(url.to_owned()));
+    match config.unwrap().storage {
         StorageConfig::Postgres(database) => *database,
         StorageConfig::Memory => panic!("the default storage is PostgreSQL"),
     }
@@ -90,7 +85,7 @@ impl App {
     }
 
     pub(crate) fn local<S: WidgetStore>(store: S) -> Self {
-        let authenticator = Authenticator::new(&AuthConfig::LocalDev).unwrap().0;
+        let authenticator = Authenticator::new(&AuthConfig::Disabled).unwrap().0;
         Self::new(store, authenticator)
     }
 

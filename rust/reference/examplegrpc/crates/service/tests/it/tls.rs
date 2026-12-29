@@ -44,7 +44,7 @@ async fn start_mtls(authority: &Authority, folder: &Path) -> Running {
         format!("--tls-key-file={}", write("server.key", &key)),
         format!("--tls-client-ca-file={}", write("ca.pem", &authority.pem())),
         "--app-env=test".to_owned(),
-        "--auth-mode=local-dev".to_owned(),
+        "--auth-enabled=false".to_owned(),
         "--tls-handshake-timeout=100ms".to_owned(),
     ];
     let flags: Vec<_> = flags.iter().map(String::as_str).collect();
@@ -98,7 +98,7 @@ async fn unreadable_key_material_stops_startup() {
         "--tls-cert-file=/nonexistent/server.pem",
         "--tls-key-file=/nonexistent/server.key",
         "--app-env=test",
-        "--auth-mode=local-dev",
+        "--auth-enabled=false",
     ];
     let Err(error) = start(MemoryStore::default(), &flags).await else {
         panic!("the server must not fall back to plaintext");
@@ -107,29 +107,23 @@ async fn unreadable_key_material_stops_startup() {
 }
 
 #[tokio::test]
-async fn defaults_demand_tls_and_a_token() {
+async fn defaults_demand_tls_and_an_issuer() {
     for (flags, key) in [
         (
-            &["--app-env=test", "--auth-mode=local-dev"][..],
+            &["--app-env=test", "--auth-enabled=false"][..],
             "TLS_CLIENT_CA_FILE",
         ),
         // Production is the default environment, and it needs a caller.
         (
-            &["--tls-mode=plaintext", "--auth-mode=local-dev"][..],
+            &["--tls-mode=plaintext", "--auth-enabled=false"][..],
             "APP_ENV",
         ),
-        (&["--tls-mode=plaintext"][..], "AUTH_TOKEN"),
-        (&["--tls-mode=plaintext", "--auth-token="][..], "AUTH_TOKEN"),
-        (
-            &["--tls-mode=plaintext", "--auth-token=hunter2"][..],
-            "AUTH_TOKEN",
-        ),
+        (&["--tls-mode=plaintext"][..], "AUTH_ISSUER"),
     ] {
         let Err(error) = start(MemoryStore::default(), flags).await else {
             panic!("{key} must be required");
         };
         let message = format!("{error:#}");
-        assert!(message.contains(key));
-        assert!(!message.contains("hunter2"));
+        assert!(message.contains(key), "{message}");
     }
 }

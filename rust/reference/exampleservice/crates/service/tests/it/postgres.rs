@@ -215,10 +215,8 @@ async fn limits_come_from_the_connection_or_from_the_role(pool: PgPool) {
     let mut url: reqwest::Url = std::env::var("DATABASE_URL").unwrap().parse().unwrap();
     url.set_path(&database);
     let open = async |source: &str| {
-        let config = postgres_config(&[
-            &format!("--database-url={url}"),
-            &format!("--db-limits-from={source}"),
-        ]);
+        let flag = format!("--db-limits-from={source}");
+        let config = postgres_config(url.as_str(), &[&flag]);
         db::connect(&config).await
     };
     let ours = limits_of(&open("connection").await.unwrap()).await;
@@ -252,9 +250,10 @@ async fn migrate_command_outlasts_the_service_limits(pool: PgPool) {
     let mut migrate = std::process::Command::new(env!("CARGO_BIN_EXE_exampleservice"))
         .arg("migrate")
         .env_clear()
-        .env("DATABASE_URL", url.as_str())
         .envs([
-            ("DB_LOCK_TIMEOUT", "50ms"),
+            ("APP_ENV", "test"),
+            ("DATABASE_URL", url.as_str()),
+            ("DB_LOCK_TIMEOUT", "40ms"),
             ("DB_STATEMENT_TIMEOUT", "50ms"),
         ])
         .stdout(std::process::Stdio::null())

@@ -18,31 +18,32 @@ fn stderr(output: &Output) -> String {
 const LOCAL: [(&str, &str); 3] = [
     ("APP_ENV", "test"),
     ("STORAGE", "memory"),
-    ("AUTH_MODE", "local-dev"),
+    ("AUTH_ENABLED", "false"),
 ];
 
 #[test]
 fn defaults_refuse_to_start_without_a_database_and_an_issuer() {
     let no_database = run(
         &["check-config"],
-        &[("APP_ENV", "test"), ("AUTH_MODE", "local-dev")],
+        &[("APP_ENV", "test"), ("AUTH_ENABLED", "false")],
     );
     assert!(!no_database.status.success());
     assert!(stderr(&no_database).contains("DATABASE_URL is required"));
 
-    let no_issuer = run(&["check-config"], &[("STORAGE", "memory")]);
+    let no_issuer = run(&["check-config"], &LOCAL[..2]);
     assert!(!no_issuer.status.success());
     assert!(stderr(&no_issuer).contains("AUTH_ISSUER is required"));
 }
 
 #[test]
 fn production_refuses_to_start_without_authentication() {
+    let database = ("DATABASE_URL", "postgres://db/app?sslmode=verify-full");
     for environment in [None, Some("production"), Some("staging")] {
-        let mut env = LOCAL[1..].to_vec();
+        let mut env = vec![database, ("AUTH_ENABLED", "false")];
         env.extend(environment.map(|name| ("APP_ENV", name)));
-        let output = run(&["check-config"], &env);
-        assert!(!output.status.success(), "{environment:?} must refuse");
-        assert!(stderr(&output).contains("AUTH_MODE=local-dev is allowed only"));
+        let output = run(&[], &env);
+        assert_eq!(output.status.code(), Some(1), "{environment:?}");
+        assert!(stderr(&output).contains("AUTH_ENABLED=false is allowed only"));
     }
     assert!(run(&["check-config"], &LOCAL).status.success());
 }
@@ -53,7 +54,7 @@ fn flags_override_the_environment() {
     let from_env = run(&["check-config"], &env);
     assert!(stderr(&from_env).contains("--shutdown-grace"));
 
-    let from_flag = run(&["--shutdown-grace=5s", "check-config"], &env);
+    let from_flag = run(&["--shutdown-grace=20s", "check-config"], &env);
     assert!(from_flag.status.success(), "{}", stderr(&from_flag));
 }
 
@@ -62,7 +63,7 @@ fn an_unusable_database_url_is_not_echoed() {
     let env = [
         ("DATABASE_URL", "not a url hunter2"),
         ("APP_ENV", "test"),
-        ("AUTH_MODE", "local-dev"),
+        ("AUTH_ENABLED", "false"),
     ];
     for command in ["check-config", "migrate"] {
         let output = run(&[command], &env);
@@ -73,10 +74,14 @@ fn an_unusable_database_url_is_not_echoed() {
 }
 
 #[test]
-fn help_hides_secret_values() {
-    let output = run(
-        &["--help"],
-        &[("DATABASE_URL", "postgres://app:hunter2@db/app")],
-    );
-    assert!(!String::from_utf8_lossy(&output.stdout).contains("hunter2"));
+fn secrets_have_no_flag_and_do_not_appear_in_help() {
+    let url = "postgres://app:hunter2@db/app";
+    let output = run(&["--help"], &[("DATABASE_URL", url)]);
+    let help = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(!help.contains("hunter2"));
+    assert!(help.contains("[env: DATABASE_URL"));
+
+    let flag = format!("--database-url={url}");
+    let rejected = run(&[&flag, "check-config"], &LOCAL);
+    assert_eq!(rejected.status.code(), Some(2));
 }

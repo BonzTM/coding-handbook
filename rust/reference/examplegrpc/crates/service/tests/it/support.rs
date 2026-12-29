@@ -2,10 +2,10 @@
 
 use std::{net::SocketAddr, sync::Arc};
 
-use clap::Parser;
 use examplegrpc::{
     Metrics,
-    config::{Cli, Config},
+    auth::Authenticator,
+    config::{AuthConfig, Cli, Config},
     grpc::Server,
 };
 use examplegrpc_api::widget_v1::{CreateWidgetRequest, widget_service_client::WidgetServiceClient};
@@ -17,10 +17,12 @@ use tokio::{net::TcpListener, sync::Notify, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
 
+use crate::issuer::{Issuer, refresh};
+
 const LOCAL: [&str; 3] = [
     "--app-env=test",
     "--tls-mode=plaintext",
-    "--auth-mode=local-dev",
+    "--auth-enabled=false",
 ];
 
 #[derive(Debug)]
@@ -41,11 +43,36 @@ pub(crate) struct Running {
 }
 
 pub(crate) async fn start<S: WidgetStore>(store: S, flags: &[&str]) -> anyhow::Result<Running> {
-    let cli = Cli::try_parse_from(["examplegrpc"].iter().chain(flags))?;
-    let config = Config::try_from(cli)?;
+    start_with(store, flags, None).await
+}
+
+/// Starts a server that accepts tokens of the issuer.
+pub(crate) async fn start_with<S: WidgetStore>(
+    store: S,
+    flags: &[&str],
+    issuer: Option<&Issuer>,
+) -> anyhow::Result<Running> {
+    // The real key source is on loopback and replaces this one below.
+    let tokens = [
+        "--auth-issuer=https://issuer.test",
+        "--auth-audience=widgets",
+    ];
+    let flags = [flags, if issuer.is_some() { &tokens } else { &[] }].concat();
+    let mut config = Config::try_from(Cli::parse_flags(&flags)?)?;
+    if let Some(issuer) = issuer {
+        config.auth = AuthConfig::Tokens(issuer.config.clone());
+    }
     let metrics = Metrics::default();
     let widgets = WidgetService::new(store, Arc::new(FixedClock));
-    let server = Server::new(&config.grpc, widgets, metrics.clone()).await?;
+    let (authenticator, refresher) = Authenticator::new(&config.auth)?;
+    let caller = Arc::new(authenticator);
+    let server = Server::new(&config.grpc, widgets, Arc::clone(&caller), metrics.clone()).await?;
+    if refresher.is_some() {
+        refresh(refresher);
+        while !caller.is_ready() {
+            tokio::task::yield_now().await;
+        }
+    }
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
     let stop = CancellationToken::new();

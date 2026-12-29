@@ -7,5 +7,6 @@
 )]
 
 mod calls;
+mod issuer;
 mod support;
 mod tls;

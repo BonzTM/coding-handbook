@@ -38,6 +38,7 @@ deny = [
   { crate = "ring", use-instead = "aws-lc-rs" },
   # Adapters stay out of the core crate.
   { crate = "axum", wrappers = ["examplegrpc", "tonic"] },
+  { crate = "reqwest", wrappers = ["examplegrpc", "opentelemetry-http", "opentelemetry-otlp"] },
   { crate = "tonic", wrappers = ["examplegrpc", "examplegrpc-api", "tonic-health", "tonic-prost", "tonic-reflection", "tonic-types"] },
 ]
 

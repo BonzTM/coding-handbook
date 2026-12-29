@@ -6,7 +6,7 @@ mod error;
 mod observe;
 mod widgets;
 
-use std::{any::Any, time::Duration};
+use std::{any::Any, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use axum::{body::Body, http::Response, middleware::from_fn_with_state};
@@ -17,14 +17,15 @@ use tokio_util::sync::CancellationToken;
 use tonic::{
     Status,
     server::NamedService,
-    service::{Routes, interceptor::InterceptedService},
+    service::Routes,
     transport::{Certificate, Identity, ServerTlsConfig},
 };
 use tower_http::catch_panic::CatchPanicLayer;
 use tracing::warn;
 
-use self::{authenticate::Authenticate, observe::Observer, widgets::WidgetGrpc};
+use self::{observe::Observer, widgets::WidgetGrpc};
 use crate::{
+    auth::Authenticator,
     config::{GrpcConfig, TlsConfig},
     metrics::Metrics,
 };
@@ -43,6 +44,7 @@ pub struct Server<S> {
     config: GrpcConfig,
     tls: Option<ServerTlsConfig>,
     widgets: WidgetService<S>,
+    authenticator: Arc<Authenticator>,
     metrics: Metrics,
 }
 
@@ -55,6 +57,7 @@ impl<S: WidgetStore> Server<S> {
     pub async fn new(
         config: &GrpcConfig,
         widgets: WidgetService<S>,
+        authenticator: Arc<Authenticator>,
         metrics: Metrics,
     ) -> anyhow::Result<Self> {
         let tls = if let Some(files) = &config.tls {
@@ -67,6 +70,7 @@ impl<S: WidgetStore> Server<S> {
             config: config.clone(),
             tls,
             widgets,
+            authenticator,
             metrics,
         })
     }
@@ -81,9 +85,7 @@ impl<S: WidgetStore> Server<S> {
         health.set_serving::<WidgetServer<S>>().await;
         let widgets = WidgetServer::new(WidgetGrpc::new(self.widgets))
             .max_decoding_message_size(self.config.max_message_bytes.get());
-        let authenticate = Authenticate::new(&self.config.auth)?;
-        let mut routes = Routes::new(InterceptedService::new(widgets, authenticate));
-        routes = routes.add_service(health_service);
+        let mut routes = Routes::new(widgets).add_service(health_service);
         if self.config.reflection {
             let reflection = tonic_reflection::server::Builder::configure()
                 .register_encoded_file_descriptor_set(DESCRIPTORS)
@@ -92,6 +94,10 @@ impl<S: WidgetStore> Server<S> {
         }
         let routes = routes
             .into_axum_router()
+            .layer(from_fn_with_state(
+                self.authenticator,
+                authenticate::require_principal,
+            ))
             .layer(CatchPanicLayer::custom(from_panic))
             .layer(from_fn_with_state(
                 Observer::new(self.metrics)?,

@@ -47,7 +47,7 @@ impl Setup {
         command
             .env_clear()
             .env("APP_ENV", "test")
-            .env("PROBE_ADDR", "127.0.0.1:0")
+            .envs([("HTTP_HOST", "127.0.0.1"), ("HTTP_PORT", "0")])
             .env("DATABASE_URL", &self.database_url)
             .env("NATS_URL", self.nats.url.as_str())
             .env("NATS_CONSUMER", &self.nats.consumer)

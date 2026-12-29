@@ -38,9 +38,9 @@ impl Service {
             .envs([
                 ("APP_ENV", "test"),
                 ("STORAGE", "memory"),
-                ("AUTH_MODE", "local-dev"),
+                ("AUTH_ENABLED", "false"),
             ])
-            .env("HTTP_ADDR", "127.0.0.1:0")
+            .envs([("HTTP_HOST", "127.0.0.1"), ("HTTP_PORT", "0")])
             .envs(extra.iter().copied())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -139,7 +139,7 @@ fn a_write_that_is_cut_short_is_audited_as_unknown() {
     let service = Service::start(&[
         ("HTTP_REQUEST_TIMEOUT", "100ms"),
         // Audit records ignore the log filter. Startup needs the address line.
-        ("RUST_LOG", "warn,exampleservice=info"),
+        ("LOG_LEVEL", "warn,exampleservice=info"),
     ]);
     let mut stream = TcpStream::connect(service.url.trim_start_matches("http://")).unwrap();
     // The body never arrives, so the request timeout ends the request.

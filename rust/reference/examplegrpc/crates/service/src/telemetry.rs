@@ -66,7 +66,7 @@ impl Telemetry {
 }
 
 fn subscriber(config: &TelemetryConfig) -> impl Subscriber + for<'a> LookupSpan<'a> + Send + Sync {
-    let filter = config.log_filter.clone();
+    let filter = config.log_level.clone();
     let logs: Box<dyn Layer<Registry> + Send + Sync> = match config.log_format {
         LogFormat::Json => Box::new(
             fmt::layer()
@@ -89,12 +89,16 @@ fn trace_provider(config: &TelemetryConfig) -> anyhow::Result<Option<SdkTracerPr
         .with_timeout(EXPORT_TIMEOUT)
         .build()
         .context("build the OTLP exporter")?;
-    let sampler = Sampler::TraceIdRatioBased(config.trace_sample_ratio);
+    let sampler = Sampler::TraceIdRatioBased(config.sample_ratio);
     Ok(Some(
         SdkTracerProvider::builder()
             .with_batch_exporter(exporter)
             .with_sampler(Sampler::ParentBased(Box::new(sampler)))
-            .with_resource(Resource::builder().with_service_name("examplegrpc").build())
+            .with_resource(
+                Resource::builder()
+                    .with_service_name(config.service_name.clone())
+                    .build(),
+            )
             .build(),
     ))
 }

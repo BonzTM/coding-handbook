@@ -82,7 +82,7 @@ impl<S: WidgetStore> WidgetServiceApi for WidgetGrpc<S> {
     }
 }
 
-/// Fails closed if the interceptor is ever removed.
+/// Fails closed if the authentication layer is ever removed.
 fn caller(extensions: &Extensions) -> Result<&Principal, Status> {
     extensions
         .get()

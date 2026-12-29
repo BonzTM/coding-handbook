@@ -94,7 +94,11 @@ async fn an_idle_connection_outlives_the_header_timeout() {
 
 #[tokio::test]
 async fn an_idle_connection_is_closed_after_the_idle_timeout() {
-    let server = start(ok(), &["--http-idle-timeout=100ms"]).await;
+    let server = start(
+        ok(),
+        &["--http-header-timeout=50ms", "--http-idle-timeout=100ms"],
+    )
+    .await;
     let mut client = TcpStream::connect(server.addr).await.unwrap();
     request(&mut client).await;
     read_all(&mut client).await;

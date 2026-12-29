@@ -9,10 +9,10 @@ use tonic::{Code, Request, transport::Endpoint};
 use tonic_health::pb::{HealthCheckRequest, health_client::HealthClient};
 use tonic_types::StatusExt;
 
-use crate::support::{FaultyStore, create, start, start_local};
-
-const TOKEN: &str = "0123456789abcdef0123456789abcdef";
-const PATIENCE: Duration = Duration::from_secs(10);
+use crate::{
+    issuer::{Issuer, PATIENCE, sign, signing_key},
+    support::{FaultyStore, create, start_local, start_with},
+};
 
 fn get(id: &str) -> GetWidgetRequest {
     GetWidgetRequest { id: id.to_owned() }
@@ -104,27 +104,52 @@ async fn pages_continue_from_the_token() {
 }
 
 #[tokio::test]
-async fn token_mode_rejects_missing_and_wrong_tokens() {
-    let auth = format!("--auth-token={TOKEN}");
-    let flags = ["--tls-mode=plaintext", &auth];
-    let server = start(MemoryStore::default(), &flags).await.unwrap();
+async fn calls_need_an_access_token_with_the_right_role() {
+    let issuer = Issuer::start().await;
+    // During a rotation, the issuer publishes both keys.
+    let (next_key, published) = signing_key("k2");
+    issuer.published.keys.lock().await.push(published);
+    let server = start_with(
+        MemoryStore::default(),
+        &["--tls-mode=plaintext"],
+        Some(&issuer),
+    );
+    let server = server.await.unwrap();
     let mut client = server.client().await;
-    let valid = format!("Bearer {TOKEN}");
+    let with_token = |id: &str, token: Option<String>| {
+        let mut request = Request::new(get(id));
+        if let Some(token) = token {
+            let value = format!("Bearer {token}").parse().unwrap();
+            request.metadata_mut().insert("authorization", value);
+        }
+        request
+    };
+    let reader = issuer.token(&Issuer::claims());
     for (token, expected) in [
         (None, Code::Unauthenticated),
-        (Some("Bearer "), Code::Unauthenticated),
-        (Some("Bearer wrong"), Code::Unauthenticated),
-        (Some(valid.as_str()), Code::NotFound),
+        (Some(String::new()), Code::Unauthenticated),
+        (Some("wrong".to_owned()), Code::Unauthenticated),
+        (Some(reader.clone()), Code::NotFound),
+        (
+            Some(sign(&next_key, Some("k2"), &Issuer::claims())),
+            Code::NotFound,
+        ),
     ] {
-        let mut request = Request::new(get("w1"));
-        if let Some(token) = token {
-            request
-                .metadata_mut()
-                .insert("authorization", token.parse().unwrap());
-        }
-        let status = client.get_widget(request).await.unwrap_err();
-        assert_eq!(status.code(), expected, "{token:?}");
+        let status = client.get_widget(with_token("w1", token)).await;
+        assert_eq!(status.unwrap_err().code(), expected);
     }
+
+    let mut write = Request::new(create("w1", "One"));
+    let value = format!("Bearer {reader}").parse().unwrap();
+    write.metadata_mut().insert("authorization", value);
+    let denied = client.create_widget(write).await.unwrap_err();
+    assert_eq!(denied.code(), Code::PermissionDenied);
+
+    // A load balancer has no token.
+    let endpoint = Endpoint::from_shared(format!("http://{}", server.addr)).unwrap();
+    let mut health = HealthClient::new(endpoint.connect().await.unwrap());
+    let service = "widget.v1.WidgetService".to_owned();
+    health.check(HealthCheckRequest { service }).await.unwrap();
 }
 
 #[tokio::test]
@@ -204,12 +229,16 @@ async fn stopping_ends_open_health_watches() {
 
 #[tokio::test]
 async fn undeclared_methods_share_one_label() {
-    let auth = format!("--auth-token={TOKEN}");
-    let flags = ["--tls-mode=plaintext", &auth];
-    let server = start(MemoryStore::default(), &flags).await.unwrap();
+    let issuer = Issuer::start().await;
+    let server = start_with(
+        MemoryStore::default(),
+        &["--tls-mode=plaintext"],
+        Some(&issuer),
+    );
+    let server = server.await.unwrap();
     let endpoint = Endpoint::from_shared(format!("http://{}", server.addr)).unwrap();
     let mut client = tonic::client::Grpc::new(endpoint.connect().await.unwrap());
-    // The authentication interceptor answers these before routing fails.
+    // The authentication layer answers these before routing fails.
     for path in [
         "/widget.v1.WidgetService/Junk1",
         "/widget.v1.WidgetService/Junk2",

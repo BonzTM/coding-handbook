@@ -3,7 +3,6 @@
 pub mod auth;
 pub mod config;
 pub mod db;
-pub mod environment;
 pub mod http;
 mod maintenance;
 pub mod metrics;
@@ -21,7 +20,7 @@ use tracing::info;
 
 use crate::{
     auth::Authenticator,
-    config::{Cli, Command, Config, MigrationConfig, StorageConfig},
+    config::{Cli, Command, Config, MigrationConfig, StorageConfig, from_process},
     db::PgStore,
     http::AppState,
     metrics::Metrics,
@@ -38,9 +37,9 @@ pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("BUILD_C
 /// startup, or the server cannot drain within the shutdown grace period.
 pub async fn run(cli: Cli) -> anyhow::Result<()> {
     match cli.command.unwrap_or(Command::Serve) {
-        Command::CheckConfig => Config::try_from(cli.args).map(|_| ()),
-        Command::Migrate => migrate(cli.args.try_into()?).await,
-        Command::Serve => serve(cli.args.try_into()?).await,
+        Command::CheckConfig => Config::load(cli.args, &from_process).map(|_| ()),
+        Command::Migrate => migrate(MigrationConfig::load(cli.args, &from_process)?).await,
+        Command::Serve => serve(Config::load(cli.args, &from_process)?).await,
     }
 }
 
@@ -59,9 +58,6 @@ async fn serve(config: Config) -> anyhow::Result<()> {
             serve_with(&config, MemoryStore::default(), Metrics::new(None)).await
         }
         StorageConfig::Postgres(database) => {
-            if database.migrate_on_startup {
-                db::migrate(database).await?;
-            }
             let pool = db::connect(database).await?;
             let metrics = Metrics::new(Some(pool.clone()));
             let result = serve_with(&config, PgStore::new(pool.clone()), metrics).await;
@@ -88,9 +84,10 @@ async fn serve_with<S: WidgetStore>(
         Arc::new(SystemClock),
         config.idempotency_ttl,
     ));
-    let listener = TcpListener::bind(config.http.addr)
+    let addr = config.http.addr();
+    let listener = TcpListener::bind(addr)
         .await
-        .with_context(|| format!("bind HTTP_ADDR {}", config.http.addr))?;
+        .with_context(|| format!("bind HTTP_HOST and HTTP_PORT {addr}"))?;
     info!(addr = %listener.local_addr()?, version = VERSION, "listening");
 
     let stop = shutdown::on_signal();

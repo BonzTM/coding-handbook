@@ -9,9 +9,10 @@ use std::{collections::HashMap, fmt, sync::Arc, time::Duration};
 use anyhow::{Context, ensure};
 use jsonwebtoken::{
     Algorithm, DecodingKey, Validation,
-    jwk::{AlgorithmParameters, EllipticCurve, Jwk, JwkSet},
+    jwk::{AlgorithmParameters, EllipticCurve, Jwk, JwkSet, PublicKeyUse},
 };
 use reqwest::{Client, Url, redirect::Policy};
+use serde::{Deserialize, de::DeserializeOwned};
 use tokio::{
     sync::{Notify, watch},
     time::{Instant, sleep, timeout},
@@ -19,7 +20,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
-use crate::config::JwksConfig;
+use crate::config::{KeySource, TokenConfig, trusted};
 
 // A withdrawn key stops working after this time while the issuer answers.
 const REFRESH_EVERY: Duration = Duration::from_hours(1);
@@ -30,6 +31,7 @@ const MIN_REFRESH_INTERVAL: Duration = Duration::from_mins(1);
 // The service is not ready without keys, so the first load repeats sooner.
 const FIRST_LOAD_RETRY: Duration = Duration::from_secs(2);
 const FETCH_TIMEOUT: Duration = Duration::from_secs(3);
+const MAX_DOCUMENT_BYTES: usize = 256 * 1024;
 
 /// Key bound to one algorithm, so a token cannot choose how it is checked.
 pub(super) struct VerificationKey {
@@ -103,7 +105,7 @@ impl fmt::Debug for KeySet {
 /// The task that keeps a [`KeySet`] current. Run it until the process stops.
 pub struct KeyRefresher {
     http: Client,
-    config: JwksConfig,
+    config: TokenConfig,
     keys: watch::Sender<Keys>,
     wanted: Arc<Notify>,
 }
@@ -117,9 +119,8 @@ impl fmt::Debug for KeyRefresher {
 }
 
 /// Creates an empty key set and the task that fills it.
-pub(super) fn key_set(config: JwksConfig) -> anyhow::Result<(KeySet, KeyRefresher)> {
+pub(super) fn key_set(config: TokenConfig) -> anyhow::Result<(KeySet, KeyRefresher)> {
     let http = Client::builder()
-        .timeout(FETCH_TIMEOUT)
         .redirect(Policy::none())
         .build()
         .context("build the JWKS client")?;
@@ -179,7 +180,11 @@ impl KeyRefresher {
 
     /// Fetches the keys. A failure keeps the old ones.
     async fn refresh(&self) -> anyhow::Result<()> {
-        let fetched = self.fetch().await;
+        // One limit for both documents.
+        let fetched = timeout(FETCH_TIMEOUT, self.fetch()).await;
+        let fetched = fetched
+            .context("the issuer did not answer in time")
+            .flatten();
         self.keys.send_modify(|keys| {
             let now = Some(Instant::now());
             keys.attempted_at = now;
@@ -192,8 +197,11 @@ impl KeyRefresher {
     }
 
     async fn fetch(&self) -> anyhow::Result<HashMap<String, Arc<VerificationKey>>> {
-        let response = self.http.get(Url::clone(&self.config.url)).send().await?;
-        let set: JwkSet = response.error_for_status()?.json().await?;
+        let url = match &self.config.keys {
+            KeySource::KeySet(url) => url.clone(),
+            KeySource::Discovery(url) => self.discover(url.clone()).await?,
+        };
+        let set: JwkSet = self.read(url).await?;
         let keys: HashMap<_, _> = set
             .keys
             .iter()
@@ -202,12 +210,50 @@ impl KeyRefresher {
         ensure!(!keys.is_empty(), "the key set has no usable signing key");
         Ok(keys)
     }
+
+    async fn discover(&self, url: Url) -> anyhow::Result<Url> {
+        let document: Discovery = self.read(url).await?;
+        ensure!(
+            document.issuer == self.config.issuer,
+            "the discovery document names another issuer"
+        );
+        let url = Url::parse(&document.jwks_uri).context("jwks_uri is not a URL")?;
+        trusted("jwks_uri", url)
+    }
+
+    /// Reads a small JSON document. The limit stops a broken server from
+    /// filling memory.
+    async fn read<T: DeserializeOwned>(&self, url: Url) -> anyhow::Result<T> {
+        let mut response = self.http.get(url).send().await?.error_for_status()?;
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            ensure!(
+                body.len() + chunk.len() <= MAX_DOCUMENT_BYTES,
+                "the document exceeds {MAX_DOCUMENT_BYTES} bytes"
+            );
+            body.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&body).context("decode the document")
+    }
+}
+
+/// The part of the discovery document that this service needs.
+#[derive(Debug, Deserialize)]
+struct Discovery {
+    issuer: String,
+    jwks_uri: String,
 }
 
 /// Returns `None` for keys this service does not support, so one new key type
 /// in the set does not reject the others.
-fn verification_key(jwk: &Jwk, config: &JwksConfig) -> Option<(String, Arc<VerificationKey>)> {
+fn verification_key(jwk: &Jwk, config: &TokenConfig) -> Option<(String, Arc<VerificationKey>)> {
     let id = jwk.common.key_id.clone()?;
+    if !matches!(
+        jwk.common.public_key_use,
+        None | Some(PublicKeyUse::Signature)
+    ) {
+        return None;
+    }
     let mut validation = Validation::new(signing_algorithm(jwk)?);
     validation.set_issuer(&[&config.issuer]);
     validation.set_audience(&[&config.audience]);
@@ -221,12 +267,9 @@ fn verification_key(jwk: &Jwk, config: &JwksConfig) -> Option<(String, Arc<Verif
 fn signing_algorithm(jwk: &Jwk) -> Option<Algorithm> {
     match &jwk.algorithm {
         AlgorithmParameters::RSA(_) => Some(Algorithm::RS256),
-        AlgorithmParameters::EllipticCurve(key) => match key.curve {
-            EllipticCurve::P256 => Some(Algorithm::ES256),
-            EllipticCurve::P384 => Some(Algorithm::ES384),
-            _ => None,
-        },
-        AlgorithmParameters::OctetKeyPair(_) => Some(Algorithm::EdDSA),
+        AlgorithmParameters::EllipticCurve(key) if key.curve == EllipticCurve::P256 => {
+            Some(Algorithm::ES256)
+        }
         _ => None,
     }
 }

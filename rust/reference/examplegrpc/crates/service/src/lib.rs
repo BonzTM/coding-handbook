@@ -1,7 +1,7 @@
 //! gRPC adapter around [`examplegrpc_core`].
 
+pub mod auth;
 pub mod config;
-pub mod environment;
 pub mod grpc;
 mod metrics;
 mod probes;
@@ -16,8 +16,11 @@ use jiff::Timestamp;
 use tokio::{net::TcpListener, task::JoinSet};
 use tracing::info;
 
-use crate::config::{Cli, Config};
 pub use crate::metrics::Metrics;
+use crate::{
+    auth::Authenticator,
+    config::{Cli, Config},
+};
 
 /// Version from the manifest and the commit the binary was built from.
 pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("BUILD_COMMIT"), ")");
@@ -39,14 +42,25 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
 async fn serve(config: &Config) -> anyhow::Result<()> {
     let metrics = Metrics::default();
     let widgets = WidgetService::new(MemoryStore::default(), Arc::new(SystemClock));
-    let server = grpc::Server::new(&config.grpc, widgets, metrics.clone()).await?;
-    let calls = bind("GRPC_ADDR", config.grpc.addr).await?;
-    let probes = bind("PROBE_ADDR", config.probe_addr).await?;
+    let (authenticator, refresher) = Authenticator::new(&config.auth)?;
+    let authenticator = Arc::new(authenticator);
+    let caller = Arc::clone(&authenticator);
+    let server = grpc::Server::new(&config.grpc, widgets, caller, metrics.clone()).await?;
+    let calls = bind("GRPC_PORT", config.grpc.addr).await?;
+    let probes = bind("HTTP_PORT", config.probe_addr).await?;
     info!(grpc = %calls.local_addr()?, probes = %probes.local_addr()?, version = VERSION, "listening");
 
     let stop = shutdown::on_signal();
     let mut tasks = JoinSet::new();
-    tasks.spawn(probes::serve(probes, metrics, stop.clone()));
+    let is_ready = move || authenticator.is_ready();
+    tasks.spawn(probes::serve(probes, metrics, is_ready, stop.clone()));
+    if let Some(refresher) = refresher {
+        let stop = stop.clone();
+        tasks.spawn(async move {
+            refresher.run(stop).await;
+            Ok(())
+        });
+    }
     tasks.spawn(server.serve(calls, stop.clone()));
     // A listener that fails also stops the process.
     let ended = stop.run_until_cancelled(tasks.join_next()).await.flatten();

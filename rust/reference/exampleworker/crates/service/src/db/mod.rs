@@ -8,12 +8,12 @@ use std::time::Duration;
 use anyhow::{Context, ensure};
 use sqlx::{
     Connection, PgConnection, PgPool,
-    postgres::{PgConnectOptions, PgPoolOptions, PgSslMode},
+    postgres::{PgConnectOptions, PgPoolOptions},
 };
 pub use store::PgStore;
-use tracing::warn;
 
 use crate::config::{DatabaseConfig, DatabaseLimits, LimitSource};
+
 /// Opens the pool and checks that the server answers and limits each session.
 ///
 /// # Errors
@@ -82,12 +82,6 @@ pub async fn migrate(config: &DatabaseConfig) -> anyhow::Result<()> {
 }
 
 fn server(config: &DatabaseConfig) -> PgConnectOptions {
-    if !matches!(
-        config.server.get_ssl_mode(),
-        PgSslMode::VerifyCa | PgSslMode::VerifyFull
-    ) {
-        warn!("DATABASE_URL does not verify the server; use sslmode=verify-full in production");
-    }
     config
         .server
         .clone()

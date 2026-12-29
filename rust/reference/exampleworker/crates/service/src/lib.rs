@@ -2,7 +2,6 @@
 
 pub mod config;
 pub mod db;
-pub mod environment;
 mod maintenance;
 pub mod messaging;
 mod metrics;
@@ -19,7 +18,7 @@ use tracing::info;
 
 pub use crate::metrics::Metrics;
 use crate::{
-    config::{Cli, Command, Config},
+    config::{Cli, Command, Config, from_process},
     db::PgStore,
     messaging::{Broker, Consumer, Health, Relay},
     nats::Nats,
@@ -36,7 +35,7 @@ pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("BUILD_C
 /// startup, a task ends early, or running work does not finish within the
 /// shutdown grace period.
 pub async fn run(cli: Cli) -> anyhow::Result<()> {
-    let config = Config::try_from(cli.args)?;
+    let config = Config::load(cli.args, &from_process)?;
     let command = cli.command.unwrap_or(Command::Serve);
     if command == Command::CheckConfig {
         return Ok(());
@@ -69,7 +68,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     let broker = Arc::new(Nats::connect(config.nats.clone()).await?);
     let probes = TcpListener::bind(config.probe_addr)
         .await
-        .with_context(|| format!("bind PROBE_ADDR {}", config.probe_addr))?;
+        .with_context(|| format!("bind HTTP_HOST and HTTP_PORT {}", config.probe_addr))?;
     info!(probes = %probes.local_addr()?, version = VERSION, "started");
 
     let stop = shutdown::on_signal();
