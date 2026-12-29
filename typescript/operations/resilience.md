@@ -1,68 +1,68 @@
 # Resilience
 
-Timeout, retry, overload, isolation, and degradation rules for networked TypeScript systems.
+Timeouts, retries, overload and degradation.
 
 ## Default Approach
 
-Bound every external operation and design failure policy from an end-to-end budget.
+Bound every external operation, and derive each limit from the end-to-end budget.
 
-### Timeout Budgets
+### Budgets
 
-The [operations contract](../../platform/operations.md#deadlines) sets the default budgets. The inbound request, job, or shutdown deadline owns the total. Each dependency call receives the caller `AbortSignal` plus a shorter timeout that leaves time for mapping and cleanup.
+The [operations contract](../../platform/operations.md#deadlines) sets the defaults.
 
-Configure connect, response, statement, lock, and overall deadlines where supported. Timeout values are validated, observable, documented, and tested. Longer timeouts are not a substitute for capacity or dependency repair.
+- The inbound request, the job or the shutdown owns the total. A call to a dependency gets the caller's signal and a shorter timeout, which leaves time for mapping and cleanup.
+- Set the connect, response, statement and lock timeouts where the client supports them.
+- A longer timeout does not repair a dependency or add capacity.
 
 ### Retries
 
-Retry only classified transient failures and only when the operation is idempotent or protected by a durable idempotency contract. Use a fixed maximum attempt count, exponential backoff, jitter, and the remaining caller deadline.
+- Retry only a failure that you classified as transient, and only an operation that is idempotent or has an idempotency key.
+- Use a fixed number of attempts, exponential backoff with jitter, and the time that the caller has left. Follow `Retry-After` inside that time.
+- Never retry validation, authentication, authorization, most conflicts, a cancellation or an unknown failure.
+- Retry in one layer only. Two layers multiply the calls.
+- Record the attempts and the final result once.
 
-Never retry validation, authentication, authorization, most conflicts, caller abort, or arbitrary unknown failures. Honor safe server retry guidance within the caller budget. Record final outcome and attempt count without multiplying error logs per layer.
+An event consumer follows the [event contract](../../platform/events.md#retry-and-dead-letters) instead.
 
-### Concurrency And Backpressure
+### Concurrency
 
-Bound in-flight requests, dependency calls, queued jobs, pages, batches, streams, and worker threads. When capacity is exhausted, reject early, shed optional work, or apply bounded backpressure.
+- Limit requests, dependency calls, jobs, pages, batches, streams and worker threads.
+- At the limit, reject early, drop optional work or make the caller wait within a bound. Never collect work in memory.
+- An HTTP service refuses a request above `HTTP_CONCURRENCY` with 503 `overloaded` and `Retry-After`. Copy [concurrency-limit.ts](../reference/exampleservice/src/api/concurrency-limit.ts). It lets the probes pass, and a refusal causes no error record.
+- The queue size and the overflow behavior are part of the contract of the service.
+- Protect a scarce pool from one tenant, route or job type.
 
-Do not accept unbounded work into memory. Queue capacity and overflow behavior are part of the service contract. Protect scarce pools from one tenant, route, or job class when fairness matters.
+### Circuit Breakers
 
-### Circuit Breaking And Isolation
+- Add one only when timeout, retry and concurrency limits are not enough.
+- Define the failure window, the threshold, the pause, the test calls and the metrics. The fallback must be safer than the failed call.
+- Give a dependency its own pool or limit when its failure must not spread. This costs resources, so prove the need under load.
 
-Add a circuit breaker only after simple timeout, retry, and concurrency policy is insufficient. Define rolling failure window, open threshold, cool-down, half-open probes, and observability. The fallback must be safer than the failed call.
-
-Use separate pools or concurrency limits for dependencies and workloads whose failures must not cascade. Isolation has a resource cost and requires load evidence.
-
-### Rate Limiting And Load Shedding
+### Rate Limits And Load Shedding
 
 Use `@fastify/rate-limit`. Register it after authentication, and count by tenant and subject. It counts in memory for each replica, so it protects one process. The gateway owns the limit for the whole service.
 
-Load shedding uses measured saturation signals such as queue depth, event-loop delay, pool wait, or memory pressure. Reject before expensive parsing or downstream work when safe.
+- Define the identity, scope, algorithm, burst, response and retry advice. Trust a forwarded address only from a [known proxy](security.md#audit).
+- Shed load by a measured signal: queue depth, event-loop delay, wait for the pool or memory. Reject before the expensive work.
 
 ### Degradation
 
-Fallbacks are explicit product behavior: stale cache, partial response, deferred durable work, or a clear unavailable result. Do not return empty or fabricated success after a dependency failure.
-
-Define recovery and consistency after dependency return. A fallback path receives the same security, validation, telemetry, and test scrutiny as the primary path.
-
-### Fault And Capacity Testing
-
-Inject dependency timeout, reset, malformed response, saturation, retry storm, cache failure, broker redelivery, and shutdown during work. Load tests establish sustainable throughput, queue bounds, tail latency, and recovery.
+- A fallback is a decision of the product: stale data, a partial response, deferred work or a clear "unavailable". Never return an empty or invented success.
+- Define the recovery and the consistency after the dependency returns.
+- A fallback gets the same security, validation, telemetry and tests.
 
 ## Common Mistakes And Forbidden Patterns
 
-- No timeout, or nested timeouts exceeding the caller budget.
-- Retries around non-idempotent work or at multiple layers.
-- Infinite retry, fixed-delay synchronized retry, or retry after caller cancellation.
-- Unbounded queues and promise fan-out.
-- Circuit breaker or fallback added without explicit semantics and metrics.
-- Rate limiting based on spoofable headers.
-- Returning empty success during dependency failure.
+- A call without a timeout, or nested timeouts above the budget of the caller.
+- An endless retry, or a retry with a fixed delay.
+- A breaker or a fallback without metrics.
 
 ## Verification And Proof
 
-- Tests cover timeout, abort, transient retry, permanent failure, exhaustion, and cleanup.
-- Attempt count and elapsed time remain within configured and caller bounds.
-- Load tests demonstrate concurrency/queue caps and intentional overload response.
-- Idempotency tests prove retries cannot duplicate durable effects.
-- Breaker tests cover closed, open, half-open, recovery, and fallback failure.
-- Dashboards expose saturation, retries, shed work, fallback use, and dependency outcomes.
+- Fault tests cover a timeout, an abort, a reset, a malformed response, exhausted retries, saturation, a cache failure, a redelivery and a shutdown during work.
+- The attempts and the elapsed time stay inside the budget. A retry never repeats a durable effect.
+- A load test shows the throughput, the queue limit, the tail latency, the overload response and the recovery.
+- Breaker tests cover closed, open, half-open, recovery and a failed fallback.
+- The dashboard shows saturation, retries, shed work, fallbacks and the result of each dependency.
 
-Related: [../foundations/async-and-cancellation.md](../foundations/async-and-cancellation.md), [../services/caching.md](../services/caching.md), and [operability.md](operability.md).
+Related: [async and cancellation](../foundations/async-and-cancellation.md), [caching](../services/caching.md), and [operability](operability.md).

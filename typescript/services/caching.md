@@ -1,65 +1,56 @@
 # Caching
 
-Cache ownership, key, expiry, invalidation, and failure rules for TypeScript services.
+Server-side caches. The browser cache follows [frontend-data-and-state.md](frontend-data-and-state.md).
 
 ## Default Approach
 
-Add a cache only after measuring a latency, capacity, or dependency-protection problem and defining acceptable staleness.
+WARNING: Add a cache only after you measured a latency, capacity or dependency problem, and only when you know how stale the data may be.
 
-### Cache Contract
+### Contract
 
-For each cached value, document owner, source of truth, key schema, tenant scope, value schema, TTL, stale tolerance, invalidation trigger, size bound, failure behavior, and privacy classification.
-
-The caller owns cache policy; a generic cache adapter owns storage mechanics. Core behavior must remain correct on miss, stale entry, eviction, and cache outage.
+Write down for each cached value: owner, source of truth, key, tenant scope, value schema, TTL, allowed staleness, invalidation trigger, size limit, behavior in an outage, and privacy class. The caller owns the policy. The adapter owns the storage. The result stays correct after a miss, a stale entry, an eviction and an outage.
 
 ### Keys And Values
 
-Version key namespaces and include every input that changes meaning: tenant, locale, authorization scope, and schema version where applicable. Hash sensitive or oversized components only with an understood collision and observability strategy.
+- A key contains a version and every input that changes the value: tenant, locale, authorization scope and schema.
+- Hash a sensitive or long part of a key. Decide how to diagnose and what a collision does.
+- Store no secret, token, raw personal data or authorization decision without an approved design for encryption, retention and invalidation.
+- Parse a cached value with Zod. Treat a damaged or old value as a miss, count it and write it again from the source. Never load an executable object.
 
-Never place secrets, tokens, raw PII, or authorization decisions in a cache unless the security and data-handling design explicitly approves storage, encryption, retention, and invalidation.
+### Expiry
 
-Parse cached values with Zod. Treat corruption or old schema as a miss, record bounded telemetry, and repair from the source of truth. Do not deserialize arbitrary executable objects.
+- A TTL limits staleness. It does not replace invalidation. Data that must be correct needs explicit invalidation or write-through.
+- Define what happens when the source changed and the invalidation failed.
+- Add jitter to the TTL, so that entries do not expire together.
+- Cache "not found" briefly. Never cache a failure or a denied request as "not found".
 
-### Expiry And Invalidation
+### Stampede
 
-TTL limits staleness; it does not make invalidation correct. Prefer explicit invalidation or write-through behavior for correctness-sensitive data. Define ordering when source update succeeds but invalidation fails.
+- Run one fill for each key in a process, and limit all fills together.
+- A distributed lock needs an analysis of lease, fencing, timeout, crash and split brain.
+- Serve stale data during a refresh only when the contract allows it. One owner refreshes.
 
-Add randomized TTL jitter when synchronized expiry could cause a stampede. Negative caching is short-lived and only for stable not-found outcomes; never cache transient dependency or authorization failures as absence.
+### Outage
 
-### Stampede Protection
+- A cache call has a short timeout and few retries.
+- Choose: read the source, serve stale data or fail. Protect the source from the extra load.
+- An in-memory cache has a limit for items and bytes. It belongs to one process, so another replica never sees its invalidation.
 
-Coalesce concurrent fills per key within a bounded process and cap total fill concurrency. Distributed locking is an escalation that requires lease, fencing, timeout, crash, and split-brain analysis.
+### Metrics
 
-Stale-while-revalidate is allowed only when stale content is explicitly acceptable. One owner refreshes; callers receive bounded stale data or a documented failure.
-
-### Failure And Availability
-
-Cache calls have short timeouts, bounded retries, and circuit/load policy. Decide whether outage fails open to the source, serves stale data, or fails closed. Prevent fallback from overwhelming the source dependency.
-
-Local in-memory caches have explicit item/byte bounds and are per-process. They cannot provide cross-instance invalidation or durable semantics. TanStack Query browser caching follows [frontend-data-and-state.md](frontend-data-and-state.md), not backend cache policy.
-
-### Observability
-
-Measure hit, miss, stale, error, eviction, fill latency, and fill concurrency by bounded cache name/result. Never label metrics by raw key. Log a hashed or safe resource reference only when diagnosis requires it.
+Count hits, misses, stale reads, errors, evictions, fill time and parallel fills, by cache name and result. Never use a key as an attribute. Log a hashed reference only when a diagnosis needs it.
 
 ## Common Mistakes And Forbidden Patterns
 
-- Caching introduced without a measured problem or staleness contract.
-- Keys missing tenant, authorization scope, locale, or schema version.
-- TTL presented as complete invalidation.
-- Unbounded in-memory maps or cached value sizes.
-- Stampede on expiry or cache failure overwhelming the source.
-- Cached values trusted without schema validation.
-- Secrets, raw PII, or bearer tokens in keys, values, logs, or metrics.
-- Cache required for correctness while its outage behavior is undefined.
+- A `Map` without a limit.
+- A cache that correctness depends on.
 
 ## Verification And Proof
 
-- Tests cover hit, miss, expiry, stale, invalidation, corruption, and schema-version mismatch.
-- Tenant and authorization-scope tests prove keys cannot collide across principals.
-- Concurrent miss tests prove one bounded fill and no source stampede.
-- Cache-outage tests prove fail-open, stale, or fail-closed behavior and source protection.
-- Memory and value-size bounds are exercised under representative load.
-- Metrics have bounded attributes and contain no raw keys or sensitive values.
+- Tests cover a hit, a miss, expiry, a stale read, invalidation, a damaged value and an old schema.
+- Two tenants or two scopes never share a key.
+- Parallel misses cause one fill.
+- An outage test proves the chosen behavior and the protection of the source.
+- A load test stays inside the memory and size limits.
 
-Related: [frontend-data-and-state.md](frontend-data-and-state.md), [../operations/resilience.md](../operations/resilience.md), and [../operations/data-handling.md](../operations/data-handling.md).
+Related: [resilience](../operations/resilience.md) and [data handling](../operations/data-handling.md).

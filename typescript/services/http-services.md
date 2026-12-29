@@ -10,7 +10,10 @@ The platform contract owns the error shape, JSON rules, lists, idempotency, head
 
 - Build the application in a function that receives its dependencies. Tests call it with fakes and `app.inject()`.
 - Register routes in plugins. Await each `register`, so that hooks exist before the routes that need them.
-- A handler maps input, calls one use case, and maps the result. It holds no business rule and no SQL.
+- A handler maps input, calls one use case, and maps the result. It holds no business rule and no SQL. The same applies to a hook and a decorator.
+- Core never receives a Fastify request or a raw body.
+- Set `keepAliveTimeout` to the [platform value](../../platform/operations.md#deadlines). The defaults of Fastify and Node.js are shorter than the idle timeout of some proxies, and the client then gets a 502.
+- Fastify is the default. Use Express only for inherited middleware or a platform limit, and record the reason. Never run both in one new service.
 - Declare Zod schemas for the path, query, body, headers and every response. `z.strictObject` rejects an unknown request property. Use `z.object` for responses.
 
 ```ts
@@ -55,20 +58,25 @@ Check the signal before a commit, never after it. A write that committed is a su
 - Verify access tokens with `jose` as [security.md](../operations/security.md#access-tokens) describes. Do it in an `onRequest` hook, before Fastify reads the body.
 - Attach a typed principal. Never pass a raw token or raw claims inward.
 - Register the rate limit after authentication, so that it counts each caller.
-- Authorize in the use case.
+- Authorize the action and the resource in the use case, before the change.
+- A cookie session needs CSRF protection. CORS is an allowlist for browsers, not authentication.
+- Set `trustProxy` from `HTTP_TRUSTED_PROXIES`. See [audit](../operations/security.md#audit).
 
 ### Idempotent Create
 
 Follow [add-idempotent-write](../recipes/add-idempotent-write.md). The claim, the write and the stored response share one transaction.
 
+### Work After The Response
+
+Work that continues after the response belongs in a durable queue. For an upload or a stream, bound the bytes, check the content instead of the file name, respect backpressure and pass the signal.
+
 ### OpenAPI
 
-`@fastify/swagger` builds the document from the route schemas. Commit it as `api/openapi.yaml`. A test compares the file with the routes, so an API change always shows in the diff.
+`@fastify/swagger` builds the document from the route schemas. Commit it as `api/openapi.yaml`. A test compares the file with the routes, so an API change always shows in the diff. The `contract` job of [the CI workflow](../templates/github-workflows-ci.yml) compares it with the base branch and fails on a breaking change.
 
 ## Common Mistakes And Forbidden Patterns
 
 - A second error format for 404, 405 or framework errors.
-- A handler that starts work which continues after the response.
 - A signal check after `COMMIT`.
 - A probe that needs a token or appears in the access log.
 - A tenant that comes from the path, query or body.
@@ -76,7 +84,8 @@ Follow [add-idempotent-write](../recipes/add-idempotent-write.md). The claim, th
 ## Verification And Proof
 
 - Compare real responses with the [platform fixtures](../../platform/fixtures/README.md).
-- Test each failure class: malformed JSON, unknown path, wrong method, oversized body, wrong content type, deadline and unexpected error.
+- Test each failure class: malformed JSON, unknown path, wrong method, oversized body, wrong content type, missing token, denied role, conflict, deadline and unexpected error. No log and no body contains the rejected value.
+- Send the same key twice at the same time. Confirm one effect. See [add-idempotent-write](../recipes/add-idempotent-write.md).
 - Start the built artifact as a process. Drop a client during a write, and confirm the rollback. A test with `inject()` cannot show this.
 - Confirm that `api/openapi.yaml` matches the routes.
 

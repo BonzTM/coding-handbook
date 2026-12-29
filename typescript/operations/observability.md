@@ -33,13 +33,23 @@ OpenTelemetry marks its JavaScript logs signal as [in development](https://opent
 - Log the fields from `errorFields(error)`. Do not log the error object, because a library can attach a request or a secret to it.
 - Give audit records their own logger with a fixed level. See [audit](security.md#audit).
 
+### Spans And Metrics
+
+- Make a span for each inbound request, message, scheduled job and outbound call. Set its status from the result, and end it on every path.
+- Use a counter for events, a histogram for time or size, and an observable gauge for a backlog. Declare the unit.
+- A metric attribute has a small, fixed set of values. Never use a path, SQL, a cache key, a principal, a tenant or an error text.
+- A metric needs an owner and a question that it answers.
+- A span contains no query string. The HTTP instrumentation records `url.query`, and `@fastify/otel` puts the query into `url.path`. Remove both as [sdk.ts](../reference/exampleservice/src/telemetry/sdk.ts) does. An instrumentation of outbound calls records `url.full`.
+- Core code gets a narrow telemetry interface only when the domain needs one.
+- Decide how to keep the traces of errors when you sample. Telemetry has a classification and a retention like other data.
+
 ### Shutdown
 
 Flush telemetry last. Give the flush two seconds, then continue. A collector outage must not turn a clean stop into a failure.
 
 ### Probes
 
-Use [readiness.ts](../reference/exampleservice/src/lib/lifecycle/readiness.ts). It bounds the check, caches it, and returns false during drain.
+Use [readiness.ts](../reference/exampleservice/src/lib/lifecycle/readiness.ts). It bounds the check, caches it, and returns false during the start and the drain. An optional dependency does not make a service unready. The answer contains no configuration and no address.
 
 ## Common Mistakes And Forbidden Patterns
 
@@ -53,7 +63,9 @@ Use [readiness.ts](../reference/exampleservice/src/lib/lifecycle/readiness.ts). 
 ## Verification And Proof
 
 - Compare a real access record with [the fixture](../../platform/fixtures/README.md).
-- Run the built artifact against a local OTLP receiver. Confirm a trace, the request metric and its route.
+- Run the built artifact against a local OTLP receiver. Confirm a trace, the request metric and its route. Send a query string, and confirm that no span contains it.
+- Test the trace context in and out, and a span for an error, a timeout and a cancellation.
+- Test the probes during the start, the drain and a database outage.
 - Stop the collector. Confirm that requests and shutdown stay inside their budgets.
 - Set `LOG_LEVEL=error`. Confirm that audit records still appear.
 

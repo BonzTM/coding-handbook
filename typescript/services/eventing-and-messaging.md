@@ -8,15 +8,19 @@ The platform contract owns the envelope, names, delivery order, retry limits, de
 
 ### Envelope
 
+- An event is a fact in the past tense. A command asks for an action. It has its own contract.
 - Parse with `z.object`. It drops unknown members, so an added attribute is safe. Never use `z.strictObject` for an event.
-- Check the byte size before `JSON.parse`.
+- Check the byte size before `JSON.parse`. Broker metadata and a generic type prove nothing about the message.
+- Subscribe only to the types that you handle. An unknown `type` is `invalid`.
 - Map the envelope and payload to a domain event. Core code never sees CloudEvents names.
 
 ### Publish
 
+- A publish after the commit can lose the event. A publish before it can announce a change that rolls back. The outbox prevents both. Publish directly only when the loss is acceptable, and document that.
 - Write the outbox row in the transaction of the state change.
 - The relay claims rows with `FOR UPDATE SKIP LOCKED` and a lease. A crashed relay loses its claim when the lease ends.
 - Publish first, then mark the row as sent. A crash between the two causes a duplicate, which the inbox removes.
+- Do not hide the delivery rules behind a general broker interface.
 
 ### Consume
 
@@ -30,10 +34,16 @@ Copy [consumer.ts](../reference/exampleworker/src/messaging/consumer.ts) and the
 - Run the events of one subject one after another. [lanes.ts](../reference/exampleworker/src/messaging/lanes.ts) does this inside one process. More replicas need a partition by subject in the broker.
 - Compare the entity `version` with the stored one. Ignore an event that is not newer.
 
+### Inbox, Dead Letters And Replay
+
+- Keep inbox rows longer than any redelivery or replay can take. An early removal applies an event twice.
+- A dead letter needs an alert, an owner, a repair and an age limit.
+- A replay keeps the original event ID and time, is rate-limited, and passes the current schema and authorization. Prove on a small batch that it has no second effect.
+
 ### Telemetry
 
-- Start a consumer span for each attempt. Continue the trace from the `traceparent` attribute.
-- Record `messaging.process.duration`, a counter with the outcome, and the age of the oldest message. Outcomes are a closed set, and they include retries, outages and each dead-letter class.
+- Start a consumer span for each attempt. Continue the trace from the `traceparent` attribute. It proves no identity.
+- Record `messaging.process.duration`, a counter with the outcome, and the age of the oldest message. Outcomes are a closed set, and they include retries, outages and each dead-letter class. Also measure the outbox backlog.
 
 ## Common Mistakes And Forbidden Patterns
 
@@ -48,6 +58,7 @@ Copy [consumer.ts](../reference/exampleworker/src/messaging/consumer.ts) and the
 
 - Run the tests that the [event contract](../../platform/events.md#verification-and-proof) lists. Use fake timers for the waits.
 - Prove the concurrency maximum with a controlled promise.
+- Test the outbox: a crash before the publish, a duplicate publish and an expired claim.
 - Test the real broker adapter against a real broker in the integration suite.
 
 Related: [database](database.md), [resilience](../operations/resilience.md), and [contracts](../foundations/contracts-and-compatibility.md).

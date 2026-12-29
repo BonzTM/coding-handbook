@@ -15,6 +15,8 @@ Copy [the Dockerfile](../templates/Dockerfile).
 - Run the gate before the image build, not inside it. The gate contacts the advisory service, so a rebuild of an old commit could fail during a rollback.
 - Set `NODE_ENV=production` for the libraries and `HTTP_HOST=0.0.0.0` for the listener. A service that listens on loopback looks healthy in its log and answers nobody.
 - Use a Debian slim base, a numeric user and a digest. Use Alpine only when every native dependency supports musl.
+- Put the version, the revision and the source address in the image labels.
+- Put no secret and no environment value in a layer or a build argument.
 - Set `--max-old-space-size` below the memory limit. Buffers and stacks use memory outside the heap.
 
 ### Kubernetes
@@ -27,6 +29,10 @@ Copy [the deployment](../templates/k8s-deployment.yaml) and [the migration Job](
 
 The application delays its own drain, so the manifest needs no `preStop` hook.
 
+- Set the CPU, memory and storage values from a load test. A read-only root needs a small writable volume for temporary files.
+- Inject configuration and secrets at run time.
+- Roll out in steps. Define what stops the rollout. The old and the new version run together, so the API, the events, the schema and the cache must fit both.
+
 ### Local Stack
 
 [docker-compose.yml](../templates/docker-compose.yml) starts the service with PostgreSQL, an identity provider and a collector. CI starts the same stack and calls the probes. This proves that the published port answers.
@@ -35,13 +41,14 @@ The application delays its own drain, so the manifest needs no `preStop` hook.
 
 - `vite build` writes the assets. Serve files with a content hash as immutable. Serve `index.html` with `no-cache`.
 - Return `index.html` for an unknown path. Return a real 404 for a missing asset and for `/api/`.
-- Set the CSP and the other headers where the HTML is served.
-- Keep source maps private.
+- Set the CSP, the other headers and compression where the HTML is served.
+- Keep source maps private. Send them to the error service when you need them.
+- Keep the assets of the previous release until its HTML is gone.
 - Values in `VITE_*` are fixed at build time. Serve a value that differs by environment from the backend.
 
 ### Rollback
 
-A rollback names the previous digest and states whether the schema, events and configuration still fit it. Do not plan on a down migration. It cannot restore data.
+A rollback names the previous digest and states whether the schema, events and configuration still fit it. It also names every effect that cannot be undone. Do not plan on a down migration. It cannot restore data. Repair forward when a change cannot be reversed.
 
 ## Common Mistakes And Forbidden Patterns
 
@@ -57,6 +64,8 @@ A rollback names the previous digest and states whether the schema, events and c
 - `docker compose up --build --wait` succeeds, and `/livez` and `/readyz` answer on the published port.
 - The container handles SIGTERM and exits 0 inside the platform grace.
 - The migration applies to an empty database and to the previous schema.
-- A page address and an unknown asset get the correct answers from the frontend host.
+- The image passes the scan and runs as non-root with a read-only root.
+- The previous version works against the new schema, events and cache.
+- A page address and an unknown asset get the correct answers from the frontend host, with the right cache headers and the CSP.
 
 Related: [project setup](../foundations/project-setup.md), [database](../services/database.md), and [CI and release](ci-and-release.md).
