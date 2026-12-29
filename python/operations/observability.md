@@ -56,7 +56,7 @@ FastAPI measures every request, including 401, 404 and 500. A request that middl
 
 `DependencyMetrics` measures a logical outbound call: duration with the wait and all retries, outcome, and the number of retries. `http.client.request.duration` measures each attempt.
 
-SQLAlchemy reports the pool as `db.client.connection.count`. The worker counts passes as `success`, `failure` or `outage`. For a service under load, also watch event-loop lag, memory and restarts. [Operability](operability.md) turns the signals into objectives and alerts.
+SQLAlchemy reports the pool as `db.client.connection.count`. The worker counts passes as `success`, `failure` or `outage`. For a service under load, also watch event-loop lag, the number of tasks, memory and restarts. Constant lag means a blocking call or saturation. A growing number of tasks means lost ownership or missing backpressure. Watch memory in a soak test, and do not hide growth with restarts. Add data about garbage collection only when latency or CPU points to it. [Operability](../../platform/process/operability.md) turns the signals into objectives and alerts.
 
 ### Probes
 
@@ -85,4 +85,4 @@ uv run pytest tests/unit/telemetry
 
 The tests compare an access record with the platform fixture, keep the IDs of concurrent requests apart, search a failed statement for its values, assert the metric names and attributes, join an incoming trace, check the histogram boundaries, and stop with a collector that never answers.
 
-Related: [operability](operability.md), [platform operations](../../platform/operations.md).
+Related: [operability](../../platform/process/operability.md), [platform operations](../../platform/operations.md).

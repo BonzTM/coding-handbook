@@ -30,6 +30,7 @@ WARNING: Do not register `exception_handler(Exception)`. Starlette runs it outsi
 - Give uvicorn `log_config=None` and `access_log=False`. Otherwise it installs its own plain-text handlers and logs query strings.
 - Keep the `httpx2` logger at `WARNING`. At `INFO` it logs full URLs.
 - The formatter adds the service, request and trace fields. Call sites do not repeat them.
+- The formatter writes only scalar fields. It replaces an object with its type name, so no `repr` leaks. It cannot recognize personal data in a string. Review each `extra` field.
 - Log an error once, where it is handled. Use `logger.exception` only inside a handler.
 - Exception text can contain personal data. The formatter therefore writes only the first line of each exception in the chain, without a query string, and no text for a `DataError` of the driver. PostgreSQL puts the failing row on the second line (`DETAIL:`), and Pydantic the input.
 - Set `hide_parameters=True` on the engine and `hide_input_in_errors=True` on every model and settings class. They also protect output that does not go through the formatter.
@@ -41,7 +42,7 @@ WARNING: Do not register `exception_handler(Exception)`. Starlette runs it outsi
 - A bare `except`, an empty handler, or a swallowed cancellation.
 - The same failure logged in two layers.
 - A value inside `message`, or an object in `extra`.
-- A secret, a token, a body or personal data in a record. See [data handling](../operations/data-handling.md).
+- A secret, a token, a body or personal data in a record. See [data handling](../../platform/process/data-handling.md).
 - `print()` in a service.
 
 ## Verification And Proof

@@ -87,4 +87,4 @@ git diff pyproject.toml uv.lock
 
 - The approval questions have answers, and you can explain every direct and transitive package.
 - Generated code, wheel contents, migrations, start and shutdown have their own proof when the package affects them.
-- An ADR for a departure names the package, the failure of the default, the packages that may import it, the costs, the migration, the rollback, the proof and the condition for removal. See [architecture decision records](architecture-decision-records.md).
+- An ADR for a departure names the package, the failure of the default, the packages that may import it, the costs, the migration, the rollback, the proof and the condition for removal. See [architecture decision records](../../platform/process/decision-records.md).

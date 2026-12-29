@@ -75,4 +75,4 @@ make audit
 
 For each new boundary, test malformed and oversized input, a caller without permission, another tenant, and the attack that fits it: injection, traversal, a private address, a redirect. Plant a secret, and search the logs, traces, audit records and image history for it.
 
-Related: [security review](../checklists/security-review.md), [data handling](data-handling.md).
+Related: [security review](../checklists/security-review.md), [data handling](../../platform/process/data-handling.md).

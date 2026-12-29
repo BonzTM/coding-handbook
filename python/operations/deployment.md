@@ -72,4 +72,4 @@ docker compose down --volumes
 
 `tests/unit/test_server.py` proves the drain order. On the cluster, run a rollout under load and confirm that no request fails.
 
-Related: [CI and release](ci-and-release.md), [operability](operability.md).
+Related: [CI and release](ci-and-release.md), [operability](../../platform/process/operability.md).
