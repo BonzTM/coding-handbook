@@ -26,6 +26,6 @@ updates:
     schedule: { interval: weekly }
     commit-message: { prefix: chore }
   - package-ecosystem: docker-compose
-    directory: /
+    directories: ["/", "/local-identity"]
     schedule: { interval: weekly }
     commit-message: { prefix: chore }

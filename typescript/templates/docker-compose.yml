@@ -1,4 +1,6 @@
 # The whole service for local development: docker compose up --build --wait
+include: [local-identity/compose.yaml]
+
 services:
   app:
     build: .
@@ -8,13 +10,17 @@ services:
       HTTP_PORT: "8080"
       LOG_LEVEL: info
       DATABASE_URL: postgres://app:app@postgres:5432/app
-      AUTH_ISSUER: http://identity:8080/local
+      # The browser address of the provider, because each token contains it. The
+      # keys come through the container network.
+      AUTH_ISSUER: http://localhost:8090/realms/suite
+      AUTH_JWKS_URL: http://identity:8090/realms/suite/protocol/openid-connect/certs
       AUTH_AUDIENCE: <APP_NAME>
       OTEL_SERVICE_NAME: <APP_NAME>
       OTEL_EXPORTER_OTLP_ENDPOINT: http://collector:4318
     ports: ["127.0.0.1:8080:8080"]
     depends_on:
       migrate: { condition: service_completed_successfully }
+      identity: { condition: service_healthy }
     healthcheck:
       test:
         - CMD
@@ -51,35 +57,6 @@ services:
       retries: 15
     volumes:
       - postgres-data:/var/lib/postgresql
-
-  # A local OpenID Connect provider. Its image has no shell for a healthcheck.
-  # The service retries until the signing keys load.
-  identity:
-    image: ghcr.io/navikt/mock-oauth2-server:8.1.1@sha256:36b58904552c07891e57abd710b8e8423c227b89510744107f10369dcebdaee5
-    environment:
-      JSON_CONFIG: |
-        {
-          "tokenCallbacks": [
-            {
-              "issuerId": "local",
-              "tokenExpiry": 3600,
-              "requestMappings": [
-                {
-                  "requestParam": "client_id",
-                  "match": "*",
-                  "typeHeader": "at+jwt",
-                  "claims": {
-                    "sub": "user-1",
-                    "aud": ["<APP_NAME>"],
-                    "tenant_id": "tenant-1",
-                    "roles": ["<RESOURCE>.reader", "<RESOURCE>.writer"]
-                  }
-                }
-              ]
-            }
-          ]
-        }
-    ports: ["127.0.0.1:8090:8080"]
 
   # Prints received telemetry: docker compose logs collector
   collector:

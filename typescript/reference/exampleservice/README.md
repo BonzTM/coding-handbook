@@ -20,12 +20,10 @@ Start the service, PostgreSQL, a local identity provider and a collector:
 docker compose up --build --wait
 ```
 
-Get a token, then create a widget. The `Host` header makes the issuer in the token match the issuer that the service expects.
+Get a token, then create a widget. The users are `writer`, `reader` and `fulfillment`.
 
 ```bash
-TOKEN=$(curl -s -H 'Host: identity:8080' \
-  -d 'grant_type=client_credentials&client_id=dev&client_secret=dev' \
-  localhost:8090/local/token | jq -r .access_token)
+TOKEN=$(python3 local-identity/get_token.py writer)
 
 curl -s localhost:8080/widgets \
   -H "Authorization: Bearer $TOKEN" \
@@ -34,11 +32,12 @@ curl -s localhost:8080/widgets \
   -d '{"name":"Meter"}'
 ```
 
-To run from source, start PostgreSQL, then:
+To run from source, start only the dependencies:
 
 ```bash
+docker compose up --wait postgres identity
 npm ci
-cp .env.example .env    # fill in the placeholders
+cp .env.example .env
 npm run build
 npm run migrate
 npm start
