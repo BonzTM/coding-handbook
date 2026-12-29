@@ -31,7 +31,7 @@ WORKDIR /app
 COPY --from=production-dependencies /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY migrations ./migrations
-COPY package.json ./
+COPY package.json migrate.mjs ./
 USER 10001:10001
 EXPOSE 8080
 ENTRYPOINT ["node", "dist/main.js"]

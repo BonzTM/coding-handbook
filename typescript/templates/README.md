@@ -36,6 +36,7 @@ Some pins differ from the newest release on purpose:
 | [eslint.config.mjs](eslint.config.mjs) | `eslint.config.mjs` | [Linting](../quality/linting.md) |
 | [vitest.config.mjs](vitest.config.mjs) | `vitest.config.mjs` | [Testing](../quality/testing.md) |
 | [vitest.integration.config.mjs](vitest.integration.config.mjs) | `vitest.integration.config.mjs` | [Testing](../quality/testing.md) |
+| [migrate.mjs](migrate.mjs) | `migrate.mjs` | [Database](../services/database.md) |
 | [release-version.mjs](release-version.mjs) | `release-version.mjs` | [CI and release](../operations/ci-and-release.md) |
 | [.npmrc](.npmrc) | `.npmrc` | [Security](../operations/security.md) |
 | [.prettierrc.json](.prettierrc.json) | `.prettierrc.json` | [Linting](../quality/linting.md) |

@@ -28,16 +28,16 @@ spec:
         - name: migrate
           image: <IMAGE_BY_DIGEST>
           # Not npm: it writes to the home directory, which is read-only.
-          command: ["node_modules/.bin/node-pg-migrate"]
-          args: ["up", "--migration-file-language", "sql", "--check-order"]
+          command: ["node", "migrate.mjs"]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: { drop: ["ALL"] }
           env:
+            # The user that owns the schema. The deployment gets another one.
             - name: DATABASE_URL
               valueFrom:
-                secretKeyRef: { name: <APP_NAME>-database, key: url }
+                secretKeyRef: { name: <APP_NAME>-migration, key: url }
           resources:
             requests: { cpu: 100m, memory: 128Mi }
             limits: { memory: 256Mi }

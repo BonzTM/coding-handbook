@@ -1,6 +1,5 @@
 import { randomUUIDv7 } from "node:crypto";
-import type { StartedPostgreSqlContainer } from "@testcontainers/postgresql";
-import type { Pool } from "pg";
+import { Pool } from "pg";
 import {
   afterAll,
   afterEach,
@@ -15,35 +14,41 @@ import { parseWidgetId } from "../core/widget-id.js";
 import type { Widget } from "../core/widget.js";
 import { createPool } from "../db/pool.js";
 import { PostgresWidgetRepository } from "../db/postgres-widget-repository.js";
-import { startPostgres } from "../testutil/postgres.js";
+import {
+  migrate,
+  startPostgres,
+  type TestDatabase,
+} from "../testutil/postgres.js";
 
 const NOW = new Date("2026-08-08T12:00:00.000Z");
 const HOUR_MS = 3_600_000;
 const options = { signal: new AbortController().signal };
 
-let container: StartedPostgreSqlContainer;
+let database: TestDatabase;
 let pool: Pool;
+let admin: Pool;
 let repository: PostgresWidgetRepository;
 
 beforeAll(async () => {
-  container = await startPostgres();
+  database = await startPostgres();
   pool = createPool({
-    url: container.getConnectionUri(),
+    url: database.applicationUrl,
     applicationName: "integration",
     poolSize: 4,
     timeoutMs: 5_000,
     onIdleError: () => undefined,
   });
+  admin = new Pool({ connectionString: database.adminUrl, max: 1 });
   repository = new PostgresWidgetRepository(pool);
 });
 
 afterEach(async () => {
-  await pool.query("TRUNCATE idempotency_records, widgets");
+  await admin.query("TRUNCATE idempotency_records, widgets");
 });
 
 afterAll(async () => {
-  await pool.end();
-  await container.stop();
+  await Promise.all([pool.end(), admin.end()]);
+  await database.stop();
 });
 
 const widget = (name: string, createdAt = NOW) => ({
@@ -177,9 +182,26 @@ describe("a lost connection", () => {
   });
 });
 
+it.each([
+  "CREATE TABLE extra (id integer)",
+  "ALTER TABLE widgets ADD COLUMN extra integer",
+  "DROP TABLE widgets",
+])("refuses a schema change by the application user: %s", async (sql) => {
+  await expect(pool.query(sql)).rejects.toMatchObject({ code: "42501" });
+});
+
+it("tells the application user that it cannot migrate", async () => {
+  await expect(migrate(database.applicationUrl)).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining(
+      "the user app cannot change the schema",
+    ) as unknown,
+  });
+});
+
 it("never falls back to a connection without TLS", async () => {
   const strict = createPool({
-    url: `${container.getConnectionUri()}?sslmode=verify-full`,
+    url: `${database.applicationUrl}?sslmode=verify-full`,
     applicationName: "strict",
     poolSize: 1,
     timeoutMs: 2_000,
