@@ -1,8 +1,15 @@
 """Exercise both sides of the workflow rules."""
 
+import tempfile
 import unittest
+from pathlib import Path
 
-from checks.workflows import check_ci_gate, check_matrix, check_workflow
+from checks.workflows import (
+    check_ci_gate,
+    check_database_probes,
+    check_matrix,
+    check_workflow,
+)
 
 SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1"
 WORKFLOW = f"""on:
@@ -56,6 +63,14 @@ class WorkflowTests(unittest.TestCase):
             "pull_request",
             check_ci_gate(WORKFLOW.replace("  pull_request:\n", ""), "make verify")[0],
         )
+
+    def test_database_probes_use_tcp(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            file = Path(scratch) / "compose.yml"
+            file.write_text("test: pg_isready -h 127.0.0.1 -U app\n")
+            self.assertEqual(check_database_probes(Path(scratch), {file}), [])
+            file.write_text("test: pg_isready -U app\n")
+            self.assertIn("compose.yml:1", check_database_probes(Path(scratch), {file})[0])
 
     def test_matrix_covers_every_language(self) -> None:
         text = "jobs:\n  references:\n    matrix:\n      language: [go, python]\n      - run: ./verify\n"

@@ -17,7 +17,7 @@ make run
 
 ## Send Dead Letters Again
 
-A message goes to the `dead_letters` table after five failed attempts, or at once when it is invalid or a domain rule rejects it. A database outage never creates a dead letter. The metric `catalog.dead_letter.count` shows how many wait. Alert when it is above zero. The [metrics table](../../services/eventing-and-messaging.md#metrics) lists the other alerts.
+A message goes to the `dead_letters` table after five failed attempts, or at once when it is invalid or a domain rule rejects it. A database outage never creates a dead letter. An event of the outbox goes there after the broker refused it five times. The metric `catalog.dead_letter.count` shows how many wait. Alert when it is above zero. The [metrics table](../../services/eventing-and-messaging.md#metrics) lists the other alerts.
 
 1. Read the `class` and `reason` columns of `dead_letters`.
 2. Fix the cause.
@@ -47,6 +47,7 @@ TEST_DATABASE_URL='postgres://app:app@localhost:5432/app?sslmode=disable' make i
 
 ## Points To Copy
 
+- The inbox key has the consumer name, so several consumers can share a database.
 - `Inbox.ProcessOnce` owns the transaction. An implementation cannot keep the mark of a failed change, so it cannot lose the event.
 - `Inbox.Count` counts an attempt before the work. A failed check of the database means an outage: the worker pauses, returns its messages and takes the attempts back.
 - One loop receives, and one worker handles all events of a subject.

@@ -7,11 +7,18 @@ import subprocess
 from collections.abc import Iterable
 from pathlib import Path
 
-from checks.gates import check_copies, check_gate, check_mirrors, check_pins
+from checks.budget import SHOWN, check_budget, measure
+from checks.gates import check_copies, check_gate, check_mirrors, check_pins, check_repeats
 from checks.languages import LANGUAGES, Language
 from checks.links import check_links, prose
 from checks.versions import check_versions
-from checks.workflows import check_ci_gate, check_matrix, check_workflow, workflows
+from checks.workflows import (
+    check_ci_gate,
+    check_database_probes,
+    check_matrix,
+    check_workflow,
+    workflows,
+)
 
 DOMAINS = {*LANGUAGES, "game-design", "platform"}
 SUPPORT_FOLDERS = {"checks"}
@@ -144,6 +151,8 @@ def check_language(domain: Path, language: Language) -> list[str]:
         errors.append(f"{domain.name}/AGENTS.md does not document {language.gate}")
     errors.extend(check_gate(domain / language.starter, language))
     errors.extend(check_mirrors(templates, domain / SERVICE, language))
+    if language.repeats:
+        errors.extend(check_repeats(projects(domain), language.repeats))
     for folder in projects(domain):
         errors.extend(check_gate(folder, language))
         errors.extend(check_copies(templates, folder, language.copies))
@@ -179,20 +188,33 @@ def check_renovate(root: Path, languages: Iterable[str]) -> list[str]:
     ]
 
 
-def verify_docs(root: Path) -> None:
+def check_budgets(root: Path) -> list[str]:
+    rows = measure(root, sorted(root / name for name in DOMAINS))
+    logging.info("Largest routes:\n%s", "\n".join(f"  {row}" for row in rows[:SHOWN]))
+    return check_budget(rows)
+
+
+def find_problems(root: Path) -> list[str]:
+    """Return each finding. It starts with the path or the handbook that must change."""
     files = inventory(root)
-    errors = [
+    problems = [
         *check_links(root, files),
         *check_fixtures(root, files),
         *check_domains(root, files),
+        *check_budgets(root),
         *check_workflows(root, files),
         *check_renovate(root, LANGUAGES),
         *check_versions(root, files),
+        *check_database_probes(root, files),
     ]
     for name, language in LANGUAGES.items():
-        errors.extend(check_language(root / name, language))
-    if errors:
-        raise ValueError(f"{len(errors)} problems\n" + "\n".join(errors).replace(f"{root}/", ""))
-    logging.info(
-        "Verified %d Markdown files and reference contracts", sum(p.suffix == ".md" for p in files)
-    )
+        problems.extend(check_language(root / name, language))
+    pages = sum(p.suffix == ".md" for p in files)
+    logging.info("Checked %d Markdown files and the reference contracts", pages)
+    return [problem.replace(f"{root}/", "") for problem in problems]
+
+
+def blocks(problem: str, language: str) -> bool:
+    """A finding in another handbook does not stop the gate of this language."""
+    owner = re.split(r"[/: ]", problem, maxsplit=1)[0]
+    return owner not in DOMAINS - {language, "platform"}

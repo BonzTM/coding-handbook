@@ -73,3 +73,13 @@ def check_matrix(text: str, job: str, command: str, expected: list[str]) -> list
     if not re.search(rf"^ +- run: {re.escape(command)}$", text, re.MULTILINE):
         errors.append(f"does not run {command}")
     return errors
+
+
+def check_database_probes(root: Path, files: set[Path]) -> list[str]:
+    """Require a TCP probe. The image starts a temporary server on the socket, then restarts."""
+    return [
+        f"{file.relative_to(root)}:{number} pg_isready needs -h 127.0.0.1"
+        for file in sorted(file for file in files if file.suffix in {".yml", ".yaml"})
+        for number, line in enumerate(file.read_text(encoding="utf-8").splitlines(), start=1)
+        if "pg_isready" in line and " -h " not in line
+    ]

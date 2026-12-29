@@ -28,6 +28,7 @@ type DeadLetter struct {
 }
 
 type InboxEvent struct {
+	Consumer    string
 	Source      string
 	ID          string
 	Attempts    int32
@@ -40,5 +41,6 @@ type OutboxEvent struct {
 	ID        string
 	Topic     string
 	Body      []byte
+	Refusals  int32
 	CreatedAt time.Time
 }

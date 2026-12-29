@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -459,54 +460,117 @@ func TestDurationBoundariesFitSeconds(t *testing.T) {
 	})
 }
 
-// outbox gives out messages until one publish fails.
-type outbox struct{ messages []messaging.Message }
+// outbox behaves like the table: a refused message keeps its place until the
+// last refusal.
+type outbox struct {
+	messages []messaging.Message
+	refusals map[string]int
+	letters  []string
+}
 
-func (o *outbox) Drain(ctx context.Context, limit int, publish func(context.Context, messaging.Message) error) (int, error) {
-	for sent, m := range o.messages[:min(limit, len(o.messages))] {
-		if err := publish(ctx, m); err != nil {
-			o.messages = o.messages[sent:]
-			return sent, err
+func (o *outbox) Drain(ctx context.Context, limit int, publish func(context.Context, messaging.Message) error) (messaging.Drained, error) {
+	var done messaging.Drained
+	for len(o.messages) > 0 && done.Sent+done.DeadLettered < limit {
+		m := o.messages[0]
+		if err := publish(ctx, m); err == nil {
+			done.Sent++
+		} else {
+			if errors.Is(err, messaging.ErrRefused) {
+				o.refusals[m.ID]++
+			}
+			if o.refusals[m.ID] < messaging.MaxRefusals {
+				return done, err
+			}
+			o.letters = append(o.letters, m.ID)
+			done.DeadLettered++
 		}
+		o.messages = o.messages[1:]
 	}
-	sent := min(limit, len(o.messages))
-	o.messages = o.messages[sent:]
-	return sent, nil
+	return done, nil
 }
 
 type publisher struct {
-	failAt int
+	down   atomic.Bool
+	refuse string
 	sent   []string
 }
 
-func (p *publisher) Publish(_ context.Context, m messaging.Message) error {
-	if p.failAt--; p.failAt == 0 {
-		return errors.New("broker down")
+func (p *publisher) Answers(context.Context) error {
+	if p.down.Load() {
+		return errors.New("no stream")
+	}
+	return nil
+}
+
+func (p *publisher) Publish(ctx context.Context, m messaging.Message) error {
+	if err := p.Answers(ctx); err != nil {
+		return err
+	}
+	if m.ID == p.refuse {
+		return errors.New("maximum payload exceeded")
 	}
 	p.sent = append(p.sent, m.ID)
 	return nil
 }
 
-func TestRelayKeepsTheOrderAfterAFailure(t *testing.T) {
+// relay runs a relay on 250 messages while story runs.
+func relay(t *testing.T, p *publisher, story func()) *outbox {
+	t.Helper()
+	o := &outbox{refusals: map[string]int{}}
+	for i := range 250 {
+		o.messages = append(o.messages, messaging.Message{ID: strconv.Itoa(i)})
+	}
+	r, err := messaging.NewRelay(o, p, time.Second, slog.New(slog.DiscardHandler), noopmetric.NewMeterProvider())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- r.Run(ctx) }()
+	story()
+	cancel()
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+	return o
+}
+
+func expectOrder(t *testing.T, sent []string, without string) {
+	t.Helper()
+	var want []string
+	for i := range 250 {
+		if id := strconv.Itoa(i); id != without {
+			want = append(want, id)
+		}
+	}
+	if !slices.Equal(sent, want) {
+		t.Errorf("sent %d messages, want %d in order", len(sent), len(want))
+	}
+}
+
+func TestARefusedMessageDoesNotBlockTheOthers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		o := &outbox{}
-		want := make([]string, 250)
-		for i := range want {
-			want[i] = strconv.Itoa(i)
-			o.messages = append(o.messages, messaging.Message{ID: want[i]})
+		p := &publisher{refuse: "120"}
+		o := relay(t, p, func() { time.Sleep(10 * time.Second) })
+		if !slices.Equal(o.letters, []string{"120"}) || o.refusals["120"] != 5 {
+			t.Errorf("dead letters = %v after %v refusals", o.letters, o.refusals)
 		}
-		p := &publisher{failAt: 120}
-		ctx, cancel := context.WithTimeout(t.Context(), 2500*time.Millisecond)
-		defer cancel()
-		relay, err := messaging.NewRelay(o, p, time.Second, slog.New(slog.DiscardHandler), noopmetric.NewMeterProvider())
-		if err != nil {
-			t.Fatal(err)
+		expectOrder(t, p.sent, "120")
+	})
+}
+
+func TestABrokerOutageIsNotARefusal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &publisher{}
+		p.down.Store(true)
+		o := relay(t, p, func() {
+			time.Sleep(10*time.Minute + 500*time.Millisecond) // between two runs of the relay
+			p.down.Store(false)
+			time.Sleep(5 * time.Second)
+		})
+		if len(o.letters) != 0 || len(o.refusals) != 0 {
+			t.Errorf("dead letters = %v, refusals = %v", o.letters, o.refusals)
 		}
-		if err := relay.Run(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if !slices.Equal(p.sent, want) {
-			t.Errorf("sent %d messages, want %d in order", len(p.sent), len(want))
-		}
+		expectOrder(t, p.sent, "")
 	})
 }

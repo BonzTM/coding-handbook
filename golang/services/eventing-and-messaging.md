@@ -16,7 +16,7 @@ Start from [exampleworker](../reference/exampleworker/README.md). It has a NATS 
 
 ### Consume
 
-One row of `inbox_events` holds the attempts and the result of an event.
+One row of `inbox_events` holds the attempts and the result of an event for one consumer. The key is the consumer name, `source` and `id`, so several consumers can share a database. The name is the one of the broker subscription. A new name processes every event again that the broker still has.
 
 1. `Count` adds an attempt in its own transaction, before the work. A process that crashes on a message therefore also stops after five attempts.
 2. `ProcessOnce` marks the event and applies the change in one transaction. One method owns that transaction. With two methods, an implementation could keep the mark of a failed change, and the next delivery would drop the event.
@@ -46,6 +46,7 @@ Parallel workers and retries both change the order.
 - `Tx.Announce` writes the event in the transaction of the change. No code publishes from a handler.
 - One relay runs at a time behind an advisory lock. `FOR UPDATE SKIP LOCKED` with several relays would break the order of one subject. If one relay is too slow, partition the outbox by subject.
 - The relay deletes exactly the rows that it sent. A transaction with a lower position can commit later, so a delete by range can lose an event.
+- After a failed publish, the relay asks the broker for the stream. If the stream answers, the broker refused this event. The fifth refusal moves the event to the dead letters, and the relay continues behind it. If the stream does not answer, nothing counts, and the relay waits.
 - Send the event ID as the message ID of the broker. It drops most second copies. The inbox of the consumer drops the others.
 
 ### Dead Letters
@@ -63,7 +64,7 @@ Parallel workers and retries both change the order.
 | `catalog.message.age` | how far the worker is behind. It is the first sign. |
 | `catalog.consumer.paused` | is there an outage |
 | `catalog.dead_letter.count` | what waits for a person |
-| `catalog.outbox.age`, `catalog.event.published` by `outcome` | does the relay work |
+| `catalog.outbox.age`, `catalog.event.published` by `outcome` | does the relay work, and does the broker refuse an event |
 
 Alert on the age, the pause, the dead letters and the outbox age.
 
@@ -77,7 +78,7 @@ Write another `internal/broker` that implements `messaging.Receiver`, `messaging
 - The delivery count of the broker as the number of attempts.
 - An in-memory inbox or outbox outside a test.
 - A payload type that rejects unknown members.
-- Two handlers for one event type in one consumer. The inbox record belongs to both, so the second one never runs.
+- Two handlers for one event type under one consumer name. The inbox record belongs to both, so the second one never runs.
 - A message ID, subject or tenant as a metric attribute.
 
 ## Verification And Proof
@@ -85,5 +86,6 @@ Write another `internal/broker` that implements `messaging.Receiver`, `messaging
 - Unit tests run the consumer in fake time with a broker double that redelivers: duplicate, transient failure, five failures, panic, crash, hang, invalid message, failed dead-letter write, and an outage longer than the retry schedule.
 - One unit test sends an event that the store always refuses. It ends as `exhausted`, and the later events are processed.
 - One unit test counts the events of one subject that run at the same time.
+- Two consumers with one database both apply an event. A refused outbox event becomes a dead letter, and an outage of the broker does not create one.
 - Integration tests prove the rollback, two concurrent deliveries, the versions in random order, two relays and a late commit on a real database.
 - Stop the database for three minutes while messages arrive. No dead letter may appear, and every event must have exactly one effect.

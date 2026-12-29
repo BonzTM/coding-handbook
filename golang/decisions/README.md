@@ -4,7 +4,7 @@ How a project makes and records a choice that is hard to reverse, and the choice
 
 ## Rules
 
-- [architecture-decision-records.md](architecture-decision-records.md): when a decision needs a record, and how to write it.
+- [architecture-decision-records.md](../../platform/process/decision-records.md): when a decision needs a record, and how to write it.
 - [framework-selection.md](framework-selection.md): the default library for each concern, and the bar for a new one.
 
 A project keeps its own records in its own `decisions/` directory. Start from the [template](../templates/adr-template.md). It does not repeat a record of this list.

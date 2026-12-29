@@ -67,14 +67,15 @@ func (q *Queries) Backlog(ctx context.Context) (BacklogRow, error) {
 }
 
 const countAttempt = `-- name: CountAttempt :one
-INSERT INTO inbox_events (source, id, attempts) VALUES ($1, $2, 1)
-ON CONFLICT (source, id) DO UPDATE SET attempts = inbox_events.attempts + 1
+INSERT INTO inbox_events (consumer, source, id, attempts) VALUES ($1, $2, $3, 1)
+ON CONFLICT (consumer, source, id) DO UPDATE SET attempts = inbox_events.attempts + 1
 RETURNING attempts, (processed_at IS NOT NULL)::boolean AS processed
 `
 
 type CountAttemptParams struct {
-	Source string
-	ID     string
+	Consumer string
+	Source   string
+	ID       string
 }
 
 type CountAttemptRow struct {
@@ -83,10 +84,21 @@ type CountAttemptRow struct {
 }
 
 func (q *Queries) CountAttempt(ctx context.Context, arg CountAttemptParams) (CountAttemptRow, error) {
-	row := q.db.QueryRowContext(ctx, countAttempt, arg.Source, arg.ID)
+	row := q.db.QueryRowContext(ctx, countAttempt, arg.Consumer, arg.Source, arg.ID)
 	var i CountAttemptRow
 	err := row.Scan(&i.Attempts, &i.Processed)
 	return i, err
+}
+
+const countRefusal = `-- name: CountRefusal :one
+UPDATE outbox_events SET refusals = refusals + 1 WHERE position = $1 RETURNING refusals
+`
+
+func (q *Queries) CountRefusal(ctx context.Context, position int64) (int32, error) {
+	row := q.db.QueryRowContext(ctx, countRefusal, position)
+	var refusals int32
+	err := row.Scan(&refusals)
+	return refusals, err
 }
 
 const deleteDeadLetter = `-- name: DeleteDeadLetter :exec
@@ -108,21 +120,22 @@ func (q *Queries) DeleteFromOutbox(ctx context.Context, position int64) error {
 }
 
 const markProcessed = `-- name: MarkProcessed :execrows
-INSERT INTO inbox_events (source, id, attempts, processed_at) VALUES ($1, $2, 0, now())
-ON CONFLICT (source, id) DO UPDATE SET processed_at = now()
+INSERT INTO inbox_events (consumer, source, id, attempts, processed_at) VALUES ($1, $2, $3, 0, now())
+ON CONFLICT (consumer, source, id) DO UPDATE SET processed_at = now()
 WHERE inbox_events.processed_at IS NULL
 `
 
 type MarkProcessedParams struct {
-	Source string
-	ID     string
+	Consumer string
+	Source   string
+	ID       string
 }
 
 // A second delivery that runs at the same time waits here for the first one.
 // The insert covers an event without a count, so it is never taken for a
 // duplicate.
 func (q *Queries) MarkProcessed(ctx context.Context, arg MarkProcessedParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, markProcessed, arg.Source, arg.ID)
+	result, err := q.db.ExecContext(ctx, markProcessed, arg.Consumer, arg.Source, arg.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -203,8 +216,8 @@ func (q *Queries) NextInOutbox(ctx context.Context, limit int32) ([]NextInOutbox
 
 const purgeInbox = `-- name: PurgeInbox :execrows
 DELETE FROM inbox_events
-WHERE (source, id) IN (
-    SELECT i.source, i.id FROM inbox_events AS i WHERE i.seen_at < $1 ORDER BY i.seen_at LIMIT $2
+WHERE (consumer, source, id) IN (
+    SELECT i.consumer, i.source, i.id FROM inbox_events AS i WHERE i.seen_at < $1 ORDER BY i.seen_at LIMIT $2
 )
 `
 
@@ -252,31 +265,33 @@ func (q *Queries) PutEntry(ctx context.Context, arg PutEntryParams) (int64, erro
 }
 
 const resetAttempts = `-- name: ResetAttempts :exec
-UPDATE inbox_events SET attempts = 0 WHERE source = $1 AND id = $2
+UPDATE inbox_events SET attempts = 0 WHERE consumer = $1 AND source = $2 AND id = $3
 `
 
 type ResetAttemptsParams struct {
-	Source string
-	ID     string
+	Consumer string
+	Source   string
+	ID       string
 }
 
 func (q *Queries) ResetAttempts(ctx context.Context, arg ResetAttemptsParams) error {
-	_, err := q.db.ExecContext(ctx, resetAttempts, arg.Source, arg.ID)
+	_, err := q.db.ExecContext(ctx, resetAttempts, arg.Consumer, arg.Source, arg.ID)
 	return err
 }
 
 const takeBackAttempt = `-- name: TakeBackAttempt :exec
 UPDATE inbox_events SET attempts = attempts - 1
-WHERE source = $1 AND id = $2 AND attempts > 0 AND processed_at IS NULL
+WHERE consumer = $1 AND source = $2 AND id = $3 AND attempts > 0 AND processed_at IS NULL
 `
 
 type TakeBackAttemptParams struct {
-	Source string
-	ID     string
+	Consumer string
+	Source   string
+	ID       string
 }
 
 func (q *Queries) TakeBackAttempt(ctx context.Context, arg TakeBackAttemptParams) error {
-	_, err := q.db.ExecContext(ctx, takeBackAttempt, arg.Source, arg.ID)
+	_, err := q.db.ExecContext(ctx, takeBackAttempt, arg.Consumer, arg.Source, arg.ID)
 	return err
 }
 

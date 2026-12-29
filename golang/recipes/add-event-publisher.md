@@ -29,3 +29,4 @@ Use this when a change must become known to other services. Rules: [eventing-and
 - A test compares the encoded event with the platform fixture and with its schema.
 - An integration test rolls the change back and finds no event.
 - An integration test fails the second publish and finds the first event gone and the others kept in order.
+- An integration test refuses one event five times and finds it in the dead letters, with the later events published.
