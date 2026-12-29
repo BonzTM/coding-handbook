@@ -27,7 +27,6 @@ jobs:
       - run: ./verify
 
   references:
-    needs: contracts
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -44,7 +43,6 @@ jobs:
       - run: ./verify ${{ matrix.language }}
 
   integration:
-    needs: contracts
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -77,3 +75,14 @@ jobs:
         with:
           language: ${{ matrix.language }}
       - run: ./verify ${{ matrix.language }} --integration
+
+  # The one required status. A failed, cancelled or skipped job fails it.
+  required:
+    needs: [contracts, references, integration]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULTS" = "success success success"
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
