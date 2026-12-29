@@ -10,7 +10,7 @@ For state that must survive the exit, while old saves keep working. [save-and-lo
 
 ## Steps
 
-1. Save a game with the **current** build, and commit the file as the fixture. Do this first. It is the only proof that real old saves still load. Never change it later.
+1. Write a save of the **current** version, and commit it as the fixture: give each field a value in `tools/write_save_fixture.gd`, then run `godot --headless -s res://tools/write_save_fixture.gd`. Do this first. It is the only proof that real old saves still load. Never change it later.
 2. Raise `VERSION` by one, [also for an optional field](../decisions/0002-every-save-field-bumps-the-version.md).
 3. Add the field with a type and a default.
 4. Change writing and reading in the same commit. A field that only one side knows is lost without an error. Encode a `Vector2` or a `Color` as separate fields.

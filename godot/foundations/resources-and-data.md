@@ -43,7 +43,7 @@ The [balance workbook](../../game-design/templates/balance-spreadsheet-spec.md) 
 2. Run `godot --headless -s res://tools/generate_balance.gd`.
 3. Commit the CSV and the `.tres` files together. The gate fails when they differ.
 
-Never edit a generated file in the inspector. A Resource without tuning numbers stays editable there. [generate_balance.gd](../reference/examplegame/tools/generate_balance.gd) handles one Resource class. Copy it for each further class.
+Never edit a generated file in the inspector. A Resource without tuning numbers stays editable there. [generate_balance.gd](../reference/examplegame/tools/generate_balance.gd) handles one Resource class. For each further class, copy it to `tools/generate_<name>.gd` and keep its `--check` mode. The gate runs every file with such a name.
 
 ### Dictionary Or Object
 
@@ -58,10 +58,10 @@ Never edit a generated file in the inspector. A Resource without tuning numbers 
 
 ### Untrusted Resource Files
 
-> **Warning.** `ResourceLoader.load()`, `load()`, `ConfigFile.load()` and `str_to_var()` can run a script from the file: `.tres`, `.tscn`, `.res`, `.scn` or `.cfg`. A test on the pinned version [confirms it](../reference/config_file_evidence.gd). The class references of `ResourceLoader` and `ConfigFile` do not say so, and the request for a safe mode is [still open](https://github.com/godotengine/godot-proposals/issues/4925).
+> **Warning.** `ResourceLoader.load()`, `load()`, `ConfigFile.load()` and `str_to_var()` can run a script from the file: `.tres`, `.tscn`, `.res`, `.scn` or `.cfg`. A test on the pinned version [confirms it](../reference/untrusted_file_evidence.gd). The class references of `ResourceLoader` and `ConfigFile` do not say so, and the request for a safe mode is [still open](https://github.com/godotengine/godot-proposals/issues/4925).
 
 - Load only literal `res://` or `uid://` paths: files that were reviewed and shipped with the game. In review, any other argument is a security finding until somebody proves otherwise.
-- Never save with `ResourceSaver.save()`, although it is the shortest code. The game must load the file again, and a shared, synchronized or modified save then runs code on the player's machine.
+- Never store a save or settings with `ResourceSaver.save()`, although it is the shortest code. A tool can use it to write files in `res://`. The game must load the file again, and a shared, synchronized or modified save then runs code on the player's machine.
 - Treat [network input](../systems/multiplayer.md#server-authority) and mods in the same way. Supporting mods does not mean loading a `.tres` file from a modder. If a game really needs that, an ADR names the mitigation and limits the exception to mods. The community mitigation is a [loader that scans for scripts](https://github.com/derkork/godot-safe-resource-loader).
 
 ## Verification And Proof

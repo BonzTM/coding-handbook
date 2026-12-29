@@ -14,7 +14,7 @@ For a character, a prop, a part of a level or another unit of gameplay. For a sc
 2. Attach the script to the root. Add a `class_name` only if other code uses the type.
 3. Declare what the scene needs as exported properties or a `setup()` method, and what it reports as [signals](add-a-signal-contract.md).
 4. In the owner: `preload` the scene, call `instantiate()`, pass in the dependencies, connect the signals in code, then call `add_child()`.
-5. Run `./verify.sh import`. Commit the new `.uid` file.
+5. Run `./verify.sh import`. The first run creates the `.uid` file and fails, because Git does not have it. Add the file and run it again.
 
 ## Invariants
 
