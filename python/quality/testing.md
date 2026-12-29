@@ -114,7 +114,7 @@ For a fix, put the defect back and see the test fail. Do this in a copy, with a 
 
 ### Property-Based Tests
 
-Hypothesis is useful for a parser, a normalization, an ordering rule or a state machine. It needs an ADR, a limit on examples, and a normal regression test for each failure that it finds.
+Hypothesis is useful for a parser, a normalization, an ordering rule or a state machine. For a business rule, a short table of cases is enough. It needs an ADR, a limit on examples, and a normal regression test for each failure that it finds.
 
 ### Load And Soak
 

@@ -2,37 +2,37 @@
 
 Review gate for a Python change. A solo maintainer uses it on their own diff before the merge.
 
-## Boundaries And Placement
+## Boundaries
 
-- [ ] `core` remains framework-free and imports no FastAPI, Pydantic DTO, SQLAlchemy, httpx2, broker, or telemetry SDK type.
-- [ ] Routers/workers/CLI adapters parse and map only; repositories/clients own I/O; composition remains thin.
-- [ ] New seams are consumer-owned typed `Protocol`s, not global service locators, ambient context, or `utils.py` dumping grounds.
-- [ ] New dependency/framework choices match [framework selection](../decisions/framework-selection.md) or carry an ADR and lock review.
+- [ ] `core` imports no framework, adapter or telemetry type.
+- [ ] Routes, workers and commands parse and map only. Repositories and clients own I/O. `main.py` stays thin.
+- [ ] A new port is a small `Protocol` in `core`. There is no service locator, ambient context or `utils.py`.
+- [ ] A new package or framework follows [framework selection](../decisions/framework-selection.md), and its lock diff was read.
 
 ## Correctness
 
-- [ ] External input is bounded, parsed, normalized, authorized, and converted to typed/domain values.
-- [ ] Exceptions are caught only where mapped/retried/compensated; cancellation is re-raised and failures are logged once.
-- [ ] Every task/resource has an owner, lifetime, timeout, concurrency bound, cleanup, and shutdown path.
-- [ ] Blocking filesystem/process/library work stays off async paths; no `time.sleep()` in async code or tests.
-- [ ] SQL is parameterized, sessions are per unit of work, and network calls do not occur inside transactions.
-- [ ] No secret/PII enters source, logs, errors, reprs, metrics, traces, audit payloads, examples, or artifacts.
+- [ ] Input is bounded, parsed, authorized and converted to core values.
+- [ ] An exception is caught only to map, retry or compensate. Cancellation passes. An error is logged once.
+- [ ] Every task and resource has an owner, a deadline, a limit and a cleanup.
+- [ ] No blocking call runs on the event loop.
+- [ ] SQL is bound, a session belongs to one unit of work, and no network call runs in a transaction.
+- [ ] No secret or personal data enters source, logs, errors, metrics, traces, audit records or examples.
 
-## Observability And Operations
+## Operation
 
 - [ ] Shared values follow [platform](../../platform/AGENTS.md): error codes, JSON names, log fields, metric names, deadlines.
-- [ ] Timeouts, retries, idempotency, backpressure, and shedding follow [resilience](../operations/resilience.md).
-- [ ] Contracts, migrations, config, changelog, runbook, dashboards/alerts, and templates remain synchronized.
-- [ ] Manifest changes keep [the platform requirements](../../platform/operations.md#kubernetes).
+- [ ] Timeouts, retries, idempotency and overload follow [resilience](../operations/resilience.md).
+- [ ] Contracts, migrations, settings, the changelog, the runbook and alerts match the code.
+- [ ] Manifests keep [the platform requirements](../../platform/operations.md#kubernetes).
 
 ## Proof
 
-- [ ] Targeted tests prove the behavior and its negative/error/cancellation paths.
-- [ ] `make verify` is green with no unjustified `noqa`, `type: ignore`, marker skip, warning, or audit exception.
-- [ ] `make test-integration` proves changed SQL/external/broker semantics against real boundaries.
-- [ ] Coverage did not regress on owned decisions; golden/OpenAPI/protobuf/event diffs are intentional and reviewed.
-- [ ] Artifact/install/startup/shutdown proof matches the change blast radius.
-- [ ] A feature change clears [feature definition of done](feature-definition-of-done.md).
+- [ ] Tests prove the behavior and its failure, denial and cancellation.
+- [ ] The gate is green without a new `noqa`, `type: ignore`, skip or audit exception that has no reason.
+- [ ] PostgreSQL proves changed SQL.
+- [ ] A changed OpenAPI, protobuf, event or golden file is deliberate.
+- [ ] A changed start, package or image was started or installed.
+- [ ] A feature passes [the definition of done](feature-definition-of-done.md).
 
 ## Verification
 

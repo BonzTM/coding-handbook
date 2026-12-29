@@ -1,47 +1,44 @@
 # Security Review Checklist
 
-Gate for a new trust boundary, authentication/authorization, secret, parser, file/process operation, outbound client, dependency, or build change.
+Gate for a new trust boundary, login, permission, secret, parser, file or process operation, outbound client, dependency or build change. [Security](../operations/security.md) has the rules.
 
 ## Input And Boundaries
 
-- [ ] Every HTTP/gRPC/message/CLI/file/callback boundary bounds size and parses into an explicit Pydantic/protobuf/typed contract before core work.
+- [ ] Every boundary limits the size and parses into a typed model before `core` runs.
 - [ ] [Platform security](../../platform/security.md) is met: every token check has a deny test, the use case checks the role, and another tenant gets 404.
-- [ ] SQL values are parameters and dynamic identifiers are allowlisted; no f-string/format/concatenated SQL.
-- [ ] Subprocesses use argv APIs, timeouts, checked exits, bounded output, and never `shell=True` with external data.
-- [ ] `pickle`, unsafe YAML, and unsafe XML are absent from trust boundaries; XML uses `defusedxml` and YAML uses `safe_load` only when required.
-- [ ] Paths resolve beneath an allowed root and tests cover absolute, `..`, symlink, archive, encoding, and race-relevant cases.
-- [ ] Outbound clients constrain scheme/host/port/path, DNS/IP ranges, redirects, credential forwarding, egress, and explicit timeouts against SSRF.
+- [ ] SQL values are bound. Dynamic names come from a fixed table.
+- [ ] A subprocess gets an argument list, a timeout, a checked exit and bounded output. No `shell=True` with data.
+- [ ] No `pickle` or unsafe YAML crosses a boundary. XML uses `defusedxml`.
+- [ ] Paths stay below their root. Tests cover absolute paths, `..`, links, archives and encodings.
+- [ ] An outbound client fixes the scheme, host and port, and refuses private addresses, redirects to other hosts and forwarded credentials.
+- [ ] The database connection verifies the server outside development.
 
-## Secrets And Tokens
+## Secrets
 
-- [ ] Secret provenance is runtime environment or mounted file; no value appears in source, `.env`, lockfile, test, log, error, repr, telemetry, build arg, or image.
-- [ ] Pydantic settings fails startup for missing/invalid secret while revealing only the key name; `SecretStr` is not treated as complete redaction.
-- [ ] Rotation through rolling restart or bounded re-read is documented and proven.
-- [ ] Tokens/nonces use `secrets`; cryptographic and comparison operations use maintained standard primitives, not homegrown code.
+- [ ] A secret comes from the platform at run time.
+- [ ] A missing or invalid secret stops the start and shows only the key name.
+- [ ] The rotation is written down and was tried.
+- [ ] Tokens come from `secrets`. Cryptography comes from a maintained library.
 
 ## Audit And Data
 
-- [ ] Authentication failures, denials and changes produce an audit record.
-- [ ] Audit events include denials/failures and contain identifiers only—no credentials, payloads, or PII.
-- [ ] Data classification, minimization, retention, deletion/export, encryption hops, and synthetic-test-data rules cover every new field/store.
-- [ ] Audit sink failure follows the documented fail-closed or durable-fallback policy; evidence is not silently dropped.
+- [ ] Authentication failures, denials and changes produce an audit record with identifiers only.
+- [ ] The behavior of a lost audit record is a decision. The records are not lost silently.
+- [ ] Each new field and store has a class, a minimum, a retention time, deletion, export, encryption in transit and synthetic test data.
 
-## Supply Chain And Disclosure
+## Supply Chain
 
-- [ ] `pyproject.toml` and `uv.lock` diffs are understood; new dependencies were reviewed for maintenance, license, typing, vulnerabilities, and transitive/build impact.
-- [ ] `pip-audit` is clean or each exception has owner, expiry, exposure analysis, and compensating control.
-- [ ] Build/release workflows pin trusted actions/images, isolate untrusted PRs, use least permissions, and keep publish identity unavailable to PR code.
-- [ ] External services/published libraries have a private `SECURITY.md` reporting path and coordinated-disclosure expectations.
+- [ ] [The approval questions](../decisions/framework-selection.md#approval-questions) are answered for each new package, and the lock diff is understood.
+- [ ] `make audit` is clean, or an exception names the advisory, the exposure, a compensating control, an owner and an end date.
+- [ ] Actions and images are pinned by digest. Code of a pull request gets no secrets and cannot publish.
+- [ ] `SECURITY.md` names a private way to report.
 
 ## Verification
 
 ```bash
-uv lock --check
-make audit
-uv run pytest tests/unit/clients/test_identity.py tests/unit/api/http/test_access.py
 make verify
+uv run pytest tests/unit/clients/test_identity.py tests/unit/api/http/test_access.py tests/unit/test_config.py
 ```
 
-- [ ] Negative tests reject malformed/oversized input, authorization bypass, injection, unsafe decode, traversal, and disallowed outbound destinations.
-- [ ] Seeded canary secrets/PII are absent from logs, traces, metrics, audit events, failure output, wheel/sdist, image history, and layers.
-- [ ] Credential rotation and audit sink failure were exercised end to end.
+- [ ] Negative tests reject malformed and oversized input, missing permission, injection, unsafe decoding, traversal and forbidden destinations.
+- [ ] A planted secret is absent from logs, traces, metrics, audit records, errors, the wheel and the image history.

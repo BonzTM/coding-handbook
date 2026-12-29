@@ -1,54 +1,47 @@
-# Feature Definition of Done Checklist
+# Feature Definition Of Done Checklist
 
-Author-facing gate for declaring a Python feature complete. Every checked box points to reviewable evidence.
+The author's gate before a feature is complete. Each box points to evidence: a test, a diff, a command output or a changelog line.
 
-## Behavior & Tests
+## Behavior And Tests
 
-- [ ] Code is at the correct boundary: adapter parses/maps, core decides, repository/client performs I/O, composition wires.
-- [ ] Pydantic validates each trust boundary and authorization runs before effects per [security](../operations/security.md).
-- [ ] Unit tests prove core decisions; real integration tests prove each changed database, HTTP, broker, filesystem, or process boundary.
-- [ ] Negative paths cover invalid input, denial, empty/boundary values, partial failure, timeout, cancellation, and not-found behavior.
-- [ ] Async tests use events/queues/fake clock, own every task, and contain no sleep-based synchronization.
-- [ ] Each behavior change has a test that fails without it and passes with it.
+- [ ] The adapter parses, `core` decides and authorizes, the repository or client does I/O, `main.py` connects.
+- [ ] Unit tests prove the decisions. Integration tests prove each changed database, broker, file or process boundary.
+- [ ] Tests cover invalid input, denial, empty and limit values, partial failure, timeout, cancellation and "not found".
+- [ ] Each change of behavior has a test that fails without it.
+- [ ] Asynchronous tests use events and fake clocks, not sleeps.
 
-## Contracts & Data
+## Contracts And Data
 
-- [ ] Pydantic DTOs/message models, protobuf, CLI, or public Python types expose only intentional fields and map once into domain values.
-- [ ] Change is additive/backward compatible or follows a documented deprecation/removal plan.
-- [ ] Alembic changes are reviewed expand/contract revisions; old/new code compatibility and migration recovery are proven on real PostgreSQL.
-- [ ] Event changes preserve versioning, idempotency, ordering, replay, settlement, and DLQ behavior.
-- [ ] New data fields have classification, retention, telemetry, deletion, and export decisions.
+- [ ] HTTP, event, gRPC, CLI and public Python shapes show only deliberate fields.
+- [ ] The change is compatible, or follows [the deprecation procedure](../recipes/deprecate-and-remove-contract.md).
+- [ ] The previous version of the code works on the new schema.
+- [ ] An event change keeps versions, duplicates, order, replay and dead letters correct.
+- [ ] New data has a class, a retention time, and rules for logs, deletion and export.
 
-## Config & Docs
+## Settings And Documents
 
-- [ ] New settings are typed/validated in pydantic-settings, added to `.env.example` and README, and fail fast when required values are absent.
-- [ ] No secret appears in source, lockfile, examples, logs, errors, reprs, telemetry, build args, or image layers.
-- [ ] Public APIs and `Protocol` contracts have concise docstrings; `py.typed` remains present for libraries.
-- [ ] Operator-visible changes have a Keep a Changelog entry and current runbook/procedure.
+- [ ] A new setting is validated and is in `.env.example`, the README table and the manifests.
+- [ ] No secret is in the source, the lock, an example, a log, an error, a build argument or an image.
+- [ ] Public names have docstrings.
+- [ ] The changelog and the runbook describe what an operator sees.
 
-## Observability & Resilience
+## Operation
 
-- [ ] Logs, low-cardinality metrics, and traces answer whether the feature works and why it failed without leaking data.
-- [ ] New required dependencies affect readiness; liveness remains local.
-- [ ] Every external call has total/attempt timeouts, bounded idempotent-only retries, resource closure, and deterministic failure proof.
-- [ ] Concurrency, queue, pool, body, fan-out, and drain limits are explicit; overload sheds predictably.
-- [ ] SLI/dashboard/alert/runbook are updated when the user-visible SLO surface changes.
-
-## Proof & Release
-
-- [ ] `make verify` passed: the whole gate.
-- [ ] `make test-integration` exercised every changed real boundary with no unexpected skip.
-- [ ] Branch coverage did not regress on core, parsing, auth, mapping, retry, and cancellation decisions.
-- [ ] Package/container artifact installs or starts and proves the changed path, probes, and shutdown.
-- [ ] Rollout/rollback, compatibility, migration, config, and contract notes are actionable.
+- [ ] Logs, metrics and traces show if the feature works and why it failed, without private data.
+- [ ] A new required dependency changes readiness, not liveness.
+- [ ] Every outbound call has timeouts, bounded retries for idempotent calls only, and a failure test.
+- [ ] Queues, pools, bodies, fan-out and the drain have limits.
+- [ ] Objectives, dashboards and alerts match the changed behavior.
+- [ ] The rollout, the rollback, the migration and the compatibility have notes that an operator can follow.
 
 ## Verification
 
 ```bash
 make verify
 make test-integration
-make test
+docker compose up --build --wait
 ```
 
-- [ ] Every box above links to a test name, diff, command output, schema, metric, changelog line, or runbook section—not assurance.
-- [ ] The proof was run from a clean checkout/artifact with the committed `uv.lock`.
+- [ ] The commands ran on a clean checkout with the committed `uv.lock`.
+- [ ] The coverage of decisions, parsing, authorization, retries and cancellation did not fall.
+- [ ] The built package or container shows the changed path, the probes and the shutdown.

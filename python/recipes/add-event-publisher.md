@@ -25,6 +25,7 @@ WARNING: The Python reference has no outbox or broker. The transaction and the p
 - No publish happens in the transaction that changes state.
 - A crash can publish twice. It never loses an event.
 - Core knows the fact, not the broker.
+- The payload contains no secret, and only the personal data that consumers need.
 
 ## Proof
 

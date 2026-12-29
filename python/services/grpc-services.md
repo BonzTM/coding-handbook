@@ -121,7 +121,7 @@ Return a handler that aborts with `UNAUTHENTICATED` when the token is invalid. I
 
 - Set `maximum_concurrent_rpcs` and `grpc.max_receive_message_length`.
 - Listen on [the shared gRPC port](../../platform/operations.md#ports).
-- A client always sets a timeout. A server reads `context.time_remaining()` and passes the rest to its own calls.
+- A client always sets a timeout. A server reads `context.time_remaining()` and passes the rest to its own calls. If the caller set no deadline, the server applies its own limit.
 - When a call is cancelled, stop the work that it started. Do not swallow `CancelledError` or the exception of `context.abort()`.
 
 ### TLS

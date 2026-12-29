@@ -11,7 +11,7 @@ Use this for behavior of the request envelope that every route needs. Use a Fast
 ## Steps
 
 1. Find the position in [the shared order](../../platform/http-contract.md#middleware-order). If the order has no place for it, propose a platform change first.
-2. Subclass `_HttpMiddleware` and write `handle()`.
+2. Subclass `_HttpMiddleware` and write `handle()`. Pass its settings and dependencies through the constructor.
 3. Answer a rejection with `problem_response(...)`. Do not raise.
 4. Decide what probes do. Most middleware lets them pass.
 5. Count or wrap the stream. Never collect a whole body.

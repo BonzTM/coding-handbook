@@ -25,7 +25,7 @@ Fast path for agents that build or change a Python project. Read this file, then
 - **Boundary parsing**: Pydantic parses HTTP, settings, messages and responses in the adapter. Core receives plain typed values.
 - **Typing**: mypy strict. Each suppression names a code and a reason. A library ships `py.typed`.
 - **Authentication** is on for every path except the probes. The use case checks the role and passes the tenant to every query.
-- **Async**: every task has an owner, a deadline and a stop. A failed item never ends a worker.
+- **Async**: every task has an owner, a deadline and a stop. No blocking call runs on the event loop. A failed item never ends a worker.
 - **Secrets** never enter the repository, an image, a log or an error.
 - **PostgreSQL** over verified TLS, through SQLAlchemy async, `asyncpg` and Alembic. A Job runs migrations, never the application.
 - **Idempotent writes**: the claim, the change and the stored response share one transaction.

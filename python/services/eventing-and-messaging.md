@@ -53,11 +53,11 @@ Before you enable a dead-letter store, name its owner, its retention time, who m
 
 ### Replay
 
-An operator starts a replay. It has a filter, a rate limit, a dry run, a stop switch and an audit record. First prove that the current code parses the old events. Inbox retention must be longer than the oldest replay. Never send dead letters back automatically.
+An operator starts a replay. It has a filter, a rate limit, a dry run, a stop switch and an audit record. First prove that the current code parses the old events. A replay takes the normal path through validation, the inbox and the metrics. Inbox retention must be longer than the oldest replay. Never send dead letters back automatically.
 
 ### Telemetry
 
-Log connect, receive, retry, dead-letter and stop events. Record received, succeeded, retried and dead-lettered messages, the handling time, the age of the oldest message and the age of the oldest outbox row. Mark replayed messages, so that they do not look like a delay. The message ID goes into logs, not into metric attributes.
+Log connect, receive, retry, dead-letter and stop events. Give publish, process and settle their own spans. Record received, succeeded, retried and dead-lettered messages, the handling time, the age of the oldest message and the age of the oldest outbox row. Mark replayed messages, so that they do not look like a delay. The message ID goes into logs, not into metric attributes.
 
 ## Common Mistakes And Forbidden Patterns
 

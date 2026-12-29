@@ -1,14 +1,14 @@
 # Data Modeling
 
-Per-type decisions for identifiers, values, entities, optional fields, and collections so domain code carries its own invariants.
+Domain types that carry their own rules.
 
 ## Default Approach
 
-Make invalid state difficult to construct. Parse untrusted input at the adapter, then create plain typed domain values that do not depend on Pydantic, FastAPI, SQLAlchemy, or transport representation.
+Make an invalid state hard to construct. An adapter parses untrusted input and then builds plain typed values. A domain type does not depend on Pydantic, FastAPI or SQLAlchemy.
 
-### Value Objects Are Frozen Dataclasses
+### Value Objects
 
-Use `@dataclass(frozen=True, slots=True)` by default for domain values. Frozen state prevents ordinary reassignment; slots rejects accidental attributes and keeps the instance shape explicit. Validate invariants in `__post_init__` for direct construction or expose a classmethod factory when parsing/conversion can fail in multiple ways.
+Use `@dataclass(frozen=True, slots=True)`. `slots` rejects a misspelled attribute.
 
 ```python
 @dataclass(frozen=True, slots=True)
@@ -21,85 +21,68 @@ class Money:
             raise ValueError("amount_minor must be non-negative")
 ```
 
-Do not perform I/O in construction. If an invariant needs a database or network call, it belongs in a use case that constructs the value after obtaining evidence.
+- Check cheap rules over typed fields in `__post_init__`.
+- Use a named factory, such as `Sku.parse(raw: str) -> Self`, when input is normalized or parsing can fail. It returns a complete value or raises one documented error.
+- Raise a domain error when a caller branches on it. A `ValueError` is for a programming mistake and never reaches the wire unchanged.
+- Do no I/O in a constructor. A rule that needs a query belongs in a use case.
 
-### Values Versus Entities
+### Values And Entities
 
-A value object is identified by all its fields and is replaced rather than mutated. An entity has stable identity across state changes; equality and persistence semantics follow that identity deliberately. Do not let a database row object define the domain's equality, lifecycle, or mutation rules.
+A value is equal when all its fields are equal, and you replace it. An entity keeps its identity while its state changes, so define its equality on purpose. Change it only through named methods that check the transition. Hand a snapshot to another task or layer.
 
-Entities may use a dataclass but keep mutation behind named methods that enforce transitions. Return new values for snapshots crossing task or layer boundaries.
+The database row does not define equality, lifetime or rules of the domain. Repositories map rows, and transport adapters map wire models. Do not add aliases, session state or validation methods to a domain type for an adapter.
 
-### Enums Are Stable Values
-
-Use `Enum` for internal finite states. Use `StrEnum` for wire-adjacent values whose stable string representation is part of a contract. Assign every member value explicitly; never derive a persisted value from member order or `auto()`.
-
-Unknown external enum values are handled at the boundary according to the compatibility policy: inbound commands reject them; tolerant external consumers preserve or map them without pretending they are known. Adding an enum member is a compatibility review, not merely a code edit.
-
-### Identifiers Are Distinct Types
-
-Use `NewType` for identifiers with the same runtime representation but different meaning:
+### Identifiers
 
 ```python
 OrderId = NewType("OrderId", UUID)
 CustomerId = NewType("CustomerId", UUID)
 ```
 
-The service creates identifiers with `uuid.uuid7()`. Parse an incoming one to `UUID` in the adapter. Do not build a dataclass wrapper solely to make an ID distinct unless it also owns real behavior or invariants that justify runtime identity.
+`NewType` stops a caller from swapping two identifiers, and it costs nothing at run time. Create identifiers with `uuid.uuid7()`. Parse an incoming one to `UUID` in the adapter first. Write a wrapper class only for an identifier with real behavior.
 
-### Construction Enforces Invariants
+### Enums
 
-Use `__post_init__` for cheap, deterministic checks over already typed fields. Use a named factory such as `Sku.parse(raw: str) -> Self` when normalization and parse failures are part of the contract. Raise specific domain construction errors when callers branch; use `ValueError` for programmer-facing primitive invariant failures that never cross the wire unchanged.
+- Use `Enum` for an internal state, and `StrEnum` for a value that is stored or sent.
+- Write every value. Never use `auto()` or the order of members for a stored value.
+- A command with an unknown value is rejected. A consumer of another service keeps or maps an unknown value, and does not treat it as a known one.
+- A new member of a published enum is a contract change.
 
-A valid object never has a partially initialized phase. Avoid setters that require fields to be assigned in a particular order.
+### Absence
 
-Factories return a complete value or raise one documented construction error; they never return a partially useful object alongside an error flag.
+| Model | Use when |
+|---|---|
+| `T \| None` | the value can really be absent |
+| an enum or a state type | absence has its own behavior |
+| a private sentinel | omitted, null and a value differ while an adapter parses. Do not let it leave the adapter. |
+| a default | omitted and the default mean the same |
 
-### Optional Values And Sentinels
+Do not use an empty string, zero or `False` for "absent", unless the domain treats them as equal.
 
-Use `T | None` only when absence is a domain value. If `None` is itself meaningful and omission differs from explicit null, use a private typed sentinel at the boundary and map it into a domain command that represents the three states explicitly. Do not overload empty strings, zero, or false to mean absent unless the domain makes them identical.
+### Collections
 
-| Model | Use when | Cost |
-|---|---|---|
-| `T | None` | value or genuine absence | every consumer must narrow |
-| explicit enum/value state | absence has domain behavior | extra type, clearest contract |
-| private sentinel | omitted/null/value differ during boundary parsing | must not leak beyond mapping |
-| default value | omitted and default are genuinely equivalent | loses presence information |
+- Expose `tuple[T, ...]`, `frozenset[T]` or `Mapping[K, V]`. Copy a mutable collection before you keep it. Return a copy or an immutable view of an internal one.
+- A frozen dataclass with a list is still mutable inside.
+- Use `field(default_factory=list)` for an owned mutable field. Ruff `B006` catches a mutable default argument.
 
-### Collections Are Immutable At Boundaries
+### Money
 
-Expose `tuple[T, ...]`, `frozenset[T]`, or `Mapping[K, V]` from domain contracts when callers do not own mutation. Copy incoming mutable collections before retaining them. A frozen dataclass containing a list is still transitively mutable; frozen means assignment protection, not deep immutability.
-
-Use `field(default_factory=list)` or another factory for owned mutable dataclass fields. Mutable default arguments are forbidden; Ruff `B006` enforces the common case. Return copies or immutable views rather than internal lists/dicts.
-
-### Money Is Integer Minor Units
-
-Represent money as integer minor units plus a currency code, as [the wire contract](../../platform/http-contract.md#json) does. Never use `float`. Define rounding at the conversion boundary and test it. Escalate to `decimal.Decimal` only when fractional minor units, accounting rules, or a contract require decimal arithmetic; set and localize the rounding/context policy.
-
-### Domain And Persistence Shapes Stay Separate
-
-SQLAlchemy models and rows map explicitly to domain objects in repositories. Pydantic DTOs map explicitly in transport adapters. Do not add serialization aliases, ORM session state, or validation-framework methods to a domain type for adapter convenience.
+Use integer minor units plus a currency code, as [the wire contract](../../platform/http-contract.md#json) does. Never use `float`. Define the rounding where you convert, and test it. Use `Decimal` only when fractions of a minor unit or accounting rules require it, with a local rounding context.
 
 ## Common Mistakes And Forbidden Patterns
 
-- Mutable domain values shared across callers or tasks.
-- A frozen dataclass containing exposed mutable collections and treated as deeply immutable.
-- Mutable default arguments or dataclass fields initialized with one shared list/dict.
-- `auto()`/ordinal enum values persisted or placed on the wire.
-- Stringly typed IDs that callers can swap without a type error.
-- `None`, empty string, and omitted conflated without an explicit contract.
-- Construction that permits a half-valid object or performs I/O.
-- Money represented as `float`, or currency omitted from a monetary value.
-- Pydantic/SQLAlchemy models crossing into core as domain entities.
+- A Pydantic or SQLAlchemy model as a domain entity.
+- A mutable value that several tasks share.
+- A type that is valid only after a second call.
+- An amount without its currency.
 
 ## Verification And Proof
 
 ```bash
-uv run ruff check .
 uv run mypy .
 uv run pytest tests/unit/core
-make verify
 ```
 
-Data modeling is done when constructors prove valid and invalid paths; equality/identity semantics are tested; enum and identifier mappings round-trip; optional/omitted/null states are explicit; mutation cannot escape through collections; money rounding is tested; and strict mypy rejects swapped identifiers in the relevant type test.
+Test valid and invalid construction, equality, rounding, and the round trip of enums and identifiers. Add a type test that swaps two identifiers when a mistake would be costly.
 
-Related: [typing discipline](typing-discipline.md), [serialization](serialization.md), and [time](time.md).
+Related: [typing discipline](typing-discipline.md), [serialization](serialization.md), [time](time.md).
