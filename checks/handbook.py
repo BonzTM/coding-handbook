@@ -17,6 +17,7 @@ from checks.workflows import (
     check_ci_gate,
     check_database_probes,
     check_matrix,
+    check_required_job,
     check_workflow,
     workflows,
 )
@@ -174,6 +175,7 @@ def check_workflows(root: Path, files: set[Path]) -> list[str]:
     problems = [
         *check_matrix(text, "references", gate, list(LANGUAGES)),
         *check_matrix(text, "integration", f"{gate} --integration", suites),
+        *check_required_job(text),
     ]
     return [*errors, *(f"verify.yml {problem}" for problem in problems)]
 
