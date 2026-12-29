@@ -46,7 +46,16 @@ Acknowledge a message only after its result is durable. A durable result is a co
 
 ### Retry And Dead Letters
 
-- Make five attempts in total. The four waits have ceilings of 1, 4, 16 and 60 seconds, with full jitter. A short database restart must not dead-letter the queue.
+Separate a failure of one message from an outage.
+
+| Failure | Example | Action |
+|---|---|---|
+| message | a bug on this payload, a deadlock, a rejected call for this entity | count an attempt |
+| outage | the consumer's database or a dependency of every message is unreachable | do not count an attempt |
+
+- For a message, make five attempts in total. The four waits have ceilings of 1, 4, 16 and 60 seconds, with full jitter.
+- In an outage, stop fetching and return held messages to the broker. Report not ready. Check the dependency with waits up to 60 seconds, without a limit, and resume when it answers. If an outage counted, every message that arrives in it would become a dead letter, and a later replay would break the order.
+- Alert on an outage and on the age of the oldest message.
 - Use the delayed redelivery of the broker. Do not hold the message in a sleep.
 - One attempt has a timeout of 10 seconds. A timeout counts as an attempt. Process shutdown does not.
 - Dead-letter classes are `invalid` (cannot parse or validate), `permanent` (a domain rule rejects it) and `exhausted` (no attempts left).
@@ -67,6 +76,7 @@ Take the broker from the specification. If the specification is silent, use NATS
 - An inbox insert in a different transaction from the change.
 - An acknowledgement after a failed dead-letter write.
 - A per-attempt timeout that requeues without a limit.
+- A dead letter for a message that failed only because the database was down.
 - An event named after a table or a command.
 
 ## Verification And Proof
@@ -75,4 +85,5 @@ Take the broker from the specification. If the specification is silent, use NATS
 - Deliver the same event twice. Confirm one effect.
 - Fail the first attempt. Confirm that the second attempt applies the change.
 - Fail the dead-letter write. Confirm that the message is delivered again.
+- Stop the database for longer than the retry schedule while messages arrive. Confirm no dead letters, and that every message is processed after the restart.
 - Hang one attempt. Confirm that it ends as `exhausted` after five attempts.

@@ -54,6 +54,8 @@ Every failure that the application produces uses [RFC 9457](https://www.rfc-edit
 | required dependency unavailable | 503 | `dependency_unavailable` |
 | request deadline exceeded | 504 | `deadline_exceeded` |
 
+If the client disconnects, no response can reach it. Write status 499 and `client_closed_request` to the access log.
+
 ### Lists
 
 - Response: `{"items": [...], "nextCursor": "..."}`. `nextCursor` is a string, or `null` on the last page.

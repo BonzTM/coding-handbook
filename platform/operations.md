@@ -30,6 +30,7 @@ Write one JSON object per line to standard output.
 - Use the OpenTelemetry API and [semantic conventions](https://opentelemetry.io/docs/specs/semconv/). HTTP servers emit `http.server.request.duration` in seconds with `http.request.method`, `http.route` and `http.response.status_code`.
 - Export with OTLP to a collector. The collector forwards to the metrics store. An application does not expose `/metrics`.
 - Count every request, including 401, 404, 429 and 500. Do not count probes.
+- Database pools use `db.client.connection.*` from the same conventions.
 - Name a custom metric `<domain>.<noun>.<measure>`, with a UCUM unit.
 - Never use an identifier, email address or raw path as an attribute.
 
@@ -47,7 +48,7 @@ Write one JSON object per line to standard output.
 | listener | `HTTP_HOST`, `HTTP_PORT`, `GRPC_PORT` |
 | database | `DATABASE_URL` |
 | log level | `LOG_LEVEL` |
-| authentication | `AUTH_ENABLED`, `AUTH_ISSUER`, `AUTH_AUDIENCE` |
+| authentication | `AUTH_ENABLED`, `AUTH_ISSUER`, `AUTH_AUDIENCE`. `AUTH_JWKS_URL` is optional and replaces discovery from the issuer. |
 | telemetry | the [standard `OTEL_*` variables](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/), including `OTEL_SERVICE_NAME` and `OTEL_EXPORTER_OTLP_ENDPOINT` |
 
 - C# keeps the names of the .NET configuration system, for example `ASPNETCORE_ENVIRONMENT`, `ConnectionStrings__Default` and `Auth__Authority`. The meaning is the same.
