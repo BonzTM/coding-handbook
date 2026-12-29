@@ -1,46 +1,36 @@
 # Recipe: Add Database Feature
 
-Use this when adding PostgreSQL queries, transactions, or row mapping.
+Use this when you add a query, a transaction or a row mapping. Rules: [database](../services/database.md).
 
 ## Files To Touch
 
-- the consumer-owned port in `src/core/<feature>.ts`
-- SQL, row schema, and mapper in `src/db/<feature>-repository.ts`
-- migration under `migrations/` when schema changes
-- Testcontainers integration tests
-- telemetry and query-plan evidence for material paths
+- the port in `src/core/`
+- the SQL, the row schema and the mapper in `src/db/`
+- a migration when the schema changes, with [add-migration.md](add-migration.md)
+- integration tests
 
 ## Steps
 
-1. Define the narrow port from the core consumer's needs.
-2. Write explicit parameterized SQL with named columns, stable ordering, and result bounds.
-3. Treat `result.rows` as unknown and parse each row with a colocated Zod schema.
-4. Map driver representations into domain values explicitly.
-5. Acquire a pool client only for a transaction and release it in `finally`.
-6. Keep remote calls outside transactions and define isolation from the anomaly prevented.
-7. Bound connection, statement, lock, query, and caller deadlines.
-8. Add a migration recipe when persistence shape changes.
-9. Run production migrations in the integration suite against pinned PostgreSQL.
+1. Define the port from the needs of the use case.
+2. Write the SQL with placeholders, named columns, a limit and a stable order. Filter by tenant.
+3. Parse each row with a schema beside the SQL. Map it to a domain value.
+4. Use a transaction only when two statements belong together. Copy [transaction.ts](../reference/exampleservice/src/db/transaction.ts).
+5. Keep each timeout below the deadline of the caller.
 
 ```bash
 npm run test:integration
-npm run typecheck
 npm run verify
 ```
 
 ## Invariants To Preserve
 
-- `src/core/` imports neither `pg` nor database row types.
-- Values use placeholders; dynamic identifiers come only from code-owned allowlists.
-- No `SELECT *`, unbounded query, or unstable pagination ordering.
-- Row generic annotations never substitute for runtime parsing.
-- Transactions commit, roll back, and release deterministically.
-- Integration proof uses real PostgreSQL, not mocked `pg`.
+- Core imports neither `pg` nor a row type.
+- Another tenant sees nothing.
 
 ## Proof
 
-- Testcontainers tests cover empty, one, malformed, constraint, and boundary representations.
-- Transaction tests prove commit, rollback, conflict, and cleanup.
-- Injection-shaped values remain data and cannot alter SQL syntax.
-- Representative high-risk query plans and lock impact are reviewed.
-- `npm run verify` and required integration CI are green.
+- Tests on the pinned PostgreSQL cover no row, one row, a malformed row, a constraint and the boundary values.
+- Transaction tests cover commit, rollback and a conflict.
+- A value with SQL syntax stays a value.
+- For a risky query, somebody reviewed the plan and the locks.
+- `npm run verify` and the integration job are green.

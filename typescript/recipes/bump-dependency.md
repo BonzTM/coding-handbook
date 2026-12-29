@@ -1,45 +1,38 @@
 # Recipe: Bump A Dependency
 
-Use this for one direct or security-driven dependency upgrade.
+Use this for one upgrade of a direct dependency.
 
 ## Files To Touch
 
 - `package.json` and `package-lock.json`
-- callers and adapters affected by API or behavior changes
-- tests for the dependency-owned boundary
-- templates and docs when a handbook pin changes
-- ADR, changelog, or security exception when required
+- the code and the tests at the boundary of the dependency
+- the ADR, the changelog or the audit exception, when one applies
 
 ## Steps
 
-1. Record current and target versions, release type, driver, and supported Node/ESM requirements.
-2. Read official release notes and advisories; identify breaking and behavioral changes.
-3. Re-run framework approval questions for a major or materially expanded dependency.
-4. Install the exact target through npm:
+1. Record the current version, the target, the reason, and the Node.js and ESM requirements.
+2. Read the official release notes and the advisories. List the breaking changes.
+3. For a major version, answer the questions of [framework-selection.md](../decisions/framework-selection.md) again.
+4. Install the exact version:
 
    ```bash
    npm install --save-exact <package>@<version>
    ```
 
-5. Review both manifest and lockfile; explain every material transitive or install-script change.
-6. Update the narrow adapter and negative-path tests.
-7. Run `npm ls <package>` and the dependency-specific smoke test.
-8. Run audit and record any reachable exception with owner and expiry.
-9. Run the clean canonical gate on the pinned Node.
+5. Read the manifest diff and the lockfile diff. Explain each new transitive package, install script, binary and license.
+6. Update the adapter and its negative tests.
+7. Run `npm ls <package>`, `npm ci` and `npm run verify` on the pinned Node.js.
+8. Record an audit exception as [security.md](../operations/security.md#dependencies) says.
 
 ## Invariants To Preserve
 
-- One npm lockfile remains authoritative and `npm ci` does not rewrite it.
-- No unrelated dependency, runtime, module, or package-manager migration rides along.
-- New permissions, binaries, scripts, licenses, and transitive risks are reviewed.
-- Direct tool versions remain exact pins.
-- Major behavior or architecture changes have an accepted ADR.
-- Security exceptions are scoped, owned, compensated, and time-bounded.
+- There is one lockfile, and `npm ci` does not change it.
+- Direct versions are exact.
+- No other upgrade or migration is part of the change.
+- A new architecture needs an accepted ADR first.
 
 ## Proof
 
-- `git diff -- package.json package-lock.json` is reviewed.
-- `npm ci` succeeds from a clean checkout on the pinned Node.
-- Targeted compatibility and negative-path tests pass.
-- `npm audit --audit-level=high` passes or links an accepted exception.
-- `npm run verify` is green.
+- Somebody reviewed `git diff -- package.json package-lock.json`.
+- `npm ci` and `npm run verify` pass in a clean checkout.
+- The tests of the boundary pass, also the negative ones.

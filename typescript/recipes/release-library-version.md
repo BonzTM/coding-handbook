@@ -1,46 +1,43 @@
 # Recipe: Release A Library Version
 
-Use this when publishing a TypeScript package version.
+Use this when you publish a package. The [release checklist](../checklists/release.md) is the gate.
 
 ## Files To Touch
 
-- `package.json`, package exports, and lockfile
+- `package.json`, its `exports`, and the lockfile
 - public declarations and documentation
-- `CHANGELOG.md` and release notes
-- clean consumer fixture
-- release workflow and provenance metadata
+- `CHANGELOG.md` and the release notes
+- a clean consumer project for the test
 
 ## Steps
 
-1. Classify changes across runtime exports, declarations, errors, side effects, and platform support.
-2. Select the semantic version; any incompatible public behavior requires a major.
-3. Move relevant changelog entries from `Unreleased` to the release version and date.
-4. Confirm every documented subpath appears in `exports` and internal paths do not.
-5. Run the canonical gate from a clean install on the pinned Node.
-6. Build once, then create and inspect the tarball:
+1. Classify the changes in exports, declarations, errors, side effects and platform support. An incompatible change needs a major version.
+2. Move the entries from `Unreleased` to the version and the date.
+3. Confirm that `exports` lists every documented path and no internal one.
+4. Run `npm ci` and `npm run verify` on the pinned Node.js.
+5. Build once. Create the package and read its file list:
 
    ```bash
    npm pack --dry-run
    npm pack
    ```
 
-7. Install the tarball in a clean consumer and test ESM runtime plus declarations.
-8. Push the tag. The `package` job of [the release workflow](../templates/github-workflows-release.yml) stages the version with trusted publishing. A maintainer approves it with 2FA.
-9. Tag the published commit and verify registry metadata, provenance, and consumer install.
+6. Install the file in the clean consumer. Import every documented path and run the type check.
+7. Push the tag. The `package` job of [the release workflow](../templates/github-workflows-release.yml) stages the version with trusted publishing. A maintainer approves it with 2FA.
+8. Install the published version in the consumer. Check the provenance in the registry.
+
+If a release fails halfway, publish a new patch version. A published version cannot be replaced.
 
 ## Invariants To Preserve
 
-- The release artifact comes from the verified commit and is not rebuilt per environment.
-- Public declarations expose no dependency-private or source-only paths.
-- The packed file list contains no secrets, fixtures, local config, or unintended source maps.
-- Version, tag, changelog, tarball, and registry metadata agree.
-- Failed or partial publication has a documented recovery path.
-- Credentials are unavailable to untrusted pull-request code.
+- The package comes from the verified commit.
+- The version, tag, changelog and registry agree.
+- The package contains no secret, fixture, local file, unwanted source map or private type.
+- Code from a fork never gets a credential.
 
 ## Proof
 
-- `npm ci && npm run verify` is green on the release commit.
-- `npm pack --dry-run` output is reviewed.
-- A clean consumer imports every documented path and typechecks.
-- The published digest/version maps to source revision and provenance.
-- Release notes state breaking, operator-visible, and security changes.
+- The gate passed on the release commit.
+- The consumer works with the packed file and with the published version.
+- The registry shows the revision and the provenance.
+- The notes name breaking, operator-visible and security changes.

@@ -1,34 +1,26 @@
 # Checklist: Dependency Upgrade
 
-Use with [the bump recipe](../recipes/bump-dependency.md).
+Use this with [the recipe](../recipes/bump-dependency.md). An update from a bot needs the same evidence.
 
-## Scope And Evidence
+## Scope
 
-- [ ] Current/target versions, direct/transitive status, release type, and reason are recorded.
-- [ ] Official release notes, migration guide, advisories, Node/ESM/browser support, and peer ranges are reviewed.
-- [ ] Major or architecture-changing upgrades answer framework approval questions and link an ADR where required.
-- [ ] Maintenance, license, install scripts, native binaries, permissions, and transitive impact are acceptable.
-- [ ] Security urgency and exploit reachability are stated without hiding the normal proof gate.
+- [ ] The change records both versions, the reason, and whether the dependency is direct.
+- [ ] Somebody read the release notes, the migration guide, the advisories, and the supported Node.js, ESM, browser and peer versions.
+- [ ] Maintenance, license, install scripts, native binaries and new transitive packages are acceptable.
+- [ ] A major version or a new architecture has answers to the [framework questions](../decisions/framework-selection.md), and an ADR where one is necessary.
+- [ ] A security fix states how reachable the defect is. It skips no check.
 
 ## Change
 
-- [ ] Exact direct version is in `package.json`; npm produced the lockfile change.
-- [ ] `git diff -- package.json package-lock.json` contains no unexplained package movement.
-- [ ] No unexpected Node, npm, module mode, package manager, or build-system change rides along.
-- [ ] Caller and adapter changes preserve boundary validation, cancellation, and error behavior.
-- [ ] Deprecated API uses and temporary compatibility shims have removal owners.
+- [ ] `package.json` has the exact version. npm wrote the lockfile.
+- [ ] The diff contains no unexplained package and no other runtime, module or build change.
+- [ ] The adapter still validates, cancels and maps errors.
+- [ ] A deprecated call or a temporary shim has an owner and a removal condition.
 
 ## Proof
 
-- [ ] `npm ci` succeeds from clean state without lockfile rewrite.
-- [ ] `npm ls <package>` resolves the intended version and valid peer graph.
-- [ ] Targeted success, negative, runtime ESM, and type compatibility tests pass.
-- [ ] `npm audit --audit-level=high` passes or an approved time-bounded exception is linked.
-- [ ] `npm run verify` is green on the pinned Node.
-- [ ] Required image, packed-consumer, browser, PostgreSQL, or external-boundary smoke test passes.
-
-## Merge And Follow-Up
-
-- [ ] Rollout and rollback plan match the dependency's behavioral risk.
-- [ ] Monitoring owner and post-release observation window are named.
-- [ ] Bot PR receives the same review and evidence as a human upgrade.
+- [ ] `npm ci` changes no file. `npm ls <package>` shows the version and no peer conflict.
+- [ ] `npm run verify` is green on the pinned Node.js. An audit exception is recorded.
+- [ ] Tests at the boundary pass, also the negative ones.
+- [ ] The affected artifact works: image, packed library, browser bundle or PostgreSQL suite.
+- [ ] The rollout, the rollback, the person who watches it and the observation time fit the risk.

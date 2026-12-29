@@ -1,6 +1,6 @@
 # Recipe: Add Idempotent Write
 
-Use this for a `POST` that creates something or starts work. The [HTTP contract](../../platform/http-contract.md#idempotent-writes) owns the rules.
+Use this for a `POST` that creates something or starts work. The [HTTP contract](../../platform/http-contract.md#idempotent-writes) owns the rules: key syntax, scope, lifetime, replay and conflicts.
 
 ## Files To Touch
 
@@ -32,7 +32,7 @@ npm run verify
 - The lock, the write and the stored response share one transaction.
 - Only a 2xx response is stored. After any other result, the same key works again.
 - The stored body comes back byte for byte, even after the resource changed or was deleted.
-- One caller never receives the response of another caller.
+- One caller never receives the response of another caller. A replay also needs a valid token and the role.
 - The key and the body stay out of logs and metrics.
 
 ## Proof

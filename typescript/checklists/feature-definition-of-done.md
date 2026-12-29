@@ -1,35 +1,33 @@
 # Checklist: Feature Definition Of Done
 
-Use this before marking a feature complete.
+Use this before you call a feature complete.
 
-## Contract And Behavior
+## Behavior
 
-- [ ] Acceptance criteria are proven by observable tests, not implementation assertions.
-- [ ] Request, response, event, persistence, UI, and error contracts are synchronized.
-- [ ] Compatibility and mixed-version behavior are tested where deploys overlap.
-- [ ] Inputs are parsed, normalized, bounded, and mapped into domain values.
-- [ ] Expected failures have typed outcomes and unknown failures are safely mapped.
+- [ ] A test of observable behavior proves each acceptance criterion. None depends on knowledge that nobody wrote down.
+- [ ] The API, the events, the schema, the UI and the errors agree with their contracts.
+- [ ] Old and new versions work together where deployments overlap.
+- [ ] Input is parsed, bounded and mapped to domain values.
+- [ ] Each expected failure has a code. An unknown failure is safe.
+- [ ] The UI works with the keyboard, and shows focus, names, and the loading, empty, error and success states.
 
 ## Reliability And Security
 
-- [ ] Authorization, cross-tenant, injection, SSRF, XSS, replay, and size cases are covered as applicable.
-- [ ] I/O has timeout, cancellation, retry limit, concurrency limit, and cleanup.
-- [ ] Retried or duplicate durable work is idempotent.
-- [ ] Secrets and sensitive data are absent from logs, metrics, traces, errors, snapshots, and artifacts.
-- [ ] Database migrations work on empty and prior schema and have rollout/recovery plans.
-- [ ] UI keyboard, focus, accessible name, loading, empty, error, and success behavior is proven.
+- [ ] Tests cover authorization, another tenant, injection, SSRF, XSS, replay and size, where they apply.
+- [ ] Each I/O call has a timeout, a signal, a retry limit, a concurrency limit and a cleanup.
+- [ ] A repeated write or event has one effect.
+- [ ] No log, metric, trace, error, snapshot or artifact contains a secret or sensitive data.
+- [ ] The migration works on an empty database and on the previous schema, and has a rollout and a recovery plan.
 
-## Operations And Maintenance
+## Operations
 
-- [ ] Logs, metrics, traces, health, dashboards, and alerts answer the operational question.
-- [ ] Configuration, `.env.example`, deployment values, changelog, and runbook agree.
-- [ ] Capacity, queue, pool, batch, response, and memory bounds are explicit.
-- [ ] Rollout stages, observation, abort criteria, artifact identity, and rollback are documented.
-- [ ] Owners exist for code, dependency, data, alert, runbook, and deferred cleanup.
+- [ ] Logs, metrics, traces, probes, dashboard and alerts answer the question of the operator.
+- [ ] The configuration, `.env.example`, the manifest, the changelog and the runbook agree.
+- [ ] The limits of queues, pools, batches, responses and memory are written down.
+- [ ] The rollout has steps, an observation time, a condition that stops it, an artifact digest and a rollback.
+- [ ] The code, dependency, data, alert, runbook and later cleanup have owners.
 
 ## Proof
 
-- [ ] Targeted tests and required real-boundary integration tests are green.
-- [ ] Production ESM artifact, frontend bundle, image, or packed library smoke test passes.
-- [ ] `npm run verify` is green from a clean install on the pinned Node.
-- [ ] No acceptance criterion depends on undocumented manual knowledge.
+- [ ] `npm run verify` and `npm run test:integration` are green in a clean checkout.
+- [ ] The built service, bundle, image or package passes a smoke test.

@@ -1,46 +1,40 @@
 # Recipe: Add Event Publisher
 
-Use this when a completed fact must be published reliably.
+Use this when other services must learn a fact reliably. Rules: the [event contract](../../platform/events.md) and [eventing](../services/eventing-and-messaging.md#publish). The relay of [exampleworker](../reference/exampleworker/src/messaging/outbox.ts) is the example.
 
 ## Files To Touch
 
-- event envelope and payload schemas under the owning feature
-- core publication port
-- `src/db/` outbox SQL, row parsing, and migration
-- bounded relay adapter and lifecycle wiring
-- contract, integration, replay, telemetry, and runbook artifacts
+- the payload schema in `contracts/events/`
+- the port in `src/core/`
+- the outbox table: migration, SQL and row schema in `src/db/`
+- the relay, its lifecycle in `src/index.ts`, tests and runbook
 
 ## Steps
 
 1. Name the type as the [event contract](../../platform/events.md#envelope) says. Put the entity `version` in `data`. Commit the payload schema.
-2. Parse and serialize through reviewed Zod schemas; set a maximum message size.
-3. Decide whether direct-publish loss is acceptable; otherwise use a transactional outbox.
-4. Write the domain change and outbox row in one PostgreSQL transaction.
-5. Claim rows in batches with `FOR UPDATE SKIP LOCKED` and a lease.
-6. Publish using the stable event ID, then mark success; assume duplicate publish is possible.
-7. Bound relay concurrency, timeout, retry, backoff, and shutdown drain.
-8. Define additive evolution and old/new consumer compatibility.
-9. Observe outbox backlog, oldest age, attempts, result, and publish latency.
+2. Build the event through the schema. Set a maximum size.
+3. Write the change and the outbox row in one transaction. If you publish directly, document the loss that you accept.
+4. Claim rows in batches with `FOR UPDATE SKIP LOCKED` and a lease.
+5. Publish with the stored event ID. Then mark the row.
+6. Bound the concurrency, the timeout, the retries and the drain of the relay.
+7. Measure the backlog, the oldest age, the attempts, the result and the publish time.
 
 ```bash
+npm test -- src/messaging
 npm run test:integration
-npm test -- src/lib/<broker>/<name>-publisher.test.ts
 npm run verify
 ```
 
 ## Invariants To Preserve
 
-- Domain code imports no broker client or transport envelope type.
-- State and publish intent are atomic when loss is unacceptable.
-- Stable event IDs survive retries and replay.
-- Messages, batches, concurrency, leases, and retries are bounded.
-- Payloads and IDs do not become metric attributes.
-- Direct publish documents the tolerated inconsistency explicitly.
+- Core imports no broker client and no envelope type.
+- The event ID is the same after every retry and replay.
+- No payload and no ID becomes a metric attribute.
 
 ## Proof
 
-- Contract fixtures prove current and supported reader versions.
-- Integration tests cover commit, rollback, crash before mark, duplicate publish, and lease expiry.
-- Broker proof confirms headers, acknowledgement, and redelivery behavior.
-- Backlog recovery and shutdown drain stay within configured bounds.
+- Fixtures prove the current and each supported version.
+- Integration tests cover commit, rollback, a crash before the mark, a duplicate publish and an expired lease.
+- A test with the real broker proves acknowledgement and redelivery.
+- The relay clears a backlog and stops inside its budget.
 - `npm run verify` is green.

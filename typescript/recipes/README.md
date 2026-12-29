@@ -1,6 +1,6 @@
 # Recipes
 
-Step-by-step contracts for common TypeScript changes. Every recipe uses **Files To Touch / Steps / Invariants To Preserve / Proof**. Start with [../AGENTS.md](../AGENTS.md) for routing.
+Steps for common changes. [AGENTS.md](../AGENTS.md) routes a change to its recipe.
 
 ## Backend And Data
 
@@ -41,5 +41,3 @@ Step-by-step contracts for common TypeScript changes. Every recipe uses **Files 
 | [bump-dependency.md](bump-dependency.md) | Upgrade one dependency deliberately. | [Framework selection](../decisions/framework-selection.md) |
 | [deprecate-and-remove-contract.md](deprecate-and-remove-contract.md) | Retire a public contract safely. | [Contracts](../foundations/contracts-and-compatibility.md) |
 | [release-library-version.md](release-library-version.md) | Publish a packed library release. | [CI and release](../operations/ci-and-release.md) |
-
-Use [../checklists/README.md](../checklists/README.md) for lifecycle gates.

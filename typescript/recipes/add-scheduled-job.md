@@ -1,46 +1,37 @@
 # Recipe: Add Scheduled Job
 
-Use this when work runs on a recurring or delayed schedule.
+Use this when work runs later or repeatedly. Rules: [timers and schedules](../foundations/time.md#timers-and-schedules). Copy [repeat.ts](../reference/exampleservice/src/lib/lifecycle/repeat.ts). It runs the purge and the key refresh of the service.
 
 ## Files To Touch
 
-- `src/core/<name>-job.ts`
-- scheduler adapter under `src/lib/`
-- `src/index.ts` composition and shutdown
-- config, telemetry, runbook, and tests
-- durable schedule storage when execution must survive restart
+- `src/core/<name>-job.ts` and its test; the scheduler in `src/lib/`
+- `src/index.ts` for the start and the shutdown
+- a table for the schedule, when it must survive a restart
+- configuration, telemetry and runbook
 
 ## Steps
 
-1. Define the schedule, IANA zone, missed-run, overlap, duplicate, and restart semantics.
-2. Keep calendar calculation separate from job execution.
-3. Inject a `Clock` for time decisions; use timers only in the scheduler adapter.
-4. Persist intent instead of using a long in-memory timer when durability matters.
-5. Cap runs, batch size, concurrency, retries, and execution deadline.
-6. Prevent overlap or make overlapping execution idempotent by contract.
-7. Pass the process `AbortSignal`; remove timers and drain current work on stop.
-8. Emit low-cardinality job/result/latency and missed-run telemetry.
-9. Document safe manual trigger, diagnosis, and replay in the runbook.
+1. Define the schedule, the IANA zone, and what happens after a missed run, an overlap, a duplicate and a restart.
+2. Keep the calendar calculation apart from the work. Inject the clock. Use a timer only in the scheduler.
+3. Persist the intent when it must not get lost.
+4. Bound the runs, the batch, the concurrency, the retries and the time.
+5. Prevent an overlap, or make the work idempotent. With more than one replica, take an advisory lock.
+6. On shutdown, clear the timer and wait for the current run within the budget.
+7. Record the result, the duration and the missed runs.
+8. Write the manual start, the diagnosis and the replay in the runbook.
 
 ```bash
 npm test -- src/core/<name>-job.test.ts
-npm run lint
 npm run verify
 ```
 
 ## Invariants To Preserve
 
-- UTC instants are used for storage and transport.
-- Local calendar rules always name a zone and daylight-saving policy.
-- Tests use a fixed clock or Vitest fake timers, never real sleeps.
-- A timer has one owner and one cleanup path.
-- Missed and duplicate execution cannot silently multiply durable effects.
-- Shutdown never waits without a deadline.
+- A missed or duplicate run never repeats a durable effect.
+- A local rule names its zone and its daylight-saving policy.
 
 ## Proof
 
-- Tests cover boundary instant, missed run, overlap, duplicate, and restart.
-- DST gaps and folds are tested when local schedules matter.
-- Fake timers are restored and no open handles remain.
-- A shutdown smoke test proves cancellation and bounded drain.
+- Tests use the fake clock or fake timers. They cover the exact time, a missed run, an overlap, a duplicate and a restart, and daylight-saving gaps and folds when a local rule exists.
+- No handle stays open. A smoke test proves the bounded stop.
 - `npm run verify` is green.

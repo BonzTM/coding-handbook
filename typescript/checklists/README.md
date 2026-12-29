@@ -1,6 +1,6 @@
 # Checklists
 
-Reviewer-visible gates for TypeScript project lifecycle and risk. Each checked box must point to repository, CI, deployment, or operational evidence.
+Gates that a reviewer can check. A checked box points to evidence in the repository, CI, the deployment or operations.
 
 | Checklist | Use it when | Governing docs |
 |---|---|---|
@@ -15,4 +15,4 @@ Reviewer-visible gates for TypeScript project lifecycle and risk. Each checked b
 | [incident-response.md](incident-response.md) | Manage detection through follow-up. | [Operability](../operations/operability.md) |
 | [handoff.md](handoff.md) | Transfer repository and on-call ownership. | [Onboarding and handoff](../onboarding-and-handoff.md) |
 
-Unchecked items are open work. Record an approved, owned, expiring exception rather than silently skipping a gate.
+An unchecked box is open work. To skip one, record an exception with an owner and an expiry date.

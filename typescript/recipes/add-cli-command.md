@@ -1,46 +1,40 @@
 # Recipe: Add CLI Command
 
-Use this when adding a command, subcommand, option, or flag.
+Use this when you add a command, an option or a flag.
+
+WARNING: Take no secret as an argument. Other users can read it in the process list. Read it from the environment or a file.
 
 ## Files To Touch
 
-- `src/cli/<name>.ts` adapter and parser
-- focused core use case under `src/core/`
-- `src/main.ts` for argv, signals and the exit code
-- config schema, help text, README, and shell examples
-- command tests and process smoke tests
+- `src/cli/<name>.ts` for the arguments and the output, and its test
+- a use case under `src/core/`; `src/main.ts` for argv, signals and the exit code
+- configuration, `--help`, README and shell completion
 
 ## Steps
 
-1. Define command syntax, defaults, precedence, output contract, and exit codes.
-2. Parse argv as untrusted input and reject unknown options and partial numeric parses.
-3. Keep parsing and terminal formatting in the CLI adapter; call a focused core use case.
-4. Pass `AbortSignal` through I/O and handle `SIGINT` with bounded cleanup.
-5. Write ordinary results to stdout and diagnostics to stderr.
-6. Avoid shell evaluation; subprocesses use fixed executables and argument arrays.
-7. Bound input files, output, pagination, concurrency, retries, and execution time.
-8. Keep secret values out of argv where process listings expose them; prefer runtime injection.
-9. Update `--help`, README examples, completion surfaces, and compatibility notes together.
+1. Define the syntax, the defaults, the precedence, the output format and the exit codes.
+2. Parse argv as untrusted input. Reject an unknown option and a partial number such as `12abc`. `parseArgs` from `node:util` does the first part.
+3. Call one use case. Parsing and formatting stay in the CLI adapter.
+4. On `SIGINT`, abort the work and release files, processes, pools and telemetry within a bound.
+5. Write results to stdout and diagnostics to stderr.
+6. Bound files, output, pages, concurrency, retries and time.
+7. Update `--help`, the README examples and the compatibility notes together.
 
 ```bash
 npm test -- src/cli/<name>.test.ts
+npm run build
 node dist/main.js <name> --help
-npm run verify
 ```
 
 ## Invariants To Preserve
 
-- CLI adapters contain no business or persistence decisions.
-- Invalid input fails before external work begins.
-- Exit codes are stable, documented, and tested.
-- Cancellation releases files, processes, pools, and telemetry.
-- Machine-readable output stays stable and contains no incidental logs.
-- Help examples are copy-pasteable and use safe placeholders.
+- Invalid input fails before any external work.
+- Exit codes and machine-readable output are a contract. No log line mixes with that output.
+- A subprocess gets an argument array, never a shell.
 
 ## Proof
 
-- Parser tests cover help, unknown flag, missing value, invalid value, and precedence.
-- Core tests prove behavior without process globals.
-- Process smoke tests assert stdout, stderr, exit code, signal, and built artifact behavior.
-- Shell-injection-shaped input remains an argument, not executable syntax.
+- Parser tests cover help, an unknown flag, a missing and an invalid value, and the precedence.
+- A smoke test of the built file checks stdout, stderr, the exit code, a signal and an argument with shell syntax.
+- The examples in the help work when you paste them, and contain no real value.
 - `npm run verify` is green.
