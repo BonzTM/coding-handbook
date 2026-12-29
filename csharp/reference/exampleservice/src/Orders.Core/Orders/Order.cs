@@ -1,3 +1,5 @@
+using Orders.Core.Identity;
+
 namespace Orders.Core.Orders;
 
 /// <summary>
@@ -17,6 +19,7 @@ public sealed class Order
         // EF Core materialization path only.
         ExternalReference = string.Empty;
         CustomerId = string.Empty;
+        Total = null!; // EF Core sets every mapped property after this constructor.
     }
 
     public OrderId Id { get; private set; }
@@ -29,6 +32,8 @@ public sealed class Order
     public string CustomerId { get; private set; }
 
     public int Quantity { get; private set; }
+
+    public Money Total { get; private set; }
 
     public OrderStatus Status { get; private set; }
 
@@ -47,8 +52,10 @@ public sealed class Order
         string externalReference,
         string customerId,
         int quantity,
+        Money total,
         DateTimeOffset now)
     {
+        ArgumentNullException.ThrowIfNull(total);
         ArgumentException.ThrowIfNullOrWhiteSpace(externalReference);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(externalReference.Length, MaxReferenceLength);
         ArgumentException.ThrowIfNullOrWhiteSpace(customerId);
@@ -63,6 +70,7 @@ public sealed class Order
             ExternalReference = externalReference,
             CustomerId = customerId,
             Quantity = quantity,
+            Total = total,
             Status = OrderStatus.Pending,
             CreatedAt = now,
             UpdatedAt = now,
@@ -74,6 +82,10 @@ public sealed class Order
         ArgumentOutOfRangeException.ThrowIfLessThan(quantity, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(quantity, MaxQuantity);
         ArgumentOutOfRangeException.ThrowIfEqual((int)status, (int)OrderStatus.Unknown);
+        if (Status is OrderStatus.Shipped or OrderStatus.Cancelled)
+        {
+            throw new OrderClosedException(Id, Status);
+        }
 
         Quantity = quantity;
         Status = status;

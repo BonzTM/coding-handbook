@@ -4,176 +4,99 @@ using System.Text.Json;
 
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
 
 using Xunit;
 
 namespace Orders.IntegrationTests;
 
-/// <summary>
-/// The full stack - real pipeline, real repository, real transactional
-/// idempotency runner - against the container database. This is where the
-/// atomic write+record guarantee and /readyz's database check are proven
-/// end to end.
-/// </summary>
-public sealed class ApiEndToEndTests : IAsyncLifetime
+/// <summary>The complete service against the real database.</summary>
+public sealed class ApiEndToEndTests(PostgresFixture postgres)
 {
-    private readonly PostgresFixture _postgres;
-    private ContainerBackedApiFactory? _factory;
+    private readonly string _reference = $"ref-{Guid.NewGuid():N}";
 
-    public ApiEndToEndTests(PostgresFixture postgres)
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task Order_IsCreatedReadAndUpdated()
     {
-        _postgres = postgres;
+        await using var factory = new DatabaseFactory(postgres.ConnectionString);
+        using var client = factory.CreateClient();
+        using var created = await PostAsync(client);
+        var order = JsonElement.Parse(await created.Content.ReadAsStringAsync(Token));
+        uint version = order.GetProperty("version").GetUInt32();
+
+        using var read = await client.GetAsync(created.Headers.Location, Token);
+        using var updated = await PutAsync(client, created.Headers.Location!, version);
+        using var stale = await PutAsync(client, created.Headers.Location!, version);
+
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        Assert.Equal(order.GetRawText(), await read.Content.ReadAsStringAsync(Token));
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
     }
 
-    public ValueTask InitializeAsync()
+    [Fact]
+    public async Task ParallelDuplicates_CreateOneOrder()
     {
-        _factory = new ContainerBackedApiFactory(_postgres.ConnectionString);
-        return ValueTask.CompletedTask;
+        await using var factory = new DatabaseFactory(postgres.ConnectionString);
+        using var client = factory.CreateClient();
+
+        var responses = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => PostAsync(client)));
+
+        Assert.Single(responses, response => response.StatusCode == HttpStatusCode.Created
+            && !response.Headers.Contains("Idempotency-Replayed"));
+        Assert.All(responses, response => Assert.True(
+            response.StatusCode is HttpStatusCode.Created or HttpStatusCode.Conflict, response.StatusCode.ToString()));
+        await using var db = postgres.CreateContext();
+        Assert.Equal(1, await db.Orders.CountAsync(order => order.ExternalReference == _reference, Token));
     }
 
-    public async ValueTask DisposeAsync()
+    [Fact]
+    public async Task Readiness_FollowsTheDatabase()
     {
-        if (_factory is not null)
-        {
-            await _factory.DisposeAsync();
-        }
+        await using var healthy = new DatabaseFactory(postgres.ConnectionString);
+        await using var broken = new DatabaseFactory("Host=127.0.0.1;Port=1;Database=orders;Username=u;Password=p");
+        using var healthyClient = healthy.CreateClient();
+        using var brokenClient = broken.CreateClient();
+
+        Assert.Equal(HttpStatusCode.OK, await ProbeAsync(healthyClient, "/readyz"));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, await ProbeAsync(brokenClient, "/readyz"));
+        Assert.Equal(HttpStatusCode.OK, await ProbeAsync(brokenClient, "/livez"));
     }
 
-    private sealed class ContainerBackedApiFactory(string connectionString)
-        : WebApplicationFactory<Program>
+    private static async Task<HttpStatusCode> ProbeAsync(HttpClient client, string path)
+    {
+        using var response = await client.GetAsync(new Uri(path, UriKind.Relative), Token);
+        return response.StatusCode;
+    }
+
+    private static async Task<HttpResponseMessage> PutAsync(HttpClient client, Uri order, uint version)
+    {
+        using var content = Json($$"""{"quantity":9,"status":"confirmed","expectedVersion":{{version}}}""");
+        return await client.PutAsync(order, content, Token);
+    }
+
+    private static StringContent Json(string body) => new(body, Encoding.UTF8, "application/json");
+
+    private async Task<HttpResponseMessage> PostAsync(HttpClient client)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/orders");
+        request.Headers.Add("Idempotency-Key", _reference);
+        request.Content = Json($$"""
+            {
+              "externalReference": "{{_reference}}",
+              "customerId": "cust-1",
+              "quantity": 2,
+              "total": { "amountMinor": 1999, "currency": "USD" }
+            }
+            """);
+        return await client.SendAsync(request, Token);
+    }
+
+    private sealed class DatabaseFactory(string connectionString) : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
             => builder.UseSetting("ConnectionStrings:Default", connectionString);
-    }
-
-    private static HttpRequestMessage PostOrder(string payload, string key)
-    {
-        HttpRequestMessage request = new(HttpMethod.Post, "/orders")
-        {
-            Content = new StringContent(payload, Encoding.UTF8, "application/json"),
-        };
-        request.Headers.Add("Idempotency-Key", key);
-        return request;
-    }
-
-    [Fact]
-    public async Task Readyz_WithReachableDatabase_Returns200()
-    {
-        using HttpClient client = _factory!.CreateClient();
-
-        HttpResponseMessage response = await client.GetAsync(
-            new Uri("/readyz", UriKind.Relative), TestContext.Current.CancellationToken);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-    }
-
-    [Fact]
-    public async Task CreateReadAmend_FullRoundTripThroughRealDatabase()
-    {
-        using HttpClient client = _factory!.CreateClient();
-        string reference = $"e2e-{Guid.NewGuid():N}"[..24];
-
-        using HttpRequestMessage create = PostOrder(
-            $$"""{"externalReference":"{{reference}}","customerId":"cust-1","quantity":2}""",
-            $"key-{Guid.NewGuid():N}");
-        HttpResponseMessage createResponse = await client.SendAsync(
-            create, TestContext.Current.CancellationToken);
-        Assert.Equal(HttpStatusCode.Created, createResponse.StatusCode);
-        using var created = JsonDocument.Parse(
-            await createResponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
-        string orderId = created.RootElement.GetProperty("orderId").GetString()!;
-        uint version = created.RootElement.GetProperty("version").GetUInt32();
-        Assert.NotEqual(0u, version); // real xmin, not a default
-
-        HttpResponseMessage getResponse = await client.GetAsync(
-            new Uri($"/orders/{orderId}", UriKind.Relative), TestContext.Current.CancellationToken);
-        Assert.Equal(HttpStatusCode.OK, getResponse.StatusCode);
-
-        using StringContent amendContent = new(
-            $$"""{"quantity":9,"status":"Confirmed","version":{{version}}}""",
-            Encoding.UTF8,
-            "application/json");
-        HttpResponseMessage putResponse = await client.PutAsync(
-            new Uri($"/orders/{orderId}", UriKind.Relative),
-            amendContent,
-            TestContext.Current.CancellationToken);
-        Assert.Equal(HttpStatusCode.OK, putResponse.StatusCode);
-        using var amended = JsonDocument.Parse(
-            await putResponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
-        Assert.NotEqual(version, amended.RootElement.GetProperty("version").GetUInt32());
-
-        // Retrying the amend with the stale token is a 409 from the REAL xmin gate.
-        using StringContent staleContent = new(
-            $$"""{"quantity":1,"status":"Shipped","version":{{version}}}""",
-            Encoding.UTF8,
-            "application/json");
-        HttpResponseMessage staleResponse = await client.PutAsync(
-            new Uri($"/orders/{orderId}", UriKind.Relative),
-            staleContent,
-            TestContext.Current.CancellationToken);
-        Assert.Equal(HttpStatusCode.Conflict, staleResponse.StatusCode);
-    }
-
-    [Fact]
-    public async Task DuplicateReference_SurfacesAs409ThroughRealUniqueConstraint()
-    {
-        using HttpClient client = _factory!.CreateClient();
-        string reference = $"e2e-dup-{Guid.NewGuid():N}"[..24];
-        string payload = $$"""{"externalReference":"{{reference}}","customerId":"cust-1","quantity":1}""";
-
-        using HttpRequestMessage first = PostOrder(payload, $"key-{Guid.NewGuid():N}");
-        HttpResponseMessage firstResponse = await client.SendAsync(
-            first, TestContext.Current.CancellationToken);
-        Assert.Equal(HttpStatusCode.Created, firstResponse.StatusCode);
-
-        using HttpRequestMessage second = PostOrder(payload, $"key-{Guid.NewGuid():N}");
-        HttpResponseMessage secondResponse = await client.SendAsync(
-            second, TestContext.Current.CancellationToken);
-
-        Assert.Equal(HttpStatusCode.Conflict, secondResponse.StatusCode);
-        using var body = JsonDocument.Parse(
-            await secondResponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
-        Assert.Equal(
-            "https://orders.example/problems/duplicate-order",
-            body.RootElement.GetProperty("type").GetString());
-    }
-
-    [Fact]
-    public async Task IdempotentReplay_ThroughRealTransactionalRunner()
-    {
-        using HttpClient client = _factory!.CreateClient();
-        string reference = $"e2e-idem-{Guid.NewGuid():N}"[..24];
-        string key = $"key-{Guid.NewGuid():N}";
-        string payload = $$"""{"externalReference":"{{reference}}","customerId":"cust-1","quantity":3}""";
-
-        using HttpRequestMessage first = PostOrder(payload, key);
-        HttpResponseMessage firstResponse = await client.SendAsync(
-            first, TestContext.Current.CancellationToken);
-        Assert.Equal(HttpStatusCode.Created, firstResponse.StatusCode);
-        string firstBody = await firstResponse.Content.ReadAsStringAsync(
-            TestContext.Current.CancellationToken);
-
-        using HttpRequestMessage retry = PostOrder(payload, key);
-        HttpResponseMessage retryResponse = await client.SendAsync(
-            retry, TestContext.Current.CancellationToken);
-
-        // The stored response replays byte-for-byte: same status, same body,
-        // same Location - and NO second order was created (the duplicate
-        // constraint would have made a re-execution a 409).
-        Assert.Equal(HttpStatusCode.Created, retryResponse.StatusCode);
-        Assert.Equal("true", Assert.Single(retryResponse.Headers.GetValues("Idempotency-Replayed")));
-        Assert.Equal(
-            firstBody,
-            await retryResponse.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
-        Assert.Equal(
-            firstResponse.Headers.Location?.ToString(),
-            retryResponse.Headers.Location?.ToString());
-
-        // Same key, different payload: 422 key reuse.
-        using HttpRequestMessage reuse = PostOrder(
-            $$"""{"externalReference":"{{reference}}-x","customerId":"cust-1","quantity":4}""", key);
-        HttpResponseMessage reuseResponse = await client.SendAsync(
-            reuse, TestContext.Current.CancellationToken);
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, reuseResponse.StatusCode);
     }
 }

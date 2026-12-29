@@ -1,15 +1,14 @@
 using System.Globalization;
 using System.Threading.RateLimiting;
 
+using Orders.Api.Auth;
+
 namespace Orders.Api.RateLimiting;
 
 /// <summary>
-/// Built-in RateLimiter middleware with the two mandatory non-defaults: reject
-/// with 429 (the default 503 is wrong - clients cannot tell "slow down" from
-/// "I am down") and always send Retry-After so well-behaved clients back off
-/// (csharp/services/http-services.md, Rate Limiting). Partitioned per
-/// authenticated identity first, client address as fallback - one noisy tenant
-/// must not exhaust everyone's budget.
+/// One token bucket for each tenant and subject, or for each client address when
+/// the caller is anonymous. A rejection is 429 with Retry-After. The framework's
+/// default is 503 without the header.
 /// </summary>
 internal static class OrdersRateLimitingExtensions
 {
@@ -39,9 +38,7 @@ internal static class OrdersRateLimitingExtensions
             };
             options.AddPolicy(PerClientPolicy, context =>
                 RateLimitPartition.GetTokenBucketLimiter(
-                    context.User.Identity?.Name
-                        ?? context.Connection.RemoteIpAddress?.ToString()
-                        ?? "anonymous",
+                    PartitionKey(context),
                     _ => new TokenBucketRateLimiterOptions
                     {
                         TokenLimit = limits.TokenLimit,
@@ -53,4 +50,9 @@ internal static class OrdersRateLimitingExtensions
 
         return builder;
     }
+
+    private static string PartitionKey(HttpContext context)
+        => context.User.TryGetCaller(out var caller)
+            ? $"{caller!.Tenant.Value}\n{caller.Subject}"
+            : context.Connection.RemoteIpAddress?.ToString() ?? "anonymous";
 }

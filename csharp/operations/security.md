@@ -1,150 +1,197 @@
 # Security
 
-Practical hardening guidance for .NET repos that need to reduce attack surface without becoming security theater.
+How to protect a C# service. Tokens, roles, tenancy, browsers and audit fields belong to the [security contract](../../platform/security.md). Headers, cookies and antiforgery of server-rendered pages are in [web-apps.md](../services/web-apps.md).
 
 ## Default Approach
 
-- Validate input at the boundary: HTTP, gRPC, CLI, files, and external callbacks.
-- Authenticate with JWT bearer tokens validated against the issuer's JWKS; authorize with deny-by-default policies.
-- Keep secrets out of source, logs, and exception output.
-- Prefer platform primitives (ASP.NET Core auth, Data Protection, `System.Security.Cryptography`) over bespoke wrappers.
-- Run NuGet supply-chain tooling as part of normal development and release flow.
-- Browser-facing security headers (CSP, HSTS, frame options) and antiforgery live in [../services/web-apps.md](../services/web-apps.md); this doc governs everything behind them.
+- Check every input at the boundary: HTTP, gRPC, CLI, files, events and callbacks.
+- Use the platform primitives: the JwtBearer handler, Data Protection and `System.Security.Cryptography`. Write no own cryptography.
 
 ### Boundary Rules
 
-- Endpoints validate shape, size, and authorization before calling core logic. Request DTOs carry DataAnnotations enforced by the built-in minimal-API validation (see [../services/http-services.md](../services/http-services.md)); Kestrel body-size limits stay on.
-- File and path operations normalize and constrain allowed roots; never trust a user-supplied path:
+- Validate the form, the size and the permission before Core runs ([http-services.md](../services/http-services.md#request-validation)).
+- Never trust a path from a user. `Path.Combine` alone does not keep it inside a folder:
+
+  ```csharp
+  public static string ResolveUnder(string root, string userPath)
+  {
+      string fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+      string full = Path.GetFullPath(Path.Combine(fullRoot, userPath));
+      return full.StartsWith(fullRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+          ? full
+          : throw new UnauthorizedAccessException("path escapes allowed root");
+  }
+  ```
+
+  The ordinal comparison is right for Linux. For Windows, see [cross-platform.md](../foundations/cross-platform.md).
+- Give each outbound client a fixed `BaseAddress` from configuration ([add-external-client.md](../recipes/add-external-client.md)). Never build the host from input.
+
+### URLs From A User
+
+Only when the specification asks for it, for example for a webhook. The [outbound rules](../../platform/security.md#outbound-requests) apply. Allow `https` and the expected ports, set a timeout and `MaxResponseContentBufferSize`, and use this handler. It checks the address at the moment of the connection, so a second lookup of the name cannot give another one:
 
 ```csharp
-public static string ResolveUnder(string root, string userPath)
+internal static class PublicHttpHandler
 {
-    string fullRoot = Path.GetFullPath(root);
-    string full = Path.GetFullPath(Path.Combine(fullRoot, userPath));
-    return full.StartsWith(fullRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-        ? full
-        : throw new UnauthorizedAccessException("path escapes allowed root");
+    private static readonly IPNetwork[] _refused =
+    [
+        .. new[]
+        {
+            "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+            "192.0.0.0/24", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/3",
+            "::/96", "64:ff9b::/96", "64:ff9b:1::/48", "2002::/16", "fc00::/7", "fe80::/10", "fec0::/10", "ff00::/8",
+        }.Select(IPNetwork.Parse),
+    ];
+
+    public static SocketsHttpHandler Create() => new()
+    {
+        AllowAutoRedirect = false, // each redirect would need the same checks
+        UseProxy = false,          // a proxy would connect to an address that nobody checked
+        ConnectCallback = static (context, token) => ConnectAsync(context.DnsEndPoint, token),
+    };
+
+    internal static bool IsPublic(IPAddress address)
+    {
+        var actual = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+        return !Array.Exists(_refused, network => network.Contains(actual));
+    }
+
+    private static async ValueTask<Stream> ConnectAsync(DnsEndPoint target, CancellationToken cancellationToken)
+    {
+        var addresses = await Dns.GetHostAddressesAsync(target.Host, cancellationToken);
+        if (addresses.Length == 0 || !Array.TrueForAll(addresses, IsPublic))
+        {
+            throw new HttpRequestException("The address is not public.");
+        }
+
+#pragma warning disable CA2000 // The stream owns the socket.
+        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+#pragma warning restore CA2000
+        try
+        {
+            await socket.ConnectAsync(addresses, target.Port, cancellationToken); // the addresses that were checked
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+    }
 }
 ```
 
-  Ordinal comparison is correct for the Linux containers we ship; see [../foundations/cross-platform.md](../foundations/cross-platform.md) for Windows-dev caveats.
-- Outbound clients constrain destinations and timeouts to reduce SSRF-style abuse: typed clients get a fixed `BaseAddress` from validated config (see [../recipes/add-external-client.md](../recipes/add-external-client.md)); never build an outbound URL from user input. Where user-supplied URLs are the feature, allow-list scheme and host and reject private/link-local address ranges after resolution.
+Test every class of address, `::ffff:127.0.0.1` too, and confirm that no connection opens. Copy [PublicHttpHandlerTests](../reference/exampleservice/tests/Orders.UnitTests/Recipes/PublicHttpHandlerTests.cs).
 
 ### Authentication
 
-JWT bearer is the service default. The handler fetches signing keys from the issuer's OIDC discovery document (JWKS) and refreshes them automatically — never embed or hand-roll key material.
+`OrdersSecurityExtensions` in the [references](../reference/exampleservice/README.md) implements every check of the [contract](../../platform/security.md#user-and-service-tokens):
 
 ```csharp
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(o =>
-    {
-        o.Authority = authOptions.Authority;   // OIDC discovery + JWKS live here
-        o.TokenValidationParameters.ValidAudience = authOptions.Audience;
-        o.MapInboundClaims = false;            // keep raw JWT claim names
-    });
+options.Authority = auth.Authority;
+options.MapInboundClaims = false;
+options.IncludeErrorDetails = false; // the 401 must not say which check failed
+options.TokenValidationParameters.ValidAudience = auth.Audience;
+options.TokenValidationParameters.ValidTypes = ["at+jwt", "application/at+jwt"];
+options.TokenValidationParameters.ValidAlgorithms = ["RS256", "ES256"];
+options.TokenValidationParameters.ClockSkew = TimeSpan.FromSeconds(60);
 ```
 
-- Always set and validate the audience; a token minted for another API must not work here.
-- `RequireHttpsMetadata` stays at its secure default outside local development.
-- Service-to-service callers use short-lived tokens (client credentials), never shared static API keys.
+- Never embed a key. `SigningKeyCache` fetches the keys and implements the [cache rules](../../platform/security.md#user-and-service-tokens). One background loop refreshes every hour, and a minute after an unknown key ID. A request only reads the cache, so a provider that hangs delays nobody.
+- The `ConfigurationManager` of the handler does not meet these rules. It keeps old keys forever and refreshes only when a request arrives, by default after 12 hours.
+- Without a successful refresh for 24 hours, the keys stop. The service then answers 503 and is not ready. It does not answer 401, because a client would throw away its good token.
+- The handler does not check the token type, the algorithm list, `sub` or `tenant_id` by itself. Set the first two, and check the claims in `OnTokenValidated`.
+- Keep `RequireHttpsMetadata` on outside local development.
+- `Auth:Enabled` is true in `appsettings.json`. Only `appsettings.Development.json` turns it off. An options validator stops the start in every other case ([secure start](../../platform/security.md#secure-start)).
+- Report "not ready" until the first fetch of the signing keys succeeds. A shorter outage of the provider does not matter after that.
+- A call to another service uses the client credentials grant. Do not forward the token of the user, and do not use a shared static key.
 
 ### Authorization
-
-Deny by default: a fallback policy requires an authenticated user on every endpoint, and anonymous access is an explicit, reviewable opt-in.
 
 ```csharp
 builder.Services.AddAuthorizationBuilder()
     .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
-    .AddPolicy("orders:write", p => p.RequireRole("orders-admin"));
+    .AddPolicy(OrdersPolicies.Write, policy => policy.RequireRole(OrderRoles.Writer));
 ```
 
-- Name policies after capabilities (`orders:write`), attach them to route groups with `RequireAuthorization`, and keep role/claim mapping in one place.
-- Ownership and tenancy checks are resource-based: an `AuthorizationHandler<TRequirement, TResource>` invoked via `IAuthorizationService.AuthorizeAsync(user, order, requirement)` after the resource loads — never a string comparison scattered through endpoint bodies.
-- Authorization decisions live in handlers and policies, not in unrelated helper classes; a denial returns 403 through the standard `ProblemDetails` envelope and emits an audit event (below).
+- The fallback policy protects every endpoint, also one that you map later. A probe opts out with `AllowAnonymous`.
+- Name a policy after the capability. Attach it to the route.
+- Read claims only in `CallerClaims`. No other code knows the name of a claim.
+- Check the role again in the use case. `CallerPrincipal` is its first parameter, so the rule also holds for a worker or a second transport.
+- Take the tenant from `CallerPrincipal` only, and filter every query by it. Return "not found" for a resource of another tenant.
+- For a rule that depends on the resource, for example ownership, load it first. Then check it in the use case. Do not spread such checks over endpoints or helpers.
+
+### Database Connection
+
+Outside Development and Test, the connection string needs `SSL Mode=VerifyFull` ([reason](../../platform/operations.md#data)). `DatabaseOptionsValidator` stops the start without it, because the default mode of Npgsql is `Prefer`. For a private authority, add `Root Certificate=<path>`.
 
 ### Secrets
 
-Define both PROVENANCE (where the material comes from) and ROTATION (how new material reaches a running process) for every secret. "Keep secrets out of source and logs" is necessary but not sufficient.
-
-- Provenance: in production, secrets are injected at runtime as environment variables or mounted files from an external secrets manager / KMS / vault (env-var configuration overrides and `AddKeyPerFile` are the two supported shapes). The app reads the injected material; it never embeds plaintext in source, image, or build args, and never appears in `appsettings.json`. `dotnet user-secrets` is for local development only. Route the specific manager (Vault, cloud KMS/Secrets Manager, sealed config) to [../decisions/framework-selection.md](../decisions/framework-selection.md).
-- Validate required secret material at startup and fail fast if it is missing or empty, through the same options-pattern load path as the rest of configuration (`ValidateDataAnnotations` + `ValidateOnStart`; see [../foundations/configuration.md](../foundations/configuration.md)). Report which secret is missing by name; never log its value.
-- Prefer short-lived, rotatable credentials over static long-lived ones. A credential that can be rotated cheaply is one you can revoke after a leak.
-- Rotation: if rotation matters for a secret, the process must not pin it for its whole lifetime. Make new material reachable either by configuration reload (`reloadOnChange` on mounted files + `IOptionsMonitor<T>`) or by a rolling restart that re-runs the startup load. Decide the mechanism per secret and document it in the [runbook](../templates/runbook.md); rolling restart is the default unless live re-read is required. See [deployment.md](deployment.md) for how injection and rolling restarts are wired.
-- Never log, serialize, or include secret values in exception messages, `ProblemDetails` responses, debug endpoints, or crash dumps. Redact before anything reaches a sink (see [data-handling.md](data-handling.md)).
+- Production gets secrets as environment variables or mounted files (`AddKeyPerFile`) from a secret manager. Choose it in [framework-selection.md](../decisions/framework-selection.md). `dotnet user-secrets` is for a workstation only.
+- Never put a secret into source, `appsettings.json`, an image, a build argument, a log, an exception, a problem body or a dump. A build argument stays in the layer history, also when a later layer removes it.
+- Validate that each required secret exists at startup. Name the missing key, never its value.
+- Prefer the identity of the workload with credentials that live for a short time over a stored key.
+- Decide for each secret how a new value reaches the process, and write it into the [runbook](../templates/runbook.md). The default is a rolling restart. For a change without a restart, mount a file, and read it with `reloadOnChange` and `IOptionsMonitor<T>`.
+- Commit `.env.example` only, never a real `.env`.
 
 ### Data Protection
 
-Anything the service must hold encrypted at rest under its own key — auth cookies, antiforgery tokens, password-reset and email-confirmation tokens, stored refresh tokens — goes through the ASP.NET Core Data Protection API, not hand-rolled AES.
+Use the Data Protection API for what the service must read back later: authentication cookies, antiforgery tokens, reset links, refresh tokens. Encryption of user data in columns is in [data-handling.md](../../platform/process/data-handling.md).
 
-- Set `SetApplicationName` explicitly and persist the key ring to shared storage when the service runs more than one replica; the in-container filesystem default silently breaks cookie and token round-trips across instances and restarts.
-- Protect the persisted key ring itself (KMS/certificate protection per platform); route the concrete store to [../decisions/framework-selection.md](../decisions/framework-selection.md).
-- Use purpose strings (`CreateProtector("Orders.RefreshTokens")`) so a payload protected for one purpose cannot be unprotected by another.
-- Data Protection is for the service's own at-rest artifacts. Database-column encryption for user data is governed by [data-handling.md](data-handling.md).
+- Set `SetApplicationName`, and keep the key ring in shared storage. The default is a file in the container, so a second replica or a restart cannot read the cookies.
+- Protect the key ring with a key service or a certificate.
+- Use one purpose string for each use, for example `CreateProtector("Orders.RefreshTokens")`. A value for one use is then invalid for another.
 
 ### Audit Logging
 
-Audit logs answer "who did what, to what, when, and with what result" for security- and compliance-relevant actions. They are distinct from operational/access logs (see [observability.md](observability.md)): access logs serve debugging and traffic analysis and are sampled, rotated, and discarded freely; audit logs are evidence and are governed accordingly.
+The [audit contract](../../platform/security.md#audit) sets the events, the fields and the storage. In C#:
 
-- Emit an audit event for security-relevant actions: authentication success and failure, authorization denials, privileged or data-mutating actions, and changes to configuration, secrets, or permissions. Emit it at the action boundary — the endpoint or command handler that performs the action — not deep in shared helpers. Do not audit ordinary reads at the same volume as writes; audit reads only where compliance demands it (e.g. access to a regulated record).
-- Use a structured schema with the full WHO / WHAT / WHEN / WHERE on every record: WHO is the principal (actor) plus tenant/org; WHAT is the action, the target resource, and the result (allowed/denied, success/failure); WHEN is a UTC timestamp (see [../foundations/time.md](../foundations/time.md)); WHERE is the request id and source (caller IP / service identity). A denial or failure is as important to record as a success.
-- Keep audit logs on their OWN stream and sink, separate from operational logs, so they carry their own retention, access controls, and integrity guarantees. Where compliance requires it, the sink is append-only and tamper-evident; define a retention period aligned to the governing regime rather than the default operational log retention.
-- Never put secrets or PII payloads in audit records. Audit the fact and identity of the action (resource id, principal, result), not the sensitive contents — redact or reference by id. See [data-handling.md](data-handling.md) for what counts as sensitive and how to redact it.
-- Use a DEDICATED `ILogger` category (e.g. `Orders.Audit`, via source-generated `[LoggerMessage]` methods with `actor`, `action`, `resource`, `result` properties) routed by the logging pipeline to the audit sink — not the shared application logger — or the audit backend the org mandates. Route the specific backend (SIEM, managed audit service, append-only store) to [../decisions/framework-selection.md](../decisions/framework-selection.md).
+- Write the records with `AuditLogger` and its own logger category. A filter in code fixes the level of that category, so `Logging:LogLevel` cannot silence it.
+- Record a failed authentication in `OnChallenge`, and a denial in an `IAuthorizationMiddlewareResultHandler`. Record a denial from Core in the exception handler.
+- Record a change after the commit, not inside a transaction that can run again. `TrackAsync` records `unknown` when the deadline or a lost connection cuts the write off.
+- Do not record ordinary reads. They hide the important records. Record a read only when a law or a contract requires it.
+- `source` is the address of the peer, or of the client behind a [trusted proxy](../services/http-services.md#middleware-order). A worker records the `source` of the event.
+- Name a resource by its ID. Never write a payload, a token or a secret.
 
-### Supply-Chain Rules
+### Supply Chain
 
-- NuGetAudit runs on every restore (`NuGetAuditMode=all` from the `Directory.Build.props` template) and fails the build on high/critical advisories.
-- `packages.lock.json` is committed and CI restores `--locked-mode`, so the dependency graph cannot drift silently; versions are centralized in `Directory.Packages.props`.
-- Dependabot (from the [dependabot template](../templates/dependabot.yml)) keeps patches flowing; upgrades follow [../recipes/bump-dependency.md](../recipes/bump-dependency.md) and the [dependency-upgrade checklist](../checklists/dependency-upgrade.md).
-- Review new dependencies for maintenance health, license, and security posture before adoption.
+- NuGetAudit runs in every restore and fails on a high or critical advisory. The audit stage of the gate reports every severity.
+- Lock files are committed, and the gate restores in locked mode. Versions live in `Directory.Packages.props`.
+- Follow [bump-dependency.md](../recipes/bump-dependency.md). Review a new package for maintenance, license and security first.
 
 ### Vulnerability Disclosure
 
-Decide HOW a vulnerability reaches you before one does, so a reporter never has to choose between a public issue and silence.
+Decide how a report reaches you before the first one arrives. Without a private path, a reporter can only use a public issue.
 
-- Every externally-facing service and every published library ships a `SECURITY.md` (root or `.github/`) from the [security-policy template](../templates/security-policy.md). Internal-only services may ship a trimmed version (or skip the file) but must still name an owner and a private triage path (in the [runbook](../templates/runbook.md) or service README).
-- Give a PRIVATE report path — a GitHub private security advisory or a `security@<org>` alias — and say plainly: no public issue, PR, or discussion for an unpatched vulnerability. A missing report path is itself a risk; reporters fall back to public issues.
-- Commit to an acknowledgement and triage SLA (e.g. ack within 2 business days, triage within 5) and keep the supported-versions table honest about what you actually patch.
-- Hold a coordinated-disclosure posture: fix privately, agree an embargo/disclosure date with the reporter, then publish an advisory (with a CVE where applicable) and credit the reporter. Pair the fix with the dependency response in [../recipes/bump-dependency.md](../recipes/bump-dependency.md) when the vuln is in a dependency.
+- A public service and a published library ship [SECURITY.md](../templates/security-policy.md) with a private channel: a GitHub security advisory or an address. An internal service names an owner and a path in its runbook.
+- State the time for the first answer and for the assessment, and which versions get fixes.
+- Repair in private, agree on a date with the reporter, then publish an advisory. Do not mention the problem in a commit message or an issue before that.
 
 ### Build Hardening
 
-- Release builds under warnings-as-errors through the one gate: `pwsh ./verify.ps1`.
-- Enable `ContinuousIntegrationBuild` in CI so deterministic builds embed no local paths in PDBs or artifacts.
-- Ship the chiseled, non-root runtime image from the [Dockerfile template](../templates/Dockerfile) — no shell, no SDK, no package manager in production layers; see [deployment.md](deployment.md).
-- `ASPNETCORE_ENVIRONMENT=Production` keeps the developer exception page, detailed errors, and OpenAPI UI off outside Development — never re-enable them in production config.
+- The image has no shell, no SDK and no package manager, and it does not run as root ([deployment.md](deployment.md)).
+- `ASPNETCORE_ENVIRONMENT=Production` keeps the developer exception page and the OpenAPI endpoint off. Never turn them on in production.
+- The release workflow sets `ContinuousIntegrationBuild` for packages, so they hold no local path. It scans and attests images ([ci-and-release.md](ci-and-release.md)).
 
 ## Common Mistakes And Forbidden Patterns
 
-- secrets committed anywhere in the repo, including `appsettings.json`, examples, or tests
-- a real secret baked into image layers or passed as a Docker `ARG`/build arg (it persists in layer history even if a later layer removes it)
-- a secret value logged in startup, debug, or error output, or surfaced in an exception message or `ProblemDetails` body
-- no rotation path, so a leaked credential is valid forever and cannot be cheaply revoked
-- `.env` files used outside local development, or a real `.env` committed (commit `.env.example` only); `dotnet user-secrets` treated as a production mechanism
-- endpoints that skip the fallback policy silently — `AllowAnonymous` without a review-visible justification
-- token validation with audience or issuer checks disabled "to make it work"
-- auth logic mixed into unrelated helper classes instead of policies and authorization handlers
-- path handling that assumes `Path.Combine` alone makes untrusted input safe
-- homegrown crypto or token code when Data Protection or `System.Security.Cryptography` already solves it
-- multi-replica services with an unconfigured Data Protection key ring, so sessions and protected tokens break on every deploy
-- publicly disclosing an unpatched vulnerability (issue, PR, commit message, or release note) before a fix ships
-- no private report path, so a reporter's only option is a public issue that exposes the flaw
-- conflating audit logs with access/operational logs — routing them to the same stream, where audit evidence inherits short operational retention and loose access controls
-- auditing reads at the same volume as writes, drowning the security signal in routine-access noise
-- secret values or PII payloads written into audit records instead of redacted or referenced by resource id
-- recording only successful actions, so authorization denials and authn failures leave no audit trail
+- `AllowAnonymous` on anything other than a probe or a public endpoint of the specification.
+- A role check on the route only.
+- Issuer or audience validation turned off "to make it work".
+- `Auth:Enabled=false` in `appsettings.json`, or a warning in place of a refused start.
+- A secret that cannot be replaced without a new build.
+- A replica with its own Data Protection keys.
+- Audit records for successes only.
 
 ## Verification And Proof
 
-- run `pwsh ./verify.ps1` — restore (locked), format-check, build (warnings-as-errors), test, audit; the audit stage fails on high/critical advisories
-- targeted negative tests for auth (missing/expired/wrong-audience token → 401, missing role → 403), validation, path traversal, and outbound-client restrictions
-- release build audit showing no local paths or secret material embedded in the artifact
-- image and log scan confirming no secret values appear in any layer, build arg, or emitted log line
-- rotation exercised end to end: rotate the credential and confirm the running process picks up the new value (via config reload or rolling restart) without a redeploy of code
-- startup fails fast and names the missing secret when required material is absent or empty
-- dependency review for every newly introduced non-trivial package
-- `SECURITY.md` present for externally-facing services and published libraries, naming a private report path (no public issue) and an acknowledgement/triage SLA
-- disclosure path known and tested: a reporter (or internal tester) can reach the private channel and gets the documented acknowledgement
-- each security-relevant action (authn success/failure, authz denial, privileged or data-mutating change) emits an audit event carrying the full who / what / when / result
-- audit logs land on a separate sink from operational logs, with a defined retention period and access controls aligned to the governing compliance regime
-- audit records contain no secret or PII payloads — spot-check a denial and a privileged-write event to confirm sensitive data is redacted or referenced by id
+- Production with authentication off does not start. Production without `SSL Mode=VerifyFull` does not start.
+- A test for each rejected token of the [security contract](../../platform/security.md#verification-and-proof), for a missing role, and for a resource of another tenant.
+- Tests for path traversal and for outbound destinations.
+- One audit record for a failed authentication, a denial and a change, also with the log level `Error`. No record holds a payload.
+- Start fails and names the key when a required secret is missing.
+- Withdraw a signing key. Its tokens fail within the hour, without any request. With a provider that hangs, known keys work until 24 hours have passed.
+- Replace a credential in a test environment. The process uses the new one without a new build.
+- Scan an image and a log for secrets.
+- Send a test report through the private channel.
+- Run `pwsh ./verify.ps1`.

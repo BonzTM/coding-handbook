@@ -1,7 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
+using Orders.Core.Identity;
 using Orders.Core.Orders;
+using Orders.Infrastructure.Data.Idempotency;
 
 namespace Orders.Infrastructure.Data;
 
@@ -23,6 +25,7 @@ public sealed class OrdersDbContext(DbContextOptions<OrdersDbContext> options) :
         // (csharp/services/database.md, Typed IDs).
         configurationBuilder.Properties<OrderId>().HaveConversion<OrderIdConverter>();
         configurationBuilder.Properties<TenantId>().HaveConversion<TenantIdConverter>();
+        configurationBuilder.Properties<OrderStatus>().HaveConversion<OrderStatusConverter>().HaveMaxLength(16);
     }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -35,4 +38,13 @@ public sealed class OrdersDbContext(DbContextOptions<OrdersDbContext> options) :
 
     internal sealed class TenantIdConverter() : ValueConverter<TenantId, string>(
         id => id.Value, value => new TenantId(value));
+
+    /// <summary>The published lowercase names, never a number or a C# member name.</summary>
+    internal sealed class OrderStatusConverter() : ValueConverter<OrderStatus, string>(
+        status => status.ToName(), name => ParseStatus(name));
+
+    private static OrderStatus ParseStatus(string name)
+        => OrderStatusNames.TryParse(name, out var status)
+            ? status
+            : throw new InvalidOperationException($"The database holds an unknown order status '{name}'.");
 }

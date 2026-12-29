@@ -1,33 +1,38 @@
-using Orders.Core.Orders;
+using Orders.Core.Identity;
 
 namespace Orders.Core.Idempotency;
 
 /// <summary>
-/// The lookup key for an idempotent write: (tenant, route, client key) - never
-/// the bare header value, so two tenants reusing the same key string cannot
-/// collide or read each other's stored response
-/// (csharp/recipes/add-idempotent-write.md, Step 2).
+/// The identity of an idempotent write: tenant, subject, operation and client
+/// key. Another user or tenant that sends the same key never receives the
+/// stored response (platform/http-contract.md, Idempotent Writes).
 /// </summary>
 public sealed record IdempotencyScope
 {
     public const int MaxKeyLength = 128;
-    public const int MaxRouteLength = 128;
+    public const int MaxOperationLength = 128;
+    public const int MaxSubjectLength = 256;
 
-    public IdempotencyScope(TenantId tenantId, string route, string key)
+    public IdempotencyScope(CallerPrincipal caller, string operation, string key)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(route);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(route.Length, MaxRouteLength);
+        ArgumentNullException.ThrowIfNull(caller);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(caller.Subject.Length, MaxSubjectLength, nameof(caller));
+        ArgumentException.ThrowIfNullOrWhiteSpace(operation);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(operation.Length, MaxOperationLength);
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(key.Length, MaxKeyLength);
 
-        TenantId = tenantId;
-        Route = route;
+        TenantId = caller.Tenant;
+        Subject = caller.Subject;
+        Operation = operation;
         Key = key;
     }
 
     public TenantId TenantId { get; }
 
-    public string Route { get; }
+    public string Subject { get; }
+
+    public string Operation { get; }
 
     public string Key { get; }
 }

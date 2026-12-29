@@ -1,21 +1,19 @@
 # Linting And Formatting
 
-What checks GDScript source, how it is pinned and where it runs.
+[gdtoolkit](https://github.com/Scony/godot-gdscript-toolkit) formats and checks GDScript, with `gdformat` and `gdlint`. [gdscript-style-and-typing.md](../foundations/gdscript-style-and-typing.md) owns the style. C# scripts follow the [C# rules](../../csharp/quality/linting.md).
 
 ## Default Approach
 
-**gdtoolkit** (`github.com/Scony/godot-gdscript-toolkit`) provides `gdformat` and `gdlint`. The style rules are in [gdscript-style-and-typing.md](../foundations/gdscript-style-and-typing.md). C# scripts follow [the C# linting policy](../../csharp/quality/linting.md).
-
 - `gdlint` does not check types. The `untyped_declaration` setting does, and only when a script loads. `tools/check_scripts.gd` loads every script.
 - [requirements-dev.in](../reference/examplegame/requirements-dev.in) is the home of the version. `requirements-dev.txt` locks it and its dependencies with hashes. An unlocked dependency broke an earlier release of this tool.
-- [.gdlintrc](../reference/examplegame/.gdlintrc) is the shared configuration. Copy it.
+- [.gdlintrc](../templates/gdlintrc.txt) is the shared configuration. Copy it.
 - Line length is 100 in both tools. If they differ, formatted code fails lint.
-- Check first-party scripts only. Vendored code in `addons/` keeps its own style.
-- A different formatter, for example `github.com/GDQuest/GDScript-formatter`, is a decision for the whole repository. Record it in an ADR.
+- Check first-party scripts only. Vendored code in `addons/` keeps its own style, so `gdformat --check .` fails in a project with addons. `./verify.sh format lint` leaves it out.
+- Another formatter, such as [GDScript-formatter](https://github.com/GDQuest/GDScript-formatter), is a decision for the whole repository and needs an ADR.
 
 ### Suppressions
 
-Use the narrowest form: `# gdlint:ignore = rule-name` on the line, or a `disable` and `enable` pair around a block. Give the reason in the same comment. If several files need the same suppression, change `.gdlintrc` instead.
+Use the narrowest form: `# gdlint:ignore = rule-name` on the line, or a `disable` and `enable` pair around a block. Without the `enable`, the rule stays off for the rest of the file. Give the reason in the same comment. If several files need the same suppression, change `.gdlintrc` instead.
 
 ### Editor And Pre-Commit
 
@@ -42,13 +40,6 @@ repos:
         exclude: '^addons/'
         require_serial: true
 ```
-
-## Common Mistakes And Forbidden Patterns
-
-- `gdformat --check .` in a project with addons. It also checks the vendored code and fails.
-- A clean `gdlint` run presented as proof of typed GDScript.
-- A `disable` comment without the matching `enable`.
-- An unpinned install, or a second version in the pre-commit file.
 
 ## Verification And Proof
 

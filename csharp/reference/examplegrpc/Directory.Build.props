@@ -17,12 +17,13 @@
        Target framework and language.
        ====================================================================== -->
   <PropertyGroup>
-    <!-- .NET 10 LTS only. STS releases require an ADR. -->
-    <TargetFramework>net10.0</TargetFramework>
+    <!-- The current stable .NET release
+         (csharp/decisions/0001-current-stable-dotnet.md). -->
+    <TargetFramework>net11.0</TargetFramework>
 
-    <!-- No <LangVersion> on purpose: the SDK default for net10.0 is C# 14,
-         which is exactly what we want. Pinning LangVersion separately from
-         TargetFramework is how projects drift into unsupported combinations. -->
+    <!-- No <LangVersion> on purpose: the SDK selects the C# version that
+         matches the target framework. A separate pin is how projects drift
+         into unsupported combinations. -->
 
     <!-- Nullable reference types are non-negotiable in new code. Warnings
          become errors below, so a nullability violation fails the build. -->

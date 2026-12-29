@@ -1,28 +1,26 @@
+using Orders.Core.Identity;
 using Orders.Core.Orders;
 
 namespace Orders.UnitTests.Fakes;
 
 /// <summary>
-/// Hand-rolled in-memory implementation of the Core persistence port
-/// (csharp/quality/testing.md: fakes before mocks). It honors the SAME
-/// contract as the PostgreSQL repository - tenant scoping on every operation,
-/// duplicate external references rejected, keyset pagination over
-/// (CreatedAt, Id) - so offline tests prove the same behavior the integration
-/// suite proves against the real database.
-///
-/// Honesty note: the real database bumps the xmin-backed Version on every
-/// write; this fake cannot (the setter is private, by design), so stored
-/// versions stay at their created value. Version-bump fidelity is proven by
-/// the Testcontainers suite.
+/// The persistence port in memory, with the same contract as the PostgreSQL
+/// repository. It cannot change <c>Version</c> on a write, because PostgreSQL
+/// owns that value; the integration suite proves it.
 /// </summary>
 public sealed class InMemoryOrderRepository : IOrderRepository
 {
     private readonly Lock _gate = new();
+
+    /// <summary>Runs before each read or write. It can throw, or wait for the token.</summary>
+    public Func<CancellationToken, Task> BeforeEach { get; set; } = _ => Task.CompletedTask;
+
     private readonly Dictionary<(string Tenant, Guid Id), Order> _orders = [];
 
-    public Task AddAsync(Order order, CancellationToken cancellationToken)
+    public async Task AddAsync(Order order, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(order);
+        await BeforeEach(cancellationToken).ConfigureAwait(false);
         lock (_gate)
         {
             bool duplicateReference = _orders.Values.Any(existing =>
@@ -35,16 +33,15 @@ public sealed class InMemoryOrderRepository : IOrderRepository
 
             _orders.Add((order.TenantId.Value, order.Id.Value), order);
         }
-
-        return Task.CompletedTask;
     }
 
-    public Task<Order?> GetAsync(TenantId tenantId, OrderId id, CancellationToken cancellationToken)
+    public async Task<Order?> GetAsync(TenantId tenantId, OrderId id, CancellationToken cancellationToken)
     {
+        await BeforeEach(cancellationToken).ConfigureAwait(false);
         lock (_gate)
         {
             _orders.TryGetValue((tenantId.Value, id.Value), out Order? order);
-            return Task.FromResult(order);
+            return order;
         }
     }
 

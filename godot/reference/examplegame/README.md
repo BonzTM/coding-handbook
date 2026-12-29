@@ -16,6 +16,7 @@ GODOT=/path/to/godot ./verify.sh
 | `design/balance/enemies.csv` | the balance workbook export. `tools/generate_balance.gd` writes `data/enemies/*.tres` from it |
 | `persistence/`, `autoload/save_service.gd` | versioned JSON saves and settings with a verified write and a backup |
 | `characters/goblin/` | a self-contained scene with typed signals |
+| `harvest/`, `test/fixtures/scenarios/` | rules without a scene, and a [scenario](../../quality/gameplay-harness.md) that a test replays from the start and from a snapshot |
 | `test/` | GUT tests in `unit/`, `integration/` and `full_disk/`. The gate runs `full_disk` with a file size limit |
 
 `addons/gut` is downloaded on the first run and is not committed here. A project commits it: delete `addons/.gitignore` after `tools/install_gut.sh`.

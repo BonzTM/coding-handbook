@@ -1,61 +1,90 @@
+using Orders.Api.Auth;
+using Orders.Api.Errors;
+using Orders.Core.Identity;
+
 namespace Orders.Api.Telemetry;
 
 /// <summary>
-/// The dedicated audit stream (csharp/operations/security.md, Audit Logging).
-///
-/// Records security-relevant actions - authentication failures, authorization
-/// denials, and successful data-mutating writes - on the DEDICATED
-/// `Orders.Audit` logger category, separate from the application logger, so
-/// the logging pipeline can route it to its own sink with its own retention
-/// and access controls. Every record carries who (actor + tenant), what
-/// (action, resource, result), when (the log timestamp, UTC in production
-/// formatters), and where (requestId). Never secrets, tokens, or payload PII -
-/// resources are referenced by id only.
+/// The audit stream (platform/security.md, Audit). The records use their own
+/// logger category, whose level is fixed in code, and carry
+/// <c>"stream": "audit"</c> so that the platform can route them. They name
+/// resources by ID and never hold a payload, a token or a secret.
 /// </summary>
-internal sealed class AuditLogger(ILoggerFactory loggerFactory)
+internal sealed partial class AuditLogger(ILoggerFactory loggerFactory)
 {
     public const string CategoryName = "Orders.Audit";
 
+    private const string Stream = "audit";
+    private const string Unknown = "unknown";
+
     private readonly ILogger _logger = loggerFactory.CreateLogger(CategoryName);
 
-    public void AuthenticationFailed(string reason, string requestId)
-        => AuditLog.AuthenticationFailed(_logger, "anonymous", "authenticate", reason, requestId);
+    public void AuthenticationFailed(HttpContext http)
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        Record(http, Unknown, Unknown, "authenticate", http.Request.Path, "failure");
+    }
 
-    public void AuthorizationDenied(string actor, string tenant, string action, string requestId)
-        => AuditLog.AuthorizationDenied(_logger, actor, tenant, action, requestId);
+    public void AuthorizationDenied(HttpContext http)
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        http.User.TryGetCaller(out var caller);
+        Record(
+            http,
+            caller?.Subject ?? Unknown,
+            caller?.Tenant.Value ?? Unknown,
+            http.Request.Method,
+            http.Request.Path,
+            "denied");
+    }
 
-    public void OrderCreated(string actor, string tenant, string orderId, string requestId)
-        => AuditLog.OrderMutated(_logger, actor, tenant, "order.create", orderId, "success", requestId);
+    public void Changed(HttpContext http, CallerPrincipal caller, string action, string resource)
+        => Changed(http, caller, action, resource, "success");
 
-    public void OrderAmended(string actor, string tenant, string orderId, string requestId)
-        => AuditLog.OrderMutated(_logger, actor, tenant, "order.amend", orderId, "success", requestId);
+    /// <summary>
+    /// Runs a write. When it is cut off, for example by the deadline or by a lost
+    /// connection, it can be committed or not. The record then says "unknown". A
+    /// domain failure changed nothing and needs no record.
+    /// </summary>
+    public async Task<T> TrackAsync<T>(
+        HttpContext http, CallerPrincipal caller, string action, string resource, Func<Task<T>> write)
+    {
+        ArgumentNullException.ThrowIfNull(write);
+        try
+        {
+            return await write().ConfigureAwait(false);
+        }
+        catch (Exception exception) when (IsCutOff(exception))
+        {
+            Changed(http, caller, action, resource, Unknown);
+            throw;
+        }
+    }
 
-    public void OrderDeleted(string actor, string tenant, string orderId, string requestId)
-        => AuditLog.OrderMutated(_logger, actor, tenant, "order.delete", orderId, "success", requestId);
-}
+    private static bool IsCutOff(Exception exception)
+        => exception is OperationCanceledException || ProblemExceptionHandler.IsDatabaseUnavailable(exception);
 
-/// <summary>
-/// Source-generated audit messages with stable structured fields
-/// (csharp/foundations/errors-and-logging.md). The audit stream is never
-/// sampled or rate-limited (csharp/operations/observability.md).
-/// </summary>
-internal static partial class AuditLog
-{
-    [LoggerMessage(
-        Level = LogLevel.Warning,
-        Message = "audit: {Actor} {Action} result=failure reason={Reason} requestId={RequestId}")]
-    public static partial void AuthenticationFailed(
-        ILogger logger, string actor, string action, string reason, string requestId);
+    private void Changed(HttpContext http, CallerPrincipal caller, string action, string resource, string result)
+    {
+        ArgumentNullException.ThrowIfNull(caller);
+        Record(http, caller.Subject, caller.Tenant.Value, action, resource, result);
+    }
 
-    [LoggerMessage(
-        Level = LogLevel.Warning,
-        Message = "audit: {Actor}@{Tenant} {Action} result=denied requestId={RequestId}")]
-    public static partial void AuthorizationDenied(
-        ILogger logger, string actor, string tenant, string action, string requestId);
+    private void Record(HttpContext http, string actor, string tenant, string action, string resource, string result)
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        string source = http.Connection.RemoteIpAddress?.ToString() ?? Unknown;
+        Write(_logger, Stream, source, actor, tenant, action, resource, result);
+    }
 
-    [LoggerMessage(
-        Level = LogLevel.Information,
-        Message = "audit: {Actor}@{Tenant} {Action} resource={Resource} result={Result} requestId={RequestId}")]
-    public static partial void OrderMutated(
-        ILogger logger, string actor, string tenant, string action, string resource, string result, string requestId);
+    [LoggerMessage(Level = LogLevel.Information, Message = "audit event")]
+    private static partial void Write(
+        ILogger logger,
+        string stream,
+        string source,
+        string actor,
+        string tenant,
+        string action,
+        string resource,
+        string result);
 }

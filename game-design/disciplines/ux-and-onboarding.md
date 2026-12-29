@@ -1,77 +1,67 @@
 # UX And Onboarding
 
-Usability and onboarding rules that get players into the core loop without a manual: signs and feedback for every interaction, teach by doing, minimal words, one new element at a time.
+Rules that get players into the core loop without a manual. Game UX is not menus and fonts. It covers everything between the intent of the player and the response of the game, and it builds on how perception, attention and memory work ([Celia Hodent, *The Gamer's Brain*, CRC Press 2017](https://thegamersbrain.com)).
 
 ## Default Approach
 
-### Scope
+- Each UX decision is a testable claim about player behavior. Prove it in a [playtest](../quality/playtesting.md). Record who encountered the problem, under what conditions and which audiences remain untested.
+- Define the [core loop](../foundations/core-loops.md) in writing before you design its tutorial.
 
-- Game UX is not menus and fonts. Per Celia Hodent (*The Gamer's Brain*, CRC Press 2017, `thegamersbrain.com`), UX covers everything between the player's intent and the game's response, grounded in how perception, attention, and memory actually work — not designer intuition.
-- UX decisions are testable claims about player behavior. Every rule in this doc has a proof mechanism in [../quality/playtesting.md](../quality/playtesting.md); record who encountered the problem, under what conditions and which audiences remain untested.
-- Onboarding serves the core loop, not the other way around. Before designing a tutorial, the loop it teaches must already be defined in writing — see [../foundations/core-loops.md](../foundations/core-loops.md) and [../recipes/design-a-core-loop.md](../recipes/design-a-core-loop.md).
+### Usability And Engage-Ability
 
-## Usability And Engage-Ability Split
+Hodent splits game UX in two. Keep the parts separate in reviews, because the fixes differ.
 
-Hodent splits game UX into two components. Keep them separate in reviews, because their failure modes and fixes differ.
-
-| Component | Question it answers | Failure looks like | Owning material |
+| Part | Question | A failure looks like | Fix with |
 |---|---|---|---|
-| Usability | Can players do what they intend? | confusion, misclicks, "I didn't know I could do that" | this doc: signs and feedback, cognitive load |
-| Engage-ability | Do players want to keep doing it? | boredom, churn despite full comprehension | [../foundations/player-psychology.md](../foundations/player-psychology.md), [../foundations/game-feel.md](../foundations/game-feel.md) |
+| Usability | Can players do what they intend? | confusion, misclicks, "I didn't know I could do that" | this page |
+| Engage-ability | Do players want to keep doing it? | boredom, churn despite full comprehension | [player-psychology.md](../foundations/player-psychology.md), [game-feel.md](../foundations/game-feel.md), [difficulty-and-balance.md](difficulty-and-balance.md) |
 
-- Diagnose usability before engage-ability. A player who cannot parse the screen cannot be motivated by it; fix comprehension failures first, then evaluate motivation.
-- Never fix a usability failure with an engage-ability tool. More juice on a button players cannot find is noise, not a fix — practitioner pushback on "Juice It or Lose It" makes exactly this point (`gamedeveloper.com/design/video-indies-resist-the-urge-to-juice-it-or-lose-it-`).
-- Never fix an engage-ability failure with a usability tool. If players understand the loop and still quit, adding tooltips changes nothing; route the problem to [../foundations/player-psychology.md](../foundations/player-psychology.md) or [difficulty-and-balance.md](difficulty-and-balance.md).
+- Diagnose usability first. A player who cannot read the screen cannot be motivated by it.
+- Never fix usability with an engage-ability tool. Juice on a button that players cannot find is [noise](../foundations/game-feel.md#juice-budget).
+- Never fix engage-ability with a usability tool. If players understand the loop and still quit, tooltips change nothing.
 
-## Signs And Feedback
+### Signs And Feedback
 
-- Every interactive element carries a sign (it looks actionable before touch) and feedback (the game responds visibly within the same beat as the input). An element missing either is a usability defect, not a polish gap.
-- Distinguish the three channels and keep each honest:
-  1. **Signs** advertise what can be done: silhouette, color, animation, placement.
+- Each interactive element has a sign (it looks actionable before the touch) and feedback (the game responds visibly within the same beat as the input). It is a usability defect if one is missing, not a gap in the polish.
+- Keep three channels apart:
+  1. **Signs** show what can be done: silhouette, color, animation, placement.
   2. **Feedback** confirms what was done: sound, particle, number, state change.
-  3. **Feedforward** previews what will happen: telegraphs, range indicators, ghost previews.
-- State changes the player must act on get redundant channels (visual plus audio at minimum) so a single missed cue does not strand them; the full input/output-redundancy requirement is owned by [accessibility.md](accessibility.md).
-- Feedback intensity scales with consequence. Reserve the loudest effects (hitstop, screen shake, full-screen flash) for the events that matter most; the intensity vocabulary and its readability limits are owned by [../foundations/game-feel.md](../foundations/game-feel.md).
-- Never let feedback obscure state. Any effect that hides the information a player needs for the next decision is forbidden regardless of how good it feels — juice amplifies a readable core, it does not substitute for one.
-- In-world signs beat UI overlays. Dan Taylor's level design principles put wayfinding in light, geometry, and visual language before words or markers (`gamedeveloper.com/design/ten-principles-of-good-level-design-part-1-`); spatial signposting rules are owned by [level-design.md](level-design.md).
+  3. **Feedforward** shows what will happen: telegraphs, range indicators, ghost previews.
+- A state change that the player must act on uses at least one visual and one audio channel. [accessibility.md](accessibility.md) has the full requirement.
+- Scale feedback with consequence. Keep hitstop, screen shake and full-screen flashes for the events that matter most. Feedback [never hides the game state](../foundations/game-feel.md#readability-over-spectacle).
+- Prefer signs in the world to UI overlays. Use light, geometry and visual language before words or markers. See [level-design.md](level-design.md#guidance-without-words).
 
-## Onboarding Rules
+### Onboarding Rules
 
-Defaults from George Fan's "How I Got My Mom to Play Through Plants vs. Zombies" (GDC 2012, `gdcvault.com/play/1015541/How-I-Got-My-Mom`), the canonical tutorial-design talk:
+These come from George Fan, ["How I Got My Mom to Play Through Plants vs. Zombies", GDC 2012](https://gdcvault.com/play/1015541/How-I-Got-My-Mom).
 
-1. **Teach by doing.** Blend the tutorial into the game: the player experiments in a controlled environment rather than reading instructions. A screen of text before play is a design failure, not a shortcut.
-2. **Minimal words.** Use as few words as possible; teach with visuals first. Every tutorial sentence must survive the question "what would the player fail to learn without it?" — cut the rest.
-3. **One new element at a time.** Spread mechanic introductions out — Fan's guideline is roughly one new element every few levels. Never introduce two systems in the same beat and expect both to land.
-4. **Leverage what players already know.** Genre conventions, platform conventions, and real-world metaphors are free teaching; spend explanation budget only on what is genuinely novel.
-5. **Structure each introduction as introduce, develop, twist, prove.** The kishōtenketsu four-step used in Nintendo's mechanic-driven levels (`gamedeveloper.com/design/the-secret-to-i-mario-i-level-design`) — the level-scale template is owned by [level-design.md](level-design.md).
-6. **No skippable-knowledge traps.** If a tutorial can be skipped, everything it teaches must remain discoverable later through signs and feedback; skipping convenience must never create a permanently confused player.
-7. **Onboarding extends past minute one.** Any system introduced mid-game (crafting at hour three, a new faction currency) gets the same treatment: taught by doing, one element, minimal words. Mid-game economy introductions coordinate with [economy-and-progression.md](economy-and-progression.md).
+1. **Teach by doing.** The player experiments in a controlled place inside the game. A screen of text before play is a design failure.
+2. **Use few words.** Teach with visuals first. For each sentence of a tutorial, ask "what would the player fail to learn without it?" Cut the rest.
+3. **Introduce one element at a time.** Fan's guideline is about one new element every few levels. Never introduce two systems in the same beat.
+4. **Use what players already know.** Conventions of the genre and platform and real-world metaphors are free teaching. Explain only what is new.
+5. **Structure each introduction** as [introduce, develop, twist, prove](level-design.md#introduce-develop-twist-prove).
+6. **Set no trap for players who skip.** What a skippable tutorial teaches stays discoverable later through signs and feedback.
+7. **Continue after the first minutes.** A system that arrives in the middle of the game (crafting at hour three, a new faction currency) is taught in the same way.
 
-## Cognitive Load Budget
+### Cognitive Load
 
-- Working memory and attention are scarce; Hodent's core argument is that onboarding must be designed against those limits, not against what the design team — who cannot un-know the game — finds obvious.
-- Treat each simultaneous novel element as spend against a small fixed budget. New mechanic, new resource, new control, new UI region, new vocabulary word: each costs one. When a proposed beat spends more than one, split the beat.
-- Distribute learning across sessions. Retention of a taught mechanic is verified by watching a returning player use it unprompted, not by completion of the tutorial that taught it.
-- Reduce load with defaults, not documentation: safe starting choices, delayed exposure of advanced options, and interfaces that show only what the current decision needs.
-- The team is disqualified from judging load. Only fresh testers who have never seen the game can reveal where it confuses — Will Wright's Kleenex-testing rule (`masterclass.com/classes/will-wright-teaches-game-design-and-theory/chapters/playtesting`), owned by [../quality/playtesting.md](../quality/playtesting.md). Each fresh tester is spent once; budget them for onboarding tests specifically.
+- Working memory and attention are scarce. Design for those limits, not for what the team finds obvious.
+- Each new element in a beat costs one: a mechanic, a resource, a control, a UI region, a word. Split a beat that costs more than one.
+- Spread learning over sessions. Retention is a returning player who uses the mechanic unprompted, not a completed tutorial.
+- Reduce the load with defaults, not with documentation: safe starting choices, advanced options that appear later, and interfaces that show only what the current decision needs.
+- The team cannot judge the load, because it knows the game. Only [fresh testers](../quality/playtesting.md#recruiting) can. Each one is spent after one session, so reserve them for onboarding tests.
 
 ## Common Mistakes And Forbidden Patterns
 
-- Opening with a text or video wall instead of a playable teaching environment.
-- Introducing more than one new element in a single beat because the schedule wants a shorter tutorial.
-- Explaining in words what a sign or a level layout could teach silently.
-- Locking veteran players in an unskippable tutorial while giving skippers no in-game path to the same knowledge.
-- Patching a confusing mechanic with a tooltip instead of fixing the sign or feedback that failed.
-- Adding juice to mask a usability defect, or letting feedback effects hide decision-relevant state.
-- Validating onboarding with developers or repeat testers instead of fresh Kleenex testers.
-- Treating onboarding as a first-hour feature and shipping mid-game systems with no introduction at all.
-- Measuring tutorial completion rate and calling it comprehension — completion proves exposure, not learning.
+- An unskippable tutorial for veteran players.
+- A tooltip that patches a confusing mechanic. Fix the sign or the feedback that failed.
+- Tutorial completion rate as a measure of comprehension. Completion proves exposure, not learning.
 
 ## Verification And Proof
 
-- Run a fresh-tester onboarding test before every milestone: script it with [../templates/playtest-script.md](../templates/playtest-script.md), gate it with [../checklists/playtest-readiness.md](../checklists/playtest-readiness.md), and execute per [../recipes/run-a-playtest.md](../recipes/run-a-playtest.md). Observation over interrogation; no hints from the facilitator.
-- Pass condition: the fresh tester reaches the core loop and completes it once without facilitator help, and can state in their own words what they were trying to do at each step.
-- Retention check: a returning tester uses each taught mechanic unprompted in a later session; a mechanic that must be re-taught was not taught.
-- Sweep every interactive element against the signs-and-feedback rule: actionable look before touch, visible response after. Log misses as defects with the same severity as functional bugs.
+- A [fresh-tester session](../recipes/run-a-playtest.md) covers onboarding before each milestone, with no hints from the facilitator.
+- It passes when the tester reaches the core loop, completes it once without help, and says in their own words what they tried to do at each step.
+- A returning tester uses each taught mechanic unprompted in a later session. A mechanic that must be taught again was not taught.
+- Check each interactive element for a sign and for feedback. Log a miss with the same severity as functional bugs.
 - Track tutorial reach, first unprompted use and first loop completion in the session report. For [instrumented builds](../operations/live-tuning-and-telemetry.md), compare drop-off by step and investigate unexpected patterns in the next fresh-tester session.
-- File the outcome with [../templates/playtest-report.md](../templates/playtest-report.md); an onboarding change without a report from a fresh-tester session is unverified.
+- An onboarding change without a [report](../templates/playtest-report.md) from a fresh-tester session is unverified.

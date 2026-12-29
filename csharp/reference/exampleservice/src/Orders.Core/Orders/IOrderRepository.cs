@@ -1,3 +1,5 @@
+using Orders.Core.Identity;
+
 namespace Orders.Core.Orders;
 
 /// <summary>

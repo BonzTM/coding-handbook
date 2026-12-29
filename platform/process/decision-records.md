@@ -26,7 +26,7 @@ Write an ADR for a changed default, a choice that is hard to undo, or a dependen
 - `NNNN` has four digits and increases. Never reuse, renumber or delete a record. Gaps are allowed.
 - The title is `# NNNN. Title`, and it matches the file name.
 - `0001` records the language and the baseline stack, so that later exceptions have something to differ from.
-- Start from the template of the language: [Go](../../golang/templates/adr-template.md), [C#](../../csharp/templates/adr-template.md), [Python](../../python/templates/adr-template.md), [TypeScript](../../typescript/templates/adr-template.md) or [Rust](../../rust/templates/adr-template.md).
+- Start from the template of the language: [Go](../../golang/templates/adr-template.md), [C#](../../csharp/templates/adr-template.md), [Python](../../python/templates/adr-template.md), [TypeScript](../../typescript/templates/adr-template.md), [Rust](../../rust/templates/adr-template.md) or [Godot](../../godot/templates/adr-template.md).
 - Link `decisions/` from the project README.
 
 ### Content

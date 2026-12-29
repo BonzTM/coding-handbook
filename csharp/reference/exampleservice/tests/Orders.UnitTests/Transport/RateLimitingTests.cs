@@ -44,5 +44,13 @@ public sealed class RateLimitingTests : IClassFixture<RateLimitingTests.TightLim
         Assert.Equal(HttpStatusCode.TooManyRequests, third.StatusCode);
         string retryAfter = Assert.Single(third.Headers.GetValues("Retry-After"));
         Assert.True(int.Parse(retryAfter, System.Globalization.CultureInfo.InvariantCulture) >= 1);
+        Assert.Equal("rate_limited", (await third.ReadJsonAsync()).GetProperty("code").GetString());
+
+        // The probes have no limit.
+        for (int i = 0; i < 3; i++)
+        {
+            using var probe = await client.SendAsync(HttpMethod.Get, "/livez");
+            Assert.Equal(HttpStatusCode.OK, probe.StatusCode);
+        }
     }
 }

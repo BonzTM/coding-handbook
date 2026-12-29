@@ -52,6 +52,8 @@ probe "test file that GUT skips" 'GUT skipped a test file' \
   "printf 'extends Node\n' > test/unit/test_skipped.gd"
 probe "save that is not read back" 'tests failed in' \
   "sed -i.bak 's/if stored and FileAccess.*/if stored:/' persistence/json_file.gd"
+probe "scenario that resumes without its random state" 'tests failed in' \
+  "sed -i.bak '/season._random.state = random_state/d' harvest/harvest_season.gd"
 probe "design files in the export" 'contains design, test or tool files' \
   "rm design/.gdignore"
 probe "error when the exported game starts" 'errors in the log of' \

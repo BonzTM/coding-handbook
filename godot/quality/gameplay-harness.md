@@ -38,7 +38,7 @@ Start with a single fixture in the [existing test suite](testing.md). Add comman
 
 ## Verification And Proof
 
-- Replay from the start and resume from a midpoint. Compare the remaining checkpoints. For the [harvest example](../../game-design/recipes/run-a-balance-experiment.md), restore after turn two and check both the first affordable turn and the final total on each path.
+- Replay from the start and resume from a midpoint. Compare the remaining checkpoints. For the [harvest example](../../game-design/recipes/run-a-balance-experiment.md), restore after turn two and check both the first affordable turn and the final total on each path. [test_harvest_scenario.gd](../reference/examplegame/test/unit/harvest/test_harvest_scenario.gd) does this in the gate.
 - Add an extra cosmetic draw. Confirm that the gameplay outcomes stay unchanged.
 - Reject an invalid command and an incompatible snapshot without mutating live state. Verify that a deliberately wrong expectation fails the test at the right step.
 - Attach the reproduction command, input revisions and result to the scenario. Run the [normal verification gate](../AGENTS.md#baseline-verification) for project changes.

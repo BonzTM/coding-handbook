@@ -1,257 +1,176 @@
 # Database
 
-Persistence defaults for repos that want visible query cost, explicit transactions, and production-safe migrations.
+How a service stores data with EF Core and PostgreSQL. The [data rules](../../platform/operations.md#data) of the platform set the names, the TLS mode and the order of a breaking schema change. [exampleservice](../reference/exampleservice/README.md) is the compiled version of this page.
 
 ## Default Approach
 
-- Start with EF Core on the Npgsql/PostgreSQL provider. One `DbContext` per service, owned by `Orders.Infrastructure/Data/`.
-- Repository ports (interfaces) live in `Orders.Core`; EF Core implementations live in Infrastructure. Core never references EF Core.
-- Reads are no-tracking by default; tracking is an explicit opt-in for write flows.
-- Dapper is the escape hatch for measured hot paths, via ADR — not a parallel data layer.
-
-### Suggested Layout
+- Use EF Core with Npgsql, and one `DbContext` for each service in `<App>.Infrastructure/Data/`.
+- Core declares the ports. Infrastructure implements them. Core never sees EF Core.
+- Reads do not track. A write asks for tracking.
 
 ```text
-src/Orders.Core/
-  Orders/                      # domain types + repository ports (IOrderRepository)
 src/Orders.Infrastructure/Data/
   OrdersDbContext.cs
-  Configurations/              # IEntityTypeConfiguration<T> per aggregate
-  Migrations/                  # EF Core migrations (append-only)
+  OrdersDbContextOptions.cs   provider, naming, retries, no tracking
+  Configurations/             one IEntityTypeConfiguration<T> for each entity
+  Migrations/                 only ever appended
   Repositories/
-tests/Orders.IntegrationTests/
-  PostgresFixture.cs           # Testcontainers, migrated schema
 ```
+
+`UseOrdersDatabase` in `OrdersDbContextOptions` holds the provider settings. The host, the tools and the tests call it. A test with its own settings would prove another configuration.
 
 ### DbContext Discipline
 
-A `DbContext` is a unit of work, not a connection and not a cache to keep warm.
-
-- **Scoped lifetime only.** Register with `AddDbContextPool<OrdersDbContext>` and let DI hand one instance per request/message scope. Never a singleton, never captured in a field that outlives the scope, never shared across threads — `DbContext` is not thread-safe.
-- **No long-lived contexts.** Background workers create a scope per unit of work (`IServiceScopeFactory.CreateAsyncScope()`), do the work, dispose. A context that lives for hours accumulates tracked entities and stale state.
-- **No-tracking reads by default.** Set it once on the context options and opt back in for writes:
-
-```csharp
-builder.Services.AddDbContextPool<OrdersDbContext>(options =>
-    options
-        .UseNpgsql(connectionString, npgsql => npgsql.EnableRetryOnFailure())
-        .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking));
-```
-
-  Write paths load with `.AsTracking()` (or attach), mutate, `SaveChangesAsync`. A read path that tracks thousands of entities is a memory leak with extra steps.
-- Repositories return domain types or projections, never `IQueryable` across the Core boundary — a leaked `IQueryable` makes query cost invisible and composition untestable.
-- Pass the caller's `CancellationToken` into every async EF call ([../foundations/cancellation-and-async.md](../foundations/cancellation-and-async.md)).
+- A `DbContext` is one unit of work. It is not safe for several threads. Register it with `AddDbContextPool`, and never keep it in a singleton or in a field that lives longer than the scope.
+- A worker creates one scope for each unit of work. A context that lives for hours collects entities and old values.
+- `UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking)` is set once. A write loads with `.AsTracking()`.
+- A repository returns a domain type or a projection, never `IQueryable`. The caller could otherwise build an expensive query without knowing it.
+- Pass the token to every call.
 
 ### Connection Pool Sizing
 
-Two pools exist and they are different things. `AddDbContextPool` recycles `DbContext` *instances* (an allocation optimization). Npgsql's ADO.NET pool owns the *physical connections*, sized by the connection string. The second one causes incidents; set all four limits explicitly from config and never ship defaults unexamined.
+`AddDbContextPool` reuses context objects. The connections belong to the pool of Npgsql, and the connection string sizes it. Set all four limits:
 
-```text
-Host=db;Database=orders;Username=orders_app;
-  Maximum Pool Size=20;Minimum Pool Size=5;
-  Connection Lifetime=300;Connection Idle Lifetime=60;Timeout=15
-```
+| Setting | Default | Rule |
+|---|---|---|
+| `Maximum Pool Size` | 100 | the connections of the server divided by the number of replicas, minus a reserve for migrations and administration. PostgreSQL allows 100 in total by default, so two replicas with the default of Npgsql can use it up. |
+| `Minimum Pool Size` | 0 | a few, so that a quiet period does not cost a new connection for each request |
+| `Connection Lifetime` | 3600 s | shorter than the timeout of a proxy or a load balancer. After a failover, a connection stays at the old server until it ends. |
+| `Connection Idle Lifetime` | 300 s | how fast the pool shrinks |
 
-- `Maximum Pool Size` — cap total connections per instance. Size to **DB server capacity divided by the number of application instances**, leaving headroom for migrations, admin tools, and replicas. The default (100) looks bounded but is not safe: five instances × 100 exceeds PostgreSQL's default `max_connections` of 100, and one scaled-out deployment exhausts the server for every client.
-- `Minimum Pool Size` — keep a sensible floor so the pool does not open and close connections per request and thrash under steady load. The default (0) reintroduces cold-start churn after every quiet period.
-- `Connection Lifetime` — bound how long a connection lives. Required when traffic passes through a load balancer, PgBouncer, or a failover-capable endpoint: without it (default 0 = unbounded), connections pin to a stale backend after failover and never rebalance. Set it below the shortest of the backend's connection timeout, the proxy's timeout, and any DNS TTL you must honor.
-- `Connection Idle Lifetime` — reap idle connections so the pool shrinks when traffic drops instead of holding stale handles.
-
-Failure modes to recognize:
-
-- **Pool exhaustion** — a too-low `Maximum Pool Size` (or a slow query holding connections) makes callers queue for up to `Timeout` seconds (default 15), then throw "the connection pool has been exhausted"; the symptom is request queueing and timeouts before it is DB errors.
-- **Stale connections behind a proxy/failover** — missing or too-long `Connection Lifetime` keeps routing to a drained or failed-over backend.
-- **Churn** — lifetimes set too aggressively, or no minimum pool size, forces constant reconnects and TLS handshakes.
-
-Pool waits must be observable. Npgsql publishes connection-pool counters (busy/idle connections, pending requests) through `System.Diagnostics.Metrics` under the `Npgsql` meter — add it to the OpenTelemetry `MeterProvider` (`AddMeter("Npgsql")`) so saturation is visible before it becomes a timeout. See [../operations/observability.md](../operations/observability.md).
-
-Outbound HTTP clients are the same problem in a different pool: `SocketsHttpHandler` connection limits and idle timeouts need the same deliberate sizing. See [../recipes/add-external-client.md](../recipes/add-external-client.md) and [../operations/resilience.md](../operations/resilience.md).
+- When the pool is empty, a caller waits for `Timeout` (15 s) and then gets "the connection pool has been exhausted". Waiting requests come before errors, so watch the pool with the meter `Npgsql` ([observability.md](../operations/observability.md#metrics)).
+- Limits that are too short cost a new TLS connection every few requests.
+- Keep the command timeout inside the deadline of the request. Its default is 30 s.
 
 ### Query Hygiene
 
-- **No N+1.** Lazy-loading proxies are forbidden. Load related data explicitly with `Include`, or better, project: a `Select` into exactly the fields the caller needs is one round trip, no tracking, no over-fetch. Prefer projection for read endpoints; reserve `Include` for write flows that mutate the aggregate. Use `AsSplitQuery()` when a multi-`Include` query would explode into a cartesian product.
-- **Compiled queries for hot paths.** EF compiles LINQ per query shape; on measured hot paths, hoist that cost once:
-
-```csharp
-private static readonly Func<OrdersDbContext, OrderId, CancellationToken, Task<Order?>> GetById =
-    EF.CompileAsyncQuery((OrdersDbContext db, OrderId id, CancellationToken ct) =>
-        db.Orders.FirstOrDefault(o => o.Id == id));
-```
-
-- Raw SQL only through `FromSql`/`SqlQuery` interpolation (parameterized by the compiler) — never string concatenation.
-- Every list query is paginated with a bounded page size. Unbounded `ToListAsync()` over a growing table is a latency time bomb.
+- Load only what the caller needs, with `Select`. Use `Include` for a write that changes the aggregate, and `AsSplitQuery()` when two collections would multiply the rows.
+- Lazy loading is forbidden. It hides one query for each row.
+- A list has a page size and a stable order. Read the next page by key, as the repository of the reference does, and add an index for the filter and the sort.
+- Write raw SQL only with `FromSql` or `SqlQuery` and interpolation, which makes parameters. Never join strings, and never pass input to `FromSqlRaw`.
+- Compile a query with `EF.CompileAsyncQuery` only on a path that you measured.
+- Dapper needs an [ADR](../../platform/process/decision-records.md) with a measurement. It stays behind the same port, with parameters, on the schema of the migrations.
 
 ### Transaction Rules
 
-- `SaveChangesAsync` is already atomic for one unit of work. Explicit transactions exist for coordinating multiple saves or raw SQL — owned by the layer coordinating the writes, not hidden in low-level helpers.
-- `EnableRetryOnFailure` turns on the retrying execution strategy for transient faults. With it enabled, user-initiated transactions must run *inside* the strategy so the whole unit retries, not a torn half:
+Add every row that belongs together, then call `SaveChangesAsync` once. That call is atomic and safe to retry.
 
 ```csharp
-var strategy = db.Database.CreateExecutionStrategy();
-await strategy.ExecuteAsync(async () =>
-{
-    await using var tx = await db.Database.BeginTransactionAsync(ct);
-    await db.SaveChangesAsync(ct);
-    await outbox.EnqueueAsync(evt, ct);
-    await tx.CommitAsync(ct);
-});
+db.Orders.Add(order);
+db.OutboxMessages.Add(outgoing);
+await db.SaveChangesAsync(cancellationToken);
 ```
 
-- Keep transaction scope small and avoid network I/O inside transactions — a held connection doing HTTP is pool exhaustion in progress.
+`EnableRetryOnFailure` runs a failed unit of work again, so an explicit transaction must survive a second run.
+
+WARNING: Do not call plain `SaveChangesAsync` inside a retried transaction. It marks the entities as saved. If the commit then fails, the retry writes nothing for them and reports success.
+
+Keep the changes pending until the commit, and tell EF Core how to check a commit whose answer was lost ([guidance](https://learn.microsoft.com/ef/core/miscellaneous/connection-resiliency#transaction-commit-failure-and-the-idempotency-issue)):
+
+```csharp
+await db.Database.CreateExecutionStrategy().ExecuteInTransactionAsync(
+    db,
+    operation: (context, token) => context.SaveChangesAsync(acceptAllChangesOnSuccess: false, token),
+    verifySucceeded: (context, token) => context.Orders.AsNoTracking().AnyAsync(o => o.Id == order.Id, token),
+    cancellationToken);
+db.ChangeTracker.AcceptAllChanges();
+```
+
+- When the work reads before it writes, build all its state inside the delegate. Use a new context for each attempt, or call `ChangeTracker.Clear()` first.
+- Send metrics, audit records and messages after the commit, outside the delegate. A retry would repeat them.
+- No network call inside a transaction, except the [outbox relay](eventing-and-messaging.md#outbox-and-relay). It holds a connection and locks while it waits.
+- The use case owns the transaction. A repository does not commit for others.
+- Copy [CommitRetryTests](../reference/exampleservice/tests/Orders.IntegrationTests/CommitRetryTests.cs) for each explicit transaction. It fails the first commit.
 
 ### Migrations
 
-Default tool is **EF Core migrations**, living in `Orders.Infrastructure/Data/Migrations/`. Full procedure: [../recipes/add-migration.md](../recipes/add-migration.md). Standalone migration tools (Flyway, Liquibase, DbUp) need an ADR ([../decisions/framework-selection.md](../decisions/framework-selection.md)).
+Follow [add-migration.md](../recipes/add-migration.md). EF Core migrations are the default. Flyway, Liquibase or DbUp need an ADR.
 
-```bash
-dotnet ef migrations add AddOrderExternalReference \
-  --project src/Orders.Infrastructure --startup-project src/Orders.Api
-```
+- `--migrate` applies the migrations and ends. A Job runs it before the rollout ([deployment.md](../operations/deployment.md#production-migrations)). An administrator who applies SQL by hand gets the output of `dotnet ef migrations script --idempotent`, or the [plain form](../recipes/add-migration.md#steps) for a concurrent index.
+- A normal start never migrates. Several replicas would do it at the same time, and nobody could stop a destructive change.
+- Write a complete `Down`, also where the tool leaves it empty.
+- Never edit, rename or reorder a migration that has shipped. Append one.
+- An additive change ships in one release: a nullable column or one with a default, a table, an index.
+- A breaking change (drop, rename, smaller type, `NOT NULL`) needs [four releases](../../platform/operations.md#data).
 
-- Every migration ships a real `Up` **and** a real `Down` in the same file. A scaffolded `Down` that EF could not infer is reviewed and completed by hand, not shipped empty.
-- **Apply is an explicit operator step, never a side effect of normal startup.** Pick one and document it:
-  - a `--migrate` flag: the host applies migrations and exits, run as a Kubernetes Job or init step before traffic (default for prod);
-  - an EF migrations bundle (`dotnet ef migrations bundle`) executed by the deploy pipeline;
-  - an idempotent SQL script (`dotnet ef migrations script --idempotent`) for DBA-gated environments.
+### Naming
 
-```csharp
-if (args.Contains("--migrate", StringComparer.Ordinal))
-{
-    await using var scope = app.Services.CreateAsyncScope();
-    var db = scope.ServiceProvider.GetRequiredService<OrdersDbContext>();
-    await db.Database.MigrateAsync();
-    return 0;
-}
-```
-
-  `Database.Migrate()` in the normal startup path is forbidden: N replicas race to apply, startup silently runs destructive DDL, and rollback becomes impossible to reason about.
-- **Treat schema shape and rollout behavior as a contract with running application versions.** During a rollout, old and new code run against the same schema. A migration is deploy-safe only if every concurrently-running version still works.
-- Additive changes (`ADD COLUMN` nullable/defaulted, `CREATE TABLE`, `CREATE INDEX CONCURRENTLY`) are safe in one release because old code ignores them.
-- **Destructive changes (drop, rename, narrow, add `NOT NULL`) use expand/contract across releases:** add the new shape and dual-write → backfill → switch reads → drop the old shape only in a later release once no running version references it. Never drop or rename in the same release as code that still reads the old shape.
-- **Migration order is immutable once shipped.** Append a new migration; never edit, renumber, or reorder history — `__EFMigrationsHistory` is append-only. A contracted `DROP` is forward-only; recovery is restore-from-backup, not a down-migration.
-- Keep model and migrations in lockstep: `dotnet ef migrations has-pending-model-changes` fails when the model drifted without a migration — run it in the verify gate.
+- `UseSnakeCaseNamingConvention()` gives the whole model snake_case names.
+- Map money as a complex property. It becomes `total_amount_minor` and `total_currency`.
+- Store an enum as its published name, not as a number ([data-modeling.md](../foundations/data-modeling.md)).
 
 ### Typed IDs
 
-Raw `Guid`/`long` keys let an `OrderId` silently accept a `CustomerId`. Wrap keys in domain-typed IDs in Core and convert once, by convention:
+Convert each ID type once, by convention:
 
 ```csharp
-public readonly record struct OrderId(Guid Value)
+protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
 {
-    public static OrderId New() => new(Guid.CreateVersion7());
-    public static OrderId Parse(string s) => new(Guid.Parse(s));
+    configurationBuilder.Properties<OrderId>().HaveConversion<OrderIdConverter>();
 }
-```
-
-```csharp
-// OrdersDbContext
-protected override void ConfigureConventions(ModelConfigurationBuilder builder)
-    => builder.Properties<OrderId>().HaveConversion<OrderIdConverter>();
 
 internal sealed class OrderIdConverter() : ValueConverter<OrderId, Guid>(
     id => id.Value, value => new OrderId(value));
 ```
 
-Version-7 GUIDs keep PostgreSQL b-tree inserts append-friendly; random v4 keys fragment the index. See [../foundations/data-modeling.md](../foundations/data-modeling.md).
-
 ### Concurrency Tokens
 
-Lost updates are silent without a concurrency token. Default: map PostgreSQL's `xmin` system column — zero schema cost, updated by every write:
+Without a token, the second of two writers silently deletes the change of the first. Map the system column `xmin`. It costs nothing, and every update changes it.
 
 ```csharp
-// entity: public uint Version { get; set; }
-builder.Property(o => o.Version).IsRowVersion();   // maps to xmin on Npgsql
+builder.Property(o => o.Version).IsRowVersion(); // uint
 ```
 
-(On SQL Server the same pattern maps a `rowversion` column.) A conflicting write throws `DbUpdateConcurrencyException`; map it to the typed conflict error Core defines, and let the transport render it (HTTP 409 / gRPC `Aborted`). Retrying blindly is not handling — reload, re-decide, or surface to the caller.
-
-### Unique Violations To Typed Conflicts
-
-Uniqueness is enforced by the database, so the database is where "already exists" surfaces. Do not pre-check with a `SELECT` (racy); insert and translate the violation once, in the repository:
+WARNING: The provider also reports a deadlock (40P01) and a serialization failure (40001) as `DbUpdateConcurrencyException`. The client would get "stale version" for them. Filter on the inner exception. The execution strategy then retries the transient error.
 
 ```csharp
-try
+catch (DbUpdateConcurrencyException ex) when (ex.InnerException is not PostgresException)
 {
-    await db.SaveChangesAsync(ct);
+    throw new OrderVersionConflictException(order.Id);
 }
+```
+
+After a conflict, load the row again and decide again, or return the conflict to the caller. A retry with only the new version deletes the other change.
+
+### Unique Violations
+
+Let the constraint decide. A `SELECT` before the insert loses the race.
+
+```csharp
 catch (DbUpdateException ex) when (ex.InnerException is PostgresException
-    {
-        SqlState: PostgresErrorCodes.UniqueViolation,   // 23505
-        ConstraintName: "ix_orders_external_reference",
-    })
+{
+    SqlState: PostgresErrorCodes.UniqueViolation,
+    ConstraintName: OrderConfiguration.TenantExternalReferenceIndex,
+})
 {
     throw new DuplicateOrderException(order.ExternalReference);
 }
 ```
 
-Match on `SqlState` *and* `ConstraintName` — a table with two unique constraints must map to two distinct typed errors. The typed exception is Core's ([../foundations/errors-and-logging.md](../foundations/errors-and-logging.md)); the `PostgresException` inspection stays in Infrastructure.
-
-### When Dapper
-
-EF Core is the default; Dapper enters only via ADR for a *measured* hot path ([../decisions/architecture-decision-records.md](../decisions/architecture-decision-records.md)).
-
-- Same repository port in Core; the Dapper implementation is an Infrastructure detail behind it.
-- Parameterized SQL only; SQL strings live next to the repository, not scattered.
-- Dapper queries run against the schema EF migrations own — Dapper never gets its own migration story.
+Compare the state **and** the name of the constraint. A table with two constraints has two different errors.
 
 ### Outbox And Inbox
 
-- If business logic must commit DB state and emit an event together, default to a transactional outbox: write domain state and an `OutboxMessage` row in one transaction, then relay asynchronously.
-- Use an inbox or durable dedupe table on the consumer side when duplicate processing would be harmful.
-- Keep relay workers and dedupe storage explicit; do not hide them behind a repository abstraction that erases failure semantics. Full pattern: [eventing-and-messaging.md](eventing-and-messaging.md).
-
-### Integration Tests
-
-Mocked `DbSet`s prove nothing about SQL, translation, or constraints. Integration tests run against real PostgreSQL via Testcontainers, on the migrated schema:
-
-```csharp
-public sealed class PostgresFixture : IAsyncLifetime
-{
-    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder().Build();
-
-    public string ConnectionString => _container.GetConnectionString();
-
-    public async ValueTask InitializeAsync()
-    {
-        await _container.StartAsync();
-        await using var db = CreateContext();
-        await db.Database.MigrateAsync();
-    }
-
-    public async ValueTask DisposeAsync() => await _container.DisposeAsync();
-}
-```
-
-Integration tests run behind the explicit `-Integration` switch of the verify gate (Docker is not guaranteed on every dev machine). See [../quality/testing.md](../quality/testing.md).
+Both are normal tables and migrations of the service ([eventing-and-messaging.md](eventing-and-messaging.md)).
 
 ## Common Mistakes And Forbidden Patterns
 
-- `DbContext` as a singleton, shared across threads, or held beyond its unit of work.
-- Lazy-loading proxies, or `Include`-everything queries where a projection was the answer — N+1 and over-fetch by default.
-- Repositories returning `IQueryable` across the Core boundary, or repository interfaces so broad they become a second domain model.
-- Raw SQL string concatenation instead of parameterized `FromSql` interpolation.
-- Tests that mock `DbSet`/`DbContext` but never prove migrations or real queries.
-- `Database.Migrate()` on normal startup — racing replicas and silent destructive DDL.
-- Editing, renumbering, or reordering a migration that has already shipped instead of appending a new one.
-- A destructive migration (drop, rename, narrow, add `NOT NULL`) shipped in the same release as code that still depends on the old shape, instead of staged expand/contract.
-- Migrations with an empty scaffolded `Down` that cannot restore the prior schema.
-- Dual-write designs that update the database and publish to a broker in separate success paths without an outbox.
-- Explicit transactions outside the execution strategy while `EnableRetryOnFailure` is on — torn retries.
-- Catching `DbUpdateException` without inspecting `SqlState`/`ConstraintName`, or swallowing `DbUpdateConcurrencyException`.
-- Pre-checking uniqueness with a `SELECT` instead of translating the constraint violation.
-- Shipping the default connection pool: any of the four Npgsql limits left unset, or no `Connection Lifetime` on a path through a proxy/failover endpoint.
-- Pool limits aggressive enough to churn connections instead of reusing them.
-- Pool saturation invisible because the `Npgsql` meter is never exported.
+- A shared or long-lived `DbContext`.
+- `IQueryable` outside Infrastructure.
+- A test with a mocked `DbSet` or the InMemory provider.
+- An explicit transaction outside the execution strategy.
+- `DbUpdateException` without a look at the state and the constraint.
+- A breaking migration in the release of the code that needs it.
+- A database change and a publish without an outbox.
 
 ## Verification And Proof
 
-- run `pwsh ./verify.ps1` (restore (locked), format-check, build (warnings-as-errors), test, audit); integration tests behind the `-Integration` switch
-- `dotnet ef migrations has-pending-model-changes` proves model and migrations have not drifted
-- migration apply-then-rollback-then-reapply test against real PostgreSQL (`MigrateAsync()` → `dotnet ef database update <previous>` → `MigrateAsync()`), proving forward, reverse, and re-apply all succeed
-- repository integration tests pass against the freshly migrated schema via Testcontainers
-- for expand/contract changes, proof that release N and N+1 application code both run correctly against the release-N schema
-- a test that a duplicate insert surfaces the typed conflict (assert on the domain exception, not on `PostgresException`)
-- a concurrency test: two loads, two conflicting saves, second save observes `DbUpdateConcurrencyException` mapped to the typed conflict
-- proof that callers pass `CancellationToken` through every async EF call
-- proof that all four pool limits are set from config, and a load test at expected peak concurrency showing no runaway pool-wait or connection churn
-- the `Npgsql` meter exported through OpenTelemetry, with pool saturation visible on a dashboard
+- `HasPendingModelChanges()` is false in a unit test. It needs no database, so the offline gate finds a missing migration.
+- Apply, roll back and apply again on PostgreSQL.
+- A test reads `information_schema.columns` and finds only snake_case names.
+- A duplicate insert gives the domain exception. Two conflicting updates give one conflict.
+- Two transactions that lock rows in the opposite order both succeed after a retry.
+- The first commit of each explicit transaction fails once in a test.
+- For a breaking change: the previous code passes its tests on the new schema.
+- A load test at the expected peak shows no waiting for the pool.
+- Run `pwsh ./verify.ps1 -Integration`.
