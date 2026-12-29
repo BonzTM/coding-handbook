@@ -74,6 +74,7 @@ run: ## Run locally. Needs DATABASE_URL, NATS_URL, and one run of `migrate`.
 
 test-db: ## Run the PostgreSQL and NATS tests. Needs DATABASE_URL and NATS_URL.
 	@: $${DATABASE_URL:?set DATABASE_URL to a disposable PostgreSQL server}
+	@: $${NATS_URL:?set NATS_URL to a disposable NATS server with JetStream}
 	cargo test --locked --workspace --all-features -- --ignored
 
 test-integration: sqlx-check test-db ## Check the queries and the storage behavior. Needs DATABASE_URL and NATS_URL.
