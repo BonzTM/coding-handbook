@@ -13,7 +13,10 @@ use exampleworker::{
 use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 
-use crate::fakes::{FakeBroker, lock};
+use crate::{
+    fakes::{FakeBroker, lock},
+    meters::Meters,
+};
 
 #[derive(Debug, Default)]
 struct Rows {
@@ -89,6 +92,7 @@ impl OutboxBatch for FakeBatch {
 fn outbox(count: usize) -> FakeOutbox {
     let message = |number: usize| OutboxMessage {
         id: number.to_string(),
+        subject: "w1".to_owned(),
         message: Message {
             topic: number.to_string(),
             body: Vec::new(),
@@ -103,7 +107,7 @@ async fn relay_for(outbox: &FakeOutbox, broker: &FakeBroker, time: Duration) {
     let relay = Relay {
         outbox: outbox.clone(),
         broker: broker.clone(),
-        metrics: Metrics::default(),
+        metrics: Metrics::new(&Meters::default().meter()),
         interval: Duration::from_secs(1),
         batch: NonZeroU32::new(10).unwrap(),
     };

@@ -2,12 +2,14 @@
 
 mod fault;
 mod outbox;
+mod pool_metrics;
 mod store;
 
 use std::time::Duration;
 
 use anyhow::{Context, ensure};
 pub use fault::DbFault;
+pub(crate) use pool_metrics::observe_pool;
 use sqlx::{
     Connection, PgConnection, PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},

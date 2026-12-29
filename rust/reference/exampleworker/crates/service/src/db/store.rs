@@ -8,11 +8,8 @@ use jiff::Timestamp;
 use sqlx::{PgConnection, PgPool};
 
 use super::fault::DbFault;
-use crate::{
-    messaging::{
-        Applied, ApplyError, Attempt, DeadLetter, EventStore, OutboxMessage, StoreError, encode,
-    },
-    telemetry,
+use crate::messaging::{
+    Applied, ApplyError, Attempt, DeadLetter, EventStore, StoreError, current_traceparent, encode,
 };
 
 /// Part of the inbox key. Without it, a second consumer in this database would
@@ -227,14 +224,15 @@ async fn announce(
     event: &WidgetEvent,
     announcement: &Announcement,
 ) -> Result<(), StoreError> {
-    let trace = telemetry::current_traceparent();
-    let OutboxMessage { id, message } = encode(announcement, event, trace, Timestamp::now())
-        .map_err(|error| StoreError(error.into()))?;
+    let trace = current_traceparent();
+    let next = encode(announcement, event, trace, Timestamp::now());
+    let next = next.map_err(|error| StoreError(error.into()))?;
     sqlx::query!(
-        "INSERT INTO outbox_events (id, topic, body) VALUES ($1, $2, $3)",
-        id,
-        message.topic,
-        message.body,
+        "INSERT INTO outbox_events (id, topic, subject, body) VALUES ($1, $2, $3, $4)",
+        next.id,
+        next.message.topic,
+        next.subject,
+        next.message.body,
     )
     .execute(tx)
     .await

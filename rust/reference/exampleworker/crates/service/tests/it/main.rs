@@ -8,6 +8,7 @@
 
 mod consumer;
 mod fakes;
+mod meters;
 mod outage;
 mod postgres;
 mod relay;

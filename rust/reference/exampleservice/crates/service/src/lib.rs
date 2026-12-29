@@ -7,20 +7,16 @@ pub mod http;
 mod maintenance;
 pub mod metrics;
 mod shutdown;
+mod tasks;
 mod telemetry;
 
 use std::{sync::Arc, time::Duration};
 
-use anyhow::{Context, ensure};
+use anyhow::Context;
 use exampleservice_core::{Ambient, MemoryStore, WidgetId, WidgetService, WidgetStore};
-use hyper_util::server::graceful::GracefulShutdown;
 use jiff::Timestamp;
 use opentelemetry::metrics::Meter;
-use tokio::{
-    net::TcpListener,
-    task::JoinSet,
-    time::{Instant, timeout, timeout_at},
-};
+use tokio::{net::TcpListener, time::timeout};
 use tracing::{info, warn};
 use uuid::Uuid;
 
@@ -31,6 +27,7 @@ use crate::{
     http::{AppState, StorageCheck},
     metrics::Metrics,
     shutdown::Shutdown,
+    tasks::Tasks,
     telemetry::Telemetry,
 };
 
@@ -91,7 +88,7 @@ async fn serve_storage(
         return Ok(());
     };
     let pool = pool?;
-    metrics::observe_pool(&meter, pool.clone());
+    db::observe_pool(&meter, pool.clone());
     let result = serve_with(config, PgStore::new(pool.clone()), &meter, shutdown).await;
     // Requests that did not finish still hold connections.
     if timeout(CLOSE_LIMIT, pool.close()).await.is_err() {
@@ -115,57 +112,34 @@ async fn serve_with<S: WidgetStore>(
         .with_context(|| format!("bind HTTP_HOST and HTTP_PORT {addr}"))?;
     info!(addr = %listener.local_addr()?, "listening");
 
-    let mut tasks = JoinSet::new();
-    let (purged, stop) = (Arc::clone(&widgets), shutdown.stop.clone());
-    tasks.spawn(maintenance::purge_expired_keys(
-        purged,
-        metrics.clone(),
-        stop,
-    ));
+    let mut tasks = Tasks::default();
+    let (purged, counted, stop) = (Arc::clone(&widgets), metrics.clone(), shutdown.stop.clone());
+    tasks.spawn(async move {
+        maintenance::purge_expired_keys(purged, counted, stop).await;
+        Ok(())
+    });
     if let Some(refresher) = refresher {
-        tasks.spawn(refresher.run(shutdown.stop.clone()));
+        let stop = shutdown.stop.clone();
+        tasks.spawn(async move {
+            refresher.run(stop).await;
+            Ok(())
+        });
     }
-    let app = http::router(
-        AppState {
-            widgets,
-            authenticator: Arc::new(authenticator),
-            metrics,
-            storage: Arc::new(StorageCheck::default()),
-            draining: shutdown.draining.clone(),
-        },
-        &config.http,
-    );
-    let accepting = http::accept(listener, app, &config.http, &shutdown.stop);
-    let (connections, tasks_ended) = tokio::join!(accepting, supervise(&mut tasks, shutdown));
-    let drained = drain(config.shutdown.grace, connections, tasks).await;
-    tasks_ended.and(drained)
-}
-
-/// Waits for the first task to end. A task that ends before the stop has failed,
-/// and the process must not continue without it.
-async fn supervise(tasks: &mut JoinSet<()>, shutdown: &Shutdown) -> anyhow::Result<()> {
-    let ended = tasks.join_next().await.transpose();
-    let early = !shutdown.stop.is_cancelled();
-    shutdown.now();
-    ended.context("a background task panicked")?;
-    ensure!(!early, "a background task ended early");
-    Ok(())
-}
-
-/// Lets accepted work finish. What remains at the end is cancelled when the
-/// runtime stops.
-async fn drain(
-    grace: Duration,
-    connections: GracefulShutdown,
-    tasks: JoinSet<()>,
-) -> anyhow::Result<()> {
-    info!(?grace, "draining");
-    let end = Instant::now() + grace;
-    let finished = timeout_at(end, connections.shutdown()).await;
-    let ended = timeout_at(end, tasks.join_all()).await;
-    let finished = finished.is_ok() && ended.is_ok();
-    ensure!(finished, "shutdown grace period ended with work in flight");
-    Ok(())
+    let state = AppState {
+        widgets,
+        authenticator: Arc::new(authenticator),
+        metrics,
+        storage: Arc::new(StorageCheck::default()),
+        draining: shutdown.draining.clone(),
+    };
+    let app = http::router(state, &config.http);
+    let (http, stop) = (config.http.clone(), shutdown.stop.clone());
+    tasks.spawn(async move {
+        let connections = http::accept(listener, app, &http, &stop).await;
+        connections.shutdown().await;
+        Ok(())
+    });
+    tasks.run(shutdown, config.shutdown.grace).await
 }
 
 /// The system clock and a random source.

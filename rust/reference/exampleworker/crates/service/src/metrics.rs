@@ -1,140 +1,87 @@
-//! Prometheus metrics. The registry is owned by this value, never global.
+//! OpenTelemetry metrics. Every value of an attribute comes from a fixed set.
 
-use std::{
-    fmt,
-    sync::{Arc, atomic::AtomicU64},
-    time::Duration,
+use std::time::Duration;
+
+use opentelemetry::{
+    KeyValue,
+    metrics::{Counter, Gauge, Histogram, Meter},
 };
 
-pub(crate) use prometheus_client::encoding::prometheus_text::CONTENT_TYPE;
-use prometheus_client::{
-    encoding::{EncodeLabelSet, prometheus_text},
-    metrics::{counter::Counter, family::Family, gauge::Gauge, histogram::Histogram},
-    registry::{Registry, Unit},
-};
-
-const BUCKETS: [f64; 11] = [
-    0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
+// The SDK defaults suit milliseconds.
+const SECONDS: [f64; 14] = [
+    0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0,
 ];
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, EncodeLabelSet)]
-struct MessageLabels {
-    topic: String,
-    outcome: &'static str,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, EncodeLabelSet)]
-struct OutcomeLabels {
-    outcome: &'static str,
-}
 
 /// Metrics recorded by the worker.
 #[derive(Debug, Clone)]
 pub struct Metrics {
-    registry: Arc<Registry>,
-    consumed: Family<MessageLabels, Histogram, fn() -> Histogram>,
-    ack_failures: Counter,
-    published: Family<OutcomeLabels, Counter>,
-    paused: Gauge,
-    parked: Gauge,
-    oldest: Gauge<f64, AtomicU64>,
-    outbox: Gauge<f64, AtomicU64>,
-}
-
-impl Default for Metrics {
-    fn default() -> Self {
-        let duration: fn() -> Histogram = || Histogram::new(BUCKETS);
-        let consumed = Family::new_with_constructor(duration);
-        let (ack_failures, published) = (Counter::default(), Family::default());
-        let (paused, parked) = (Gauge::default(), Gauge::default());
-        let (oldest, outbox) = (Gauge::default(), Gauge::default());
-        let mut registry = Registry::default();
-        registry.register_with_unit(
-            "event_process_duration",
-            "Time to handle a message, by topic and outcome",
-            Unit::Seconds,
-            Family::clone(&consumed),
-        );
-        // The exporter adds the `_total` suffix.
-        registry.register(
-            "event_ack_failures",
-            "Failed acks",
-            Counter::clone(&ack_failures),
-        );
-        registry.register(
-            "outbox_published",
-            "Outbox messages",
-            Family::clone(&published),
-        );
-        registry.register("consumer_paused", "1 in an outage", Gauge::clone(&paused));
-        registry.register("dead_letters", "Parked messages", Gauge::clone(&parked));
-        registry.register_with_unit(
-            "event_oldest_waiting",
-            "Age of the oldest message that waits",
-            Unit::Seconds,
-            Gauge::clone(&oldest),
-        );
-        registry.register_with_unit(
-            "outbox_oldest_waiting",
-            "Age of the oldest message in the outbox",
-            Unit::Seconds,
-            Gauge::clone(&outbox),
-        );
-        Self {
-            registry: Arc::new(registry),
-            consumed,
-            ack_failures,
-            published,
-            paused,
-            parked,
-            oldest,
-            outbox,
-        }
-    }
+    processed: Counter<u64>,
+    duration: Histogram<f64>,
+    ack_failures: Counter<u64>,
+    published: Counter<u64>,
+    paused: Gauge<u64>,
+    dead_letters: Gauge<u64>,
+    message_age: Gauge<f64>,
+    outbox_age: Gauge<f64>,
 }
 
 impl Metrics {
-    pub(crate) fn record_consumed(&self, topic: &str, outcome: &'static str, elapsed: Duration) {
-        let topic = topic.to_owned();
-        self.consumed
-            .get_or_create(&MessageLabels { topic, outcome })
-            .observe(elapsed.as_secs_f64());
+    /// Creates the instruments.
+    #[must_use]
+    pub fn new(meter: &Meter) -> Self {
+        let counter = |name, unit| meter.u64_counter(name).with_unit(unit).build();
+        let count = |name, unit| meter.u64_gauge(name).with_unit(unit).build();
+        let age = |name| meter.f64_gauge(name).with_unit("s").build();
+        Self {
+            processed: counter("catalog.message.processed", "{message}"),
+            duration: meter
+                .f64_histogram("messaging.process.duration")
+                .with_unit("s")
+                .with_boundaries(SECONDS.to_vec())
+                .build(),
+            ack_failures: counter("catalog.message.ack_failures", "{message}"),
+            published: counter("catalog.event.published", "{event}"),
+            paused: count("catalog.consumer.paused", "1"),
+            dead_letters: count("catalog.dead_letter.count", "{message}"),
+            message_age: age("catalog.message.age"),
+            outbox_age: age("catalog.outbox.age"),
+        }
+    }
+
+    pub(crate) fn record_processed(&self, topic: &str, outcome: &'static str, elapsed: Duration) {
+        let attributes = labels(topic, outcome);
+        self.processed.add(1, &attributes);
+        self.duration.record(elapsed.as_secs_f64(), &attributes);
     }
 
     pub(crate) fn record_ack_failure(&self) {
-        self.ack_failures.inc();
+        self.ack_failures.add(1, &[]);
     }
 
-    pub(crate) fn record_published(&self, outcome: &'static str) {
-        self.published
-            .get_or_create(&OutcomeLabels { outcome })
-            .inc();
+    pub(crate) fn record_published(&self, topic: &str, outcome: &'static str) {
+        self.published.add(1, &labels(topic, outcome));
     }
 
     pub(crate) fn set_paused(&self, paused: bool) {
-        self.paused.set(i64::from(paused));
+        self.paused.record(paused.into(), &[]);
     }
 
-    pub(crate) fn set_oldest_waiting(&self, age: Duration) {
-        self.oldest.set(age.as_secs_f64());
+    pub(crate) fn set_message_age(&self, age: Duration) {
+        self.message_age.record(age.as_secs_f64(), &[]);
     }
 
     pub(crate) fn set_outbox_age(&self, age: Duration) {
-        self.outbox.set(age.as_secs_f64());
+        self.outbox_age.record(age.as_secs_f64(), &[]);
     }
 
-    pub(crate) fn set_parked(&self, parked: u64) {
-        self.parked.set(i64::try_from(parked).unwrap_or(i64::MAX));
+    pub(crate) fn set_dead_letters(&self, count: u64) {
+        self.dead_letters.record(count, &[]);
     }
+}
 
-    /// Renders the metrics in the Prometheus text format.
-    ///
-    /// # Errors
-    ///
-    /// Fails when a metric cannot be formatted.
-    pub fn encode(&self) -> Result<String, fmt::Error> {
-        let mut text = String::new();
-        prometheus_text::encode(&mut text, &self.registry)?;
-        Ok(text)
-    }
+fn labels(topic: &str, outcome: &'static str) -> [KeyValue; 2] {
+    [
+        KeyValue::new("messaging.destination.name", topic.to_owned()),
+        KeyValue::new("outcome", outcome),
+    ]
 }

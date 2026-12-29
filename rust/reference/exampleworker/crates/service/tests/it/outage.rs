@@ -21,13 +21,14 @@ async fn a_long_outage_parks_nothing_and_every_event_is_processed() {
         }
         sleep(HOUR * 2).await;
         assert!(!fixture.health.is_ready());
-        let metrics = fixture.metrics.encode().unwrap();
-        assert!(metrics.contains("consumer_paused 1"), "{metrics}");
+        let paused = || fixture.meters.read("catalog.consumer.paused", &[]);
+        assert_eq!(paused(), [": 1"]);
         assert_eq!(fixture.broker.depth(), 20, "messages stay in the broker");
         fixture.store.down.store(false, SeqCst);
         // The longest wait between two checks.
         sleep(Duration::from_secs(61)).await;
         assert!(fixture.health.is_ready());
+        assert_eq!(paused(), [": 0"]);
     };
     tokio::join!(fixture.consume_for(HOUR * 3), story);
 

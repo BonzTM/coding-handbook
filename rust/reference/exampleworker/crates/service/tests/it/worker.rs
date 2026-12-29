@@ -11,10 +11,11 @@ use exampleworker::{
     messaging::{Broker, Message},
     nats::Nats,
 };
+use serde_json::Value;
 use sqlx::PgPool;
 use tokio::time::{sleep, timeout};
 
-use crate::fakes::created;
+use crate::fakes::{created, deleted};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -52,6 +53,7 @@ impl Setup {
             .env("NATS_URL", self.nats.url.as_str())
             .env("NATS_CONSUMER", &self.nats.consumer)
             .env("OUTBOX_INTERVAL", "100ms")
+            .env("SHUTDOWN_DRAIN_DELAY", "50ms")
             .args(args)
             .stdout(Stdio::piped());
         command
@@ -100,8 +102,19 @@ async fn an_event_passes_through_the_worker_and_sigterm_drains(pool: PgPool) {
     };
     let id = format!("{widget}-invalid");
     broker.publish(&id, &invalid).await.unwrap();
+    // No event can follow a deletion.
+    let (gone, again) = (format!("{widget}-gone"), format!("{widget}-again"));
+    broker
+        .publish(&gone, &deleted(&gone, &gone, 1))
+        .await
+        .unwrap();
+    let rejected = created(&again, &gone, 2, "Again");
+    broker.publish(&again, &rejected).await.unwrap();
+    let parked = "SELECT count(*) > 0 FROM dead_letters WHERE class = 'permanent'";
+    wait_for(&pool, parked).await;
     wait_for(&pool, "SELECT EXISTS (SELECT FROM catalog_entries)").await;
-    wait_for(&pool, "SELECT EXISTS (SELECT FROM dead_letters)").await;
+    let parked = "SELECT count(*) > 0 FROM dead_letters WHERE class = 'invalid'";
+    wait_for(&pool, parked).await;
     wait_for(&pool, "SELECT NOT EXISTS (SELECT FROM outbox_events)").await;
     let settled = async {
         while !broker.oldest_waiting().await.unwrap().is_zero() {
@@ -113,6 +126,15 @@ async fn an_event_passes_through_the_worker_and_sigterm_drains(pool: PgPool) {
     let pid = worker.0.id().to_string();
     let killed = Command::new("kill").args(["-TERM", &pid]).status();
     assert!(killed.unwrap().success());
-    assert!(logs.any(|line| line.unwrap().contains("draining")));
-    assert!(worker.0.wait().unwrap().success());
+    let last: Vec<_> = logs.map(Result::unwrap).collect();
+    assert!(worker.0.wait().unwrap().success(), "{last:#?}");
+    assert!(last.iter().any(|line| line.contains("draining")));
+    let mut records = last
+        .iter()
+        .map(|line| -> Value { serde_json::from_str(line).unwrap() });
+    let record = records.find(|record| record["event_id"] == again.as_str());
+    let record = record.unwrap();
+    assert_eq!(record["message"], "event parked");
+    assert_eq!(record["event_type"], rejected.topic);
+    assert_eq!(record["event_subject"], gone.as_str());
 }

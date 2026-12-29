@@ -28,6 +28,8 @@ const STUCK_LIMIT: Duration = Duration::from_secs(30);
 pub struct OutboxMessage {
     /// Event id, which the broker uses to drop a second publish.
     pub id: String,
+    /// Entity that the event is about, for the log.
+    pub subject: String,
     /// Message to publish.
     pub message: Message,
 }
@@ -118,6 +120,7 @@ impl<O: Outbox, B: Broker> Relay<O, B> {
             Ok(progress) => progress,
             Err(error) => {
                 error!(
+                    error_type = "storage",
                     error = &error as &dyn Error,
                     "outbox scan failed; will retry"
                 );
@@ -140,12 +143,12 @@ impl<O: Outbox, B: Broker> Relay<O, B> {
         } else {
             Progress::More
         };
-        for OutboxMessage { id, message } in messages {
+        for next in messages {
             if Instant::now() >= end || stop.is_cancelled() {
                 progress = Progress::More;
                 break;
             }
-            if !self.settle(&mut batch, &id, &message).await? {
+            if !self.settle(&mut batch, &next).await? {
                 progress = Progress::Done;
                 break;
             }
@@ -156,16 +159,12 @@ impl<O: Outbox, B: Broker> Relay<O, B> {
 
     /// Publishes one message and marks the result. Returns whether the relay can
     /// go on with the next message.
-    async fn settle(
-        &self,
-        batch: &mut O::Batch,
-        id: &str,
-        message: &Message,
-    ) -> Result<bool, StoreError> {
+    async fn settle(&self, batch: &mut O::Batch, next: &OutboxMessage) -> Result<bool, StoreError> {
+        let (id, message) = (next.id.as_str(), &next.message);
         let published = within(self.broker.publish(id, message)).await;
         let Err(failure) = published else {
             batch.sent(id).await?;
-            self.metrics.record_published("sent");
+            self.metrics.record_published(&message.topic, "sent");
             return Ok(true);
         };
         // The error does not show whether the broker is down. A message that the
@@ -178,12 +177,15 @@ impl<O: Outbox, B: Broker> Relay<O, B> {
             (false, false) => "failed",
         };
         warn!(
+            error_type = "broker",
             error = &failure as &dyn Error,
             event_id = id,
+            event_type = message.topic,
+            event_subject = next.subject,
             outcome,
             "publish failed"
         );
-        self.metrics.record_published(outcome);
+        self.metrics.record_published(&message.topic, outcome);
         Ok(parked)
     }
 }

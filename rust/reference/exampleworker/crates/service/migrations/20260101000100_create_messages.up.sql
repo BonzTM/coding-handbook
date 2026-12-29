@@ -17,6 +17,7 @@ CREATE TABLE outbox_events (
     position   BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     id         TEXT        NOT NULL UNIQUE,
     topic      TEXT        NOT NULL,
+    subject    TEXT        NOT NULL,
     body       BYTEA       NOT NULL,
     refusals   INTEGER     NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()

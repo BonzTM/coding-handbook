@@ -38,11 +38,12 @@ impl Outbox for PgStore {
         }
         allow_slow_broker(&mut tx).await?;
         let messages = sqlx::query!(
-            "SELECT id, topic, body FROM outbox_events ORDER BY position LIMIT $1",
+            "SELECT id, topic, subject, body FROM outbox_events ORDER BY position LIMIT $1",
             i64::from(limit.get()),
         )
         .map(|row| OutboxMessage {
             id: row.id,
+            subject: row.subject,
             message: Message {
                 topic: row.topic,
                 body: row.body,

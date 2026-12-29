@@ -23,6 +23,8 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+use crate::meters::Meters;
+
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap()
 }
@@ -282,7 +284,7 @@ impl EventStore for FakeStore {
 pub(crate) struct Fixture {
     pub(crate) broker: FakeBroker,
     pub(crate) store: FakeStore,
-    pub(crate) metrics: Metrics,
+    pub(crate) meters: Meters,
     pub(crate) health: Health,
 }
 
@@ -305,7 +307,7 @@ impl Fixture {
         let consumer = Consumer {
             broker: self.broker.clone(),
             store: Arc::new(self.store.clone()),
-            metrics: self.metrics.clone(),
+            metrics: Metrics::new(&self.meters.meter()),
             health: self.health.clone(),
         };
         let stop = CancellationToken::new();

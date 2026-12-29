@@ -20,8 +20,10 @@ async fn a_redelivered_event_is_applied_once() {
 
     assert_eq!(fixture.store.name("w1").as_deref(), Some("One"));
     assert_eq!(fixture.broker.depth(), 0);
-    let metrics = fixture.metrics.encode().unwrap();
-    assert!(metrics.contains(r#"outcome="duplicate""#), "{metrics}");
+    let outcomes = fixture
+        .meters
+        .read("catalog.message.processed", &["outcome"]);
+    assert_eq!(outcomes, ["duplicate: 1", "processed: 1"]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -45,7 +47,10 @@ async fn an_event_that_always_fails_is_parked_and_later_events_continue() {
         fixture.consume_for(LONG).await;
 
         assert_eq!(fixture.store.classes(), ["exhausted"], "{fault:?}");
-        assert_eq!(lock(&fixture.store.state).letters[0].message, bad);
+        let letter = lock(&fixture.store.state).letters[0].clone();
+        assert_eq!(letter.message, bad);
+        // The message of a panic can quote data.
+        assert!(!letter.reason.contains("store bug"), "{}", letter.reason);
         let key = EventKey::parse("/widgets", "bad").unwrap();
         assert_eq!(lock(&fixture.store.state).attempts[&key], 5);
         assert_eq!(fixture.store.name("w2").as_deref(), Some("Two"));

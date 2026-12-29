@@ -1,24 +1,28 @@
 //! Process entry point. Parses configuration and reports the exit status.
 
-use std::process::ExitCode;
+use std::{error::Error, process::ExitCode};
 
 use clap::Parser;
 use exampleworker::config::Cli;
+use tracing::{dispatcher, error};
 
 #[tokio::main]
 async fn main() -> ExitCode {
     // The future of a whole process is too large for the stack.
-    match Box::pin(exampleworker::run(Cli::parse())).await {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            #[expect(
-                clippy::print_stderr,
-                reason = "startup can fail before logging is configured"
-            )]
-            {
-                eprintln!("exampleworker: {error:#}");
-            }
-            ExitCode::FAILURE
+    let Err(failure) = Box::pin(exampleworker::run(Cli::parse())).await else {
+        return ExitCode::SUCCESS;
+    };
+    if dispatcher::has_been_set() {
+        let error: &(dyn Error + 'static) = failure.as_ref();
+        error!(error_type = "process", error, "process failed");
+    } else {
+        #[expect(
+            clippy::print_stderr,
+            reason = "startup can fail before logging is configured"
+        )]
+        {
+            eprintln!("exampleworker: {failure:#}");
         }
     }
+    ExitCode::FAILURE
 }

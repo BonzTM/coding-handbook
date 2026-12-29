@@ -11,6 +11,7 @@ mod auth;
 mod cli;
 mod contract;
 mod issuer;
+mod meters;
 mod postgres;
 mod process;
 mod server;

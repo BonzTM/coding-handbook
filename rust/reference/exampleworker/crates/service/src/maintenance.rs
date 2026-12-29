@@ -30,16 +30,28 @@ pub(crate) async fn observe_backlog<B: Broker, S: EventStore + Outbox>(
     ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
     while stop.run_until_cancelled(ticks.tick()).await.is_some() {
         match broker.oldest_waiting().await {
-            Ok(age) => metrics.set_oldest_waiting(age),
-            Err(error) => warn!(error = &error as &dyn Error, "cannot read the backlog"),
+            Ok(age) => metrics.set_message_age(age),
+            Err(error) => warn!(
+                error_type = "broker",
+                error = &error as &dyn Error,
+                "cannot read the backlog"
+            ),
         }
         match store.age().await {
             Ok(age) => metrics.set_outbox_age(age),
-            Err(error) => warn!(error = &error as &dyn Error, "cannot read the outbox"),
+            Err(error) => warn!(
+                error_type = "storage",
+                error = &error as &dyn Error,
+                "cannot read the outbox"
+            ),
         }
         match store.parked().await {
-            Ok(parked) => metrics.set_parked(parked),
-            Err(error) => warn!(error = &error as &dyn Error, "cannot count dead letters"),
+            Ok(parked) => metrics.set_dead_letters(parked),
+            Err(error) => warn!(
+                error_type = "storage",
+                error = &error as &dyn Error,
+                "cannot count dead letters"
+            ),
         }
     }
 }
@@ -61,7 +73,11 @@ pub(crate) async fn purge_inbox(store: PgStore, stop: CancellationToken) {
                     }
                 }
                 Err(error) => {
-                    warn!(error = &error as &dyn Error, "purge failed; will retry");
+                    warn!(
+                        error_type = "storage",
+                        error = &error as &dyn Error,
+                        "purge failed; will retry"
+                    );
                     break;
                 }
             }

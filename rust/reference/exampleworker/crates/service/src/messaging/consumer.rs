@@ -95,7 +95,12 @@ impl<B: Broker, S: EventStore> Consumer<B, S> {
                 }
                 Err(error) => {
                     failures = failures.saturating_add(1);
-                    error!(error = &error as &dyn Error, failures, "receive failed");
+                    error!(
+                        error_type = "broker",
+                        error = &error as &dyn Error,
+                        failures,
+                        "receive failed"
+                    );
                     pause(failures, &stop).await;
                 }
             }
@@ -110,10 +115,15 @@ impl<B: Broker, S: EventStore> Consumer<B, S> {
             otel.name = format!("process {topic}"),
             otel.kind = "consumer",
             messaging.message.id = field::Empty,
+            event_id = field::Empty,
+            event_type = topic,
+            event_subject = field::Empty,
+            trace_id = field::Empty,
+            span_id = field::Empty,
         );
         let (outcome, flow) = self.handle(delivery).instrument(span).await;
         self.metrics
-            .record_consumed(&topic, outcome, started.elapsed());
+            .record_processed(&topic, outcome, started.elapsed());
         flow
     }
 
@@ -127,6 +137,8 @@ impl<B: Broker, S: EventStore> Consumer<B, S> {
         };
         let span = Span::current();
         span.record("messaging.message.id", event.key.id());
+        span.record("event_id", event.key.id());
+        span.record("event_subject", event.widget.widget());
         telemetry::continue_trace(&span, traceparent.as_deref());
 
         match timeout(STORE_LIMIT, self.store.begin_attempt(&event.key)).await {
@@ -166,7 +178,8 @@ impl<B: Broker, S: EventStore> Consumer<B, S> {
             Ok(Ok(Ok(applied))) => Ok(applied),
             Ok(Ok(Err(ApplyError::Rejected(rule)))) => Err(Failure::Rejected(rule.to_string())),
             Ok(Ok(Err(ApplyError::Store(error)))) => Err(Failure::Retry(chain(&error))),
-            Ok(Err(panicked)) => Err(Failure::Retry(panicked.to_string())),
+            // The error holds the message of the panic, which can quote data.
+            Ok(Err(_)) => Err(Failure::Retry("the attempt panicked".to_owned())),
             Err(_) => Err(Failure::Retry("the attempt exceeded 10 s".to_owned())),
         }
     }
@@ -189,7 +202,13 @@ impl<B: Broker, S: EventStore> Consumer<B, S> {
             return self.park(delivery, Some(key), class, reason).await;
         }
         let delay = WAITS.delay(attempt, rand::random());
-        warn!(attempt, ?delay, reason, "attempt failed; will retry");
+        warn!(
+            error_type = "attempt",
+            error_message = reason,
+            attempt,
+            ?delay,
+            "attempt failed; will retry"
+        );
         self.give_back(delivery, delay).await;
         ("retry", Flow::Continue)
     }
@@ -202,8 +221,10 @@ impl<B: Broker, S: EventStore> Consumer<B, S> {
     ) -> Handled {
         let answers = self.store_answers().await;
         warn!(
+            error_type = "storage",
             error = error as &dyn Error,
-            answers, "storage refused the bookkeeping"
+            answers,
+            "storage refused the bookkeeping"
         );
         if answers {
             // Only this message has a problem, so only this message waits.
@@ -234,7 +255,11 @@ impl<B: Broker, S: EventStore> Consumer<B, S> {
             Err(slow) => return self.bookkeeping_failed(delivery, &slow).await,
         }
         let class = class.as_str();
-        error!(class, reason = letter.reason, "event parked");
+        error!(
+            error_type = class,
+            error_message = letter.reason,
+            "event parked"
+        );
         self.settle(delivery, class).await
     }
 
@@ -243,7 +268,11 @@ impl<B: Broker, S: EventStore> Consumer<B, S> {
     async fn settle(&self, delivery: B::Delivery, outcome: &'static str) -> Handled {
         if let Err(error) = delivery.ack().await {
             self.metrics.record_ack_failure();
-            warn!(error = &error as &dyn Error, "acknowledge failed");
+            warn!(
+                error_type = "broker",
+                error = &error as &dyn Error,
+                "acknowledge failed"
+            );
         }
         (outcome, Flow::Continue)
     }
@@ -252,7 +281,11 @@ impl<B: Broker, S: EventStore> Consumer<B, S> {
     /// its own timeout.
     async fn give_back(&self, delivery: B::Delivery, delay: Duration) {
         if let Err(error) = delivery.give_back(delay).await {
-            warn!(error = &error as &dyn Error, "return failed");
+            warn!(
+                error_type = "broker",
+                error = &error as &dyn Error,
+                "return failed"
+            );
         }
     }
 
@@ -268,7 +301,10 @@ impl<B: Broker, S: EventStore> Consumer<B, S> {
             if checks == 0 {
                 self.health.set(false);
                 self.metrics.set_paused(true);
-                error!("storage does not answer; consumption pauses");
+                error!(
+                    error_type = "storage",
+                    "storage does not answer; consumption pauses"
+                );
             }
             checks = checks.saturating_add(1);
             if !pause(checks, stop).await {

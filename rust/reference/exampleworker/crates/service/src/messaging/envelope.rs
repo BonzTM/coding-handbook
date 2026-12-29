@@ -127,6 +127,7 @@ pub fn encode(
     let topic = kind.to_owned();
     Ok(OutboxMessage {
         id,
+        subject: event.widget.widget().to_owned(),
         message: Message { topic, body },
     })
 }

@@ -22,15 +22,12 @@ use exampleservice_core::{
 };
 use http_body_util::BodyExt;
 use jiff::Timestamp;
-use opentelemetry::metrics::MeterProvider;
-use opentelemetry_sdk::metrics::{
-    InMemoryMetricExporter, SdkMeterProvider,
-    data::{AggregatedMetrics, HistogramDataPoint, MetricData, ScopeMetrics},
-};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
 use uuid::Uuid;
+
+use crate::meters::Meters;
 
 /// A fixed instant, and identifiers that count up.
 #[derive(Debug, Default)]
@@ -79,8 +76,7 @@ impl Reply {
 pub(crate) struct App {
     router: Router,
     pub(crate) draining: CancellationToken,
-    meters: SdkMeterProvider,
-    exported: InMemoryMetricExporter,
+    meters: Meters,
 }
 
 impl App {
@@ -93,14 +89,12 @@ impl App {
         authenticator: Authenticator,
         flags: &[&str],
     ) -> Self {
-        let exported = InMemoryMetricExporter::default();
-        let meters = SdkMeterProvider::builder();
-        let meters = meters.with_periodic_exporter(exported.clone()).build();
+        let meters = Meters::default();
         let draining = CancellationToken::new();
         let state = AppState {
             widgets: Arc::new(WidgetService::new(store, Arc::new(Fixed::default()))),
             authenticator: Arc::new(authenticator),
-            metrics: Metrics::new(&meters.meter("test")),
+            metrics: Metrics::new(&meters.meter()),
             storage: Arc::new(StorageCheck::default()),
             draining: draining.clone(),
         };
@@ -108,25 +102,19 @@ impl App {
             router: router(state, &config(flags).http),
             draining,
             meters,
-            exported,
         }
     }
 
     /// Returns one line for each series of the request metric, such as
     /// `GET /widgets/{id} 404: 1`.
     pub(crate) fn request_counts(&self) -> Vec<String> {
-        self.meters.force_flush().unwrap();
-        let exports = self.exported.get_finished_metrics().unwrap();
-        let scopes = exports.last().unwrap().scope_metrics();
-        let mut metrics = scopes.flat_map(ScopeMetrics::metrics);
-        let metric = metrics.find(|metric| metric.name() == "http.server.request.duration");
-        let AggregatedMetrics::F64(MetricData::Histogram(durations)) = metric.unwrap().data()
-        else {
-            panic!("the durations must be a histogram");
-        };
-        let mut lines: Vec<_> = durations.data_points().map(series).collect();
-        lines.sort();
-        lines
+        let attributes = [
+            "http.request.method",
+            "http.route",
+            "http.response.status_code",
+        ];
+        self.meters
+            .read("http.server.request.duration", &attributes)
     }
 
     pub(crate) fn local<S: WidgetStore>(store: S) -> Self {
@@ -162,21 +150,6 @@ impl App {
     pub(crate) async fn create(&self, key: &str, body: &str) -> Reply {
         self.send(create_request(key, body)).await
     }
-}
-
-fn series(point: &HistogramDataPoint<f64>) -> String {
-    let value = |name: &str| {
-        let mut attributes = point.attributes();
-        let found = attributes.find(|attribute| attribute.key.as_str() == name);
-        found.map_or("-".to_owned(), |attribute| attribute.value.to_string())
-    };
-    format!(
-        "{} {} {}: {}",
-        value("http.request.method"),
-        value("http.route"),
-        value("http.response.status_code"),
-        point.count()
-    )
 }
 
 pub(crate) fn create_request(key: &str, body: &str) -> Request<Body> {

@@ -7,6 +7,7 @@ mod database;
 mod environment;
 mod parse;
 mod secrets;
+mod shutdown;
 mod telemetry;
 
 use std::{
@@ -25,6 +26,7 @@ pub use self::{
     database::{DatabaseConfig, DatabaseLimits, LimitSource},
     environment::Environment,
     secrets::{Lookup, from_process},
+    shutdown::ShutdownConfig,
     telemetry::{LogFormat, TelemetryConfig},
 };
 
@@ -99,9 +101,8 @@ pub struct ConfigArgs {
     outbox_batch: NonZeroU32,
     #[command(flatten)]
     telemetry: TelemetryConfig,
-    /// Time allowed for running work after a stop signal.
-    #[arg(long, env = "SHUTDOWN_GRACE", default_value = "15s", value_parser = duration)]
-    shutdown_grace: Duration,
+    #[command(flatten)]
+    shutdown: ShutdownConfig,
 }
 
 /// Validated settings.
@@ -121,8 +122,8 @@ pub struct Config {
     pub outbox_batch: NonZeroU32,
     /// Log and trace settings.
     pub telemetry: TelemetryConfig,
-    /// Time allowed for running work after a stop signal.
-    pub shutdown_grace: Duration,
+    /// Time budgets of a stop.
+    pub shutdown: ShutdownConfig,
 }
 
 impl Config {
@@ -140,7 +141,7 @@ impl Config {
             outbox_interval: args.outbox_interval,
             outbox_batch: args.outbox_batch,
             telemetry: args.telemetry,
-            shutdown_grace: args.shutdown_grace,
+            shutdown: args.shutdown,
         })
     }
 }

@@ -8,6 +8,7 @@ mod consumer;
 mod envelope;
 mod relay;
 mod store;
+mod trace;
 
 pub use broker::{Broker, BrokerError, Delivery, Message};
 pub use consumer::{Consumer, Health};
@@ -15,3 +16,4 @@ pub use envelope::{CONSUMED, decode, encode};
 pub(crate) use relay::BROKER_LIMIT;
 pub use relay::{Outbox, OutboxBatch, OutboxMessage, Relay};
 pub use store::{Applied, ApplyError, Attempt, DeadLetter, EventStore, FailureClass, StoreError};
+pub(crate) use trace::current_traceparent;
