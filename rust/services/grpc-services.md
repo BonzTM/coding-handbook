@@ -4,6 +4,8 @@ gRPC defaults for services that need a typed contract, streaming, or clients in 
 
 ## Default Approach
 
+The [platform](../../platform/operations.md#metrics) owns the metric name. The [security contract](../../platform/security.md) owns tokens and audit.
+
 - Use `tonic` with `prost`.
 - Write the contract first, under `api/<package>/v1/`.
 - Generate code in a build script. Do not commit the output.
@@ -22,7 +24,7 @@ Generated code has its own crate so that its lint exceptions do not spread. Othe
 
 ### Code Generation
 
-[`build.rs`](../reference/examplegrpc/crates/api/build.rs) compiles the contract with `protox`, a Protobuf compiler written in Rust. Contributors and container builds then need no `protoc`. The output goes to `OUT_DIR`, so it always matches the `.proto` file.
+[`build.rs`](../reference/examplegrpc/crates/api/build.rs) compiles the contract with `protox`, a Protobuf compiler written in Rust. Contributors and container builds then need no `protoc`. The output goes to `OUT_DIR`, so it always matches the `.proto` file. This is why Rust does not commit generated code, as other languages do.
 
 If your organization already runs `buf`, add `buf lint` and `buf breaking` to CI. They check style and compatibility. They do not replace the build script.
 
@@ -33,13 +35,14 @@ If your organization already runs `buf`, add `buf lint` and `buf breaking` to CI
 - Never reuse or renumber a field. Reserve the numbers and names of removed fields.
 - Start each enum with an `_UNSPECIFIED = 0` value and reject it on input.
 - Use `google.protobuf.Timestamp` for instants.
+- Mark each method that changes nothing with `option idempotency_level = NO_SIDE_EFFECTS;`. The server audits every other method.
 - `proto3` cannot tell an unset number from zero. Use `optional` when the difference matters, or give zero a documented meaning.
 
 ### Server Methods
 
 A method reads the caller from the request extensions, parses the message into a `core` command, calls one use case, and maps the result. [`widgets.rs`](../reference/examplegrpc/crates/service/src/grpc/widgets.rs) shows three.
 
-Return `Unauthenticated` when the caller is missing. The method then fails closed if someone removes the interceptor.
+Return `Unauthenticated` when the caller is missing. The method then fails closed if someone removes the authentication layer.
 
 ### Status Mapping
 
@@ -68,7 +71,7 @@ Build the detail with `tonic-types`. Clients can then map violations to form fie
 
 ### Cross-Cutting Layers
 
-An `Interceptor` is synchronous and sees only metadata. Use it for authentication that needs no I/O. Use a `tower` or `axum` layer for logs, metrics, panics, and anything asynchronous. `Routes::into_axum_router()` lets you use `axum` middleware on gRPC routes.
+Use a `tower` or `axum` layer. An `Interceptor` is synchronous, so it cannot wait for a signing key. [`authenticate.rs`](../reference/examplegrpc/crates/service/src/grpc/authenticate.rs) covers every path that is not on its list of public ones, so a new service needs a token by default. `Routes::into_axum_router()` lets you use `axum` middleware on gRPC routes.
 
 ### Transport Security
 
@@ -77,14 +80,16 @@ An `Interceptor` is synchronous and sees only metadata. Use it for authenticatio
 - A certificate that cannot be read stops startup. The server never falls back to plaintext.
 - Set `ServerTlsConfig::timeout`. Without it, a client that connects and sends nothing holds its connection.
 - A client certificate identifies a workload. It does not identify a user. Authorize users with a token.
+- The server reads its certificate once. After a rotation, restart it. A mesh does this for you.
 
 ### Health, Reflection, And Metrics
 
-- Register `tonic-health` for clients and load balancers. Set the service to not serving when draining starts.
-- Then clear the health entries. That ends open `Watch` streams. One watcher would otherwise hold up the drain until the grace period ends.
+- Register `tonic-health` for clients and load balancers. Set the service to not serving when draining starts. The server still answers calls during the drain delay.
+- After that delay, clear the health entries. That ends open `Watch` streams. One watcher would otherwise hold up the drain until the grace period ends.
+- Do not log or count health checks.
 - Point Kubernetes probes at the HTTP port. Its native gRPC probe cannot present a client certificate, so it fails with mutual TLS.
 - Keep reflection off by default. It publishes the whole contract to anyone who can connect.
-- Serve `/livez`, `/readyz`, and `/metrics` over HTTP on a separate port that only the platform reaches.
+- Serve `/livez` and `/readyz` over HTTP on a separate port that only the platform reaches.
 
 ### Connections And Load Balancing
 
@@ -104,7 +109,7 @@ One HTTP/2 connection carries many calls, so a connection-level load balancer se
 - A handler that returns generated types from `core`.
 - `Status::internal(error.to_string())`. It sends internal detail to the client.
 - A flat `INVALID_ARGUMENT` text for a form with five fields.
-- A method name taken from the request path as a metric label. Accept only names from the contract's descriptors, as [`observe.rs`](../reference/examplegrpc/crates/service/src/grpc/observe.rs) does. The status code is not enough, because authentication can answer before routing.
+- A method name taken from the request path as a metric attribute. Accept only names from the descriptors of the contract, as [`contract.rs`](../reference/examplegrpc/crates/service/src/grpc/contract.rs) does. The status code is not enough, because authentication can answer before routing.
 - Default message limits left unreviewed. `tonic` accepts 4 MiB.
 - A channel created for each call. Create one and clone it.
 
@@ -116,6 +121,7 @@ One HTTP/2 connection carries many calls, so a connection-level load balancer se
 - A test proves that a call that times out is still counted.
 - A test opens a health watch, stops the server, and sees it end.
 - A test connects without starting a TLS handshake and is disconnected.
+- [`process.rs`](../reference/examplegrpc/crates/service/tests/it/process.rs) reads the access and audit records of the built binary.
 - A smoke test works against a local server:
 
 ```bash

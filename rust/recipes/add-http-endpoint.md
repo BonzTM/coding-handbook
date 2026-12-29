@@ -14,18 +14,19 @@ Use this when a feature adds or changes one HTTP route.
 
 1. Write the use case in `core`. Take `&Principal` first and call `require(Role::...)` before anything else.
 2. Add its tests in `crates/core/tests/`, including the wrong role and another tenant.
-3. Define request and response types in the HTTP module. Derive `Deserialize` or `Serialize` there only.
-4. Write the handler: parse into `core` types, call the use case, convert the result.
-5. Register the route next to the others. It then inherits every layer.
-6. If the use case has a new failure, add it to the match in `error.rs` with a stable `code`.
-7. For a list, add a cursor and a clamped page size. For a create, follow [add-idempotent-write.md](add-idempotent-write.md).
+3. Define request and response types in the HTTP module, with `rename_all = "camelCase"` and `ToSchema`. Derive `Deserialize` or `Serialize` there only.
+4. Write the handler: parse into `core` types, call the use case, convert the result. Report all invalid fields together.
+5. Describe it with `#[utoipa::path]`, and add it to `openapi.rs`. Run `make openapi` and review the change.
+6. Register the route next to the others. It then inherits every layer.
+7. If the use case has a new failure, add it to the match in `error.rs` with a stable `code`.
+8. For a list, add a cursor and a page size. For a create, follow [add-idempotent-write.md](add-idempotent-write.md).
 
 ## Invariants
 
 - The handler contains no SQL and no business rule.
-- Every failure uses the shared error body.
+- Every failure is a problem document.
 - `core` performs the authorization.
-- The route template is the metric label.
+- The route template is the metric attribute.
 
 ## Proof
 

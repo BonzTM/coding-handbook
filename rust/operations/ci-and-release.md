@@ -1,6 +1,6 @@
 # CI And Release
 
-One gate for people and machines, and a release process with no manual steps to forget.
+One gate for people and machines, and a release without manual steps. The [platform](../../platform/operations.md#release-evidence) owns the evidence of a release.
 
 ## Default Approach
 
@@ -18,13 +18,12 @@ One gate for people and machines, and a release process with no manual steps to 
 
 Every command uses `--locked`. Warnings are errors.
 
-A separate job runs `make sqlx-check` and `make test-db` with a PostgreSQL container. Make both jobs required. The gate alone does not test SQL.
+A separate job runs `make test-integration` with a PostgreSQL container. Make both jobs required. The gate alone does not test SQL. An API adds `make openapi-breaking`.
 
 ### Pipeline Rules
 
 - CI calls the Makefile. It does not repeat the commands.
 - `rust-toolchain.toml` selects the compiler. CI does not name a version.
-- Pin third-party actions to a commit. Give the workflow read-only permissions.
 - Cache with `Swatinem/rust-cache`. It keeps dependencies and skips your own crates.
 - Tools have pinned versions in the Makefile and install into `.tools/`.
 - A flaky test is a defect. Do not add a retry.
@@ -49,8 +48,10 @@ Raise the toolchain within a few weeks of each release. Rust supports only the l
 
 1. Set the version in `[workspace.package]` and update the changelog in one pull request.
 2. Merge it. Tag the merge commit `v1.2.3`.
-3. [The release workflow](../templates/github-workflows-release.yml) checks that the tag matches the manifest, runs the gate, and pushes the image.
-4. Deploy that image. Do not build another.
+3. [The release workflow](../templates/github-workflows-release.yml) checks that the commit is on `main` and that the tag matches the manifest. It runs the gate, builds once, scans, pushes, and attests the SBOM and the provenance.
+4. Deploy the digest that the workflow prints. Do not build another image.
+
+In a suite, the tag is `<service>/v1.2.3`. The comment at the top of the workflow names the two lines to change.
 
 For a command line tool, set `CARGO_PROFILE_RELEASE_TRIM_PATHS=object` in the release job when its manifest must stay readable by older versions of Cargo.
 

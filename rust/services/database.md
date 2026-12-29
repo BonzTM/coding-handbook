@@ -22,8 +22,8 @@ Use the function form, `sqlx::query(...)`, only when the statement is built at r
 
 - Select the columns you need. Never write `SELECT *`.
 - Read a row into a private struct, then convert it through the checked constructors of `core`. A corrupt row fails there and nowhere else.
-- Map a unique violation to `AlreadyExists` with `DatabaseError::is_unique_violation`. Compare SQLSTATE codes for other cases. Never compare messages.
-- Wrap every other failure in one `Unavailable` variant with the source.
+- Map a violation by the name of its constraint: `refused.constraint() == Some("widgets_tenant_name_key")`. Never compare messages.
+- Wrap every other failure in one `Unavailable` variant with a [`DbFault`](../reference/exampleservice/crates/service/src/db/fault.rs). It keeps the SQLSTATE and the constraint. The text of the server quotes the refused value.
 
 ### Connection Pool
 
@@ -50,13 +50,13 @@ Behind PgBouncer in transaction mode:
 3. Give the `migrate` command a URL that goes to PostgreSQL directly. Migrations take a session lock, which transaction mode breaks.
 4. Keep PgBouncer's [`max_prepared_statements`](https://www.pgbouncer.org/config.html) above zero. SQLx uses prepared statements.
 
-`/metrics` reports open, idle, and maximum connections. Alert when idle stays at zero.
+The metric `db.client.connection.count` reports idle and used connections. Alert when idle stays at zero.
 
 ### Transactions
 
 - Begin a transaction where several writes must succeed together. Usually that is one method of the store trait.
 - Dropping it rolls it back, so `?` is safe. `commit()` is the only explicit step.
-- Never call a remote service inside a transaction. It holds locks while it waits.
+- Never call a remote service inside a transaction. It holds locks while it waits. The [outbox relay](eventing-and-messaging.md#publish) is the one exception.
 - Keep the store trait at the level of use cases. `create(new)` inserts the widget and its idempotency record together. Two separate methods would let a caller forget one.
 - For a read-then-write, use `SELECT ... FOR UPDATE`, or an update that checks a version column. The default isolation level does not protect you.
 - With `SERIALIZABLE`, retry on SQLSTATE `40001`.
@@ -66,8 +66,14 @@ Behind PgBouncer in transaction mode:
 - Create one with `make migration NAME=<name>`. It writes an up file and a down file.
 - Never edit a migration that has run anywhere. SQLx stores its checksum and refuses to start.
 - `sqlx::migrate!()` embeds the files in the binary. `<binary> migrate` applies them.
-- In production, a job applies migrations before the rollout. `DB_MIGRATE_ON_STARTUP` is for local work.
-- Give the job a role that can change the schema. Give the service a role that cannot.
+- A job applies migrations before the rollout. The service never does.
+- The job has its own database user, which owns the schema. The user of the service cannot change it. Run this once as the migration user, or the service gets "permission denied" on each new table:
+
+  ```sql
+  ALTER DEFAULT PRIVILEGES IN SCHEMA public
+      GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO orders_app;
+  ```
+
 - Follow the expand and contract steps in [../foundations/contracts-and-compatibility.md](../foundations/contracts-and-compatibility.md#database-changes).
 
 Locks cause most migration outages:
@@ -84,7 +90,15 @@ Every table that holds tenant data has `tenant_id` first in its primary key and 
 
 ### TLS
 
-SQLx uses `sslmode=prefer` by default. That mode falls back to plaintext without an error. Set `sslmode=verify-full` in every environment except a local one. The service logs a warning when the mode does not verify the server.
+SQLx uses `sslmode=prefer` by default, which falls back to plaintext without an error. The service refuses to start with another mode than `verify-full` outside development and test. Set `sslrootcert` for a private authority.
+
+### Lists
+
+Write two statements for a list, one for the first page and one after a cursor. A condition such as `$2 IS NULL OR (created_at, id) > ($2, $3)` can get a plan that reads every row of the tenant.
+
+### Purging
+
+Delete old rows in batches with a `LIMIT` in a subquery, until a batch is not full. One large delete holds its locks for a long time and can reach the statement limit each time.
 
 ### Outbox
 
@@ -99,6 +113,7 @@ If a write must also publish an event, insert the event into an outbox table in 
 - `fetch_all` on an unbounded table. Use a limit, or `fetch` as a stream.
 - Database tests against SQLite.
 - A migration that drops a column the running version still reads.
+- Migrations applied by every replica at startup.
 - A long transaction that waits for user input or a queue.
 
 ## Verification And Proof
@@ -110,6 +125,7 @@ make test-db      # behavior against a real server
 
 - A test applies, reverts, and reapplies every migration.
 - A test runs the same request concurrently and counts the rows.
+- `the_migration_user_owns_the_schema` applies the migrations and uses the tables with two different users.
 - `EXPLAIN` shows an index scan for each query on a table that grows.
 
 ## Where To Go Next

@@ -26,7 +26,7 @@ The only way to create a type with a rule. It returns an error for invalid input
 The crate with the domain's types, rules, use cases, and traits. It does no I/O. See [foundations/crate-and-module-design.md](foundations/crate-and-module-design.md).
 
 ## Cursor
-Opaque text that marks a position in a sorted list. See [services/http-services.md](services/http-services.md#lists).
+Opaque text that marks a position in a sorted list. See [services/http-services.md](../platform/http-contract.md#lists).
 
 ## Dead letter
 An event that was set aside after it could not be processed. See [services/eventing-and-messaging.md](services/eventing-and-messaging.md).

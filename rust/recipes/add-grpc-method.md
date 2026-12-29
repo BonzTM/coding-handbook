@@ -12,13 +12,14 @@ Use this when a feature adds or changes one method of a gRPC service.
 
 ## Steps
 
-1. Add the method and its own request and response messages to the contract. Use new field numbers. Document the errors in a comment.
+1. Add the method and its own request and response messages to the contract. Use new field numbers. Document the errors in a comment. If the method changes nothing, set `idempotency_level = NO_SIDE_EFFECTS`. Otherwise it is audited.
 2. Build. The compiler now reports the missing trait method.
 3. Write the use case in `core` with `&Principal` as its first argument, and test it there.
 4. Implement the method: read the caller, parse, call, map.
-5. Return field failures through `from_validation`, so clients get a `BadRequest` detail.
-6. For a list, use `page_size` and `page_token`. Zero means the default size.
-7. If the package is new, register its service and set its health status.
+5. In a write, add `Changed(id)` to the extensions of the response. The audit record then names the resource.
+6. Return field failures through `from_validation`, so clients get a `BadRequest` detail.
+7. For a list, use `page_size` and `page_token`. Zero means the default size, and a negative size is an error.
+8. If the package is new, register its service and set its health status.
 
 ## Invariants
 

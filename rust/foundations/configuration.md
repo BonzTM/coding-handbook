@@ -1,10 +1,10 @@
 # Configuration
 
-Configuration rules for programs that fail at startup instead of failing in use.
+How a program reads its settings once and refuses to start with a bad one. The [names](../../platform/operations.md#configuration-names) of shared settings are the same in every language.
 
 ## Default Approach
 
-Read configuration once, in `config.rs`, with `clap`. Every setting is a command line flag that also reads an environment variable. Precedence is flag, then environment variable, then default.
+Read configuration in the `config` module, with `clap`. Every setting is a flag that also reads an environment variable. Precedence is flag, then variable, then default.
 
 ```rust
 /// Time allowed to produce a response.
@@ -12,56 +12,52 @@ Read configuration once, in `config.rs`, with `clap`. Every setting is a command
 request_timeout: Duration,
 ```
 
-One attribute gives you the name, default, parser, error message, and `--help` text. You need no separate configuration library.
+One attribute gives the name, default, parser, error message, and `--help` text. You need no other configuration library.
 
 ### Parse Into A Type That Cannot Be Wrong
 
-Convert the raw arguments once into a validated `Config`. [`config.rs`](../reference/exampleservice/crates/service/src/config.rs) shows both halves.
+Convert the raw arguments once into a validated `Config`. [`config/mod.rs`](../reference/exampleservice/crates/service/src/config/mod.rs) shows both halves.
 
-- Use types that reject bad values: `SocketAddr`, `NonZeroU32`, `Url`, `PathBuf`, and enums with `ValueEnum`.
+- Use types that reject bad values: `IpAddr`, `NonZeroU32`, `Url`, `PathBuf`, and enums with `ValueEnum`.
 - Write durations with a unit, such as `15s`. A bare `15` is rejected.
-- Model settings that belong together as an enum. `AuthConfig::Jwks` holds an issuer, audience, and URL. The code cannot see a half-configured state.
-- Validate relationships in `TryFrom`. The error names the variable the operator must set.
+- Model settings that belong together as an enum. `AuthConfig::Tokens` holds an issuer, an audience, and the source of the keys, so the code never sees half of them.
+- Check settings that depend on each other in one place. The inner limit must be the shorter one: lock before statement, request before shutdown grace. The error names the variable to set.
 - Load only what a command needs. `migrate` works without identity settings.
 
 ### Safe By Default
 
-The default must be the safe choice. An unsafe mode needs an explicit value and logs a warning at startup.
+The default is the safe choice. `APP_ENV` is `production` when it is missing, and only `development` and `test` accept an unsafe value.
 
-| Setting | Default | Explicit opt-out |
+| Setting | Default | Unsafe value |
 |---|---|---|
-| identity | verify tokens | `AUTH_MODE=local-dev` |
+| identity | verify tokens | `AUTH_ENABLED=false` |
 | storage | PostgreSQL | `STORAGE=memory` |
-| gRPC transport | mutual TLS | `TLS_MODE=plaintext` |
+| database TLS | `sslmode=verify-full` | any other mode |
+| gRPC transport | mutual TLS | `TLS_MODE=plaintext`. It warns in every environment, because a mesh can encrypt. |
 | gRPC reflection | off | `GRPC_REFLECTION=true` |
 
-A service started with no configuration must refuse to run. It must not run open.
+A service without configuration refuses to run. It must not run open.
 
 ### Secrets
 
-- Wrap each secret in `secrecy::SecretString`. Its `Debug` output is redacted and its memory is cleared on drop.
-- Set `hide_env_values = true`. Without it, `--help` prints the current value.
-- Pass secrets as environment variables or mounted files. A command line argument is visible in the process list.
-- Discard a parser's error when it can quote the secret. A database URL is the usual case.
+- A secret has no flag, because the process list shows arguments. [`config/secrets.rs`](../reference/exampleservice/crates/service/src/config/secrets.rs) reads the variable, and `--help` names it.
+- Wrap it in `secrecy::SecretString`. `Debug` prints it as redacted, and dropping it clears the memory.
+- An empty secret counts as missing. An empty variable is a common deployment mistake.
+- Discard the error of a parser that can quote the secret, such as the one for a database URL.
 - Check whether a parsed type hides the secret too. The `Debug` output of `PgConnectOptions` contains the password.
-- Treat an empty secret as missing. An empty variable is a common deployment mistake.
-- Call `expose_secret()` at the single point of use.
+- Call `expose_secret()` only where the value is used.
 
 ### Feature Flags
 
-Use a typed boolean or enum setting. Changing it means a restart, and that is acceptable for most rollouts.
+Use a typed setting. A change means a restart, which suits most rollouts.
 
-If a value must change at run time, keep an immutable snapshot in `tokio::sync::watch` or `RwLock<Arc<Flags>>`. Validate the new snapshot before you replace the old one. Keep the old one when validation fails.
+If a value must change at run time, keep a snapshot in `tokio::sync::watch`. Validate the new one first, and keep the old one when it is invalid.
 
-Every flag is temporary. Record who removes it and when. Delete the losing branch with the flag. A flag service is an external dependency and needs a decision record.
+Record who removes a flag and when. Delete the losing branch with it. A flag service is an external dependency and needs a decision record.
 
 ### Documentation
 
-- Commit `.env.example` with every key, a safe value, and one comment line.
-- `--help` is the authoritative list. Keep `.env.example` equal to it.
-- Never commit `.env`. The template `.gitignore` excludes it.
-
-Compare the two lists with:
+`--help` is the authoritative list. Commit `.env.example` with the same keys, safe values, and one comment line each. Never commit `.env`. Compare the lists:
 
 ```bash
 diff <(cargo run -q -- --help | grep -oE '\[env: [A-Z_]+' | sed 's/.*: //' | sort -u) \
@@ -70,27 +66,22 @@ diff <(cargo run -q -- --help | grep -oE '\[env: [A-Z_]+' | sed 's/.*: //' | sor
 
 ### Clap Details
 
-- Argument ids default to the field name and must be unique across flattened groups. When two groups both have `max_connections`, set `id = "..."` on one. A debug build panics at startup if you forget.
-- `required_if_eq` ignores default values. Check conditional requirements in `TryFrom`.
-- Clap quotes a value that its parser rejects. Validate a secret in `TryFrom`, where you write the message.
-- When a type has both `From<String>` and `FromStr`, clap uses `From`. For `EnvFilter`, that conversion drops directives it cannot read. Name the strict one: `value_parser = EnvFilter::from_str`.
+- An argument id is the field name and must be unique across flattened groups. Set `id = "..."` or `long = "..."` when two groups share a name. Otherwise a debug build panics at startup.
+- `required_if_eq` ignores default values. Check conditional requirements in your own code.
+- When a type has both `From<String>` and `FromStr`, clap uses `From`. For `EnvFilter`, that drops directives it cannot read. Name the strict one: `value_parser = EnvFilter::from_str`.
 
 ## Common Mistakes And Forbidden Patterns
 
-- `std::env::var` outside `config.rs`. `core` rejects it by lint.
-- A default that disables a security control.
+- `std::env::var` outside the `config` module. A lint rejects it in `core`.
 - A malformed value that silently becomes the default.
 - `Option<String>` passed deep into the program and checked at first use.
 - Settings in a `static` or `LazyLock`.
-- `std::env::set_var` in a test. It is `unsafe` in the 2024 edition because it races with other threads. Pass flags to the parser or start a child process.
+- `std::env::set_var` in a test. It is `unsafe` in the 2024 edition, because it races with other threads. `Cli::parse_flags` ignores the environment. For everything else, start a child process.
 
 ## Verification And Proof
 
-- Unit tests cover each custom parser at its limits.
-- Process tests in [`cli.rs`](../reference/exampleservice/crates/service/tests/it/cli.rs) prove that defaults refuse to start, flags override the environment, and secrets never appear in output.
-- `<binary> check-config` validates a deployment's settings without serving.
+- Unit tests cover each parser at its limits, and each unsafe value without `APP_ENV`.
+- [`cli.rs`](../reference/exampleservice/crates/service/tests/it/cli.rs) proves that defaults refuse to start, flags override variables, and no secret appears in output.
+- `<binary> check-config` validates a deployment without serving.
 
-## Where To Go Next
-
-- Adding a key: [../recipes/add-config-key.md](../recipes/add-config-key.md)
-- Secret sources and rotation: [../operations/security.md](../operations/security.md#secrets)
+Add a key with [add-config-key.md](../recipes/add-config-key.md).

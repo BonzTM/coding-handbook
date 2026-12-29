@@ -1,6 +1,6 @@
 # Errors And Logging
 
-Error types, panic policy, and structured logging rules that keep failures actionable.
+Error types, panics, and structured logs that keep failures actionable.
 
 ## Default Approach
 
@@ -11,7 +11,7 @@ Return `Result` for anything that can fail in normal operation. Add context wher
 | Code | Error type | Reason |
 |---|---|---|
 | `core` and libraries | an enum or struct with `thiserror` | callers match on it |
-| startup, `main`, and command line tools | `anyhow::Error` with `.context(...)` | nobody matches on it; a person reads it |
+| startup, `main`, command line tools | `anyhow::Error` with `.context(...)` | a person reads it |
 | an HTTP or gRPC handler | the transport's error type, built from the `core` error | one mapping to status and code |
 
 Do not return `anyhow::Error` from a library. Callers cannot match on it.
@@ -20,63 +20,62 @@ Do not return `anyhow::Error` from a library. Callers cannot match on it.
 
 [`error.rs`](../reference/exampleservice/crates/core/src/error.rs) shows the shape.
 
-- Name variants after outcomes the caller can act on: `NotFound`, `AlreadyExists`, `InProgress`. Do not name them after the library that failed.
-- Wrap an infrastructure failure in one variant with a boxed `#[source]`. The domain then does not expose `sqlx::Error`, and the log still shows the cause.
-- Write messages in lower case without a final period. Do not repeat the source's message. The logger prints the whole chain.
+- Name variants after outcomes the caller can act on: `NotFound`, `NameTaken`, `InProgress`. Do not name them after the library that failed.
+- Wrap an infrastructure failure in one variant with a boxed `#[source]`. The domain then does not expose `sqlx::Error`.
+- Write messages in lower case without a final period. Do not repeat the message of the source. The logger prints the whole chain.
 - Mark public error enums `#[non_exhaustive]`.
-- Give one operation one error type. Avoid a single enum for the whole program, because its callers must handle variants that cannot occur.
-- Never put a secret or personal data in an error. Errors travel to places you did not plan for.
+- Give one operation one error type. The callers of a single enum for the whole program must handle variants that cannot occur.
+
+### Keep Data Out Of Errors
+
+The text of a library error can quote data: the value that PostgreSQL refused, the token that did not parse, the JSON value of a wrong type. Errors reach logs, traces, dead letters, and dashboards.
+
+- Convert a database error to [`DbFault`](../reference/exampleservice/crates/service/src/db/fault.rs) where it enters the program. It keeps the SQLSTATE and the constraint.
+- Give a token failure one of a few fixed reasons. See [`auth/mod.rs`](../reference/exampleservice/crates/service/src/auth/mod.rs).
+- Call `without_url()` on an error of `reqwest` when the URL can hold an identifier.
+- Do not use the text of a `JoinError`. It holds the message of the panic.
 
 ### Propagating
 
-- Use `?`. Write `From` for a conversion you need more than once, and `map_err` for a single conversion that adds information.
-- Add context at a boundary: "load signing keys from <url>". Do not add it in every function.
-- Do not discard the source with `map_err(|_| ...)`. The `map_err_ignore` lint reports it. When the source could leak a secret, use `.ok().context(...)` and say why in a comment, as [`db/mod.rs`](../reference/exampleservice/crates/service/src/db/mod.rs) does for the database URL.
-- To ignore a result on purpose, write `drop(result)` with a comment that explains why it is safe.
+- Use `?`. Write `From` for a conversion you need more than once, and `map_err` for one that adds information.
+- Add context at a boundary, such as "load the signing keys", not in every function.
+- Do not discard the source with `map_err(|_| ...)`. The `map_err_ignore` lint reports it. When the source can quote data, use `.ok().context(...)` and say why in a comment.
+- To ignore a result on purpose, write `drop(result)` with the reason in a comment.
 
 ### Panics
 
-A panic means the program has a bug. It is not a way to report bad input.
+A panic means a bug. It is not a way to report bad input.
 
-- The lints reject `unwrap`, `expect`, `panic!`, `todo!`, and slice indexing outside tests.
-- When a failure is truly impossible, restructure so the type shows it. If you cannot, use `#[expect(clippy::expect_used, reason = "...")]` with `expect("why this holds")`.
-- Tests may panic freely.
-
-At run time:
-
-- HTTP and gRPC layers catch a panic per request and return an opaque 500. Other requests continue.
-- A panic in a background task ends that task. The supervisor sees it through `JoinSet` and stops the process, so the platform restarts it. See [async-and-cancellation.md](async-and-cancellation.md#supervision).
-- The panic hook writes the panic to the log with its location. Without the hook, it goes to standard error as plain text.
+- The lints reject `unwrap`, `expect`, `panic!`, `todo!`, and slice indexing outside tests. Tests may panic.
+- When a failure is truly impossible, restructure so that the type shows it. If you cannot, use `#[expect(clippy::expect_used, reason = "...")]`.
+- HTTP and gRPC layers catch a panic per request and return an opaque answer. Other requests continue.
+- A panic in a long-running task stops the process, so the platform restarts it. See [supervision](async-and-cancellation.md#supervision).
+- The panic hook writes a JSON record with the location. Without it, the panic goes to standard error as plain text. The hook logs only a literal message, because a formatted one can hold any value.
 - Never use `catch_unwind` for control flow.
-
-Alert on panics. Each one is a defect, even when the client only saw a 500.
+- Alert on panics. Each one is a defect, even when the client only saw a 500.
 
 ### Structured Logging
 
-Use `tracing`. Write one JSON object per line in production and text on a terminal.
+Use `tracing`: JSON lines in production, text on a terminal. The [platform](../../platform/operations.md#logs) owns the field names.
 
 ```rust
-warn!(attempt, delay = ?delay, "attempt failed; will retry");
+error!(error_type = "storage", error = &error as &dyn Error, "purge failed; will retry");
 ```
 
 - Keep the message constant and put values in fields. You can then search for the message.
-- Record an error as a field with its type: `error = &error as &dyn std::error::Error`. The JSON output includes the source chain.
-- Open one span per request or message and put `request_id`, route, and `trace_id` on it. Events inside the span carry them.
-- Use `#[instrument(skip_all, fields(...))]` and name the fields you want. Without `skip_all` it records every argument, including secrets and large bodies.
-- Do not install a subscriber in a library. Only the binary does that.
+- Pass an error as `&dyn Error`. The JSON layer writes it with its sources as `error_message`. Add `error_type`.
+- Open one span per request or message with `request_id` or `event_id`. Records inside carry its fields.
+- Use `#[instrument(skip_all, fields(...))]`. Without `skip_all`, it records every argument.
+- Only the binary installs a subscriber, never a library.
 
 | Level | Meaning |
 |---|---|
 | `error` | the service failed and someone may need to act |
-| `warn` | the service recovered or runs in an unsafe mode |
-| `info` | lifecycle and one line per request |
+| `warn` | the service recovered, or runs in an unsafe mode |
+| `info` | lifecycle, and one line per request |
 | `debug` | detail for a developer, off in production |
 
 A rejected request is `info`. The client's mistake is not your error.
-
-### One Place Renders And Logs
-
-Handlers return an error value. They do not log it. In [`http/error.rs`](../reference/exampleservice/crates/service/src/http/error.rs), the `render` layer logs each failure once and writes the response body. It also covers failures that no handler produced, such as a timeout, an oversized body, or an unknown route.
 
 ## Common Mistakes And Forbidden Patterns
 
@@ -87,18 +86,13 @@ Handlers return an error value. They do not log it. In [`http/error.rs`](../refe
 - `.ok()` or `.unwrap_or_default()` that hides a failure nobody sees.
 - `println!` or `dbg!` in a service.
 - Values formatted into the message: `info!("created {id}")`.
-- A `Debug` print of a request or configuration struct that holds a secret.
+- A `Debug` print of a request or a configuration that holds a secret.
 
 ## Verification And Proof
 
 - A test covers each mapping from a `core` error to a status and code.
-- A test proves that a storage failure returns an opaque body and that the body omits the cause. See `server_faults_stay_opaque` in [`widgets.rs`](../reference/exampleservice/crates/service/tests/it/widgets.rs).
-- A process test reads the real log stream and checks its fields. See [`process.rs`](../reference/exampleservice/crates/service/tests/it/process.rs).
+- `server_faults_stay_opaque` in [`widgets.rs`](../reference/exampleservice/crates/service/tests/it/widgets.rs) proves that the body omits the cause.
+- `a_database_error_names_its_code_and_no_data` in [`postgres.rs`](../reference/exampleservice/crates/service/tests/it/postgres.rs) sends a marked value and does not find it in the error.
+- [`process.rs`](../reference/exampleservice/crates/service/tests/it/process.rs) reads the real log and checks its fields.
 
-WARNING: Do not assert on logs by installing a scoped subscriber in a parallel test. `tracing` caches filter decisions for the whole process, so such tests fail at random. Run the binary and read its output.
-
-## Where To Go Next
-
-- Wire format of errors: [serialization.md](serialization.md#error-responses)
-- Metrics and traces: [../operations/observability.md](../operations/observability.md)
-- What must never be logged: [../operations/data-handling.md](../operations/data-handling.md)
+WARNING: Do not assert on logs with a scoped subscriber in a parallel test of the service. `tracing` caches filter decisions for the whole process, so such tests fail at random. Run the binary and read its output.

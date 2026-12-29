@@ -1,6 +1,6 @@
 # Resilience
 
-How a service behaves when a dependency is slow, failing, or overloaded.
+How a service behaves when a dependency is slow, failing, or overloaded. [Deadlines](../../platform/operations.md#deadlines) has the shared budgets.
 
 ## Default Approach
 
@@ -13,91 +13,57 @@ Add protections in this order. Stop when the risk is covered.
 
 ### Timeouts
 
-- Give every call to another system a time limit. A call without one can hold a task, a connection, and a pool slot forever.
+- A call without a limit can hold a task, a connection, and a pool slot for ever.
 - Set one deadline for the whole operation. Attempts and waits must fit inside it.
-- Order the limits from the inside out: lock wait, pool wait, statement or outbound attempt, request, shutdown grace, platform grace. Each one is shorter than the next.
+- Order the limits from the inside out. Each one is shorter than the next: lock wait 2 s, pool wait 3 s, statement 5 s, request 10 s, shutdown grace 15 s, platform grace 30 s. The configuration checks the pairs that it can see.
 - `reqwest` has no timeout by default. Set `connect_timeout` and `timeout` when you build the client.
-
-The references use these values. Change them with your own measurements.
-
-| Limit | Default |
-|---|---|
-| lock wait | 2 s |
-| pool wait | 3 s |
-| statement | 5 s |
-| request | 10 s |
-| shutdown grace | 15 s |
-| platform grace | 30 s |
+- Do not put `timeout` around work that must be recorded, such as a transaction that has already sent something. It drops the commit too. Check the elapsed time between two steps.
 
 ### Retries
 
-Retry only when both are true: the operation is safe to repeat, and the failure can go away.
+Retry only when the operation is safe to repeat and the failure can go away.
 
 | Retry | Do not retry |
 |---|---|
-| connection refused or reset, timeout, 502, 503, 504, 429 | any other 4xx, invalid data |
+| connection refused or reset, timeout, 429, 502, 503, 504 | any other status, invalid data |
 | a read, or a write with an idempotency key | a write without one |
 
 - Use exponential backoff with full jitter.
-- Limit the attempts and the total time. The check for the end of an outage in an event consumer is the one exception. See [../services/eventing-and-messaging.md](../services/eventing-and-messaging.md#consume).
+- Limit the attempts and the total time. The check for the end of an outage in an event consumer is the one exception. See [eventing-and-messaging.md](../services/eventing-and-messaging.md#consume).
 - Honor `Retry-After`.
 - Retry in one layer. Three layers with three attempts each make 27 calls.
 - Count retries in a metric. A rising count is an early warning.
 
-[../recipes/add-external-client.md](../recipes/add-external-client.md) has a complete client. Write the loop by hand. It is about ten lines, and every rule is visible.
+Write the loop by hand. It is about ten lines, and every rule is visible. [add-external-client.md](../recipes/add-external-client.md) has a complete client.
 
 ### Limiting Work
 
-An overloaded service must refuse work quickly. A queue that grows makes every request slow.
+An overloaded service must refuse work quickly. A queue makes every request slow.
 
-The HTTP reference already limits connections, body size, request time, and pool size. To also limit concurrent requests:
-
-```rust
-let limited = router.layer(
-    ServiceBuilder::new()
-        .layer(HandleErrorLayer::new(async |_: BoxError| StatusCode::SERVICE_UNAVAILABLE))
-        .layer(LoadShedLayer::new())
-        .layer(GlobalConcurrencyLimitLayer::new(limit)),
-);
-```
-
-`LoadShedLayer` rejects a request at once when the limit is reached. Without it, requests wait. Send `Retry-After` with the 503.
-
-Do not apply this layer to the probes. Set the limit from a load test.
-
-### Rate Limits
-
-- Prefer the gateway. It sees all replicas.
-- In the process, use `governor` with a key for each caller or tenant. Limit how many keys it holds.
-- Return 429 with `Retry-After`.
-
-### Bulkheads
-
-Give each dependency its own client, limit, and timeout. A `Semaphore` in front of a slow dependency keeps it from using every task.
+- [`protect.rs`](../reference/exampleservice/crates/service/src/http/protect.rs) rejects a request at once with 503 and `Retry-After` when `HTTP_MAX_CONCURRENT_REQUESTS` are in progress. The probes do not count. Set the limit from a load test.
+- Prefer the gateway for rate limits, because it sees all replicas. In the process, use `governor` with a key for each caller, limit how many keys it holds, and return 429 with `Retry-After`.
+- Give each dependency its own client, limit, and timeout. A `Semaphore` in front of a slow one keeps it from using every task.
 
 ### Circuit Breakers
 
-Timeouts, limits, and a retry budget cover most cases. Add a breaker when a dependency fails for minutes at a time and each attempt is expensive. Record the decision. Export its state as a metric.
+Timeouts, limits, and a retry budget cover most cases. Add a breaker when a dependency fails for minutes at a time and each attempt is expensive. Record the decision, and export its state as a metric.
 
 ### Degrading
 
-Decide for each dependency what the service does without it:
+Decide for each dependency what the service does without it, and write it in the [runbook](../templates/runbook.md).
 
 | Dependency | When it fails |
 |---|---|
 | primary database | return 503 and leave the rotation |
+| identity provider | known keys work for up to 24 hours |
 | cache | read from the source |
 | recommendations, enrichment | return the response without them |
 | audit store | decide per action; a regulated write may have to fail |
 
-Write the choice in the [runbook](../templates/runbook.md).
-
 ## Common Mistakes And Forbidden Patterns
 
 - A client built with `Client::new()` and no timeout.
-- A retry of a `POST` without an idempotency key.
-- A fixed delay between attempts.
-- A retry loop that ignores the caller's deadline.
+- A fixed delay between attempts, or a loop that ignores the caller's deadline.
 - An unbounded channel or queue.
 - A timeout longer than the caller's own.
 - `tokio::time::timeout` around `spawn_blocking`. The timeout returns, and the work continues.
@@ -106,11 +72,6 @@ Write the choice in the [runbook](../templates/runbook.md).
 
 - A test calls a server that never answers and checks the elapsed time.
 - A test counts the attempts and checks that the last error is returned.
-- A test sends more requests than the limit and sees fast 503 responses.
+- `a_request_over_the_limit_is_rejected_at_once` in [`widgets.rs`](../reference/exampleservice/crates/service/tests/it/widgets.rs) sees a fast 503.
 - A load test at twice the expected peak shows stable latency for accepted requests.
 - Someone stopped each dependency in a test environment and compared the result with the runbook.
-
-## Where To Go Next
-
-- Cancellation when a timeout fires: [../foundations/async-and-cancellation.md](../foundations/async-and-cancellation.md)
-- Consumer retries: [../services/eventing-and-messaging.md](../services/eventing-and-messaging.md)
