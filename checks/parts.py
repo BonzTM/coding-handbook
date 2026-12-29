@@ -1,9 +1,11 @@
 """Run independent parts of the language gates at the same time.
 
 Each part is a new `./verify` process, so its output stays together. Each one has its own
-temporary folder, because tools such as golangci-lint keep a global lock there.
+temporary folder, because tools such as golangci-lint keep a global lock there. NuGet is the
+exception: its locks protect the package cache that all parts share.
 """
 
+import getpass
 import logging
 import os
 import subprocess
@@ -13,7 +15,7 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 
 PARALLEL = 3
 
@@ -35,6 +37,12 @@ class Result:
     seconds: float
 
 
+def nuget_scratch() -> str:
+    """Return the one lock folder of NuGet. The default is the folder that NuGet uses on Linux."""
+    default = Path(gettempdir()) / f"NuGetScratch{getpass.getuser()}"
+    return os.environ.get("NUGET_SCRATCH") or str(default)
+
+
 def run_part(root: Path, part: Part) -> Result:
     logging.info("start %s", part)
     started = time.monotonic()
@@ -43,7 +51,7 @@ def run_part(root: Path, part: Part) -> Result:
         done = subprocess.run(  # noqa: S603 -- this script with names from the registry
             command,
             cwd=root,
-            env=os.environ | {"TMPDIR": scratch},
+            env=os.environ | {"TMPDIR": scratch, "NUGET_SCRATCH": nuget_scratch()},
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             check=False,

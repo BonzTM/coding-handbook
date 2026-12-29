@@ -4,6 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 from threading import Barrier
+from unittest.mock import patch
 
 from checks.identity import check_identity
 from checks.parts import PARALLEL, Part, Result, run_languages, run_part
@@ -60,6 +61,22 @@ class PartTests(Scratch):
             self.assertEqual(result.code, code)
             self.assertIn("['go', '--part', 'package/a']", result.output)
             self.assertFalse(Path(result.output.split()[0]).exists())
+
+    def test_parts_share_the_lock_folder_of_nuget(self) -> None:
+        self.write(
+            "verify", 'import os\nprint(os.environ["TMPDIR"], os.environ["NUGET_SCRATCH"])\n'
+        )
+        for given in ("", "/given/scratch"):
+            with (
+                self.subTest(given=given),
+                patch.dict("os.environ", {"NUGET_SCRATCH": given}),
+                self.assertLogs(level="INFO"),
+            ):
+                runs = [run_part(self.root, Part("c#", name)).output.split() for name in "ab"]
+                self.assertNotEqual(runs[0][0], runs[1][0])
+                self.assertEqual(runs[0][1], runs[1][1])
+                self.assertFalse(runs[0][1].startswith(runs[0][0]))
+                self.assertEqual(runs[0][1], given or runs[0][1])
 
     def test_an_unknown_part_is_a_failure(self) -> None:
         command = [sys.executable, "-B", str(ROOT / "verify"), "golang", "--part", "package/absent"]

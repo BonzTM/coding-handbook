@@ -12,9 +12,10 @@ from checks.repeat import repeat_language, repeat_tests
 from checks.test_checks import Scratch
 
 ROOT = Path(__file__).resolve().parents[1]
-# Each run takes the next number: mkdir succeeds for one process only.
+# Each run takes the next number. With `set -C` the shell creates a file for one process only.
+# Do not use mkdir: in uutils coreutils (Ubuntu 26.04) it can succeed for two processes.
 SUITE = """n=1
-until mkdir "run-$n" 2>/dev/null; do n=$((n + 1)); done
+until (set -C; : > "run-$n") 2>/dev/null; do n=$((n + 1)); done
 echo "suite log of run $n"
 """
 TESTS = UnitTests("sh suite.sh", r"^FAIL (\S+)", prepare=("test -e suite.sh",))
