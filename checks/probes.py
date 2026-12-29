@@ -7,6 +7,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from xml.sax.saxutils import quoteattr
 
+from checks.commands import run
+
 
 def probe(cwd: Path, command: list[str], failure: str = "", *, source: str = "") -> None:
     result = subprocess.run(  # noqa: S603 -- fixed tool commands and disposable fixture paths
@@ -138,3 +140,8 @@ def check_python(domain: Path) -> None:
         probe(root, command)
         (root / "exampleservice/core/forbidden.py").write_text("import exampleservice.db\n")
         probe(root, command, "Core does not import adapters BROKEN")
+
+
+def check_godot(domain: Path) -> None:
+    """Break examplegame in known ways. Then create a new project and build its release files."""
+    run(domain / "reference", "./probe_gate.sh")

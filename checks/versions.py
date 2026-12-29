@@ -115,8 +115,8 @@ HOMES = (
     ),
     Home(
         "Godot",
-        "godot/templates/github-workflows-ci.yml",
-        r'GODOT_VERSION: "([\d.]+)',
+        "godot/reference/examplegame/tools/pins.env",
+        r"^GODOT_VERSION=([\d.]+)",
         (Use("godot/*project.godot", r'config/features=PackedStringArray\("([\d.]+)', 2),),
         r"\bGodot (\d+(?:\.\d+)*\+?)",
     ),

@@ -41,8 +41,9 @@ Run `./verify all` for the full reference suite, or select one row below. These 
 | `./verify python` | uv from [the service pin](python/reference/exampleservice/pyproject.toml) | Import Linter must reject a Core import of the database adapter. Every YAML file must parse |
 | `./verify csharp` | .NET SDK from [global.json](csharp/templates/global.json), and PowerShell | The API must compile without Infrastructure and reject an endpoint using its concrete type |
 | `./verify typescript` | Node.js from [.nvmrc](typescript/templates/.nvmrc) and npm | A valid inward import passes. Nested, aliased, dynamic, cyclic and ambient process examples must fail |
+| `./verify godot` | Godot from [pins.env](godot/reference/examplegame/tools/pins.env) in `GODOT` or on `PATH`, its export templates, Git LFS and [gdtoolkit](godot/reference/examplegame/requirements-dev.txt) | Ten broken copies of the example must fail, and a missing Godot must stop the gate. A new project must pass and build its release files |
 
-Each command then copies `exampleservice` to a temporary folder and installs the templates over it. The result must pass the language gate, and the source templates must compile.
+Each language command, except `godot`, then copies `exampleservice` to a temporary folder and installs the templates over it. The result must pass the language gate, and the source templates must compile.
 
 Run `./verify <language> --integration` for the database suites only. They need Docker. The Go suite also needs `TEST_DATABASE_DSN`. [CI](.github/workflows/verify.yml) shows a working database.
 

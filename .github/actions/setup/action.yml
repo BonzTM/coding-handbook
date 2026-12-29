@@ -27,3 +27,11 @@ runs:
       with:
         node-version-file: typescript/templates/.nvmrc
         package-manager-cache: false
+    - if: inputs.language == 'godot'
+      shell: bash
+      run: |
+        python3 -m venv "$RUNNER_TEMP/gdtoolkit"
+        "$RUNNER_TEMP/gdtoolkit/bin/pip" install --quiet --require-hashes \
+          -r godot/reference/examplegame/requirements-dev.txt
+        echo "$RUNNER_TEMP/gdtoolkit/bin" >> "$GITHUB_PATH"
+        godot/reference/examplegame/tools/install_godot.sh "$RUNNER_TEMP/godot" >> "$GITHUB_ENV"
