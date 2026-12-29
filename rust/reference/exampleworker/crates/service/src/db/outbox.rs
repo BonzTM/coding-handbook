@@ -2,14 +2,17 @@
 
 use std::{num::NonZeroU32, time::Duration};
 
-use sqlx::{Postgres, Transaction};
+use sqlx::{PgConnection, Postgres, Transaction};
 
 use super::store::{PgStore, failed};
-use crate::messaging::{Broker, Message, Outbox, OutboxBatch, OutboxMessage, StoreError};
+use crate::messaging::{
+    BROKER_LIMIT, Broker, Message, Outbox, OutboxBatch, OutboxMessage, StoreError,
+};
 
 /// Any constant works, as long as no other lock in this database uses it.
 const RELAY_LOCK: i64 = 0x6f75_7462_6f78;
 const MAX_REFUSALS: i32 = 5;
+const IDLE_MARGIN: Duration = Duration::from_secs(9);
 
 /// Outbox rows that this process has locked.
 #[derive(Debug)]
@@ -33,6 +36,7 @@ impl Outbox for PgStore {
         if !locked {
             return Ok(None);
         }
+        allow_slow_broker(&mut tx).await?;
         let messages = sqlx::query!(
             "SELECT id, topic, body FROM outbox_events ORDER BY position LIMIT $1",
             i64::from(limit.get()),
@@ -60,6 +64,21 @@ impl Outbox for PgStore {
         .map_err(failed)?;
         Ok(Duration::from_secs(seconds.unsigned_abs()))
     }
+}
+
+/// Lets the transaction wait for the broker. The shorter idle limit of a role
+/// or a server would end the session between two messages, and the marks of the
+/// batch would be lost.
+async fn allow_slow_broker(tx: &mut PgConnection) -> Result<(), StoreError> {
+    let limit = (BROKER_LIMIT + IDLE_MARGIN).as_millis();
+    sqlx::query_scalar!(
+        "SELECT set_config('idle_in_transaction_session_timeout', $1, true)",
+        format!("{limit}ms"),
+    )
+    .fetch_one(tx)
+    .await
+    .map(|_| ())
+    .map_err(failed)
 }
 
 impl OutboxBatch for PgBatch {
@@ -113,7 +132,8 @@ impl PgStore {
     /// Fails when storage or the broker fails. Nothing is lost then, but some
     /// messages can be published twice.
     pub async fn redrive<B: Broker>(&self, limit: NonZeroU32, broker: &B) -> anyhow::Result<usize> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.begin().await.map_err(failed)?;
+        allow_slow_broker(&mut tx).await?;
         let letters = sqlx::query!(
             "DELETE FROM dead_letters WHERE position IN (
                  SELECT position FROM dead_letters ORDER BY position LIMIT $1 FOR UPDATE)
@@ -121,7 +141,8 @@ impl PgStore {
             i64::from(limit.get()),
         )
         .fetch_all(&mut *tx)
-        .await?;
+        .await
+        .map_err(failed)?;
         for letter in &letters {
             // A consumer that gets the message early waits for this row.
             sqlx::query!(
@@ -130,7 +151,8 @@ impl PgStore {
                 letter.event_id,
             )
             .execute(&mut *tx)
-            .await?;
+            .await
+            .map_err(failed)?;
             let message = Message {
                 topic: letter.topic.clone(),
                 body: letter.body.clone(),
@@ -138,7 +160,7 @@ impl PgStore {
             let id = format!("redrive-{}", letter.position);
             broker.publish(&id, &message).await?;
         }
-        tx.commit().await?;
+        tx.commit().await.map_err(failed)?;
         Ok(letters.len())
     }
 }

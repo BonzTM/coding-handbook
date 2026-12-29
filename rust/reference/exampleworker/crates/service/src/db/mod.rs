@@ -1,11 +1,13 @@
 //! `PostgreSQL` pool, migrations, and the event store.
 
+mod fault;
 mod outbox;
 mod store;
 
 use std::time::Duration;
 
 use anyhow::{Context, ensure};
+pub use fault::DbFault;
 use sqlx::{
     Connection, PgConnection, PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},
@@ -32,6 +34,7 @@ pub async fn connect(config: &DatabaseConfig) -> anyhow::Result<PgPool> {
         .max_lifetime(limits.max_lifetime)
         .connect_with(options)
         .await
+        .map_err(DbFault::from)
         .context("connect to PostgreSQL")?;
     require_limits(&pool).await?;
     Ok(pool)
@@ -52,6 +55,7 @@ async fn require_limits(pool: &PgPool) -> anyhow::Result<()> {
     )
     .fetch_one(pool)
     .await
+    .map_err(DbFault::from)
     .context("read the limits of the database session")?;
     ensure!(
         limits.0 != "0" && limits.1 != "0",
@@ -73,12 +77,15 @@ async fn require_limits(pool: &PgPool) -> anyhow::Result<()> {
 pub async fn migrate(config: &DatabaseConfig) -> anyhow::Result<()> {
     let mut connection = PgConnection::connect_with(&server(config))
         .await
+        .map_err(DbFault::from)
         .context("connect to PostgreSQL")?;
     sqlx::migrate!()
         .run(&mut connection)
         .await
+        .map_err(DbFault::from)
         .context("apply database migrations")?;
-    connection.close().await.context("close the connection")
+    let closed = connection.close().await.map_err(DbFault::from);
+    closed.context("close the connection")
 }
 
 fn server(config: &DatabaseConfig) -> PgConnectOptions {

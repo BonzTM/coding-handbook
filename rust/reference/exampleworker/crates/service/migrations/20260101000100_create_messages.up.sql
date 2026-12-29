@@ -27,7 +27,7 @@ CREATE TABLE dead_letters (
     position   BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     topic      TEXT        NOT NULL,
     body       BYTEA       NOT NULL,
-    class      TEXT        NOT NULL,
+    class      TEXT        NOT NULL CHECK (class IN ('invalid', 'permanent', 'exhausted')),
     reason     TEXT        NOT NULL,
     source     TEXT,
     event_id   TEXT,

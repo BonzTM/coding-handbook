@@ -47,6 +47,9 @@ If every event must be applied, such as an amount to add, a version check is not
 
 - `apply` inserts the event into the outbox in the transaction of the change. No code publishes from a handler.
 - The relay holds an advisory lock for a batch. It stops at the first message that it cannot settle, and scans again at once after a full batch.
+- Do not put `timeout` around a whole batch. It drops the transaction with the marks of the sent messages, and the next scan sends them again. Limit each call to the broker, and check the elapsed time between two messages.
+- The batch sets `idle_in_transaction_session_timeout` for its own transaction. The shorter limit of a role would end the session while the broker is slow.
+- After a failed publish, the relay asks the broker for an answer. NATS does not answer a publish to a denied subject, so a timeout alone does not show an outage.
 - Delete rows by id, not by position. A transaction with a lower position can commit later.
 - Send the event id as the message id. The broker then drops most second copies. The inbox of the consumer drops the others.
 
@@ -85,11 +88,12 @@ Implement `Broker` and `Delivery` for another client. Record the choice in a dec
 - `is_duplicate()` and `mark_processed()` as two calls.
 - An event id, subject, or tenant as a metric label.
 - An in-memory inbox or outbox outside a test.
+- `timeout` around a transaction that has already sent something.
 
 ## Verification And Proof
 
 - [`consumer.rs`](../reference/exampleworker/crates/service/tests/it/consumer.rs) and [`outage.rs`](../reference/exampleworker/crates/service/tests/it/outage.rs) run on a paused clock with a broker double that redelivers. Keep each case for your own store: duplicate, failed attempt, hang, panic, crash, invalid event, failed dead-letter write, late retry, long outage.
-- [`postgres.rs`](../reference/exampleworker/crates/service/tests/it/postgres.rs) proves the rollback, concurrent events of one widget, one relay at a time, and the redrive on a real database.
+- [`postgres.rs`](../reference/exampleworker/crates/service/tests/it/postgres.rs) proves the rollback, concurrent events of one widget, one relay at a time, a slow broker, and the redrive on a real database. [`relay.rs`](../reference/exampleworker/crates/service/tests/it/relay.rs) proves that a slow batch sends nothing twice.
 - [`worker.rs`](../reference/exampleworker/crates/service/tests/it/worker.rs) sends an event through a real broker, the built binary, and a real database.
 
 ```bash

@@ -7,6 +7,7 @@ use exampleworker_core::{
 use jiff::Timestamp;
 use sqlx::{PgConnection, PgPool};
 
+use super::fault::DbFault;
 use crate::{
     messaging::{
         Applied, ApplyError, Attempt, DeadLetter, EventStore, OutboxMessage, StoreError, encode,
@@ -242,5 +243,5 @@ async fn announce(
 }
 
 pub(super) fn failed(error: sqlx::Error) -> StoreError {
-    StoreError(Box::new(error))
+    StoreError(Box::new(DbFault::from(error)))
 }

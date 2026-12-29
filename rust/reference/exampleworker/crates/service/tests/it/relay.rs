@@ -143,11 +143,22 @@ async fn a_broker_outage_keeps_every_message_and_the_order() {
 async fn a_message_that_is_refused_five_times_is_parked() {
     let (outbox, broker) = (outbox(4), FakeBroker::default());
     broker.refuse("1");
-    relay_for(&outbox, &broker, Duration::from_millis(3500)).await;
+    relay_for(&outbox, &broker, Duration::from_secs(10)).await;
     // The refused message still blocks the ones behind it.
     assert_eq!(broker.topics(), ["0"]);
 
-    relay_for(&outbox, &broker, Duration::from_secs(5)).await;
+    relay_for(&outbox, &broker, Duration::from_secs(20)).await;
     assert_eq!(lock(&outbox.0).parked, ["1"]);
     assert_eq!(broker.topics(), ["0", "2", "3"]);
+}
+
+/// A limit that also cancels the commit would send the same messages on every
+/// scan.
+#[tokio::test(start_paused = true)]
+async fn a_slow_broker_ends_a_batch_early_and_nothing_is_sent_twice() {
+    let (outbox, broker) = (outbox(9), FakeBroker::default());
+    broker.set_publish_time(Duration::from_millis(2500));
+    relay_for(&outbox, &broker, Duration::from_mins(1)).await;
+    assert_eq!(broker.topics(), numbers(0..9));
+    assert_eq!(lock(&outbox.0).waiting.len(), 0);
 }

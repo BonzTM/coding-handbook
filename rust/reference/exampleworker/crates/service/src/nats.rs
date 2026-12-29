@@ -12,7 +12,6 @@ use async_nats::{
     jetstream::{
         self, AckKind,
         consumer::{AckPolicy, PullConsumer, pull},
-        context::PublishErrorKind,
         message::PublishMessage,
         stream::{self, RawMessageErrorKind},
     },
@@ -23,7 +22,7 @@ use tracing::{debug, warn};
 
 use crate::{
     config::NatsConfig,
-    messaging::{Broker, BrokerError, CONSUMED, Delivery, Message, PublishError},
+    messaging::{Broker, BrokerError, CONSUMED, Delivery, Message},
 };
 
 const CONNECT_LIMIT: Duration = Duration::from_secs(5);
@@ -152,24 +151,17 @@ impl Broker for Nats {
         }
     }
 
-    async fn publish(&self, id: &str, message: &Message) -> Result<(), PublishError> {
+    async fn publish(&self, id: &str, message: &Message) -> Result<(), BrokerError> {
         let request = PublishMessage::build()
             .payload(message.body.clone().into())
             .message_id(id)
             .header("Content-Type", "application/cloudevents+json");
-        let send = async {
+        limited(async {
             let topic = message.topic.clone();
             self.jetstream.send_publish(topic, request).await?.await
-        };
-        let answer = timeout(CALL_LIMIT, send).await;
-        let answer = answer.map_err(|slow| BrokerError(slow.into()))?;
-        answer.map(|_| ()).map_err(|error| match error.kind() {
-            PublishErrorKind::TimedOut
-            | PublishErrorKind::BrokenPipe
-            | PublishErrorKind::StreamNotFound
-            | PublishErrorKind::MaxAckPending => BrokerError(error.into()).into(),
-            _ => PublishError::Refused(error.into()),
         })
+        .await
+        .map(|_| ())
     }
 
     async fn oldest_waiting(&self) -> Result<Duration, BrokerError> {

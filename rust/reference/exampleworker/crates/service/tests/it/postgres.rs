@@ -2,10 +2,10 @@
 //!
 //! Each test gets its own database.
 
-use std::num::NonZeroU32;
+use std::{num::NonZeroU32, time::Duration};
 
 use exampleworker::{
-    db::PgStore,
+    db::{DbFault, PgStore},
     messaging::{
         Applied, ApplyError, Attempt, Broker, DeadLetter, Delivery, EventStore, FailureClass,
         Message, Outbox, OutboxBatch, decode,
@@ -118,6 +118,26 @@ async fn one_relay_works_at_a_time(pool: PgPool) {
     assert!(store.lock(TEN).await.unwrap().is_some());
 }
 
+/// The server ends a session that waits too long inside a transaction, and the
+/// marks of the batch are lost with it.
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_batch_outlives_the_idle_limit_of_the_session(pool: PgPool) {
+    let short = [("idle_in_transaction_session_timeout", "50ms")];
+    let options = (*pool.connect_options()).clone().options(short);
+    let store = PgStore::new(PgPool::connect_with(options).await.unwrap());
+    let event = event(&created("e1", "w1", 1, "One"));
+    process(&store, &event).await.unwrap();
+
+    let mut batch = store.lock(TEN).await.unwrap().unwrap();
+    let id = batch.take()[0].id.clone();
+    // The broker is slow.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    batch.sent(&id).await.unwrap();
+    batch.commit().await.unwrap();
+    assert_eq!(announced(&store).await.len(), 0);
+}
+
 #[sqlx::test]
 #[ignore = "needs DATABASE_URL"]
 async fn the_fifth_refusal_moves_a_row_to_the_dead_letters(pool: PgPool) {
@@ -179,6 +199,25 @@ async fn only_old_inbox_rows_are_purged(pool: PgPool) {
         .unwrap();
     for (limit, removed) in [(1, 1), (10, 1), (10, 0)] {
         assert_eq!(store.purge_inbox(8, limit).await.unwrap(), removed);
+    }
+}
+
+/// The server quotes the value that it refuses.
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_database_error_names_its_code_and_no_data(pool: PgPool) {
+    for (statement, expected) in [
+        ("SELECT 'marked'::date", "SQLSTATE 22007"),
+        (
+            "INSERT INTO dead_letters (topic, body, class, reason) VALUES ('marked', '', 'marked', '')",
+            "SQLSTATE 23514, constraint dead_letters_class_check",
+        ),
+    ] {
+        let error = sqlx::query(statement).execute(&pool).await.unwrap_err();
+        assert!(format!("{error:?}").contains("marked"), "{error:?}");
+        let fault = DbFault::from(error);
+        assert_eq!(fault.to_string(), expected);
+        assert!(!format!("{fault:?}").contains("marked"));
     }
 }
 

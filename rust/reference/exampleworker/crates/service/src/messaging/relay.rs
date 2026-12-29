@@ -2,19 +2,26 @@
 
 use std::{error::Error, num::NonZeroU32, time::Duration};
 
-use tokio::time::{MissedTickBehavior, error::Elapsed, interval, timeout};
+use tokio::time::{Instant, MissedTickBehavior, error::Elapsed, interval, timeout};
 use tokio_util::sync::CancellationToken;
 use tracing::{error, warn};
 
 use super::{
-    broker::{Broker, Message, PublishError},
+    broker::{Broker, BrokerError, Message},
     store::StoreError,
 };
 use crate::metrics::Metrics;
 
-/// Limit of one batch. The batch holds the relay's lock, and no request waits
-/// for that lock.
-const BATCH_LIMIT: Duration = Duration::from_secs(10);
+/// Time after which a batch sends nothing more and commits. A limit that also
+/// cancelled the commit would send the same messages again on every scan.
+const BATCH_TIME: Duration = Duration::from_secs(10);
+/// Limit of one publish, and of the question to the broker after it.
+const CALL_LIMIT: Duration = Duration::from_secs(3);
+/// Longest time that a batch waits for the broker between two statements.
+pub(crate) const BROKER_LIMIT: Duration = CALL_LIMIT.saturating_mul(2);
+/// Ends a batch when storage hangs. It leaves enough time for the last call and
+/// the commit.
+const STUCK_LIMIT: Duration = Duration::from_secs(30);
 
 /// An event that was stored in the transaction of the change it describes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,8 +87,8 @@ pub struct Relay<O, B> {
 
 /// How a batch ended.
 enum Progress {
-    /// Every message of a full batch is settled. More can wait.
-    Full,
+    /// The batch was full, or its time was over. More can wait.
+    More,
     /// The outbox is empty, locked, or blocked by its first message.
     Done,
 }
@@ -90,8 +97,8 @@ enum Progress {
 enum RelayError {
     #[error(transparent)]
     Store(#[from] StoreError),
-    #[error("the batch exceeded its time limit")]
-    Slow(#[from] Elapsed),
+    #[error("storage did not answer in time")]
+    Stuck(#[from] Elapsed),
 }
 
 impl<O: Outbox, B: Broker> Relay<O, B> {
@@ -101,12 +108,12 @@ impl<O: Outbox, B: Broker> Relay<O, B> {
         let mut ticks = interval(self.interval);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
         while stop.run_until_cancelled(ticks.tick()).await.is_some() {
-            while !stop.is_cancelled() && matches!(self.scan().await, Progress::Full) {}
+            while !stop.is_cancelled() && matches!(self.scan(&stop).await, Progress::More) {}
         }
     }
 
-    async fn scan(&self) -> Progress {
-        let published = timeout(BATCH_LIMIT, self.publish_batch()).await;
+    async fn scan(&self, stop: &CancellationToken) -> Progress {
+        let published = timeout(STUCK_LIMIT, self.publish_batch(stop)).await;
         match published.map_err(RelayError::from).flatten() {
             Ok(progress) => progress,
             Err(error) => {
@@ -122,7 +129,8 @@ impl<O: Outbox, B: Broker> Relay<O, B> {
     /// Stops at the first message that is neither sent nor parked, so a later
     /// message never overtakes it. A crash before the commit publishes the
     /// batch again. Consumers detect that by the event id.
-    async fn publish_batch(&self) -> Result<Progress, RelayError> {
+    async fn publish_batch(&self, stop: &CancellationToken) -> Result<Progress, RelayError> {
+        let end = Instant::now() + BATCH_TIME;
         let Some(mut batch) = self.outbox.lock(self.batch).await? else {
             return Ok(Progress::Done);
         };
@@ -130,18 +138,14 @@ impl<O: Outbox, B: Broker> Relay<O, B> {
         let mut progress = if messages.len() < self.batch.get() as usize {
             Progress::Done
         } else {
-            Progress::Full
+            Progress::More
         };
         for OutboxMessage { id, message } in messages {
-            let settled = match self.broker.publish(&id, &message).await {
-                Ok(()) => {
-                    batch.sent(&id).await?;
-                    self.metrics.record_published("sent");
-                    true
-                }
-                Err(error) => self.settle_failure(&mut batch, &id, &error).await?,
-            };
-            if !settled {
+            if Instant::now() >= end || stop.is_cancelled() {
+                progress = Progress::More;
+                break;
+            }
+            if !self.settle(&mut batch, &id, &message).await? {
                 progress = Progress::Done;
                 break;
             }
@@ -150,24 +154,42 @@ impl<O: Outbox, B: Broker> Relay<O, B> {
         Ok(progress)
     }
 
-    /// Returns whether the relay can go on with the next message.
-    async fn settle_failure(
+    /// Publishes one message and marks the result. Returns whether the relay can
+    /// go on with the next message.
+    async fn settle(
         &self,
         batch: &mut O::Batch,
         id: &str,
-        failure: &PublishError,
+        message: &Message,
     ) -> Result<bool, StoreError> {
+        let published = within(self.broker.publish(id, message)).await;
+        let Err(failure) = published else {
+            batch.sent(id).await?;
+            self.metrics.record_published("sent");
+            return Ok(true);
+        };
+        // The error does not show whether the broker is down. A message that the
+        // broker drops without an answer would otherwise block the outbox for ever.
+        let refused = within(self.broker.oldest_waiting()).await.is_ok();
+        let parked = refused && batch.refused(id, &failure.to_string()).await?;
+        let outcome = match (refused, parked) {
+            (_, true) => "parked",
+            (true, false) => "refused",
+            (false, false) => "failed",
+        };
         warn!(
-            error = failure as &dyn Error,
+            error = &failure as &dyn Error,
             event_id = id,
+            outcome,
             "publish failed"
         );
-        let parked = match failure {
-            PublishError::Refused(source) => batch.refused(id, &source.to_string()).await?,
-            PublishError::Unavailable(_) => false,
-        };
-        let outcome = if parked { "parked" } else { "failed" };
         self.metrics.record_published(outcome);
         Ok(parked)
     }
+}
+
+/// Bounds a call to the broker while the batch holds its transaction.
+async fn within<T>(call: impl Future<Output = Result<T, BrokerError>>) -> Result<T, BrokerError> {
+    let answer = timeout(CALL_LIMIT, call).await;
+    answer.unwrap_or_else(|slow| Err(BrokerError(slow.into())))
 }

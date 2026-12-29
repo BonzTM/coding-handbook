@@ -18,17 +18,6 @@ pub struct Message {
 #[error("the broker failed")]
 pub struct BrokerError(#[source] pub Source);
 
-/// Why a message was not published.
-#[derive(Debug, thiserror::Error)]
-pub enum PublishError {
-    /// The broker answered and does not take this message.
-    #[error("the broker refused the message")]
-    Refused(#[source] Source),
-    /// The broker did not answer.
-    #[error(transparent)]
-    Unavailable(#[from] BrokerError),
-}
-
 /// A message the broker has handed to this consumer.
 ///
 /// Each method takes ownership, so a delivery is settled at most once. If the
@@ -59,12 +48,13 @@ pub trait Broker: Send + Sync + 'static {
     fn receive(&self) -> impl Future<Output = Result<Self::Delivery, BrokerError>> + Send;
 
     /// Sends a message, and returns after the broker has stored it. The broker
-    /// can use `id` to drop a second publish.
+    /// can use `id` to drop a second publish. An error does not say whether the
+    /// broker is down or refuses this one message.
     fn publish(
         &self,
         id: &str,
         message: &Message,
-    ) -> impl Future<Output = Result<(), PublishError>> + Send;
+    ) -> impl Future<Output = Result<(), BrokerError>> + Send;
 
     /// Returns the age of the oldest message that waits for this consumer.
     fn oldest_waiting(&self) -> impl Future<Output = Result<Duration, BrokerError>> + Send;
@@ -84,7 +74,7 @@ impl<B: Broker> Broker for Arc<B> {
         &self,
         id: &str,
         message: &Message,
-    ) -> impl Future<Output = Result<(), PublishError>> + Send {
+    ) -> impl Future<Output = Result<(), BrokerError>> + Send {
         B::publish(self, id, message)
     }
 

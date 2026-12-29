@@ -13,13 +13,13 @@ use exampleworker::{
     Metrics,
     messaging::{
         Applied, ApplyError, Attempt, Broker, BrokerError, Consumer, DeadLetter, Delivery,
-        EventStore, Health, Message, PublishError, StoreError,
+        EventStore, Health, Message, StoreError,
     },
 };
 use exampleworker_core::{Decision, Entry, EventKey, WidgetEvent, WidgetKey, decide};
 use tokio::{
     sync::Notify,
-    time::{Instant, sleep_until, timeout},
+    time::{Instant, sleep, sleep_until, timeout},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -37,6 +37,8 @@ struct Queue {
     arrived: Notify,
     refuses: Mutex<HashSet<String>>,
     down: AtomicBool,
+    /// Time that one publish takes.
+    publish_time: Mutex<Duration>,
 }
 
 impl FakeBroker {
@@ -60,6 +62,10 @@ impl FakeBroker {
 
     pub(crate) fn refuse(&self, id: &str) {
         lock(&self.0.refuses).insert(id.to_owned());
+    }
+
+    pub(crate) fn set_publish_time(&self, time: Duration) {
+        *lock(&self.0.publish_time) = time;
     }
 
     pub(crate) fn set_down(&self, down: bool) {
@@ -98,18 +104,24 @@ impl Broker for FakeBroker {
         }
     }
 
-    async fn publish(&self, id: &str, message: &Message) -> Result<(), PublishError> {
+    async fn publish(&self, id: &str, message: &Message) -> Result<(), BrokerError> {
+        let time = *lock(&self.0.publish_time);
+        sleep(time).await;
         if self.0.down.load(SeqCst) {
-            return Err(BrokerError("connection reset".into()).into());
+            return Err(BrokerError("connection reset".into()));
         }
         if lock(&self.0.refuses).contains(id) {
-            return Err(PublishError::Refused("message too large".into()));
+            // NATS does not answer a publish to a subject that is denied.
+            return std::future::pending().await;
         }
         self.send(message.clone());
         Ok(())
     }
 
     async fn oldest_waiting(&self) -> Result<Duration, BrokerError> {
+        if self.0.down.load(SeqCst) {
+            return Err(BrokerError("connection reset".into()));
+        }
         Ok(Duration::ZERO)
     }
 
