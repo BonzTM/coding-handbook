@@ -3,6 +3,7 @@ package grpc_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"strings"
@@ -261,9 +262,9 @@ func TestAudit(t *testing.T) {
 	records := f.logs.Find(t, "audit event")
 	got := make([]string, len(records))
 	for i, r := range records {
-		got[i], _ = r["result"].(string) //nolint:errcheck // another type gives an empty result, and the comparison fails
+		got[i] = fmt.Sprint(r["source"], " ", r["result"])
 	}
-	if strings.Join(got, " ") != "denied failure success" {
+	if strings.Join(got, "|") != "bufconn denied|bufconn failure|bufconn success" {
 		t.Errorf("audit trail = %v", records)
 	}
 }

@@ -54,6 +54,7 @@ spec:
             # region database
             - name: DATABASE_URL
               valueFrom:
+                # The URL needs sslmode=verify-full.
                 secretKeyRef: { name: <app>, key: database-url }
             # endregion
             # region broker
@@ -64,9 +65,10 @@ spec:
             - { name: GRPC_TLS_BY_PLATFORM, value: "true" }
             # endregion
             # region auth
+            # The network of the ingress. The audit trail believes its X-Forwarded-For.
+            - { name: TRUSTED_PROXIES, value: 10.0.0.0/8 }
             - { name: AUTH_ISSUER, value: "https://identity.example.com/" }
             - { name: AUTH_AUDIENCE, value: <app> }
-            - { name: AUTH_JWKS_URL, value: "https://identity.example.com/jwks" }
             # endregion
             - { name: OTEL_SERVICE_NAME, value: <app> }
             - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector.observability:4318" }

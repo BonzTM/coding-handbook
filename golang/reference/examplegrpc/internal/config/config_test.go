@@ -34,6 +34,7 @@ func TestLoadRejects(t *testing.T) {
 		"memory store in production":   {map[string]string{"APP_ENV": "production"}, "keeps its data in memory"},
 		"no authentication in staging": {map[string]string{"APP_ENV": "staging", "AUTH_ENABLED": "false"}, `AUTH_ENABLED=false is not allowed when APP_ENV is "staging"`},
 		"plaintext in production":      {map[string]string{"APP_ENV": "production"}, "GRPC_TLS_BY_PLATFORM=true"},
+		"plain issuer":                 {map[string]string{"AUTH_ISSUER": "http://identity.example.com"}, "AUTH_ISSUER must be an https URL"},
 		"plain JWKS URL":               {map[string]string{"AUTH_JWKS_URL": "http://identity.example.com"}, "must be an https URL"},
 		"certificate without key":      {map[string]string{"GRPC_TLS_CERT_FILE": "tls.crt"}, "together"},
 		"client CA without TLS":        {map[string]string{"GRPC_TLS_CLIENT_CA_FILE": "ca.crt"}, "needs GRPC_TLS_CERT_FILE"},

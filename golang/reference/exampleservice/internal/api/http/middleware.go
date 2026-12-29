@@ -52,6 +52,14 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
+// source puts the client address in the context for the audit trail.
+func (s *Server) source(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		address := telemetry.ClientAddress(r.RemoteAddr, r.Header.Values("X-Forwarded-For"), s.cfg.TrustedProxies)
+		next.ServeHTTP(w, r.WithContext(telemetry.WithSource(r.Context(), address)))
+	})
+}
+
 // recorder remembers the status. Unwrap keeps http.ResponseController working.
 type recorder struct {
 	http.ResponseWriter

@@ -9,6 +9,7 @@ import (
 	"crypto/rsa"
 	"encoding/json/v2"
 	"errors"
+	"io"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -29,10 +30,12 @@ import (
 
 // provider is an identity provider that a test controls.
 type provider struct {
-	key     *rsa.PrivateKey
-	jwks    []byte
-	down    atomic.Bool
-	fetches atomic.Int32
+	key  *rsa.PrivateKey
+	jwks []byte
+	// discovery is the document at the well-known path.
+	discovery string
+	down      atomic.Bool
+	fetches   atomic.Int32
 }
 
 func newProvider(t *testing.T) *provider {
@@ -52,7 +55,11 @@ func newProvider(t *testing.T) *provider {
 	return &provider{key: key, jwks: raw}
 }
 
-func (p *provider) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+func (p *provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/.well-known/openid-configuration" {
+		_, _ = io.WriteString(w, p.discovery) //nolint:errcheck // as below
+		return
+	}
 	p.fetches.Add(1)
 	if p.down.Load() {
 		w.WriteHeader(http.StatusBadGateway)
@@ -65,10 +72,14 @@ func (p *provider) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 func (p *provider) start(t *testing.T, claims map[string]any) *auth.Verifier {
 	t.Helper()
 	server := httptest.NewTestServer(t, p)
-	client := server.Client()                              // sets server.URL
+	client := server.Client() // sends every request to the server
+	jwksURL := "https://identity.example.com/jwks"
+	if p.discovery != "" {
+		jwksURL = ""
+	}
 	issued := time.Unix(int64(claims["iat"].(float64)), 0) //nolint:errcheck,forcetypeassert // the fixture has the claim
 	v := auth.NewVerifier(config.AuthConfig{
-		Issuer: "https://identity.example.com", Audience: "orders", JWKSURL: server.URL,
+		Issuer: "https://identity.example.com", Audience: "orders", JWKSURL: jwksURL,
 	}, client, func() time.Time { return issued }, slog.New(slog.DiscardHandler))
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
@@ -203,6 +214,28 @@ func TestProviderOutage(t *testing.T) {
 			t.Errorf("after an outage of two days: %v", err)
 		}
 	})
+}
+
+func TestDiscovery(t *testing.T) {
+	for name, tc := range map[string]struct {
+		document string
+		ready    bool
+	}{
+		"valid":            {`{"issuer":"https://identity.example.com","jwks_uri":"https://keys.example.com/k","extra":1}`, true},
+		"another issuer":   {`{"issuer":"https://identity.example.com/other","jwks_uri":"https://keys.example.com/k"}`, false},
+		"plain key server": {`{"issuer":"https://identity.example.com","jwks_uri":"http://keys.example.com/k"}`, false},
+		"no key server":    {`{"issuer":"https://identity.example.com"}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newProvider(t)
+			p.discovery = tc.document
+			synctest.Test(t, func(t *testing.T) {
+				if v := p.start(t, fixtureClaims(t)); (v.Ready(t.Context()) == nil) != tc.ready {
+					t.Errorf("Ready() = %v, want ready=%v", v.Ready(t.Context()), tc.ready)
+				}
+			})
+		})
+	}
 }
 
 func TestAKeySetOverTheLimitIsRefused(t *testing.T) {

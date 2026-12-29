@@ -9,9 +9,12 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -35,6 +38,9 @@ type HTTPConfig struct {
 	RequestTimeout time.Duration
 	// MaxBodyBytes limits every read of a request body.
 	MaxBodyBytes int64
+	// TrustedProxies are the networks whose X-Forwarded-For the audit trail
+	// believes. Without one, the source is the address of the connection.
+	TrustedProxies []netip.Prefix
 }
 
 // Addr returns the listen address.
@@ -56,7 +62,8 @@ type AuthConfig struct {
 	Enabled  bool
 	Issuer   string
 	Audience string
-	JWKSURL  string
+	// JWKSURL is optional. Without it, the issuer publishes the address.
+	JWKSURL string
 }
 
 // ShutdownConfig holds the shutdown budgets. Their sum must stay below the
@@ -112,6 +119,7 @@ func load(validate func(Config) []error) (Config, error) {
 			Port:           env.number("HTTP_PORT", defaultPort),
 			RequestTimeout: env.duration("HTTP_REQUEST_TIMEOUT", 10*time.Second),
 			MaxBodyBytes:   int64(env.number("HTTP_MAX_BODY_BYTES", 1<<20)),
+			TrustedProxies: env.networks("TRUSTED_PROXIES"),
 		},
 		Database: DatabaseConfig{
 			URL:             env.text("DATABASE_URL", ""),
@@ -142,7 +150,17 @@ func (c Config) validateMigration() []error {
 	if c.Database.URL == "" {
 		return []error{errors.New("DATABASE_URL is required to migrate")}
 	}
-	return nil
+	return c.validateDatabaseTLS()
+}
+
+// validateDatabaseTLS refuses a URL with which the driver can fall back to
+// plaintext or accept another server. The default of pgx is "prefer".
+func (c Config) validateDatabaseTLS() []error {
+	u, err := url.Parse(c.Database.URL)
+	if c.relaxed() || c.Database.URL == "" || (err == nil && u.Query().Get("sslmode") == "verify-full") {
+		return nil
+	}
+	return []error{fmt.Errorf("DATABASE_URL must be a URL with sslmode=verify-full when APP_ENV is %q", c.Environment)}
 }
 
 func (c Config) relaxed() bool {
@@ -170,7 +188,7 @@ func (c Config) validate() []error {
 	fail(c.Database.ConnMaxLifetime <= 0, "DATABASE_CONN_MAX_LIFETIME must be positive")
 	fail(c.Database.ConnMaxIdleTime <= 0, "DATABASE_CONN_MAX_IDLE_TIME must be positive")
 
-	return append(errs, c.validateAuth()...)
+	return slices.Concat(errs, c.validateDatabaseTLS(), c.validateAuth())
 }
 
 func (c Config) validateAuth() []error {
@@ -184,14 +202,15 @@ func (c Config) validateAuth() []error {
 	for _, required := range []struct{ key, value string }{
 		{"AUTH_ISSUER", c.Auth.Issuer},
 		{"AUTH_AUDIENCE", c.Auth.Audience},
-		{"AUTH_JWKS_URL", c.Auth.JWKSURL},
 	} {
 		if required.value == "" {
 			errs = append(errs, fmt.Errorf("%s is required when AUTH_ENABLED=true", required.key))
 		}
 	}
-	if u, err := url.Parse(c.Auth.JWKSURL); err != nil || (u.Scheme != "https" && !c.relaxed() && c.Auth.JWKSURL != "") {
-		errs = append(errs, errors.New("AUTH_JWKS_URL must be an https URL"))
+	for key, value := range map[string]string{"AUTH_ISSUER": c.Auth.Issuer, "AUTH_JWKS_URL": c.Auth.JWKSURL} {
+		if value != "" && !c.relaxed() && !strings.HasPrefix(value, "https://") {
+			errs = append(errs, fmt.Errorf("%s must be an https URL", key))
+		}
 	}
 	return errs
 }
@@ -225,6 +244,23 @@ func (r *reader) level(key string, fallback slog.Level) slog.Level {
 		var level slog.Level
 		err := level.UnmarshalText([]byte(v))
 		return level, err
+	})
+}
+
+func (r *reader) networks(key string) []netip.Prefix {
+	return parse(r, key, nil, "a list of networks, for example 10.0.0.0/8,fd00::/8", func(v string) ([]netip.Prefix, error) {
+		var networks []netip.Prefix
+		for part := range strings.SplitSeq(v, ",") {
+			if part = strings.TrimSpace(part); part == "" {
+				continue
+			}
+			network, err := netip.ParsePrefix(part)
+			if err != nil {
+				return nil, err
+			}
+			networks = append(networks, network)
+		}
+		return networks, nil
 	})
 }
 

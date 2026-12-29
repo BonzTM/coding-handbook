@@ -2,9 +2,12 @@ package auth
 
 import (
 	"context"
+	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -32,7 +35,8 @@ const (
 type Verifier struct {
 	validator
 
-	jwksURL string
+	issuer  string
+	jwksURL string // empty selects the discovery
 	client  *http.Client
 	logger  *slog.Logger
 	keys    atomic.Pointer[keyfunc.Keyfunc]
@@ -44,6 +48,7 @@ func NewVerifier(cfg config.AuthConfig, client *http.Client, now func() time.Tim
 	bounded.Transport = boundedTransport{client.Transport}
 	return &Verifier{
 		validator: newValidator(cfg.Issuer, cfg.Audience, now),
+		issuer:    cfg.Issuer,
 		jwksURL:   cfg.JWKSURL,
 		client:    &bounded,
 		logger:    logger,
@@ -92,9 +97,52 @@ func (v *Verifier) Run(ctx context.Context) error {
 	}
 }
 
+// keysURL returns the configured address, or the one that the provider
+// publishes in its discovery document.
+func (v *Verifier) keysURL(ctx context.Context) (string, error) {
+	if v.jwksURL != "" {
+		return v.jwksURL, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, fetchTimeout)
+	defer cancel()
+	address := strings.TrimSuffix(v.issuer, "/") + "/.well-known/openid-configuration"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, http.NoBody)
+	if err != nil {
+		return "", fmt.Errorf("build the discovery request: %w", err)
+	}
+	resp, err := v.client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("fetch the discovery document: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("fetch the discovery document: status %d", resp.StatusCode)
+	}
+	var found struct {
+		Issuer  string `json:"issuer"`
+		JWKSURI string `json:"jwks_uri"`
+	}
+	if err := json.UnmarshalRead(resp.Body, &found); err != nil {
+		return "", fmt.Errorf("read the discovery document: %w", err)
+	}
+	// OpenID Connect Discovery 4.3 requires the exact issuer. Another one means
+	// that the document describes another provider.
+	if found.Issuer != v.issuer {
+		return "", fmt.Errorf("the discovery document names the issuer %q", found.Issuer)
+	}
+	if strings.HasPrefix(v.issuer, "https://") && !strings.HasPrefix(found.JWKSURI, "https://") {
+		return "", errors.New("the discovery document names no https key address")
+	}
+	return found.JWKSURI, nil
+}
+
 func (v *Verifier) fetch(ctx context.Context) (keyfunc.Keyfunc, error) {
+	address, err := v.keysURL(ctx)
+	if err != nil {
+		return nil, err
+	}
 	reportFirstError := false
-	keys, err := keyfunc.NewDefaultOverrideCtx(ctx, []string{v.jwksURL}, keyfunc.Override{
+	keys, err := keyfunc.NewDefaultOverrideCtx(ctx, []string{address}, keyfunc.Override{
 		Client:                    v.client,
 		HTTPTimeout:               fetchTimeout,
 		NoErrorReturnFirstHTTPReq: &reportFirstError,

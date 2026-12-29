@@ -13,10 +13,9 @@ func production(t *testing.T) {
 	t.Helper()
 	for key, value := range map[string]string{
 		"APP_ENV":       "production",
-		"DATABASE_URL":  "postgres://db/orders",
+		"DATABASE_URL":  "postgres://db/orders?sslmode=verify-full",
 		"AUTH_ISSUER":   "https://identity.example.com",
 		"AUTH_AUDIENCE": "exampleservice",
-		"AUTH_JWKS_URL": "https://identity.example.com/jwks.json",
 	} {
 		t.Setenv(key, value)
 	}
@@ -52,6 +51,11 @@ func TestLoadRejects(t *testing.T) {
 	for name, tc := range map[string]struct{ key, value, want string }{
 		"authentication off in production": {"AUTH_ENABLED", "false", `AUTH_ENABLED=false is not allowed when APP_ENV is "production"`},
 		"no database in production":        {"DATABASE_URL", "", "DATABASE_URL is required"},
+		"database without TLS settings":    {"DATABASE_URL", "postgres://db/orders", "sslmode=verify-full"},
+		"database without verification":    {"DATABASE_URL", "postgres://db/orders?sslmode=require", "sslmode=verify-full"},
+		"database settings as words":       {"DATABASE_URL", "host=db sslmode=verify-full", "must be a URL"},
+		"plain issuer":                     {"AUTH_ISSUER", "http://identity.example.com", "AUTH_ISSUER must be an https URL"},
+		"proxy that is not a network":      {"TRUSTED_PROXIES", "10.0.0.1", "TRUSTED_PROXIES must be a list of networks"},
 		"no issuer":                        {"AUTH_ISSUER", "", "AUTH_ISSUER is required"},
 		"no audience":                      {"AUTH_AUDIENCE", "", "AUTH_AUDIENCE is required"},
 		"plain JWKS URL":                   {"AUTH_JWKS_URL", "http://identity.example.com/jwks", "must be an https URL"},
@@ -92,7 +96,7 @@ func TestLoadMigrationNeedsOnlyTheDatabase(t *testing.T) {
 	if _, err := config.LoadMigration(); err == nil {
 		t.Fatal("LoadMigration() accepted a missing DATABASE_URL")
 	}
-	t.Setenv("DATABASE_URL", "postgres://db/orders")
+	t.Setenv("DATABASE_URL", "postgres://db/orders?sslmode=verify-full")
 	if _, err := config.LoadMigration(); err != nil {
 		t.Fatal(err)
 	}

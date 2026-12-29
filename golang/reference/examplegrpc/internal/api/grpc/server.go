@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
@@ -58,6 +59,7 @@ type server struct {
 	verifier tokenVerifier
 	logger   *slog.Logger
 	audit    *telemetry.AuditLogger
+	trusted  []netip.Prefix
 }
 
 // New returns the gRPC server and its health service. Set the health service to
@@ -70,10 +72,10 @@ func New(cfg config.GRPCConfig, d Deps) (*grpc.Server, *health.Server, error) {
 			return nil, nil, fmt.Errorf("load the TLS files: %w", err)
 		}
 	}
-	s := &server{widgets: d.Widgets, verifier: d.Verifier, logger: d.Logger, audit: d.Audit}
+	s := &server{widgets: d.Widgets, verifier: d.Verifier, logger: d.Logger, audit: d.Audit, trusted: cfg.TrustedProxies}
 
 	// From outside to inside.
-	layers := []layer{requestID, exceptHealth(accessLog(d.Logger)), recovery(d.Logger), deadline(cfg.CallTimeout), exceptHealth(s.authenticate)}
+	layers := []layer{requestID, s.source, exceptHealth(accessLog(d.Logger)), recovery(d.Logger), deadline(cfg.CallTimeout), exceptHealth(s.authenticate)}
 	options := []grpc.ServerOption{
 		grpc.Creds(creds),
 		grpc.StatsHandler(otelgrpc.NewServerHandler(

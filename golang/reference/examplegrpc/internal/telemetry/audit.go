@@ -35,9 +35,11 @@ func NewAuditLogger(w io.Writer, id Identity) *AuditLogger {
 	return &AuditLogger{slog.New(newHandler(w, id, slog.LevelInfo)).With("stream", "audit")}
 }
 
-// Emit writes one record. The context supplies the request ID.
+// Emit writes one record. The context supplies the request ID and the source.
+// A failed authentication has no actor, so the source is the only lead.
 func (a *AuditLogger) Emit(ctx context.Context, e AuditEvent) {
 	a.logger.LogAttrs(ctx, slog.LevelInfo, "audit event",
+		slog.String("source", sourceFrom(ctx)),
 		slog.String("actor", e.Actor),
 		slog.String("tenant", e.Tenant),
 		slog.String("action", e.Action),

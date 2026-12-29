@@ -95,6 +95,7 @@ func (s *Server) handler() http.Handler {
 	root.Handle("/", chain(s.routes(),
 		requestID,
 		securityHeaders,
+		s.source,
 		s.instrument,
 		s.accessLog,
 		s.recovery,

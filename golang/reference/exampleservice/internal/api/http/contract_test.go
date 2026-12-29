@@ -268,7 +268,7 @@ func TestAccessRecord(t *testing.T) {
 // The application log level must not silence the audit trail.
 func TestAudit(t *testing.T) {
 	h := newHarness(t, slog.LevelError, nil)
-	h.send(t, request{method: "GET", path: "/widgets"})
+	h.send(t, request{method: "GET", path: "/widgets", header: map[string]string{"X-Forwarded-For": "203.0.113.9"}})
 	h.send(t, create("reader", "k", "n"))
 	h.send(t, create("writer", "k", "n"))
 	h.send(t, create("writer", "k", "n")) // a replay changes nothing
@@ -278,9 +278,9 @@ func TestAudit(t *testing.T) {
 		if r["stream"] != "audit" || r["request_id"] == "" {
 			t.Errorf("record = %v", r)
 		}
-		got = append(got, fmt.Sprintf("%v %v %v", r["actor"], r["action"], r["result"]))
+		got = append(got, fmt.Sprintf("%v %v %v %v", r["source"], r["actor"], r["action"], r["result"]))
 	}
-	want := []string{" authenticate failure", "user-3 authorize denied", "user-1 widgets.create success"}
+	want := []string{"203.0.113.9  authenticate failure", "192.0.2.1 user-3 authorize denied", "192.0.2.1 user-1 widgets.create success"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Errorf("audit trail = %q, want %q", got, want)
 	}

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -81,7 +82,10 @@ func newHarness(t *testing.T, level slog.Level, change func(*httpapi.Deps)) *har
 	if change != nil {
 		change(&deps)
 	}
-	server, err := httpapi.New(config.HTTPConfig{Host: "127.0.0.1", RequestTimeout: requestTimeout, MaxBodyBytes: maxBody}, deps)
+	server, err := httpapi.New(config.HTTPConfig{
+		Host: "127.0.0.1", RequestTimeout: requestTimeout, MaxBodyBytes: maxBody,
+		TrustedProxies: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}, // the peer of httptest
+	}, deps)
 	if err != nil {
 		t.Fatal(err)
 	}

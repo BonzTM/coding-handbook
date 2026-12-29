@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -34,7 +35,10 @@ type GRPCConfig struct {
 	CallTimeout time.Duration
 	// MaxMessageBytes limits one received message.
 	MaxMessageBytes int
-	TLS             TLSConfig
+	// TrustedProxies are the networks whose x-forwarded-for the audit trail
+	// believes. Without one, the source is the address of the connection.
+	TrustedProxies []netip.Prefix
+	TLS            TLSConfig
 	// Reflection publishes the schema to every client. It is on only in
 	// development and test.
 	Reflection bool
@@ -58,7 +62,8 @@ type AuthConfig struct {
 	Enabled  bool
 	Issuer   string
 	Audience string
-	JWKSURL  string
+	// JWKSURL is optional. Without it, the issuer publishes the address.
+	JWKSURL string
 }
 
 // ShutdownConfig holds the shutdown budgets. Their sum must stay below the
@@ -112,6 +117,7 @@ func Load() (Config, error) {
 			Addr:            env.address(host, "GRPC_PORT", defaultGRPCPort),
 			CallTimeout:     env.duration("GRPC_CALL_TIMEOUT", 10*time.Second),
 			MaxMessageBytes: env.number("GRPC_MAX_MESSAGE_BYTES", 1<<20),
+			TrustedProxies:  env.networks("TRUSTED_PROXIES"),
 			TLS: TLSConfig{
 				CertFile:           env.text("GRPC_TLS_CERT_FILE", ""),
 				KeyFile:            env.text("GRPC_TLS_KEY_FILE", ""),
@@ -168,8 +174,8 @@ func (c Config) validate() []error {
 	if c.Auth.Enabled {
 		fail(c.Auth.Issuer == "", "AUTH_ISSUER is required when AUTH_ENABLED=true")
 		fail(c.Auth.Audience == "", "AUTH_AUDIENCE is required when AUTH_ENABLED=true")
-		fail(c.Auth.JWKSURL == "", "AUTH_JWKS_URL is required when AUTH_ENABLED=true")
-		fail(!c.relaxed() && !strings.HasPrefix(c.Auth.JWKSURL, "https://"), "AUTH_JWKS_URL must be an https URL")
+		fail(!c.relaxed() && !strings.HasPrefix(c.Auth.Issuer, "https://"), "AUTH_ISSUER must be an https URL")
+		fail(!c.relaxed() && c.Auth.JWKSURL != "" && !strings.HasPrefix(c.Auth.JWKSURL, "https://"), "AUTH_JWKS_URL must be an https URL")
 	}
 	return errs
 }
@@ -211,6 +217,23 @@ func (r *reader) level(key string, fallback slog.Level) slog.Level {
 		var level slog.Level
 		err := level.UnmarshalText([]byte(v))
 		return level, err
+	})
+}
+
+func (r *reader) networks(key string) []netip.Prefix {
+	return parse(r, key, nil, "a list of networks, for example 10.0.0.0/8,fd00::/8", func(v string) ([]netip.Prefix, error) {
+		var networks []netip.Prefix
+		for part := range strings.SplitSeq(v, ",") {
+			if part = strings.TrimSpace(part); part == "" {
+				continue
+			}
+			network, err := netip.ParsePrefix(part)
+			if err != nil {
+				return nil, err
+			}
+			networks = append(networks, network)
+		}
+		return networks, nil
 	})
 }
 

@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
 	"github.com/example/examplegrpc/internal/core"
@@ -88,6 +89,15 @@ func requestID(ctx context.Context, _ string, next func(context.Context) error) 
 		return status.Error(codes.Internal, "internal error")
 	}
 	return next(telemetry.WithRequestID(ctx, id))
+}
+
+// source puts the client address in the context for the audit trail.
+func (s *server) source(ctx context.Context, _ string, next func(context.Context) error) error {
+	address := ""
+	if p, ok := peer.FromContext(ctx); ok {
+		address = telemetry.ClientAddress(p.Addr.String(), metadata.ValueFromIncomingContext(ctx, "x-forwarded-for"), s.trusted)
+	}
+	return next(telemetry.WithSource(ctx, address))
 }
 
 func accessLog(logger *slog.Logger) layer {
