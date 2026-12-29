@@ -5,7 +5,7 @@ Gate for a new trust boundary, authentication/authorization, secret, parser, fil
 ## Input And Boundaries
 
 - [ ] Every HTTP/gRPC/message/CLI/file/callback boundary bounds size and parses into an explicit Pydantic/protobuf/typed contract before core work.
-- [ ] Authentication yields a typed principal; authorization is deny-by-default and checks operation, tenant, and resource before effects.
+- [ ] [Platform security](../../platform/security.md) is met: every token check has a deny test, the use case checks the role, and another tenant gets 404.
 - [ ] SQL values are parameters and dynamic identifiers are allowlisted; no f-string/format/concatenated SQL.
 - [ ] Subprocesses use argv APIs, timeouts, checked exits, bounded output, and never `shell=True` with external data.
 - [ ] `pickle`, unsafe YAML, and unsafe XML are absent from trust boundaries; XML uses `defusedxml` and YAML uses `safe_load` only when required.
@@ -21,7 +21,7 @@ Gate for a new trust boundary, authentication/authorization, secret, parser, fil
 
 ## Audit And Data
 
-- [ ] Required authn/authz/privileged/data events emit who/action/resource/time/source/result to a dedicated access-controlled audit sink.
+- [ ] Authentication failures, denials and changes produce an audit record.
 - [ ] Audit events include denials/failures and contain identifiers only—no credentials, payloads, or PII.
 - [ ] Data classification, minimization, retention, deletion/export, encryption hops, and synthetic-test-data rules cover every new field/store.
 - [ ] Audit sink failure follows the documented fail-closed or durable-fallback policy; evidence is not silently dropped.
@@ -37,8 +37,8 @@ Gate for a new trust boundary, authentication/authorization, secret, parser, fil
 
 ```bash
 uv lock --check
-uv run --with pip-audit pip-audit
-uv run pytest -k "auth or security or traversal or ssrf or audit"
+make audit
+uv run pytest tests/unit/clients/test_identity.py tests/unit/api/http/test_access.py
 make verify
 ```
 

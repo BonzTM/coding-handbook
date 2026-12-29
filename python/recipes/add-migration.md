@@ -1,37 +1,34 @@
 # Recipe: Add Migration
 
-Use this when the PostgreSQL schema must change across a mixed-version rollout.
+Use this for every change to the PostgreSQL schema.
 
 ## Files To Touch
 
-- `alembic/versions/<revision>_<slug>.py`
-- SQLAlchemy metadata/mappings and repository callers
-- migration and repository integration tests
-- deployment migration step and rollback notes when behavior changes
+- `src/<app>/db/tables.py`
+- `alembic/versions/<NNNN>_<slug>.py`
+- repositories and `tests/integration/`
 
 ## Steps
 
-1. Update metadata, then generate a candidate: `uv run alembic revision --autogenerate -m "<description>"`.
-2. Review every emitted operation. Delete unrelated churn; supply explicit names; inspect server defaults, nullability, indexes, constraints, and type changes.
-3. Hand-edit `upgrade()` and `downgrade()` so the revision expresses the intended SQL. Never trust autogenerate as review.
-4. Classify the change as additive or destructive. Stage rename/drop/`NOT NULL`/type narrowing through expand, backfill, switch, then contract releases.
-5. Apply only through the explicit migration job; normal application startup never calls Alembic.
+1. Change `tables.py`.
+2. Start a database and apply the current history: `docker compose up --wait postgres && uv run --env-file .env alembic upgrade head`.
+3. Generate a candidate: `uv run --env-file .env alembic revision --autogenerate --rev-id <NNNN> -m "<description>"`.
+4. Review every operation. Alembic [does not detect everything](https://alembic.sqlalchemy.org/en/latest/autogenerate.html#what-does-autogenerate-detect-and-what-does-it-not-detect), for example a rename.
+5. Delete unrelated operations. Give each constraint and index a name. Check defaults, nullability and types.
+6. Spread a breaking change over [four releases](../../platform/operations.md#data). Backfill in small batches that can restart.
+7. Create an index on a large table with `postgresql_concurrently=True` inside `op.get_context().autocommit_block()`.
+8. Write an honest `downgrade()`. If data is lost, say so in its docstring.
 
 ## Invariants To Preserve
 
-- Shipped revisions are immutable and form one reviewed history.
-- Old and new application versions work throughout rollout.
-- Backfills are bounded, restartable, observable, and separate when table size makes a transaction unsafe.
-- Downgrade is honest; irreversible data loss is documented as forward-only with restore procedure.
+- The previous application version works on the new schema.
+- An applied revision never changes.
+- Only the migration Job runs Alembic against a shared database.
 
 ## Proof
 
 ```bash
-uv run alembic upgrade head
-uv run alembic downgrade -1
-uv run alembic upgrade head
-uv run pytest -m integration -k migration
-make verify
+make test-integration
 ```
 
-Run against a clean real PostgreSQL database and an upgraded representative schema. Governing doc: [database](../services/database.md).
+`test_migrations.py` applies the history, reverses it, applies it again and compares it with the metadata. For a data migration, add a test that starts from the old shape. For a breaking change, run the tests of the previous release against the new schema.

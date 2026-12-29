@@ -36,8 +36,8 @@ Author-facing gate for declaring a Python feature complete. Every checked box po
 
 ## Proof & Release
 
-- [ ] `make verify` passed: lock-check, frozen sync, format-check, lint, imports, types, test, audit.
-- [ ] `uv run pytest -m integration` exercised every changed real boundary with no unexpected skip.
+- [ ] `make verify` passed: the whole gate.
+- [ ] `make test-integration` exercised every changed real boundary with no unexpected skip.
 - [ ] Branch coverage did not regress on core, parsing, auth, mapping, retry, and cancellation decisions.
 - [ ] Package/container artifact installs or starts and proves the changed path, probes, and shutdown.
 - [ ] Rollout/rollback, compatibility, migration, config, and contract notes are actionable.
@@ -46,8 +46,8 @@ Author-facing gate for declaring a Python feature complete. Every checked box po
 
 ```bash
 make verify
-uv run pytest -m integration
-uv run pytest --cov=src/<app> --cov-branch --cov-report=term-missing
+make test-integration
+make test
 ```
 
 - [ ] Every box above links to a test name, diff, command output, schema, metric, changelog line, or runbook section—not assurance.

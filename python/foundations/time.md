@@ -16,16 +16,16 @@ class Clock(Protocol):
 
 class SystemClock:
     def now(self) -> datetime:
-        return datetime.now(timezone.utc)
+        return datetime.now(UTC)
 ```
 
 Wire `SystemClock` in composition and a controllable fake in tests. Add sleep/timer behavior to a separate seam only when the use case schedules or waits; do not turn `Clock` into a general runtime abstraction.
 
 ### UTC Instants Only
 
-`datetime.now(timezone.utc)` is the only direct wall-clock read in production clock code. `datetime.now()` without a zone, `datetime.utcnow()`, naive constructors at boundaries, and implicit local time are forbidden. Ruff `DTZ` rules enforce common violations.
+`datetime.now(UTC)` is the only direct wall-clock read in production clock code. `datetime.now()` without a zone, `datetime.utcnow()`, naive constructors at boundaries, and implicit local time are forbidden. Ruff `DTZ` rules enforce common violations.
 
-Normalize persisted, logged, and serialized instants to UTC. An aware non-UTC input may be converted with `astimezone(timezone.utc)` at the boundary. Reject naive input instead of guessing its zone. Python distinguishes aware and naive objects as documented in the [datetime reference](https://docs.python.org/3/library/datetime.html#aware-and-naive-objects).
+Normalize persisted, logged, and serialized instants to UTC. An aware non-UTC input may be converted with `astimezone(UTC)` at the boundary. Reject naive input instead of guessing its zone. Python distinguishes aware and naive objects as documented in the [datetime reference](https://docs.python.org/3/library/datetime.html#aware-and-naive-objects).
 
 ### Civil Time Uses zoneinfo
 
@@ -55,7 +55,7 @@ Serialize aware ISO 8601 UTC timestamps under [serialization](serialization.md).
 
 ### Tests Are Sleepless
 
-The shared fake clock lives under `tests/testutil` or the documented test-support package and advances explicitly. Time-derived IDs, expiry, retry schedules, and golden timestamps use fixed fixtures. Coordinate async work with events/queues, never `time.sleep()` or a wall-clock delay. See [testing](../quality/testing.md).
+The shared fake clock lives in `tests/fakes.py` and advances explicitly. Time-derived IDs, expiry, retry schedules, and golden timestamps use fixed fixtures. Coordinate async work with events/queues, never `time.sleep()` or a wall-clock delay. See [testing](../quality/testing.md).
 
 ## Common Mistakes And Forbidden Patterns
 
@@ -72,7 +72,6 @@ The shared fake clock lives under `tests/testutil` or the documented test-suppor
 
 ```bash
 uv run ruff check .
-uv run pytest -k "time or clock or schedule or timeout"
 make verify
 ```
 

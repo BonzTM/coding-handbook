@@ -1,34 +1,30 @@
 # Recipe: Add Config Key
 
-Use this when a process gains a runtime setting, feature flag, limit, endpoint, or secret.
+Use this for a new setting, limit, endpoint, flag or secret.
 
 ## Files To Touch
 
 - `src/<app>/config.py`
-- `.env.example`, README config table, deployment manifests
-- `tests/test_config.py`
+- `.env.example`, the README table and `k8s/deployment.yaml`
+- `tests/unit/test_config.py`
 
 ## Steps
 
-1. Add a typed pydantic-settings field with range/shape constraints; use `SecretStr` for secrets and no secret default.
-2. Keep one environment naming convention and nested delimiter. Do not add an `os.getenv` read elsewhere.
-3. Validate the complete settings graph before opening listeners or resources; malformed values fail instead of falling back.
-4. Pass the validated value explicitly to its owner.
-5. Add the key, safe example, required/default status, and secret classification to every operator surface.
+1. Look for the name in [the shared configuration names](../../platform/operations.md#configuration-names). Use it if it exists.
+2. Add a typed field with bounds. Put the unit in the name. Use `SecretStr` and no default for a secret.
+3. Make the production value the default, or require the key.
+4. Pass the value to its owner through a constructor.
+5. Add the key to every operator surface in the same change.
 
 ## Invariants To Preserve
 
-- Settings are constructed once in composition; no lazy reads or global settings singleton.
-- Required and malformed values fail startup with the key name, never a secret value.
-- `.env.example`, README, deployment configuration, and settings model stay synchronized.
-- A feature flag has an owner, safe default, rollout purpose, and removal date.
+- Only `config.py` reads the environment.
+- A missing or invalid value stops the start and names the key, never the value.
+- A feature flag has an owner and a removal date.
 
 ## Proof
 
 ```bash
-uv run pytest tests/test_config.py
-env -u <REQUIRED_KEY> uv run <app>
+uv run pytest tests/unit/test_config.py
 make verify
 ```
-
-Tests cover valid loading, omission, malformed input, precedence, nested mapping, and secret redaction. Governing doc: [configuration](../foundations/configuration.md).

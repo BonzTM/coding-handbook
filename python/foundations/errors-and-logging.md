@@ -1,48 +1,53 @@
-# Errors and Logging
+# Errors And Logging
 
-Exception semantics and structured logging rules that keep failures actionable instead of noisy.
+How failures travel through the code, and how records leave the process.
 
 ## Default Approach
 
-### Exception Semantics
+[The HTTP contract](../../platform/http-contract.md#errors) owns the error body and codes. [Platform operations](../../platform/operations.md#logs) owns the log fields.
 
-- Define a small module-level hierarchy rooted in one domain base exception; add a subtype only when a boundary branches on that condition.
-- Catch only where code can map, retry within a bound, compensate, or add subsystem context.
-- Wrap at subsystem boundaries with `raise DomainFailure(...) from err`; use `raise` to preserve the active traceback when rethrowing unchanged.
-- Catch the narrowest expected types. `except Exception` belongs only in the HTTP exception boundary and worker supervisor; bare `except:` is forbidden.
-- Expected business outcomes handled by every caller use explicit return types, not exception-driven control flow.
-- `asyncio.CancelledError` is control for cooperative shutdown and must propagate after cleanup; see [concurrency](concurrency-and-asyncio.md).
+### Exceptions
 
-When `TaskGroup` siblings fail, Python raises an `ExceptionGroup`. Use `except*` only where the owner can handle a specific subgroup; leave unhandled failures grouped and visible. The [Python 3.11 exception-group documentation](https://docs.python.org/3.11/library/exceptions.html#exception-groups) defines the split behavior.
+- `core/errors.py` defines an exception for each condition that a caller branches on. No other hierarchy is necessary.
+- An outcome that every caller must handle is a return value, for example `Order | None` from a repository. Do not use an exception for it.
+- Catch only to map, retry within a bound, compensate or add context. Use `raise New from error`.
+- Catch the narrowest type. `except Exception` belongs only in the recovery middleware, the worker loop and the readiness check.
+- An adapter maps library failures to core exceptions once. For example, `db/engine.py` maps a lost connection to `DependencyUnavailableError`.
+- Use a bare `raise` to pass on the same exception. Never compare exception text to decide.
+- Let `asyncio.CancelledError` pass after cleanup.
+- Use `except*` only where the owner can handle one part of an `ExceptionGroup`.
 
-### Wire Error Contract
+### HTTP Errors
 
-Exactly one HTTP boundary maps domain exceptions to RFC 9457-style `application/problem+json`. Known conditions receive stable type/status/title fields and safe extensions; unknown failures return an opaque 500 with a request identifier. Never expose exception text or tracebacks. The complete transport contract lives in [HTTP services](../services/http-services.md).
+`api/http/problems.py` maps core, validation and framework failures. `RecoveryMiddleware` handles everything else.
 
-### Structured Logging
+WARNING: Do not register `exception_handler(Exception)`. Starlette runs it outside user middleware, so the 500 loses its request ID, its headers and its access record.
 
-Configure stdlib `logging` once with `logging.config.dictConfig` in the composition root. Services emit JSON; local development may select readable output. Modules use `logger = logging.getLogger(__name__)`. Libraries configure no application handlers and may add only `logging.NullHandler`, consistent with the [logging library guidance](https://docs.python.org/3/howto/logging.html#configuring-logging-for-a-library).
+### Logging
 
-Log once at the boundary that can act. Lower layers raise or return structured failures. Use `logger.exception(...)` only inside an active exception handler when the traceback is actionable; use `logger.error(...)` for a failure without an active traceback. Stable fields include service, operation, request/trace identifier, and safe domain identifiers.
+- `telemetry/logging.py` configures stdlib `logging` once with `dictConfig`. There is one JSON format and no text mode. Pipe to `jq` for reading.
+- Use `logging.getLogger(__name__)`. Write fixed text and put scalars in `extra`.
+- Give uvicorn `log_config=None` and `access_log=False`. Otherwise it installs its own plain-text handlers and logs query strings.
+- Keep the `httpx2` logger at `WARNING`. At `INFO` it logs full URLs.
+- The formatter adds the service, request and trace fields. Call sites do not repeat them.
+- Log an error once, where it is handled. Use `logger.exception` only inside a handler.
+- Create the engine with `hide_parameters=True`, because `error_message` is logged.
+- A library adds only `logging.NullHandler`.
 
 ## Common Mistakes And Forbidden Patterns
 
-- Bare `except:`, broad catches in ordinary functions, empty handlers, or swallowed cancellation.
-- `raise replacement` without `from err`, or parsing exception strings to branch.
-- Logging the same exception at every layer.
-- Secrets, credentials, auth headers, PII, raw payloads, or stack traces in wire responses.
-- `basicConfig` or handlers in a library; logging configured during import.
-- `print()` in services; Ruff `T20` makes it a gate failure.
-- `logger.exception` outside an exception handler or interpolation that discards structured fields.
+- A bare `except`, an empty handler, or a swallowed cancellation.
+- The same failure logged in two layers.
+- A value inside `message`, or an object in `extra`.
+- A secret, a token, a body or personal data in a record. See [data handling](../operations/data-handling.md).
+- `print()` in a service.
 
 ## Verification And Proof
 
 ```bash
-uv run ruff check .
-uv run pytest -k "error or logging or problem"
-make verify
+uv run pytest tests/unit/telemetry tests/unit/api/http
 ```
 
-Tests assert exception types and structured properties, explicit chaining, subgroup handling where used, exact problem content type and safe shape, one error log per failure, and redaction. Exercise one successful and failing request plus one cancelled worker path end to end.
+Compare a real access record with the platform fixture. Prove that an unhandled error writes one record and keeps its request ID.
 
-Related: [serialization](serialization.md), [observability](../operations/observability.md), and [data handling](../operations/data-handling.md).
+Related: [observability](../operations/observability.md), [HTTP services](../services/http-services.md).

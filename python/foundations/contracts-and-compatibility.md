@@ -16,7 +16,7 @@ Every boundary has one authoritative source, owner, compatibility policy, and pr
 
 ### OpenAPI Is Published Evidence
 
-FastAPI DTOs and router declarations generate the HTTP OpenAPI contract. Export and commit a normalized spec when consumers, generated clients, or compatibility tooling depend on it; CI regenerates and fails on drift. If the service publishes through an external spec registry, that registry path and generation direction are documented. Runtime code and published spec never evolve independently.
+FastAPI generates the HTTP contract from the wire models and routes. Commit it at `api/openapi.json`. A test fails when it differs from the code, and CI fails on an unreviewed breaking change.
 
 Generated clients consume the published spec and are generated in a reproducible pinned workflow. Do not hand-edit them. Generated code is evidence derived from the contract, not the authoritative source.
 
@@ -28,11 +28,11 @@ Generated clients consume the published spec and are generated in a reproducible
 - Treat enum additions as compatibility-sensitive: consumers must have a documented unknown-value path before producers emit them.
 - Keep old and new database/application versions interoperable during rolling deploys through expand/contract migrations.
 
-Strict inbound DTOs reject fields not in the currently published command contract. This does not conflict with additive rollout: update the contract and server before a client sends the new field. External response/event consumers follow the tolerant-reader rule in [serialization](serialization.md).
+A server rejects unknown request fields, so deploy the server before the client that sends a new field. Consumers ignore unknown fields. See [serialization](serialization.md).
 
 ### Versioning
 
-Published Python distributions follow [PEP 440](https://peps.python.org/pep-0440/) for version syntax and Semantic Versioning for compatibility meaning. HTTP/gRPC breaking versions use an explicit path/package version and coexist during migration. Events publish a new type/schema version when meaning changes incompatibly; never mutate an old event's meaning in place.
+Published Python distributions follow [PEP 440](https://peps.python.org/pep-0440/) for version syntax and Semantic Versioning for compatibility meaning. [The HTTP contract](../../platform/http-contract.md#versions-and-compatibility) and [the event contract](../../platform/events.md#evolution) own their version rules. A gRPC breaking change uses a new package version.
 
 Internal modules may change with all in-repo callers in one change. Anything consumed outside one module/repo is published and follows the deprecation window.
 
@@ -45,7 +45,7 @@ Removal is a sequence:
 3. Instrument usage and wait for observed zero or explicit consumer confirmation.
 4. Remove only at the stated breaking version after the window.
 
-Python public APIs use a runtime `DeprecationWarning` with an appropriate `stacklevel` plus documentation; tests enable and assert it because that warning category is normally hidden from end users. HTTP responses send a standards-based `Deprecation` signal and a `Sunset` header whose date follows [RFC 8594](https://www.rfc-editor.org/rfc/rfc8594). Proto fields/RPCs use their schema deprecation option. Event deprecation lives in the authoritative schema/catalog.
+Python public APIs use a runtime `DeprecationWarning` with an appropriate `stacklevel` plus documentation; tests enable and assert it because that warning category is normally hidden from end users. HTTP responses send the `Deprecation` header of [RFC 9745](https://www.rfc-editor.org/rfc/rfc9745), for example `Deprecation: @1798761600`, and the `Sunset` header of [RFC 8594](https://www.rfc-editor.org/rfc/rfc8594). Proto fields/RPCs use their schema deprecation option. Event deprecation lives in the authoritative schema/catalog.
 
 The executable procedure is [deprecate and remove contract](../recipes/deprecate-and-remove-contract.md).
 
@@ -55,7 +55,7 @@ Contract tests are written from observable consumer behavior, not internal imple
 
 ### Message Payload Contracts
 
-Every published message has a stable event type and explicit envelope fields for event ID, source, occurred-at time, schema version, and correlation context. Document ordering key, retry/settlement, idempotency, and DLQ behavior. Producer storage and publication follow the outbox policy when one state change must atomically imply an event; see [eventing and messaging](../services/eventing-and-messaging.md).
+Every published message uses [the shared envelope](../../platform/events.md#envelope). Document its ordering key, idempotency and dead-letter behavior. Producer storage and publication follow the outbox policy when one state change must atomically imply an event; see [eventing and messaging](../services/eventing-and-messaging.md).
 
 ## Common Mistakes And Forbidden Patterns
 
@@ -71,7 +71,7 @@ Every published message has a stable event type and explicit envelope fields for
 ## Verification And Proof
 
 ```bash
-uv run pytest -k "contract or compatibility or deprecat"
+uv run pytest tests/unit/api/http/test_contract.py tests/unit/test_openapi.py
 make verify
 ```
 

@@ -20,7 +20,7 @@ The narrow process boundary that constructs validated settings, logging, telemet
 The externally observable shape another component depends on: HTTP/protobuf/message payload and errors for wire contracts; schema and migration compatibility for data contracts. Owned by [foundations/contracts-and-compatibility.md](foundations/contracts-and-compatibility.md).
 
 ## Core / domain (`src/<app>/core`)
-The framework-free package holding domain types, use cases, and consumer-defined ports. Import Linter forbids it from importing `api`, `db`, `clients`, or `telemetry`. Owned by [foundations/package-design.md](foundations/package-design.md).
+The framework-free package holding domain types, use cases, and consumer-defined ports. Import Linter forbids it from importing an adapter. Owned by [foundations/package-design.md](foundations/package-design.md).
 
 ## Distribution package
 The installable and publishable project identified by PEP 621 `[project].name`, producing wheel and sdist artifacts. Its name may contain hyphens and need not equal the import package spelling. Owned by [foundations/project-setup.md](foundations/project-setup.md).
@@ -32,13 +32,13 @@ A Pydantic or generated wire type defined at a trust boundary and explicitly map
 The thread-confined asyncio scheduler that runs tasks cooperatively. Blocking I/O or CPU work on it stalls every task sharing that loop. Owned by [foundations/concurrency-and-asyncio.md](foundations/concurrency-and-asyncio.md).
 
 ## Exception group
-The Python 3.11 aggregate raised when multiple child tasks fail, commonly from `TaskGroup`; selective handling uses `except*` without discarding unrelated failures. Owned by [foundations/concurrency-and-asyncio.md](foundations/concurrency-and-asyncio.md).
+The aggregate that is raised when child tasks fail, commonly from `TaskGroup`; selective handling uses `except*` without discarding unrelated failures. Owned by [foundations/concurrency-and-asyncio.md](foundations/concurrency-and-asyncio.md).
 
 ## Fail-fast config
 One pydantic-settings object loaded and fully validated before any listener, worker loop, engine, or external client starts. Invalid config terminates startup. Owned by [foundations/configuration.md](foundations/configuration.md).
 
 ## Idempotency
-The property that replaying the same request or message produces no additional effect. Dedupe state is durable and keyed by an explicit request or event identity. Owned by [services/eventing-and-messaging.md](services/eventing-and-messaging.md).
+The property that replaying the same request or message produces no additional effect. The dedupe record is durable and commits with the effect. Owned by [services/eventing-and-messaging.md](services/eventing-and-messaging.md).
 
 ## Import package
 The Python module hierarchy imported by code, such as `orders`, located under `src/orders/`. It is distinct from the distribution package metadata name. Owned by [foundations/package-design.md](foundations/package-design.md).
@@ -47,10 +47,13 @@ The Python module hierarchy imported by code, such as `orders`, located under `s
 A durable consumer-side dedupe record keyed by event ID, committed with the business effect before settlement so redelivery is harmless. Owned by [services/eventing-and-messaging.md](services/eventing-and-messaging.md).
 
 ## Lifespan
-The FastAPI async context manager that constructs app-scoped resources before serving and closes them after draining. It owns shared clients, engines, exporters, and similar resources. Owned by [services/http-services.md](services/http-services.md).
+The FastAPI async context manager that runs workers while the service serves, and closes clients, engine and telemetry after requests finish. Owned by [services/http-services.md](services/http-services.md).
+
+## Drain delay
+The time in which `/readyz` returns 503 and the listener still accepts, so that a load balancer can stop sending traffic. uvicorn calls it a lame duck period. Owned by [platform operations](../platform/operations.md#deadlines).
 
 ## Liveness vs readiness
-`/livez` proves the process can answer cheaply; `/readyz` proves it can accept work and may include bounded critical-dependency state. A process may be live but not ready. Owned by [operations/observability.md](operations/observability.md).
+`/livez` shows that the process can do its job. `/readyz` shows that it should receive traffic now. A process can be live and not ready. Owned by [operations/observability.md](operations/observability.md).
 
 ## Lockfile (`uv.lock`)
 The resolved dependency graph uv uses for reproducible application environments. Applications commit it; `uv lock --check` proves metadata has not drifted. Owned by [foundations/project-setup.md](foundations/project-setup.md).
@@ -89,7 +92,7 @@ The layout that keeps import packages under `src/` so tests and tools exercise t
 Concurrency in which child tasks have a lexical owner, propagate failure, and are awaited before the owning scope exits. `asyncio.TaskGroup` is the default primitive. Owned by [foundations/concurrency-and-asyncio.md](foundations/concurrency-and-asyncio.md).
 
 ## Task group
-Python 3.11's async context manager for owning related tasks. Exiting waits for children; a child failure cancels siblings and raises the resulting exception group. Owned by [foundations/concurrency-and-asyncio.md](foundations/concurrency-and-asyncio.md).
+The async context manager that owns related tasks. Exiting waits for children; a child failure cancels siblings and raises the resulting exception group. Owned by [foundations/concurrency-and-asyncio.md](foundations/concurrency-and-asyncio.md).
 
 ## Thin entrypoint
 The contract that `[project.scripts]` and `__main__.py` only delegate to composition and process lifetime; they contain no business logic. Owned by [foundations/project-setup.md](foundations/project-setup.md).
@@ -98,7 +101,7 @@ The contract that `[project.scripts]` and `__main__.py` only delegate to composi
 Any point where data enters from HTTP, environment, files, queues, databases, caches, subprocesses, or third parties. Parse and normalize it before business logic. Owned by [operations/security.md](operations/security.md).
 
 ## Verify gate (`make verify`)
-The single committed proof gate: lock-check, frozen sync, format-check, lint, imports, types, test, audit. Local and CI run the same ordered targets. Owned by [quality/testing.md](quality/testing.md) and [operations/ci-and-release.md](operations/ci-and-release.md); summarized in [AGENTS.md](AGENTS.md).
+The committed proof gate. Local work and CI run the same target. Owned by [quality/testing.md](quality/testing.md) and [operations/ci-and-release.md](operations/ci-and-release.md); summarized in [AGENTS.md](AGENTS.md).
 
 ## Wheel
 The built distribution installed without executing a source build. Library proof installs and inspects the wheel to catch missing modules, data, and `py.typed`. Owned by [operations/ci-and-release.md](operations/ci-and-release.md).

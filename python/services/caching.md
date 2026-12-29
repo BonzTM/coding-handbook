@@ -17,7 +17,7 @@ Stop at the first layer meeting the measured requirement. An external cache is a
 
 ### functools Is For Pure Synchronous Work
 
-`functools.lru_cache(maxsize=<positive bound>)` is acceptable for a deterministic, side-effect-free synchronous function whose arguments and results are safely retained. It caches by call arguments, may execute duplicate concurrent misses, and exposes `cache_info()`/`cache_clear()`; see the [Python 3.11 reference](https://docs.python.org/3.11/library/functools.html#functools.lru_cache).
+`functools.lru_cache(maxsize=<positive bound>)` is acceptable for a deterministic, side-effect-free synchronous function whose arguments and results are safely retained. It caches by call arguments, may execute duplicate concurrent misses, and exposes `cache_info()`/`cache_clear()`; see the [functools reference](https://docs.python.org/3/library/functools.html#functools.lru_cache).
 
 Never decorate `async def`: it caches coroutine objects, not awaited results. Never use unbounded `functools.cache` for request-shaped or tenant-shaped data. Do not decorate instance methods because the cache retains `self`; Ruff `B019` documents the resulting [instance-retention risk](https://docs.astral.sh/ruff/rules/cached-instance-method/).
 
@@ -89,7 +89,7 @@ Remove a cache whose hit rate, latency benefit, or source-load reduction does no
 ## Verification And Proof
 
 ```bash
-uv run pytest -k "cache or ttl or single_flight"
+uv run pytest tests/unit -k cache
 make verify
 ```
 

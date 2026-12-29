@@ -2,6 +2,8 @@
 
 Browser-facing HTML, templates, static assets, sessions, CSRF, and security policy layered on the FastAPI service shape.
 
+The reference service has no pages, sessions or CSRF code. Prove them in your project.
+
 ## Default Approach
 
 A server-rendered web app is an [HTTP service](http-services.md) plus an HTML/browser boundary. Use FastAPI, Jinja2, explicit view models, and the same framework-free core. A SPA or separate frontend toolchain requires a distinct architecture decision.
@@ -43,7 +45,7 @@ GET, HEAD, and OPTIONS never change state. Authorization is checked again on the
 
 ### Sessions
 
-Use an opaque high-entropy session identifier in the cookie and store session state server-side in an existing durable store. The cookie is `Secure`, `HttpOnly`, `SameSite=Lax` by default, host-only where possible, has the narrowest path, and has explicit idle/absolute expiry. Rotate the identifier on authentication/privilege change and destroy it on logout.
+[Platform security](../../platform/security.md#browsers) owns the cookie attributes and the backend-for-frontend rule. Use an opaque random identifier in the cookie and keep the session, with its tokens, in PostgreSQL. Give it an idle and an absolute expiry. Rotate the identifier on authentication/privilege change and destroy it on logout.
 
 Session state holds identity references, CSRF token material, and small UI state such as flashes; domain records stay in their source of truth. Never place secrets, PII, authorization claims that cannot be revoked, or whole domain objects in client-side session data.
 
@@ -98,7 +100,7 @@ Render friendly, generic HTML for browser 404/403/500 paths. JSON routes retain 
 ## Verification And Proof
 
 ```bash
-uv run pytest -k "template or page or session or csrf or xss"
+uv run pytest tests/unit/api/http
 make verify
 ```
 

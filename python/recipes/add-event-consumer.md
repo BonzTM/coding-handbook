@@ -1,34 +1,40 @@
 # Recipe: Add Event Consumer
 
-Use this when a queue or stream message drives durable behavior.
+Use this when a message changes state. [The event contract](../../platform/events.md) owns the envelope, the retry schedule and the dead-letter classes.
+
+WARNING: The Python reference has no consumer, inbox or broker. Nothing here is proven code. Write the integration test with the real broker first.
 
 ## Files To Touch
 
-- broker adapter and boundary Pydantic envelope/payload model
-- core use case and inbox/dedupe repository plus migration
-- telemetry/readiness and consumer integration tests
+- `src/<app>/workers/<broker>.py` for the broker loop and settlement, with the metrics that [platform](../../platform/operations.md#metrics) lists
+- a tolerant envelope and payload model beside it
+- the use case, and `src/<app>/db/inbox.py` with a migration
+- `platform-fixtures/event.json` and tests
 
 ## Steps
 
-1. Decode and validate the supported contract version before invoking core.
-2. Classify schema/authorization/business failures as terminal and transient dependency failures as retryable.
-3. In one transaction, claim the stable event ID in the inbox and commit the durable side effect; duplicates become no-ops.
-4. Acknowledge only after the durable terminal decision. Bound retries with jitter and preserve original metadata in DLQ/parked records.
-5. Bound per-message time, payload size, concurrency, prefetch, and shutdown drain.
+1. Parse the envelope with a tolerant model. Reject with class `invalid` when it does not parse.
+2. In one `transaction()`: insert `source` and `id` into the inbox, then apply the change. If the row exists, commit and acknowledge.
+3. Take the tenant from `tenantid`.
+4. Before the work, count the attempt in a short transaction. If this write fails, it is an outage. Give each attempt [the shared timeout](../../platform/events.md#retry-and-dead-letters).
+5. Use the delayed redelivery of the broker for a retry. Do not sleep.
+6. After a failed attempt, call `ping()` once. If it fails, take the count back, stop fetching, return the held messages and report not ready. Check again with waits up to 60 seconds, then resume. Do not decide by the exception class.
+7. Write the dead letter before you acknowledge.
+8. Run a fixed number of consumers, with one message of a `subject` at a time. Apply an event only when its `version` is newer, or hold later events. The event schema states which.
+9. Set the `source` context variable to the `source` of the event, for the audit records.
+10. Continue the trace from `traceparent`.
 
 ## Invariants To Preserve
 
-- At-least-once duplicate delivery is safe; validation failures never poison-retry forever.
-- Required per-key ordering is preserved through partition key and concurrency policy.
-- Cancellation stops intake, settles owned work deliberately, and is re-raised.
-- Replay cannot bypass validation, authorization, dedupe, or telemetry.
+- One bad message never ends the consumer.
+- An outage creates no dead letter.
+- The acknowledgement follows the commit.
+- A stop takes no new message and finishes the current ones inside the budget.
 
 ## Proof
 
 ```bash
-uv run pytest -k 'consumer or duplicate or replay'
-uv run pytest -m integration -k 'consumer or dead_letter'
-make verify
+make test-integration
 ```
 
-Prove duplicate delivery, retry exhaustion, DLQ metadata, replay, ordering, broker reconnect, and bounded shutdown. Governing doc: [eventing and messaging](../services/eventing-and-messaging.md).
+Stop the database for longer than the retry schedule while messages arrive. Prove that there is no dead letter and that every message is processed later. Send one event that always causes a storage error. Prove that it ends as `exhausted` and that later events are processed. Also prove a duplicate, a retry, exhaustion, a failed dead-letter write, a hung attempt, a stop during work, and the shared fixture with one added field.

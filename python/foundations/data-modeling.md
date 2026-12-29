@@ -13,12 +13,12 @@ Use `@dataclass(frozen=True, slots=True)` by default for domain values. Frozen s
 ```python
 @dataclass(frozen=True, slots=True)
 class Money:
-    minor_units: int
-    currency: Currency
+    amount_minor: int
+    currency: str
 
     def __post_init__(self) -> None:
-        if self.minor_units < 0:
-            raise ValueError("minor_units must be non-negative")
+        if self.amount_minor < 0:
+            raise ValueError("amount_minor must be non-negative")
 ```
 
 Do not perform I/O in construction. If an invariant needs a database or network call, it belongs in a use case that constructs the value after obtaining evidence.
@@ -40,11 +40,11 @@ Unknown external enum values are handled at the boundary according to the compat
 Use `NewType` for identifiers with the same runtime representation but different meaning:
 
 ```python
-OrderId = NewType("OrderId", str)
-CustomerId = NewType("CustomerId", str)
+OrderId = NewType("OrderId", UUID)
+CustomerId = NewType("CustomerId", UUID)
 ```
 
-Validate format/non-emptiness before construction. Do not build a dataclass wrapper solely to make an ID distinct unless it also owns real behavior or invariants that justify runtime identity.
+The service creates identifiers with `uuid.uuid7()`. Parse an incoming one to `UUID` in the adapter. Do not build a dataclass wrapper solely to make an ID distinct unless it also owns real behavior or invariants that justify runtime identity.
 
 ### Construction Enforces Invariants
 
@@ -73,7 +73,7 @@ Use `field(default_factory=list)` or another factory for owned mutable dataclass
 
 ### Money Is Integer Minor Units
 
-Represent money as integer minor units plus an explicit currency code. Never use binary `float` for monetary values. Define rounding at the conversion boundary and test it. Escalate to `decimal.Decimal` only when fractional minor units, accounting rules, or a contract require decimal arithmetic; set and localize the rounding/context policy.
+Represent money as integer minor units plus a currency code, as [the wire contract](../../platform/http-contract.md#json) does. Never use `float`. Define rounding at the conversion boundary and test it. Escalate to `decimal.Decimal` only when fractional minor units, accounting rules, or a contract require decimal arithmetic; set and localize the rounding/context policy.
 
 ### Domain And Persistence Shapes Stay Separate
 
@@ -96,7 +96,7 @@ SQLAlchemy models and rows map explicitly to domain objects in repositories. Pyd
 ```bash
 uv run ruff check .
 uv run mypy .
-uv run pytest -k "model or domain or value"
+uv run pytest tests/unit/core
 make verify
 ```
 

@@ -1,10 +1,10 @@
 # PR Review Checklist
 
-Review gate for Python changes affecting behavior, boundaries, contracts, or operations.
+Review gate for a Python change. A solo maintainer uses it on their own diff before the merge.
 
 ## Boundaries And Placement
 
-- [ ] `core` remains framework-free and imports no FastAPI, Pydantic DTO, SQLAlchemy, HTTPX, broker, or telemetry SDK type.
+- [ ] `core` remains framework-free and imports no FastAPI, Pydantic DTO, SQLAlchemy, httpx2, broker, or telemetry SDK type.
 - [ ] Routers/workers/CLI adapters parse and map only; repositories/clients own I/O; composition remains thin.
 - [ ] New seams are consumer-owned typed `Protocol`s, not global service locators, ambient context, or `utils.py` dumping grounds.
 - [ ] New dependency/framework choices match [framework selection](../decisions/framework-selection.md) or carry an ADR and lock review.
@@ -20,16 +20,16 @@ Review gate for Python changes affecting behavior, boundaries, contracts, or ope
 
 ## Observability And Operations
 
-- [ ] New runtime behavior has safe structured logs, bounded metric labels, useful trace boundaries, and correct readiness semantics.
+- [ ] Shared values follow [platform](../../platform/AGENTS.md): error codes, JSON names, log fields, metric names, deadlines.
 - [ ] Timeouts, retries, idempotency, backpressure, and shedding follow [resilience](../operations/resilience.md).
 - [ ] Contracts, migrations, config, changelog, runbook, dashboards/alerts, and templates remain synchronized.
-- [ ] Deployment preserves non-root runtime, pinned images, one-process default, bounded grace, and explicit migrations.
+- [ ] Manifest changes keep [the platform requirements](../../platform/operations.md#kubernetes).
 
 ## Proof
 
 - [ ] Targeted tests prove the behavior and its negative/error/cancellation paths.
 - [ ] `make verify` is green with no unjustified `noqa`, `type: ignore`, marker skip, warning, or audit exception.
-- [ ] `uv run pytest -m integration` proves changed SQL/external/broker semantics against real boundaries.
+- [ ] `make test-integration` proves changed SQL/external/broker semantics against real boundaries.
 - [ ] Coverage did not regress on owned decisions; golden/OpenAPI/protobuf/event diffs are intentional and reviewed.
 - [ ] Artifact/install/startup/shutdown proof matches the change blast radius.
 - [ ] A feature change clears [feature definition of done](feature-definition-of-done.md).
@@ -38,6 +38,6 @@ Review gate for Python changes affecting behavior, boundaries, contracts, or ope
 
 ```bash
 make verify
-uv run pytest -m integration
+make test-integration
 git diff --check
 ```

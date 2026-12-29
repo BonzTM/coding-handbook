@@ -33,12 +33,12 @@ Mypy explicitly notes that the strict set may change. Pin the tool through the l
 Use a private sentinel when omitted, explicit `None`, and a real value have distinct meanings:
 
 ```python
-_UNSET = object()
+UNSET = sentinel("UNSET")
 
-def update_name(value: str | None | object = _UNSET) -> None: ...
+def update_name(value: str | None | UNSET = UNSET) -> None: ...
 ```
 
-Prefer a dedicated enum/sentinel type when that value crosses a module boundary; raw `object` unions are internal implementation details.
+`sentinel` is a builtin that [Python 3.15 added](https://docs.python.org/3/whatsnew/3.15.html). A library with a lower floor uses a single-member `Enum`.
 
 ### Any Is A Boundary Defect
 
@@ -72,7 +72,7 @@ Do not pass a `TypedDict` through unrelated layers because it resembles JSON. Ma
 
 ### Generics And Self
 
-Use type parameters for containers and algorithms that preserve or relate caller types. Write the concrete implementation first; generalize when a second real use removes duplication. Bound type variables to the operations required. Use `Self` for fluent methods and alternative constructors that return the concrete subclass; do not use it when the method deliberately returns a base abstraction.
+Use type parameter syntax (`def first[T](items: Sequence[T]) -> T`, `type Alias = ...`) for containers and algorithms that preserve or relate caller types. Mark an override with `typing.override`. Write the concrete implementation first; generalize when a second real use removes duplication. Bound type variables to the operations required. Use `Self` for fluent methods and alternative constructors that return the concrete subclass; do not use it when the method deliberately returns a base abstraction.
 
 ### Decorators Preserve Signatures
 

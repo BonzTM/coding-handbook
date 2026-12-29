@@ -1,34 +1,39 @@
 # Recipe: Add Background Worker
 
-Use this when a process polls, consumes, retries, or performs long-running asynchronous work.
+Use this when a process polls, cleans up, relays or retries work beside its requests. [`workers/polling.py`](../reference/exampleservice/src/exampleservice/workers/polling.py) is the loop. Do not write another one.
+
+This handbook has no broker consumer to copy. For messages, read [eventing and messaging](../services/eventing-and-messaging.md) first and prove settlement in your project.
 
 ## Files To Touch
 
-- `src/<app>/workers/<worker>.py`
-- lifespan/composition root and readiness/telemetry wiring
-- worker, cancellation, and shutdown tests
+- the module that owns the work, with one `async` method that does one pass
+- `src/<app>/main.py` to create the `PollingWorker` and start it in the lifespan task group
+- `src/<app>/config.py` for the interval
+- a unit test for the pass, and an integration test if it uses SQL
 
 ## Steps
 
-1. Give the worker explicit dependencies and one `async run()` entrypoint.
-2. Separate one unit of work from the loop; classify retryable, terminal, and cancellation outcomes first.
-3. Start it inside the root `asyncio.TaskGroup`; do not use an unowned `create_task`.
-4. Bound external calls with `asyncio.timeout()` and concurrency with a semaphore or bounded queue.
-5. On cancellation, stop intake, finish/settle owned work within the grace budget, close resources, and re-raise `CancelledError`.
+1. Write the pass. It does one batch or claims one item, commits, and returns `True` if more work is waiting.
+2. Make a repeated pass safe. A crash can happen after the commit.
+3. Claim rows with `FOR UPDATE SKIP LOCKED`, because every replica runs the loop.
+4. Count an attempt with the item, in a short transaction before the work. After [five attempts](../../platform/events.md#retry-and-dead-letters), store the item as failed. Otherwise one bad item blocks every later one.
+5. If the work fails, call `ping()` once. If it fails too, take the count back and raise. Otherwise an outage turns every item into a failed one.
+6. Give the pass a timeout that is shorter than [the in-flight budget](../../platform/operations.md#deadlines).
+7. Give `PollingWorker` the check of the dependency that every pass needs. The loop uses it to report an outage as `outage` and a defect as `failure` with a stack trace.
+8. Start it with `supervise(worker, lifecycle)`. Stop it with `finish_within(task, seconds)`.
 
 ## Invariants To Preserve
 
-- Every task has one owner, one cancellation source, and one awaited completion path.
-- Retries are bounded, jittered, and safe for the side effect.
-- Blocking calls run through `asyncio.to_thread` or a bounded executor.
-- Readiness and telemetry reflect a worker whose health is required.
+- Only a stop request ends the loop. A failed pass, a hung pass or a number of passes does not.
+- Failures back off with jitter up to 60 seconds, without a limit on their number. The interval has jitter too, so that replicas do not start together.
+- The drain stops new passes at once and lets the current one finish.
+- If the loop itself dies, `/livez` fails and the platform restarts the process.
 
 ## Proof
 
 ```bash
-uv run pytest tests/workers -k '<worker>'
-uv run pytest tests/workers -k 'cancel or shutdown or retry'
-make verify
+uv run pytest tests/unit/workers
+make test-integration
 ```
 
-Prove no leaked tasks after cancellation and bounded drain under failure. Governing doc: [concurrency and asyncio](../foundations/concurrency-and-asyncio.md).
+Prove a failed pass, an outage, a hung pass, a stop during a pass and a stop that runs out of time. Prove that two workers do not take the same row.

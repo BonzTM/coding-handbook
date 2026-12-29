@@ -7,7 +7,7 @@ For change obligations, use the Change Routing table in [../AGENTS.md](../AGENTS
 ## Lifecycle
 
 - [spec-intake.md](spec-intake.md) - resolves the WHAT decisions before code: shape, identity, tenancy, data, integrations, runtime, compliance, and SLOs.
-- [new-project.md](new-project.md) - builds a fresh `src/`-layout repo from templates to a `make verify`-green baseline.
+- [new-project.md](new-project.md) - starts a service, worker, CLI or library that passes its gate before any code changes.
 - [pr-review.md](pr-review.md) - reviews behavior, boundaries, typing, async ownership, and operational safety before merge.
 - [release.md](release.md) - cuts a versioned package or container release with verified artifacts.
 - [handoff.md](handoff.md) - transfers access, operations, decisions, and proof to a new owner.

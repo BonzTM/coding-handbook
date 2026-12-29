@@ -39,7 +39,7 @@ Never invent an answer outside the spec, requester response, or defaults table. 
 - [ ] Authentication scheme is named: OIDC/bearer JWT, mTLS, API key, platform identity, or none-by-design; issuer and validator/key source are identified.
 - [ ] Authorization model is named: RBAC, ABAC, resource ownership, or combination; enforcement boundaries and deny-by-default behavior are stated.
 - [ ] Principal, tenant, and service identity propagation across HTTP/messages/jobs is defined.
-- [ ] Authentication failures, authorization denials, privileged writes, and regulated reads requiring [audit logging](../operations/security.md#audit-logging) are listed.
+- [ ] Authentication failures, authorization denials, privileged writes, and regulated reads requiring [audit logging](../../platform/security.md#audit) are listed.
 
 ## Tenancy
 
@@ -67,10 +67,10 @@ Never invent an answer outside the spec, requester response, or defaults table. 
 ## Runtime & Deploy
 
 - [ ] Target platform and replica/worker model are named; default is one Uvicorn worker per container with horizontal replicas.
-- [ ] Secret provenance and rotation mechanism are named; default is orchestrator env/mounted files plus rolling restart.
+- [ ] Secret provenance and rotation are named.
 - [ ] Container registry/package index and protected publish identity are named.
 - [ ] Config sources per environment and which values may safely default are listed.
-- [ ] Observability destinations are named: JSON log sink, Prometheus scrape, OpenTelemetry collector/exporter, and audit sink.
+- [ ] The log destination, the OTLP collector and the audit destination are named.
 - [ ] Resource requests/limits, concurrency/queue/pool bounds, probes, shutdown grace, and migration job ownership are specified or assigned to measured rollout tuning.
 
 ## Compliance & SLOs
@@ -85,20 +85,20 @@ Never invent an answer outside the spec, requester response, or defaults table. 
 | Decision | Default | Record as |
 |---|---|---|
 | browser/CORS | no browser caller; no CORS middleware | note |
-| authentication | platform/OIDC bearer identity for services; none-by-design for local CLI/library | ADR |
-| authorization | RBAC at adapter plus core resource-ownership checks | auth ADR |
-| tenancy | single-tenant | ADR; prominently flagged |
+| authentication | OpenID Connect access tokens, as in [platform security](../../platform/security.md); none for a local CLI or library | ADR for an exception |
+| authorization | roles and tenant ownership, checked in the use case | ADR for an exception |
+| tenancy | every row and token has a tenant, also with one tenant today | ADR; prominently flagged |
 | primary store | PostgreSQL through SQLAlchemy async + asyncpg; Alembic migrations | note |
 | data | unclassified fields take most restrictive plausible tier; PII never telemetry | note |
 | retention | shortest documented product/legal need; hard delete/anonymize on expiry/request | note |
-| broker | broker-neutral Protocol seam; use the platform's operated broker, otherwise ask | ADR; no universal broker default |
+| broker | [the platform default](../../platform/events.md#broker) | ADR |
 | delivery | at-least-once with durable inbox; outbox for DB-state publication | note |
 | external calls | timeout everywhere, bounded idempotent-only full-jitter retry, fail closed | note |
 | target | container/Kubernetes-shaped, one process, probes, bounded drain | note |
-| secrets | env/mounted files injected by platform; rolling restart rotation | note |
+| secrets | environment variables from the platform secret store; rolling restart to rotate | note |
 | registry | organization registry; template placeholder must be resolved | note |
-| observability | JSON stdout, Prometheus `/metrics`, OpenTelemetry via standard env config | note |
-| config | pydantic-settings from env/files with fail-fast startup | note |
+| observability | JSON logs on standard output, metrics and traces over OTLP | note |
+| config | process environment, checked at start | note |
 | compliance | no named regime; handbook security/privacy controls still apply | note; prominently flagged |
 | SLO | no numeric promise is silently invented; collect baseline and obtain owner approval | open decision |
 
@@ -112,5 +112,5 @@ rg -n "Assumptions|Non-goals|Acceptance Criteria" README.md docs decisions
 
 - [ ] Every applicable box is resolved from spec, requester, or disclosed default; shape-inapplicable sections alone are skipped.
 - [ ] Every ADR-grade choice/default has an accepted decision record and every other assumption is visible in delivery notes.
-- [ ] Tenancy and compliance assumptions appear first, and no numeric SLO or broker vendor was silently invented.
+- [ ] Tenancy and compliance assumptions appear first, and no numeric SLO was silently invented.
 - [ ] MVP boundaries and acceptance criteria are fixed enough for implementation and proof.

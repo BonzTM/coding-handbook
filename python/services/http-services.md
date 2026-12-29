@@ -1,114 +1,106 @@
 # HTTP Services
 
-FastAPI service defaults for predictable adapters, explicit lifecycle ownership, and framework-free core behavior.
+FastAPI service structure for [the shared HTTP contract](../../platform/http-contract.md).
 
 ## Default Approach
 
-Build one FastAPI application through `create_app()`. Keep HTTP code under `src/<app>/api/http/`; routers translate the wire contract, call one core use case, and translate the result.
+Copy [the reference](../reference/exampleservice/). This page explains the parts that are easy to get wrong.
 
-### Service Layout
+### Layout
 
 ```text
-src/<app>/
-  main.py                 # composition and create_app()
-  core/                   # domain values, use cases, Protocol ports
-  api/http/
-    routers/              # endpoint adapters
-    dto.py                # request/response Pydantic models
-    errors.py             # exception-to-problem mapping
-    dependencies.py       # Depends providers for core ports
-    middleware.py         # request ID and HTTP cross-cutting behavior
+src/<app>/api/http/
+  middleware.py   # the request envelope, in contract order
+  problems.py     # every error body
+  health.py       # /livez and /readyz
+  dto.py          # wire models and cursors
+  <resource>.py   # build_<resource>_router(use_case)
 ```
 
-`main.py` wires concrete adapters. A router never imports a SQLAlchemy session, migration, broker client, or domain-specific HTTPX implementation.
+`main.py` creates the use cases and passes them to the router builders. A router imports no database, client or broker module.
 
-### App Factory And Lifespan
+### Middleware
 
-`create_app(settings: Settings | None = None) -> FastAPI` returns an unstarted app with routers and exception handlers registered. It performs no import-time I/O. Tests call the factory and override dependencies.
+The contract fixes [the order](../../platform/http-contract.md#middleware-order). `build_http_app()` lists it from outside to inside in the `middleware=` argument. Write plain ASGI classes.
 
-One `@asynccontextmanager` lifespan acquires app-scoped resources before yielding and closes them in reverse dependency order afterward: database engine/session factory, one outbound `httpx.AsyncClient`, worker supervisors, and telemetry exporters. FastAPI documents lifespan as the recommended startup/shutdown mechanism for shared resources in its [lifespan guide](https://fastapi.tiangolo.com/advanced/events/). Do not mix lifespan with legacy startup/shutdown event handlers.
+WARNING: Four built-in mechanisms answer outside this stack, in plain text or without a request ID. Do not use them.
 
-### Router Contract
+| Do not use | Use |
+|---|---|
+| `exception_handler(Exception)` | `RecoveryMiddleware` |
+| `FastAPI(max_body_size=...)` | `BodyLimitMiddleware` |
+| uvicorn `limit_concurrency` | `AdmissionMiddleware` |
+| uvicorn access log | `AccessLogMiddleware` |
 
-A router does five things:
+### Authentication
 
-1. receive validated transport values and authenticated request context
-2. map DTOs and primitive route values into domain values
-3. resolve one core-owned port or use case through `Depends`
-4. invoke it under the request deadline
-5. map the domain result or exception into the published response
+`AuthenticationMiddleware` runs before FastAPI reads the body, and it covers every path except the probes. A dependency would run after body parsing and only on routes that name it. The use case checks the role. See [add authentication](../recipes/add-authentication.md).
 
-Use `Annotated[Port, Depends(provider)]` aliases for repeated wiring. Providers obtain lifespan-owned objects from typed application state and return core-owned `Protocol` surfaces. FastAPI's [dependency guide](https://fastapi.tiangolo.com/tutorial/dependencies/) defines `Depends`; it is adapter wiring, not a container imported by core.
+A WebSocket scope passes this middleware. A WebSocket route must authenticate the handshake itself.
 
-### DTO And Validation Boundary
+### Router
 
-Request and response DTOs are separate Pydantic v2 models. Inbound command models set `ConfigDict(extra="forbid")`, declare bounds and strict coercion policy, and map once into plain domain values. Response models select and alias fields explicitly. Never return a domain dataclass or SQLAlchemy model and rely on framework serialization.
+A route does four things: receive validated values and the caller, build core values, call one use case, map the result. Give each operation a stable `operation_id` and a response model.
 
-Override FastAPI's request-validation handler so Pydantic implementation details do not become the public contract. Emit stable field paths and codes through the problem response defined below. See [serialization](../foundations/serialization.md).
+### Errors
 
-### Problem Responses
+- Core exceptions map to a `Problem` in one table.
+- `RequestValidationError` is 400, not the 422 that FastAPI uses.
+- Declare `responses={"default": ...}`, so that OpenAPI does not promise a 422.
 
-Register exception handlers once on the app. Known domain exceptions map to stable problem `type`, `title`, `status`, and safe extensions; unknown exceptions become an opaque 500 containing only the request identifier. Use `application/problem+json` and keep the HTTP status equal to the body `status`, as required by [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html).
+### Deadline
 
-The `type` URI names a durable problem class, never a Python exception. Validation extensions expose no Pydantic URLs, raw input, secrets, SQL, dependency names, or tracebacks. Log an unexpected failure once in the outer exception boundary.
+`DeadlineMiddleware` gives a request its overall limit with `asyncio.timeout()`. Give each outbound client a smaller total, so that a dead dependency becomes 503 and not 504.
 
-### Request IDs And Middleware
+### Disconnect
 
-The outer request-ID middleware validates a caller-provided identifier against a small length/character policy or replaces it with a generated opaque value. Store it in request state/context, return it in the response header, include it in logs/traces, and place it in opaque 5xx problems. Never trust an unbounded header or use request IDs as metric labels.
-
-Wire middleware in a documented stable order: request ID, exception/recovery boundary, trace context, security headers/CORS, authentication and limits, access logging/metrics, router. FastAPI notes that the last added middleware is outermost in its [middleware guide](https://fastapi.tiangolo.com/tutorial/middleware/); test the actual order rather than relying on visual registration order.
-
-### Timeouts And Limits
-
-Every request receives an overall monotonic deadline. Scope core work with `asyncio.timeout()` and pass the remaining budget to database and external-client adapters; retries share it. Map deadline exhaustion to the published timeout problem and continue propagating cancellation during disconnect or shutdown.
-
-Configure Uvicorn concurrency, backlog, keep-alive, maximum-request recycling when justified, and graceful-shutdown timeout from bounded settings. Its [settings reference](https://uvicorn.dev/settings/) defines `--limit-concurrency` and `--timeout-graceful-shutdown`. The ingress/proxy owns header/body/connection limits it can enforce; the app additionally bounds decoded request bodies, uploads, collection sizes, and expensive fan-out. Streaming endpoints require an explicit timeout and disconnect design.
-
-### Security Headers And CORS
-
-Set transport-appropriate headers once. JSON APIs return `X-Content-Type-Options: nosniff`, a restrictive `Referrer-Policy`, and cache controls appropriate to sensitivity. Browser-rendered responses add CSP and framing policy under [web apps](web-apps.md). TLS/HSTS is owned by the actual HTTPS edge; do not claim HSTS on an internal plaintext listener without platform proof.
-
-Service-to-service APIs have no CORS middleware. When browser clients are part of the contract, configure `CORSMiddleware` with an explicit origin, method, and header allowlist. Credentialed CORS never uses wildcard origins; OWASP recommends specific origins in its [HTTP headers guidance](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html#access-control-allow-origin).
+uvicorn lets a request run on after the client leaves. `DisconnectMiddleware` cancels it, and the access log records [status 499](../../platform/http-contract.md#errors). A transaction in progress rolls back, so a retry with the same key can succeed.
 
 ### Idempotent Writes
 
-Require an idempotency key for externally retried writes that must produce one effect. Validate and scope the key by tenant, authenticated actor, route/operation, and normalized request fingerprint. Atomically reserve it with the domain write, then store the final status, safe headers, and response body for replay.
+The router builds the claim: tenant, subject, operation, key, and a hash of the parsed command. The repository does the claim, the change and the stored response in one transaction. See [add idempotent write](../recipes/add-idempotent-write.md).
 
-The same key plus same fingerprint returns the stored result. The same key plus a different fingerprint returns a stable conflict problem. Concurrent duplicates collapse behind a unique constraint/transaction; they do not both execute. Define expiry, in-progress recovery, retryable failure treatment, and storage limits before shipping. Never use an in-process dictionary for cross-replica correctness.
+### Browser Callers, TLS And Edge Limits
 
-### Health And Metrics Endpoints
+- [CORS is off](../../platform/security.md#browsers). If a browser on another origin is part of the contract, add `CORSMiddleware` directly inside `EnvelopeMiddleware`, with exact origins, methods and headers. Test an allowed and a refused origin.
+- The HTTPS edge sets HSTS. An internal plain listener does not claim it.
+- Audit records need the real client address. Set `HTTP_TRUSTED_PROXIES` to the addresses of the gateway. uvicorn then reads `X-Forwarded-For` from them only. Settings refuse `*`, because any caller could then choose the address.
+- The gateway limits headers, connections and coarse request rates. The service still limits bodies, lists and fan-out.
 
-- `/livez` is cheap, local, and answers whether the process/event loop can continue. It does not query dependencies.
-- `/readyz` is bounded and reports whether the instance can accept new traffic. It becomes unready during startup, drain, or loss of a required dependency.
-- `/metrics` exposes Prometheus text through `prometheus-client`, separate from health and protected according to platform exposure policy.
+### Streams And Uploads
 
-Probe responses contain no secrets, DSNs, dependency topology, or raw exceptions. Cache expensive readiness checks briefly and bound their fan-out. A dependency that is not required for serving traffic does not fail readiness automatically.
+A streamed response needs its own time limit and must stop when the client disconnects. Write an upload to a temporary file and publish it only after the last byte. Give each such route its own body limit.
 
-### Graceful Shutdown
+### OpenAPI
 
-On SIGTERM, stop readiness and new work first. Uvicorn drains accepted requests within its configured grace; the lifespan owner then cancels/awaits workers, closes clients and the database engine, and flushes telemetry last. The application shutdown budget stays below the platform termination grace. A smoke test sends SIGTERM during a slow request and proves bounded exit.
+The service does not serve its document. `make openapi` writes `api/openapi.json`. A test fails when it is stale, and CI compares it with the base branch.
+
+### Process
+
+- `server.py` subclasses `uvicorn.Server` to fail readiness first. `timeout_lame_duck` keeps the listener open for the drain delay.
+- The lifespan closes resources after requests finish. It runs last in uvicorn, so it cannot announce the drain.
+- One process runs in one container. The platform adds replicas.
+- `HTTP_KEEP_ALIVE_SECONDS` must be longer than the idle timeout of the gateway. Otherwise the gateway reuses a connection that the server closes.
+- uvicorn can restart a process after a number of requests. Use that only for a known leak in a dependency, with an owner and an end date.
 
 ## Common Mistakes And Forbidden Patterns
 
-- Process-global app whose import loads settings, opens resources, or configures logging.
-- Router querying SQLAlchemy or calling a domain-specific HTTPX client directly.
-- FastAPI, Pydantic DTOs, or request objects crossing into core.
-- Raw Pydantic validation errors, bare error JSON, or exception text in a 5xx body.
-- Caller request IDs accepted without bounds, or IDs used as metric labels.
-- Per-request engine/client creation, implicit timeout defaults, or a fresh timeout for every retry.
-- CORS enabled by reflex, wildcard credentialed origins, or HSTS asserted at the wrong TLS boundary.
-- Idempotency based on key alone without tenant/operation/fingerprint scope or durable atomic storage.
-- Liveness calling dependencies, readiness remaining true during drain, or probes exposing internals.
-- Unbounded lists, bodies, uploads, fan-out, request drain, or background tasks.
+- A module-level app, or I/O on import.
+- A FastAPI type, a wire model or a request object in `core`.
+- Exception text or a Pydantic error in a body.
+- A request ID from a caller that is used without a check, or as a metric attribute.
+- `BackgroundTasks` for work that must not be lost. Use an outbox.
+- A client or engine for each request.
+- `BaseHTTPMiddleware` around a streaming response.
+- An endpoint that returns a list without a page limit.
 
 ## Verification And Proof
 
 ```bash
-uv run pytest tests/api/http
-uv run pytest -k "problem or request_id or idempot"
+uv run pytest tests/unit/api/http tests/unit/test_server.py
 make verify
 ```
 
-Prove exact success/problem wire shapes, unknown-field rejection, dependency overrides, middleware order, request-ID replacement, deadline expiry, cancellation, body/concurrency limits, CORS allow/deny behavior when enabled, duplicate-write collapse, probe semantics, lifespan resource order, and SIGTERM drain. Smoke-test `/livez`, `/readyz`, and `/metrics` on the built artifact.
+Test what [the contract](../../platform/http-contract.md#verification-and-proof) lists. For a new route, add its success shape, its validation failures, the 403 and the 404 of another tenant.
 
-Related: [serialization](../foundations/serialization.md), [errors and logging](../foundations/errors-and-logging.md), [resilience](../operations/resilience.md), and [add HTTP endpoint](../recipes/add-http-endpoint.md).
+Related: [add HTTP endpoint](../recipes/add-http-endpoint.md), [serialization](../foundations/serialization.md), [resilience](../operations/resilience.md).
