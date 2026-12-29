@@ -43,6 +43,7 @@ Before you enable a dead-letter store, name its owner, its retention time, who m
 ### Consume
 
 - Start a fixed number of consumer tasks in one task group. Set the prefetch limit of the broker to the same number.
+- An event with an unknown `type` is [`invalid`](../../platform/events.md#retry-and-dead-letters). Look it up in a fixed table of handlers, and never skip it silently.
 - Wrap each message in its own error boundary and its own `asyncio.timeout()`. One message never ends the task group.
 - Insert into the inbox and apply the change in one `transaction()`.
 - Settle after the commit. Return a decision from the handler: acknowledge, retry later, or dead-letter.
@@ -58,6 +59,18 @@ Before you enable a dead-letter store, name its owner, its retention time, who m
 
 An operator starts a replay. It has a filter, a rate limit, a dry run, a stop switch and an audit record. First prove that the current code parses the old events. A replay takes the normal path through validation, the inbox and the metrics. Inbox retention must be longer than the oldest replay. Never send dead letters back automatically.
 
+### Redrive
+
+[The contract](../../platform/events.md#retry-and-dead-letters) owns the rules. In Python, the redrive is a command in `src/<app>/`, not a route.
+
+- For one message at a time, oldest first, use one `transaction()`: publish it with a new broker message ID, delete the inbox and attempt rows of the consumer that failed, and mark the dead letter as sent.
+- Filter these deletes by consumer name. The rows of the other consumers stay.
+- `--dry-run` is the default. Each redrive writes an audit event.
+
+### Broker Connection
+
+[TLS that verifies the server](../../platform/security.md#service-to-service) is mandatory outside development. Check it in the settings, like `DatabaseSettings` does for PostgreSQL: refuse a plaintext scheme, and refuse credentials in the address. Keep them in their own `SecretStr` field.
+
 ### Telemetry
 
 Log connect, receive, retry, dead-letter and stop events. Each record about one event has [`event_id`, `event_type` and `event_subject`](../../platform/operations.md#logs) in `extra`. Give publish, process and settle their own spans. Record received, succeeded, retried and dead-lettered messages, duplicates, failed acknowledgements, the handling time, the age of the oldest message and the age of the oldest outbox row. Mark replayed messages, so that they do not look like a delay. These three fields go into logs, never into metric attributes.
@@ -71,6 +84,7 @@ Log connect, receive, retry, dead-letter and stop events. Each record about one 
 - A dead letter, or a counted attempt, while the database is down.
 - `asyncio.sleep()` as the retry delay. It holds the message and its slot.
 - A worker that is ready while it cannot receive.
+- An event of an unknown type that is acknowledged without a dead letter.
 
 ## Verification And Proof
 

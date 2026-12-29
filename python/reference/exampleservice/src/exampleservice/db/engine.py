@@ -80,6 +80,6 @@ async def transaction(sessions: Sessions) -> AsyncIterator[AsyncSession]:
 
 
 async def ping(engine: AsyncEngine) -> None:
-    """Prove that a pooled connection can run a statement."""
+    """Prove that the database answers. Do not pass the engine of the requests."""
     async with engine.connect() as connection:
         await connection.execute(text("SELECT 1"))
