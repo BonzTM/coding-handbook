@@ -13,7 +13,7 @@ Use this when a change must become known to other services. Rules: [eventing-and
 ## Steps
 
 1. Name the fact: `<domain>.<entity>.<past-tense>.v1`. Write its schema.
-2. Add a field to the domain fact and encode it. Put only what a consumer needs in `data`.
+2. Add a field to the domain fact and encode it. Put only what a consumer needs in `data`, and the `version` of the entity after the change. Write the order rule for consumers into the `description` of the schema.
 3. Call `Announce` in the transaction of the change.
 4. In a service without an outbox, copy the table, `Drain` and `messaging.Relay` from the reference, and start the relay in `main`.
 5. Send the event ID as the message ID of the broker.

@@ -9,15 +9,15 @@ The dependency direction is the central rule of the package map. Only a reviewer
 
 ## Decision
 
-We enable `depguard` in the shared configuration with rules for `internal/core` and for the database driver, and we prove the rule with a file that breaks it.
+We enable `depguard` in the shared configuration with one rule for each package of the map, and we prove each forbidden import with a probe.
 
-`internal/core/boundary_probe.go` has a build tag, so no build contains it. `make boundary-check` lints it and fails when there is no finding.
+A probe is a package `boundaryprobe` below the package that it tests. It has a build tag, so no build contains it. Nothing imports it, so probes in both directions cause no import cycle. `make boundary-check` fails when the number of findings is lower than the number of planted imports.
 
 ## Consequences
 
 - **Good:** A forbidden import fails the gate with a message that names the rule.
-- **Good:** The probe finds a rule that matches nothing. The first version of our own rule had that defect.
-- **Bad:** A project with another map must change the rules.
+- **Good:** The probes find a rule that matches nothing. Two earlier versions had that defect: one entry for the standard library did not match, and four edges of the map had no rule.
+- **Bad:** A new or deleted package changes the map, a rule and the probes of the other packages.
 - **Review when:** a project needs a different map often.
 
 ## Alternatives

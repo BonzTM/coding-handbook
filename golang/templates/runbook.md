@@ -14,7 +14,7 @@ Change it in the pull request that changes the deployment, an alert or a depende
 | Indicator | Target | Window |
 |---|---|---|
 | requests without a 5xx | <99.9%> | 30 days |
-| requests under <300 ms> | <99%> | 30 days |
+| requests under <250 ms> | <99%> | 30 days |
 | age of the oldest unsent event | <60 s> | 7 days |
 
 When the error budget is spent: <what stops until it recovers>.

@@ -10,14 +10,9 @@ Use this when the schema changes. Rules: [database.md](../services/database.md#m
 
 ## Steps
 
-1. Decide whether the running version works with the new schema. If not, split the change:
-
-   | Release | Schema | Code |
-   |---|---|---|
-   | 1 expand | add the new shape, nullable or with a default | write both, read the old |
-   | 2 migrate | copy the old rows in batches | read the new |
-   | 3 contract | drop the old shape | no use of the old |
-
+1. Decide whether the running version works with the new schema. If not, spread the change over the [four releases of the platform](../../platform/operations.md#data). The migration runs before the new code, so a drop is safe only when no running version reads **or writes** the old shape.
+   - Start a release only when the previous one runs on every instance.
+   - Run the backfill to its end before the release that reads the new shape. Make it repeatable, because it can stop in the middle.
 2. Write the file:
 
    ```sql
@@ -50,6 +45,6 @@ Use this when the schema changes. Rules: [database.md](../services/database.md#m
 
 ## Proof
 
-- The integration suite applies all migrations to an empty schema.
+- The integration suite applies all migrations to an empty schema, takes them back and applies them again. A `Down` that never ran does not work when you need it. If a `Down` cannot restore the old state, leave its part empty and say so in the file.
 - `go run ./cmd/<app> -migrate` works two times in a row.
 - The tests of the previous version pass on the new schema.

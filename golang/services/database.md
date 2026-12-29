@@ -11,7 +11,7 @@ How a Go service uses PostgreSQL. Table names, columns and data ownership are in
 
 ### Pool
 
-Set all four limits. The default pool has no upper limit.
+Set all four limits. The default pool has no upper limit, so one busy instance can take every connection of the server, and all other services fail.
 
 | Limit | Rule |
 |---|---|
@@ -22,7 +22,11 @@ Set all four limits. The default pool has no upper limit.
 
 - Set `statement_timeout` to the request deadline. A query then ends even when the client does not cancel it.
 - A worker needs a connection for each parallel message, one for the relay and one for the probe.
-- Export the pool metrics. A growing wait time is the first sign of a pool that is too small or a query that is too slow.
+- Export the pool metrics. An exhausted pool shows as slow requests and timeouts, not as database errors. Look at the wait time first.
+
+### Encryption
+
+Outside development and test, `DATABASE_URL` needs `sslmode=verify-full`. `internal/config` refuses a weaker mode. The default of `pgx` is `prefer`, and it falls back to plaintext without an error. For a private certificate authority, mount its file and add `sslrootcert=<file>`.
 
 ### Transactions
 
@@ -36,11 +40,11 @@ Set all four limits. The default pool has no upper limit.
 
 [goose](https://github.com/pressly/goose) runs the SQL files that the binary embeds. The `-migrate` mode applies them before a rollout. See [deployment.md](../operations/deployment.md#release-order) and [add-migration.md](../recipes/add-migration.md).
 
-- **The previous version of the application runs against the new schema during every rollout.** Expand first. Remove the old shape in a later release.
+- **The previous version of the application runs against the new schema during every rollout.** A breaking change takes [four releases](../../platform/operations.md#data).
 - Never change a migration that ran anywhere outside your machine. Add a new one.
 - Set `lock_timeout` for migrations. A blocked `ALTER TABLE` blocks every later query on the table. The migration pool of the reference sets five seconds. A failed Job retries.
 - `CREATE INDEX CONCURRENTLY` cannot run in a transaction. Put it alone in a file with `-- +goose NO TRANSACTION`. If it fails, drop the invalid index before you try again.
-- A down migration is for development. In production, roll forward.
+- A down migration is for development. In production, roll forward. A down migration cannot bring back dropped data. Only a restore can.
 
 ### Database Users
 
@@ -65,7 +69,7 @@ A backup counts after a restore. Schedule the restore test, and record its date 
 
 - A driver error or `sql.ErrNoRows` outside `internal/db`.
 - SQL that a program joins from strings. Use parameters, and an allowlist for names.
-- A drop, a rename or a new `NOT NULL` in the release that stops using the old shape.
+- A drop, a rename or a new `NOT NULL` while a running version still reads or writes the old shape.
 - A write to the database and a publish to a broker without an outbox.
 - A test with a mock of SQL. It proves nothing about the query.
 

@@ -29,11 +29,11 @@ make boundary-check  # prove that the boundary rule works
 
 ### Import Boundaries
 
-`depguard` enforces the package map. `internal/core` can import only the standard library, without `net/http` and `database/sql`. Only `internal/db` imports a driver. [ADR 0002](../decisions/0002-enforce-import-boundaries.md) has the reasons.
+`depguard` has one rule for each package of the [map](../foundations/package-design.md#dependency-direction). [ADR 0002](../decisions/0002-enforce-import-boundaries.md) has the reasons.
 
-A rule with a typing error matches nothing and reports nothing. So `internal/core/boundary_probe.go` breaks the rule behind a build tag, and `make boundary-check` fails when the linter accepts it.
+A rule with a typing error matches nothing and reports nothing. So each package has a `boundaryprobe/` directory with every import that the map forbids, behind a build tag. `make boundary-check` counts the findings and fails when one is missing. `make lint` fails when a rule rejects an import that the map allows.
 
-When you add a package with its own boundary, add a rule and extend the probe.
+When you add a package, add its row, its rule and its probe, and add it to the probes of the packages that must not import it. When you delete a package, remove it from the probes.
 
 ### Not Enabled
 

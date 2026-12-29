@@ -79,7 +79,7 @@ Never invent an answer.
 | registry | `ghcr.io` | note |
 | secrets | environment variables from the platform store | note |
 | telemetry | OTLP to a collector, logs to standard output | note |
-| targets | 99.9% of requests without a 5xx, 99% under 300 ms, over 30 days. Adjust them after a month of traffic. | runbook |
+| targets | 99.9% of requests without a 5xx, 99% under 250 ms, over 30 days. Adjust them after a month of traffic. | runbook |
 | compliance | none | note, first in the notes |
 
 ## Verification

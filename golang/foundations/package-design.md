@@ -6,14 +6,21 @@ Which package owns what, and which import is allowed.
 
 ### Dependency Direction
 
-| Package | May import | Must not import |
-|---|---|---|
-| `cmd/<app>` | everything | |
-| `internal/api/...` | core, auth, config, telemetry | db, broker |
-| `internal/core` | the standard library | `net/http`, `database/sql`, any other package of the project |
-| `internal/db`, `internal/broker`, `internal/client` | core, config, telemetry, the driver | api |
+| Package | May import from the project |
+|---|---|
+| `cmd/<app>` | everything |
+| `internal/core` | nothing. From the standard library, not `net/http` and not `database/sql`. |
+| `internal/api/...` | auth, config, core, telemetry |
+| `internal/auth`, `internal/client` | config, core, telemetry |
+| `internal/db`, `internal/broker` | config, core, events, messaging, telemetry |
+| `internal/messaging` | core, events, telemetry |
+| `internal/events` | core |
+| `internal/runtime` | config, telemetry |
+| `internal/config`, `internal/telemetry` | nothing |
 
-The linter enforces this. See [linting.md](../quality/linting.md#import-boundaries).
+Only `internal/db` imports the database driver and `database/sql`. Only `internal/broker` imports the broker client. Tests are exempt.
+
+The linter enforces each row, and a [probe](../quality/linting.md#import-boundaries) proves each forbidden import. An adapter that knows another adapter cannot change alone.
 
 ### Interfaces
 

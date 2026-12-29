@@ -63,7 +63,7 @@ Set once, in middleware, for every HTML response:
 
 - `Content-Security-Policy` — start at `default-src 'self'; frame-ancestors 'none'` and loosen per directive with justification; a real CSP is the second XSS layer behind template escaping.
 - `X-Content-Type-Options: nosniff`
-- `Referrer-Policy: strict-origin-when-cross-origin`
+- `Referrer-Policy: no-referrer`, as in every [response](../../platform/http-contract.md#headers-and-limits)
 
 A same-origin web app needs **no CORS middleware** — the CORS stance in [http-services.md](http-services.md) applies unchanged.
 

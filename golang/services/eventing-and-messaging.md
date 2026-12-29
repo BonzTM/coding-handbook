@@ -1,6 +1,6 @@
 # Eventing And Messaging
 
-How a Go worker consumes and publishes events. The envelope, the retry schedule and the delivery rules are in the [event contract](../../platform/events.md). This page says how Go implements them.
+How a Go worker consumes and publishes events. The envelope, the retry schedule, the outage rule and the order rule are in the [event contract](../../platform/events.md). This page says how Go implements them.
 
 ## Default Approach
 
@@ -9,25 +9,37 @@ Start from [exampleworker](../reference/exampleworker/README.md). It has a NATS 
 | Part | Owner |
 |---|---|
 | envelope, payload types, schema files | `internal/events`, `api/events` |
-| attempts, classes, settlement, relay loop | `internal/messaging` |
+| attempts, classes, outage, relay loop | `internal/messaging` |
 | inbox, outbox, dead letters | `internal/db` |
 | broker | `internal/broker`. No other package imports the client. |
 | the change itself | `internal/core` |
 
 ### Consume
 
-```go
-type Inbox interface {
-	ProcessOnce(ctx context.Context, source, id string,
-		apply func(context.Context, core.Tx) error) (duplicate bool, err error)
-}
-```
+One row of `inbox_events` holds the attempts and the result of an event.
 
-- One method owns the transaction. If the record and the change were two calls, an implementation could keep the record of a failed change, and the next delivery would drop the event.
-- The consumer runs `apply` with the attempt timeout, recovers a panic, and classifies the error. A timeout is a failed attempt.
+1. `Count` adds an attempt in its own transaction, before the work. A process that crashes on a message therefore also stops after five attempts.
+2. `ProcessOnce` marks the event and applies the change in one transaction. One method owns that transaction. With two methods, an implementation could keep the mark of a failed change, and the next delivery would drop the event.
+3. After a failure, `Ping` decides what it means. The class of a storage error does not tell whether the store is down or refuses this event.
+
+| `Ping` | Meaning | Action |
+|---|---|---|
+| fails | outage | return the message, stop receiving, take the attempt back later |
+| succeeds | failure of the message | broker redelivers after the delay, or a dead letter after five attempts |
+
 - The adapter asks the broker for a delayed redelivery. The worker never sleeps with a message.
-- Do not give the broker an attempt limit. The consumer counts and stores the dead letter. A broker that stops alone drops the message without a record.
-- A retry can change the order of two events of one entity. Compare the event time, or a version, before you overwrite newer state.
+- Do not give the broker an attempt limit. It counts returned messages too, and it drops a message without a record.
+- Check each attribute that becomes a key before the first write: length, control characters. A value that the database refuses looks like an outage and stops the consumer.
+- An attempt that the shutdown cancels does not count.
+
+### Keep The Order Of A Subject
+
+Parallel workers and retries both change the order.
+
+- One loop receives and hands each message to the worker of its subject. Two events of one subject never run at the same time in one process.
+- Other instances and retries can still reorder. The change therefore compares the entity `version` in SQL and ignores an older one. See `PutEntry` in [queries.sql](../reference/exampleworker/internal/db/queries.sql).
+- If every event must be applied, such as an amount to add, the version check is not sufficient. Store the later events of that subject until the failed one is settled, and state that rule in the schema.
+- The schema of each event says which rule its consumers follow.
 
 ### Publish
 
@@ -39,8 +51,21 @@ type Inbox interface {
 ### Dead Letters
 
 - The store is a table, so it survives a broker problem and an operator can query it.
-- `-redrive N` publishes messages again. Document it in the [runbook](../templates/runbook.md).
+- A stored dead letter resets the attempts. `-redrive N` publishes messages again, and each one has five attempts again. Document it in the [runbook](../templates/runbook.md).
 - Delete inbox records after the longest time that the broker keeps a message.
+
+### Metrics
+
+| Metric | Question |
+|---|---|
+| `catalog.message.processed` by `outcome` | what happens to the messages, including retries |
+| `messaging.process.duration` | how long an attempt takes |
+| `catalog.message.age` | how far the worker is behind. It is the first sign. |
+| `catalog.consumer.paused` | is there an outage |
+| `catalog.dead_letter.count` | what waits for a person |
+| `catalog.outbox.age`, `catalog.event.published` by `outcome` | does the relay work |
+
+Alert on the age, the pause, the dead letters and the outbox age.
 
 ### Another Broker
 
@@ -49,6 +74,7 @@ Write another `internal/broker` that implements `messaging.Receiver`, `messaging
 ## Common Mistakes And Forbidden Patterns
 
 - An acknowledgement before the commit, or after a failed dead-letter write.
+- The delivery count of the broker as the number of attempts.
 - An in-memory inbox or outbox outside a test.
 - A payload type that rejects unknown members.
 - Two handlers for one event type in one consumer. The inbox record belongs to both, so the second one never runs.
@@ -56,6 +82,8 @@ Write another `internal/broker` that implements `messaging.Receiver`, `messaging
 
 ## Verification And Proof
 
-- Unit tests run the consumer in fake time with a broker double that redelivers. They cover a duplicate, a transient failure, five failures, a panic, an attempt that hangs, an invalid message and a failed dead-letter write.
-- Integration tests prove the rollback, two concurrent deliveries, two relays and a late commit on a real database.
-- Restart the database while messages arrive. Every event must have exactly one effect.
+- Unit tests run the consumer in fake time with a broker double that redelivers: duplicate, transient failure, five failures, panic, crash, hang, invalid message, failed dead-letter write, and an outage longer than the retry schedule.
+- One unit test sends an event that the store always refuses. It ends as `exhausted`, and the later events are processed.
+- One unit test counts the events of one subject that run at the same time.
+- Integration tests prove the rollback, two concurrent deliveries, the versions in random order, two relays and a late commit on a real database.
+- Stop the database for three minutes while messages arrive. No dead letter may appear, and every event must have exactly one effect.

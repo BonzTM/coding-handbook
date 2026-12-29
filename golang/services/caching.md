@@ -55,7 +55,7 @@ func (l *Loader) Get(ctx context.Context, id string) (User, error) {
 - An in-process cache cannot be cleared on other instances. Choose the age limit so that this is acceptable.
 - An external cache can be cleared on a write. Clear it after the commit, and keep an age limit for the write path that somebody forgets.
 - A miss, an error or an outage of the cache reads from the source. It must never fail the request.
-- Spread the expiry of entries that you load together, or they all expire together.
+- In an external cache, spread the expiry of entries that you load together, or they all expire together. `expirable` has one age limit for all entries. There, `singleflight` protects the source.
 - Never cache an authorization decision for longer than you accept a revoked permission.
 
 ### Metrics

@@ -17,7 +17,7 @@ make run
 
 ## Send Dead Letters Again
 
-A message goes to the `dead_letters` table after five failed attempts, or at once when it is invalid or a domain rule rejects it. The metric `catalog.dead_letter.count` shows how many wait. Alert when it is above zero.
+A message goes to the `dead_letters` table after five failed attempts, or at once when it is invalid or a domain rule rejects it. A database outage never creates a dead letter. The metric `catalog.dead_letter.count` shows how many wait. Alert when it is above zero. The [metrics table](../../services/eventing-and-messaging.md#metrics) lists the other alerts.
 
 1. Read the `class` and `reason` columns of `dead_letters`.
 2. Fix the cause.
@@ -47,11 +47,13 @@ TEST_DATABASE_URL='postgres://app:app@localhost:5432/app?sslmode=disable' make i
 
 ## Points To Copy
 
-- `messaging.Inbox` has one method that owns the transaction. An implementation cannot keep the record of a failed change, so it cannot lose the event.
+- `Inbox.ProcessOnce` owns the transaction. An implementation cannot keep the mark of a failed change, so it cannot lose the event.
+- `Inbox.Count` counts an attempt before the work. A failed check of the database means an outage: the worker pauses, returns its messages and takes the attempts back.
+- One loop receives, and one worker handles all events of a subject.
 - The consumer acknowledges only after a commit or a stored dead letter.
 - The broker holds a message between attempts. The worker does not sleep with a message.
 - One relay runs at a time, behind an advisory lock. `SKIP LOCKED` would let a second relay publish a later event of a subject first.
-- `PutEntry` ignores a change that is older than the stored one, because a retry can change the order.
+- `PutEntry` compares the `version` of the widget, because a retry and another instance can change the order.
 
 ## Not Included
 

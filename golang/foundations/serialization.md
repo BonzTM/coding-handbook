@@ -30,7 +30,7 @@ if err := json.Unmarshal(raw, &body, json.RejectUnknownMembers(true)); err != ni
 
 ### Write
 
-- Write every documented member. Use `omitzero` only when the contract says that the member can be absent. Do not use `omitempty` for this: it keeps a zero struct.
+- Write every documented member. Use `omitzero` only when the contract says that the member can be absent. In `encoding/json/v2`, `omitempty` drops only empty text, `null`, `{}` and `[]`. It keeps `0`, `false` and a zero time.
 - A nil slice becomes `[]`. A nil pointer becomes `null`.
 - `time.Time` in UTC encodes as RFC 3339 with `Z`.
 - An integer above 2^53 is a string: `json:",string"`.
