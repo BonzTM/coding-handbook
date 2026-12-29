@@ -92,6 +92,7 @@ WARNING: Never write an endless body, generator or loop in a test. When the limi
 
 - `testcontainers` starts the image from `docker-compose.yml`, so tests, development and CI use one version.
 - Alembic builds the schema. Never use `create_all()`.
+- The migration runs as the owner of the schema, and the tests as the application user, [as in production](../operations/deployment.md#migrations). A missing grant then fails in the suite.
 - Empty the tables before each test. Never use a shared database.
 - The suite fails when Docker is absent. It never skips itself.
 - A mocked session or SQLite proves nothing about locks, types or constraints.

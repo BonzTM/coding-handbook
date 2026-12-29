@@ -16,7 +16,7 @@ Use this for a new outbound HTTP dependency. Copy [`clients/catalog.py`](../refe
 3. Read the body with `get_bounded()`.
 4. Enter the total timeout first, then the semaphore, then the attempts.
 5. Retry only an idempotent call, and only 429, 502, 503, 504 or a transport error.
-6. Parse with a tolerant model. Map every failure to `DependencyUnavailableError` or a domain error.
+6. Parse with a tolerant model. An enum in it has [a member for unknown values](../foundations/serialization.md#unknown-enum-values). Map every failure to `DependencyUnavailableError` or a domain error.
 7. Call `telemetry.instrument_client()`, and wrap the logical call in `DependencyMetrics.measure()`.
 8. For another service of the suite, get a client-credentials token as in [service-to-service](../../platform/security.md#service-to-service). Do not store a static token. The reference shows only a vendor API key.
 
@@ -32,4 +32,4 @@ Use this for a new outbound HTTP dependency. Copy [`clients/catalog.py`](../refe
 uv run pytest tests/unit/clients -k '<dependency>'
 ```
 
-Use `httpx2.MockTransport` with an injected clock and sleep. Prove retry, exhaustion, `Retry-After`, a permanent status, a malformed body, an oversized body and a full semaphore. Prove that a failure writes no response value or credential to the log, as `test_catalog.py` does.
+Use `httpx2.MockTransport` with an injected clock and sleep. Prove retry, exhaustion, `Retry-After`, a permanent status, a malformed body, an unknown enum value, an oversized body and a full semaphore. Prove that a failure writes no response value or credential to the log, as `test_catalog.py` does.

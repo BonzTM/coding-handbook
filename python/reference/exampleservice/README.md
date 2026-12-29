@@ -38,7 +38,7 @@ make openapi           # rewrite api/openapi.json after a contract change
 | `main.py` | composition: the only module that knows every adapter | [project setup](../../foundations/project-setup.md) |
 | `config.py` | validated settings; `DatabaseSettings` for migrations | [configuration](../../foundations/configuration.md) |
 | `core/` | orders, authorization, audit events, ports | [package design](../../foundations/package-design.md) |
-| `api/http/middleware.py`, `problems.py`, `health.py` | request ID, access log, recovery, limits, authentication, errors, probes | [HTTP services](../../services/http-services.md) |
+| `api/http/middleware.py`, `problems.py`, `health.py`, `idempotency.py` | request ID, access log, recovery, limits, authentication, errors, probes, the claim of a repeated write | [HTTP services](../../services/http-services.md) |
 | `api/http/orders.py`, `dto.py` | the example routes and wire shapes | [serialization](../../foundations/serialization.md) |
 | `clients/identity.py` | access-token checks and the signing-key cache | [add authentication](../../recipes/add-authentication.md) |
 | `clients/catalog.py`, `http.py`, `metrics.py` | bounded and measured outbound calls with retries | [resilience](../../operations/resilience.md) |

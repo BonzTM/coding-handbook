@@ -22,7 +22,8 @@ WARNING: The Python reference has no consumer, inbox or broker. Nothing here is 
 7. Write the dead letter before you acknowledge.
 8. Run a fixed number of consumers, with one message of a `subject` at a time. Apply an event only when its `version` is newer, or hold later events. The event schema states which.
 9. Set the `source` context variable to the `source` of the event, for the audit records.
-10. Continue the trace from `traceparent`.
+10. Put `event_id`, `event_type` and `event_subject` into each log record about the event, also for a retry and a dead letter.
+11. Continue the trace from `traceparent`.
 
 ## Invariants To Preserve
 
