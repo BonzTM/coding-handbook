@@ -1,96 +1,95 @@
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
 
 using Orders.Api.Telemetry;
+using Orders.Core.Identity;
 
 namespace Orders.Api.Auth;
 
 /// <summary>
-/// Authentication + authorization wiring (csharp/operations/security.md).
-///
-/// AuthN: JWT bearer validated against the issuer's JWKS (fetched and refreshed
-/// via OIDC discovery - key material is never embedded). Issuer and audience
-/// are pinned; signature algorithms are allowlisted so `alg=none` and
-/// HS/RS-confusion tokens are rejected. Config-gated: `Auth:Enabled=false`
-/// swaps in the local-dev synthetic principal for offline development.
-///
-/// AuthZ: deny by default - a fallback policy requires an authenticated user on
-/// every endpoint; anonymous access is an explicit, reviewable opt-in
-/// (the health probes). Capability policies map to roles in one place.
+/// Authentication and deny-by-default authorization
+/// (csharp/operations/security.md). The fallback policy covers every endpoint.
+/// Anonymous access is an explicit opt-in, used only by the probes.
 /// </summary>
 internal static class OrdersSecurityExtensions
 {
     public static WebApplicationBuilder AddOrdersSecurity(this WebApplicationBuilder builder)
     {
+        ArgumentNullException.ThrowIfNull(builder);
         var auth = builder.Configuration.GetSection(AuthOptions.SectionName).Get<AuthOptions>()
             ?? new AuthOptions();
 
+        builder.Services.AddSingleton<IValidateOptions<AuthOptions>, AuthOptionsValidator>();
         builder.Services.AddOptions<AuthOptions>()
             .BindConfiguration(AuthOptions.SectionName)
             .ValidateOnStart();
-        builder.Services.AddSingleton<IValidateOptions<AuthOptions>, AuthOptionsValidator>();
 
-        AddAuthentication(builder, auth);
-        AddAuthorization(builder.Services);
-        return builder;
-    }
-
-    private static void AddAuthentication(WebApplicationBuilder builder, AuthOptions auth)
-    {
-        if (!auth.Enabled)
+        if (auth.Enabled)
+        {
+            builder.Services
+                .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+                .AddJwtBearer(options => ConfigureJwt(options, auth));
+            builder.Services.AddSingleton<SigningKeyReadinessCheck>();
+            builder.Services.AddHealthChecks().AddCheck<SigningKeyReadinessCheck>(
+                "signing-keys", tags: ["ready"], timeout: TimeSpan.FromSeconds(1));
+        }
+        else
         {
             builder.Services
                 .AddAuthentication(LocalDevAuthenticationHandler.SchemeName)
-                .AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, LocalDevAuthenticationHandler>(
+                .AddScheme<AuthenticationSchemeOptions, LocalDevAuthenticationHandler>(
                     LocalDevAuthenticationHandler.SchemeName, configureOptions: null);
-            return;
         }
 
-        builder.Services
-            .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-            .AddJwtBearer(options =>
-            {
-                options.Authority = auth.Authority;   // OIDC discovery + JWKS live here
-                options.MapInboundClaims = false;      // keep raw JWT claim names
-                options.TokenValidationParameters.ValidIssuer = auth.Authority;
-                options.TokenValidationParameters.ValidAudience = auth.Audience;
-                options.TokenValidationParameters.NameClaimType = OrdersClaims.Subject;
-                options.TokenValidationParameters.RoleClaimType = OrdersClaims.Roles;
-                options.TokenValidationParameters.RequireExpirationTime = true;
-                // Allowlist, never a denylist: asymmetric algorithms only.
-                options.TokenValidationParameters.ValidAlgorithms =
-                    ["RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512"];
-                options.Events = new JwtBearerEvents
-                {
-                    // Audit every authentication failure. The 401 body stays
-                    // uniform (never says WHICH check failed); the audit record
-                    // carries the reason for operators.
-                    OnChallenge = context =>
-                    {
-                        var audit = context.HttpContext.RequestServices.GetRequiredService<AuditLogger>();
-                        audit.AuthenticationFailed(
-                            reason: context.Error ?? "missing_token",
-                            requestId: context.HttpContext.TraceIdentifier);
-                        return Task.CompletedTask;
-                    },
-                };
-            });
+        builder.Services.AddAuthorizationBuilder()
+            .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
+            .AddPolicy(OrdersPolicies.Read, policy => policy.RequireRole(OrderRoles.Reader))
+            .AddPolicy(OrdersPolicies.Write, policy => policy.RequireRole(OrderRoles.Writer));
+        builder.Services.AddSingleton<IAuthorizationMiddlewareResultHandler, AuditingAuthorizationResultHandler>();
+        return builder;
     }
 
-    private static void AddAuthorization(IServiceCollection services)
+    /// <summary>The checks of platform/security.md, User And Service Tokens.</summary>
+    private static void ConfigureJwt(JwtBearerOptions options, AuthOptions auth)
     {
-        services.AddAuthorizationBuilder()
-            .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
-            .AddPolicy(OrdersPolicies.Read, policy => policy.RequireRole(OrdersClaims.ReaderRole))
-            .AddPolicy(OrdersPolicies.Write, policy => policy.RequireRole(OrdersClaims.WriterRole));
+        options.Authority = auth.Authority;
+        options.MapInboundClaims = false;
+        options.IncludeErrorDetails = false; // the 401 must not say which check failed
+        // A key id that is not in the cache triggers a refresh, at most once per
+        // minute. A failed refresh keeps the cached keys.
+        options.RefreshInterval = TimeSpan.FromMinutes(1);
+        options.TokenValidationParameters.ValidIssuer = auth.Authority;
+        options.TokenValidationParameters.ValidAudience = auth.Audience;
+        options.TokenValidationParameters.ValidTypes = ["at+jwt", "application/at+jwt"];
+        options.TokenValidationParameters.ValidAlgorithms = ["RS256", "ES256"];
+        options.TokenValidationParameters.RequireExpirationTime = true;
+        options.TokenValidationParameters.ClockSkew = TimeSpan.FromSeconds(60);
+        options.TokenValidationParameters.NameClaimType = CallerClaims.Subject;
+        options.TokenValidationParameters.RoleClaimType = CallerClaims.Roles;
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = context =>
+            {
+                if (context.Principal is null || !context.Principal.TryGetCaller(out _))
+                {
+                    context.Fail("The token has no sub or no tenant_id.");
+                }
 
-        // Wraps the default result handler to audit authorization denials.
-        services.AddSingleton<IAuthorizationMiddlewareResultHandler, AuditingAuthorizationResultHandler>();
+                return Task.CompletedTask;
+            },
+            OnChallenge = context =>
+            {
+                context.HttpContext.RequestServices.GetRequiredService<AuditLogger>()
+                    .AuthenticationFailed(context.HttpContext);
+                return Task.CompletedTask;
+            },
+        };
     }
 }
 
-/// <summary>Capability-named policies (csharp/operations/security.md).</summary>
+/// <summary>Policies are named after the capability, not after the role.</summary>
 internal static class OrdersPolicies
 {
     public const string Read = "orders:read";

@@ -3,84 +3,69 @@ using System.Text.Json;
 
 using Orders.Api.Contracts;
 using Orders.Core.Orders;
+using Orders.UnitTests.Transport;
 
 using Xunit;
 
 namespace Orders.UnitTests.Contracts;
 
 /// <summary>
-/// Golden-file contract tests (csharp/quality/testing.md): the committed JSON
-/// in TestData/ IS the wire contract. A failing diff here is a contract
-/// change - regenerate deliberately with UPDATE_GOLDEN=1 and review the diff
-/// like an API change (csharp/foundations/contracts-and-compatibility.md).
+/// The committed files are the contract (csharp/quality/testing.md). To change
+/// it, run the tests with UPDATE_GOLDEN=1 and review the diff like an API change.
 /// </summary>
 public sealed class GoldenContractTests
 {
     [Fact]
-    public void OrderResponse_MatchesGoldenFile()
+    public void OrderResponse_MatchesTheCommittedFile()
+        => AssertGolden(
+            "tests/Orders.UnitTests/TestData/order-response.json",
+            JsonSerializer.Serialize(SampleOrder(), OrdersJsonContext.Default.OrderResponse));
+
+    [Fact]
+    public void OrderListResponse_MatchesTheCommittedFile()
     {
-        OrderResponse response = SampleOrder();
+        var page = new OrderListResponse { Items = [SampleOrder()], NextCursor = "opaque" };
 
-        string actual = JsonSerializer.Serialize(response, OrdersJsonContext.Default.OrderResponse);
-
-        AssertMatchesGolden("order-response.json", actual);
+        AssertGolden(
+            "tests/Orders.UnitTests/TestData/order-list-response.json",
+            JsonSerializer.Serialize(page, OrdersJsonContext.Default.OrderListResponse));
     }
 
     [Fact]
-    public void OrderListResponse_MatchesGoldenFile()
+    public async Task OpenApiDocument_MatchesTheCommittedFile()
     {
-        var response = new OrderListResponse
-        {
-            Items = [SampleOrder()],
-            NextCursor = new OrderCursor(
-                new DateTimeOffset(2026, 7, 1, 12, 0, 0, TimeSpan.Zero),
-                Guid.Parse("0197b0c0-2f9d-7c7a-8b1e-3f2a4d5e6f70")).Encode(),
-        };
+        using var factory = new OrdersApiFactory();
+        using var client = factory.CreateClient();
 
-        string actual = JsonSerializer.Serialize(response, OrdersJsonContext.Default.OrderListResponse);
+        using var response = await client.SendAsync(HttpMethod.Get, "/openapi/v1.json");
 
-        AssertMatchesGolden("order-list-response.json", actual);
-    }
-
-    [Fact]
-    public void CreateOrderRequest_RoundTripsThroughWireContext()
-    {
-        const string Wire = """{"externalReference":"ref-1","customerId":"cust-1","quantity":3}""";
-
-        CreateOrderRequest? request = JsonSerializer.Deserialize(
-            Wire, OrdersJsonContext.Default.CreateOrderRequest);
-
-        Assert.NotNull(request);
-        Assert.Equal("ref-1", request.ExternalReference);
-        Assert.Equal(
-            Wire, JsonSerializer.Serialize(request, OrdersJsonContext.Default.CreateOrderRequest));
+        string document = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        AssertGolden("api/openapi.json", document);
     }
 
     private static OrderResponse SampleOrder() => new()
     {
-        OrderId = "0197b0c0-2f9d-7c7a-8b1e-3f2a4d5e6f70",
+        Id = "0197b0c0-2f9d-7c7a-8b1e-3f2a4d5e6f70",
         ExternalReference = "ref-0042",
         CustomerId = "cust-7",
         Quantity = 3,
+        Total = new MoneyResponse(1999, "USD"),
         Status = OrderStatus.Confirmed,
         Version = 41,
         CreatedAt = new DateTimeOffset(2026, 7, 1, 12, 0, 0, TimeSpan.Zero),
         UpdatedAt = new DateTimeOffset(2026, 7, 1, 12, 30, 0, TimeSpan.Zero),
     };
 
-    private static void AssertMatchesGolden(
-        string fileName, string actual, [CallerFilePath] string thisFile = "")
+    private static void AssertGolden(string path, string actual, [CallerFilePath] string thisFile = "")
     {
-        // Resolve TestData/ next to this source file so UPDATE_GOLDEN rewrites
-        // the COMMITTED contract, not a bin/ copy.
-        string goldenPath = Path.Combine(Path.GetDirectoryName(thisFile)!, "..", "TestData", fileName);
+        string file = Path.Combine(Path.GetDirectoryName(thisFile)!, "..", "..", "..", path);
+        actual = actual.ReplaceLineEndings("\n");
         if (Environment.GetEnvironmentVariable("UPDATE_GOLDEN") == "1")
         {
-            File.WriteAllText(goldenPath, actual + '\n'); // LF: goldens are byte-stable across OSes
+            File.WriteAllText(file, actual + "\n");
         }
 
-        Assert.True(File.Exists(goldenPath), $"Golden file missing: {goldenPath} (run with UPDATE_GOLDEN=1)");
-        string expected = File.ReadAllText(goldenPath).TrimEnd('\r', '\n');
-        Assert.Equal(expected, actual);
+        Assert.True(File.Exists(file), $"{path} is missing. Run the tests with UPDATE_GOLDEN=1.");
+        Assert.Equal(File.ReadAllText(file).ReplaceLineEndings("\n").TrimEnd('\n'), actual);
     }
 }

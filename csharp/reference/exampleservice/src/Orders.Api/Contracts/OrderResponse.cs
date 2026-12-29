@@ -2,14 +2,11 @@ using Orders.Core.Orders;
 
 namespace Orders.Api.Contracts;
 
-/// <summary>
-/// Wire shape of one order. A dedicated DTO, not the Core aggregate - a Core
-/// refactor must never be a silent wire change
-/// (csharp/foundations/serialization.md).
-/// </summary>
+/// <summary>An order.</summary>
+// Not the Core type, so that a refactoring cannot change the contract.
 internal sealed record OrderResponse
 {
-    public required string OrderId { get; init; }
+    public required string Id { get; init; }
 
     public required string ExternalReference { get; init; }
 
@@ -17,9 +14,11 @@ internal sealed record OrderResponse
 
     public required int Quantity { get; init; }
 
+    public required MoneyResponse Total { get; init; }
+
     public required OrderStatus Status { get; init; }
 
-    /// <summary>Concurrency token; echo it back in PUT.</summary>
+    /// <summary>Send it back as <c>expectedVersion</c>.</summary>
     public required uint Version { get; init; }
 
     public required DateTimeOffset CreatedAt { get; init; }

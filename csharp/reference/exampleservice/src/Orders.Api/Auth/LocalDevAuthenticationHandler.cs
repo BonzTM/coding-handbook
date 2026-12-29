@@ -4,14 +4,14 @@ using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Options;
 
+using Orders.Core.Identity;
+
 namespace Orders.Api.Auth;
 
 /// <summary>
-/// Local/dev authentication: every request is a synthetic principal (tenant
-/// `local-dev`, reader+writer roles) so the service boots offline with no
-/// identity provider. Wired ONLY when `Auth:Enabled=false`; the deny-by-default
-/// authorization policies still run against it, so the pipeline shape is
-/// identical to production.
+/// Authenticates every request as one synthetic principal, so the service runs
+/// without an identity provider. Registered only when `Auth:Enabled` is false,
+/// which <see cref="AuthOptionsValidator"/> allows in Development and Test.
 /// </summary>
 internal sealed class LocalDevAuthenticationHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options,
@@ -24,14 +24,14 @@ internal sealed class LocalDevAuthenticationHandler(
     {
         var identity = new ClaimsIdentity(
             [
-                new Claim(OrdersClaims.Subject, "local-dev"),
-                new Claim(OrdersClaims.Tenant, "local-dev"),
-                new Claim(OrdersClaims.Roles, OrdersClaims.ReaderRole),
-                new Claim(OrdersClaims.Roles, OrdersClaims.WriterRole),
+                new Claim(CallerClaims.Subject, "local-dev"),
+                new Claim(CallerClaims.Tenant, "local-dev"),
+                new Claim(CallerClaims.Roles, OrderRoles.Reader),
+                new Claim(CallerClaims.Roles, OrderRoles.Writer),
             ],
             authenticationType: SchemeName,
-            nameType: OrdersClaims.Subject,
-            roleType: OrdersClaims.Roles);
+            nameType: CallerClaims.Subject,
+            roleType: CallerClaims.Roles);
         var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName);
         return Task.FromResult(AuthenticateResult.Success(ticket));
     }

@@ -15,8 +15,9 @@
     <!-- Design-time only (migrations scaffolding); never a runtime dependency. -->
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
-    <!-- AddDbContextCheck for the /readyz "database" health check. -->
-    <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore" />
+    <!-- snake_case tables and columns (platform/operations.md, Data). -->
+    <PackageReference Include="EFCore.NamingConventions" />
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks" />
     <!-- OptionsBuilder.BindConfiguration + ValidateOnStart wiring. -->
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
     <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" />

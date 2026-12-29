@@ -1,8 +1,8 @@
 namespace Orders.Core.Orders;
 
 /// <summary>
-/// Validated list-query parameters. Page size is clamped server-side; an
-/// unbounded list is never honored (csharp/services/http-services.md).
+/// List parameters. A larger page size is clamped. The transport rejects a size
+/// below 1 (platform/http-contract.md, Lists).
 /// </summary>
 public sealed record OrderListQuery
 {
@@ -19,11 +19,10 @@ public sealed record OrderListQuery
 
     public OrderCursor? Cursor { get; }
 
-    private static int Clamp(int? requested) => requested switch
+    private static int Clamp(int? requested)
     {
-        null => DefaultPageSize,
-        < 1 => DefaultPageSize,
-        > MaxPageSize => MaxPageSize,
-        _ => requested.Value,
-    };
+        int size = requested ?? DefaultPageSize;
+        ArgumentOutOfRangeException.ThrowIfLessThan(size, 1, nameof(requested));
+        return Math.Min(size, MaxPageSize);
+    }
 }

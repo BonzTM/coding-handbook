@@ -1,6 +1,7 @@
-using System.Reflection;
+using Microsoft.Extensions.Logging.Console;
 
-using OpenTelemetry.Logs;
+using OpenTelemetry;
+using OpenTelemetry.Exporter;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
@@ -8,57 +9,64 @@ using OpenTelemetry.Trace;
 namespace Orders.Api.Telemetry;
 
 /// <summary>
-/// ALL telemetry wiring, called once from Program.cs - endpoints, workers, and
-/// clients never configure exporters themselves
+/// All log, trace and metric wiring. Program.cs calls it once
 /// (csharp/operations/observability.md).
-///
-/// Every signal exports over OTLP; endpoint/protocol/headers come from the
-/// standard OTEL_EXPORTER_OTLP_* environment variables (default
-/// localhost:4317). There is no Prometheus /metrics endpoint by design: OTLP
-/// push is the handbook default, and the OTel Prometheus exporter is added
-/// only when the org scrapes - that decision is documented in this module's
-/// README.
 /// </summary>
 internal static class ServiceTelemetryExtensions
 {
+    /// <summary>Three exporters flush one after the other inside the five-second budget.</summary>
+    private const int ExportTimeoutMilliseconds = 1_500;
+
     public static WebApplicationBuilder AddServiceTelemetry(this WebApplicationBuilder builder)
     {
-        string version = typeof(ServiceTelemetryExtensions).Assembly
-            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "dev";
+        ArgumentNullException.ThrowIfNull(builder);
+        var identity = ServiceIdentity.From(builder.Configuration, builder.Environment);
+        builder.Services.AddSingleton(identity);
+        AddLogging(builder.Logging);
+        AddOpenTelemetry(builder, identity);
+        builder.Services.AddSingleton<OrdersMetrics>();
+        return builder;
+    }
 
-        builder.Services.AddOpenTelemetry()
-            .ConfigureResource(resource => resource.AddService(
-                serviceName: OrdersTelemetry.ServiceName, serviceVersion: version))
+    private static void AddLogging(ILoggingBuilder logging)
+    {
+        logging.ClearProviders();
+        logging.AddConsole(options => options.FormatterName = PlatformLogFormatter.FormatterName);
+        logging.AddConsoleFormatter<PlatformLogFormatter, ConsoleFormatterOptions>();
+        // A rule for this exact category wins over Logging:LogLevel:Default, so
+        // the application log level cannot silence the audit records.
+        logging.AddFilter(AuditLogger.CategoryName, LogLevel.Information);
+        logging.Services.AddSingleton<AuditLogger>();
+    }
+
+    private static void AddOpenTelemetry(WebApplicationBuilder builder, ServiceIdentity identity)
+    {
+        var telemetry = builder.Services.AddOpenTelemetry()
+            .ConfigureResource(resource => resource.AddService(identity.Name, serviceVersion: identity.Version))
             .WithTracing(tracing => tracing
                 .AddSource(OrdersTelemetry.ActivitySourceName)
                 .AddAspNetCoreInstrumentation()
-                .AddHttpClientInstrumentation()
-                .AddOtlpExporter())
+                .AddHttpClientInstrumentation())
             .WithMetrics(metrics => metrics
                 .AddMeter(OrdersMetrics.MeterName)
-                // Npgsql publishes connection-pool counters (busy/idle, pending
-                // requests) - pool saturation must be visible before it becomes
-                // a timeout (csharp/services/database.md).
-                .AddMeter("Npgsql")
+                .AddMeter("Npgsql") // pool saturation, before it becomes a timeout
                 .AddAspNetCoreInstrumentation()
                 .AddHttpClientInstrumentation()
-                .AddRuntimeInstrumentation()
-                .AddOtlpExporter())
-            .WithLogging(logging => logging.AddOtlpExporter());
+                .AddRuntimeInstrumentation())
+            .WithLogging();
 
-        // Base registration; the "ready"-tagged database check is added by
-        // AddOrdersInfrastructure, which owns the DbContext.
-        builder.Services.AddHealthChecks();
-
-        builder.Services.AddSingleton<OrdersMetrics>();
-        builder.Services.AddSingleton<AuditLogger>();
-        return builder;
+        // Without an endpoint, export nothing. The SDK would use localhost.
+        if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]))
+        {
+            builder.Services.Configure<OtlpExporterOptions>(
+                options => options.TimeoutMilliseconds = ExportTimeoutMilliseconds);
+            telemetry.UseOtlpExporter();
+        }
     }
 }
 
-/// <summary>Telemetry identity: one place for the source names, or they silently export nothing.</summary>
+/// <summary>A source that is not registered above exports nothing, silently.</summary>
 internal static class OrdersTelemetry
 {
-    public const string ServiceName = "orders";
     public const string ActivitySourceName = "Orders.Api";
 }

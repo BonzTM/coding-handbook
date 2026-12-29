@@ -1,10 +1,10 @@
-namespace Orders.Core.Orders;
+namespace Orders.Core.Identity;
 
 /// <summary>
 /// Typed tenant identifier. Every query is scoped by tenant; the wrapper keeps
 /// a bare string from being passed where a tenant is required.
 /// The value always comes from the authenticated principal, never from a
-/// request body (csharp/operations/security.md).
+/// request body (platform/security.md).
 /// </summary>
 public readonly record struct TenantId
 {

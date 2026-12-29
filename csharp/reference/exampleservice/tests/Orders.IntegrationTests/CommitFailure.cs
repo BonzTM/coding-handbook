@@ -7,17 +7,20 @@ using Npgsql;
 namespace Orders.IntegrationTests;
 
 /// <summary>
-/// Loses the connection during the first commit after <see cref="Arm"/>. The
-/// transaction rolls back and Npgsql reports a transient error, so
-/// EnableRetryOnFailure runs the unit of work again. This is the case that
-/// separates a safe retry from a silent data loss
+/// Loses the connection at the first commit after <see cref="Arm"/>, before or
+/// after PostgreSQL commits. Npgsql reports a transient error in both cases, so
+/// EnableRetryOnFailure runs the unit of work again
 /// (csharp/services/database.md, Transaction Rules).
 /// </summary>
-internal sealed class FailFirstCommit : DbTransactionInterceptor
+internal sealed class CommitFailure(bool afterCommit = false) : DbTransactionInterceptor
 {
     private bool _armed;
 
-    public void Arm() => _armed = true;
+    public CommitFailure Arm()
+    {
+        _armed = true;
+        return this;
+    }
 
     public override async ValueTask<InterceptionResult> TransactionCommittingAsync(
         DbTransaction transaction,
@@ -32,7 +35,7 @@ internal sealed class FailFirstCommit : DbTransactionInterceptor
         }
 
         _armed = false;
-        await transaction.RollbackAsync(cancellationToken);
+        await (afterCommit ? transaction.CommitAsync(cancellationToken) : transaction.RollbackAsync(cancellationToken));
         throw new NpgsqlException("connection lost during commit", new IOException("connection reset"));
     }
 }

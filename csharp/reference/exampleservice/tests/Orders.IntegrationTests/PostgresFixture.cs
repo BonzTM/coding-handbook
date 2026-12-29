@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
+using Orders.Core.Identity;
+using Orders.Core.Orders;
 using Orders.Infrastructure.Data;
 
 using Testcontainers.PostgreSql;
@@ -12,36 +14,35 @@ using Xunit;
 namespace Orders.IntegrationTests;
 
 /// <summary>
-/// One disposable PostgreSQL container for the whole assembly
-/// (csharp/quality/testing.md, Integration Defaults): started once, the EF
-/// Core migrations applied once, then every test class works against the real
-/// provider - real SQLSTATE 23505, real xmin, real row-value pagination.
-/// Tests isolate on unique tenants/references, not separate databases.
+/// One PostgreSQL container for the assembly, with the committed migrations
+/// (csharp/quality/testing.md, Integration Defaults). Each test uses its own
+/// tenant, so the tests share the database safely.
 /// </summary>
 public sealed class PostgresFixture : IAsyncLifetime
 {
     private readonly PostgreSqlContainer _container =
-        new PostgreSqlBuilder("postgres:19.0-alpine") // same image as docker-compose.yml
+        new PostgreSqlBuilder("postgres:19.0-alpine") // the image of docker-compose.yml
             .Build();
 
     public string ConnectionString => _container.GetConnectionString();
 
-    /// <summary>A fresh context per unit of work - never shared across tests.</summary>
+    public static TenantId NewTenant() => new($"t-{Guid.NewGuid():N}");
+
+    public static Order NewOrder(TenantId tenant, string reference, DateTimeOffset? createdAt = null)
+        => Order.Create(tenant, reference, "cust-1", 1, new Money(1999, "USD"), createdAt ?? DateTimeOffset.UtcNow);
+
+    /// <summary>One context for each unit of work, with the settings of the host.</summary>
     public OrdersDbContext CreateContext(params IInterceptor[] interceptors)
     {
-        DbContextOptions<OrdersDbContext> options = new DbContextOptionsBuilder<OrdersDbContext>()
-            .UseNpgsql(ConnectionString, npgsql => npgsql.EnableRetryOnFailure())
-            .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking)
-            .AddInterceptors(interceptors)
-            .Options;
-        return new OrdersDbContext(options);
+        var options = new DbContextOptionsBuilder<OrdersDbContext>();
+        options.UseOrdersDatabase(ConnectionString).AddInterceptors(interceptors);
+        return new OrdersDbContext(options.Options);
     }
 
     public async ValueTask InitializeAsync()
     {
         await _container.StartAsync(TestContext.Current.CancellationToken);
-        await using OrdersDbContext db = CreateContext();
-        // The same migration path `dotnet Orders.Api.dll --migrate` runs.
+        await using var db = CreateContext();
         await db.Database.MigrateAsync(TestContext.Current.CancellationToken);
     }
 

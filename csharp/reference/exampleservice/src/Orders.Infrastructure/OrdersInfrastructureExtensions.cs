@@ -8,7 +8,9 @@ using Microsoft.Extensions.Options;
 using Orders.Core.Idempotency;
 using Orders.Core.Orders;
 using Orders.Infrastructure.Data;
+using Orders.Infrastructure.Data.Idempotency;
 using Orders.Infrastructure.Data.Repositories;
+using Orders.Infrastructure.Health;
 
 namespace Orders.Infrastructure;
 
@@ -40,27 +42,19 @@ public static class OrdersInfrastructureExtensions
         // connection pool is sized by the connection string, which must carry
         // all four Npgsql limits (csharp/services/database.md).
         services.AddDbContextPool<OrdersDbContext>((provider, options) =>
-        {
-            string connectionString = provider.GetRequiredService<IOptions<DatabaseOptions>>().Value.Default;
-            options
-                .UseNpgsql(connectionString, npgsql => npgsql.EnableRetryOnFailure())
-                .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking);
-        });
+            options.UseOrdersDatabase(provider.GetRequiredService<IOptions<DatabaseOptions>>().Value.Default));
 
         services.AddScoped<IOrderRepository, PostgresOrderRepository>();
-        // Scoped so the runner shares the request's DbContext with the
-        // repository - that shared unit of work is what makes the domain write
-        // and the idempotency record commit atomically.
+        // Scoped, so that the runner and the repository share one DbContext and
+        // therefore one transaction.
         services.AddScoped<IIdempotencyRunner, PostgresIdempotencyRunner>();
-
-        // Core domain service, composed here so Program.cs stays a wiring
-        // manifest. Core itself carries no DI registration code.
+        services.AddHostedService<IdempotencyCleanupService>();
         services.AddScoped<OrderService>();
 
-        // /readyz gates traffic on the database being reachable; /livez never
-        // runs this check (csharp/operations/observability.md).
-        services.AddHealthChecks()
-            .AddDbContextCheck<OrdersDbContext>("database", tags: ["ready"]);
+        // The cached result needs one instance for all probes.
+        services.AddSingleton<DatabaseReadinessCheck>();
+        services.AddHealthChecks().AddCheck<DatabaseReadinessCheck>(
+            "database", tags: ["ready"], timeout: TimeSpan.FromSeconds(1));
 
         return services;
     }

@@ -1,64 +1,101 @@
+using Orders.Core.Identity;
+
 namespace Orders.Core.Orders;
 
 /// <summary>
-/// Domain service for the orders resource. Owns business rules and delegates
-/// persistence to the <see cref="IOrderRepository"/> port. Takes time as an
-/// injected dependency (csharp/foundations/time.md) and never logs - the hosts
-/// decide what is log-worthy (csharp/foundations/errors-and-logging.md).
+/// The use cases of the orders resource. Each one checks the caller's role and
+/// takes the tenant from the caller, so both rules hold for every transport
+/// (platform/security.md, Claims And Roles). Core never logs; the host decides
+/// what is worth a record.
 /// </summary>
 public sealed class OrderService(IOrderRepository repository, TimeProvider time)
 {
+    /// <exception cref="PermissionDeniedException">The caller is not a writer.</exception>
+    /// <exception cref="DuplicateOrderException">The tenant already uses this reference.</exception>
     public async Task<Order> CreateAsync(
-        TenantId tenantId,
-        string externalReference,
-        string customerId,
-        int quantity,
-        CancellationToken cancellationToken)
+        CallerPrincipal caller, NewOrder input, CancellationToken cancellationToken)
     {
-        var order = Order.Create(tenantId, externalReference, customerId, quantity, time.GetUtcNow());
+        ArgumentNullException.ThrowIfNull(input);
+        Require(caller, OrderRoles.Writer);
+        var order = Order.Create(
+            caller.Tenant, input.ExternalReference, input.CustomerId, input.Quantity, input.Total, Now());
         await repository.AddAsync(order, cancellationToken).ConfigureAwait(false);
         return order;
     }
 
+    /// <exception cref="PermissionDeniedException">The caller is not a reader.</exception>
     /// <exception cref="OrderNotFoundException">No such order for this tenant.</exception>
-    public async Task<Order> GetAsync(TenantId tenantId, OrderId id, CancellationToken cancellationToken)
+    public async Task<Order> GetAsync(CallerPrincipal caller, OrderId id, CancellationToken cancellationToken)
     {
-        var order = await repository.GetAsync(tenantId, id, cancellationToken).ConfigureAwait(false);
-        return order ?? throw new OrderNotFoundException(id);
+        Require(caller, OrderRoles.Reader);
+        return await FindAsync(caller.Tenant, id, cancellationToken).ConfigureAwait(false);
     }
 
-    public Task<OrderPage> ListAsync(TenantId tenantId, OrderListQuery query, CancellationToken cancellationToken)
-        => repository.ListAsync(tenantId, query, cancellationToken);
+    /// <exception cref="PermissionDeniedException">The caller is not a reader.</exception>
+    public Task<OrderPage> ListAsync(
+        CallerPrincipal caller, OrderListQuery query, CancellationToken cancellationToken)
+    {
+        Require(caller, OrderRoles.Reader);
+        return repository.ListAsync(caller.Tenant, query, cancellationToken);
+    }
 
+    /// <exception cref="PermissionDeniedException">The caller is not a writer.</exception>
     /// <exception cref="OrderNotFoundException">No such order for this tenant.</exception>
+    /// <exception cref="OrderClosedException">The order is shipped or cancelled.</exception>
     /// <exception cref="OrderVersionConflictException">The order changed since it was read.</exception>
     public async Task<Order> AmendAsync(
-        TenantId tenantId,
+        CallerPrincipal caller,
         OrderId id,
         uint expectedVersion,
         int quantity,
         OrderStatus status,
         CancellationToken cancellationToken)
     {
-        var order = await GetAsync(tenantId, id, cancellationToken).ConfigureAwait(false);
+        Require(caller, OrderRoles.Writer);
+        var order = await FindAsync(caller.Tenant, id, cancellationToken).ConfigureAwait(false);
         if (order.Version != expectedVersion)
         {
-            // Cheap first check; the database's concurrency token remains the
-            // authoritative gate inside UpdateAsync.
+            // An early answer. The database's concurrency token stays the
+            // authority inside UpdateAsync.
             throw new OrderVersionConflictException(id);
         }
 
-        order.Amend(quantity, status, time.GetUtcNow());
+        order.Amend(quantity, status, Now());
         return await repository.UpdateAsync(order, expectedVersion, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <exception cref="PermissionDeniedException">The caller is not a writer.</exception>
     /// <exception cref="OrderNotFoundException">No such order for this tenant.</exception>
-    public async Task DeleteAsync(TenantId tenantId, OrderId id, CancellationToken cancellationToken)
+    public async Task DeleteAsync(CallerPrincipal caller, OrderId id, CancellationToken cancellationToken)
     {
-        bool deleted = await repository.DeleteAsync(tenantId, id, cancellationToken).ConfigureAwait(false);
+        Require(caller, OrderRoles.Writer);
+        bool deleted = await repository.DeleteAsync(caller.Tenant, id, cancellationToken).ConfigureAwait(false);
         if (!deleted)
         {
             throw new OrderNotFoundException(id);
         }
+    }
+
+    private static void Require(CallerPrincipal caller, string role)
+    {
+        ArgumentNullException.ThrowIfNull(caller);
+        if (!caller.HasRole(role))
+        {
+            throw new PermissionDeniedException(caller.Subject, role);
+        }
+    }
+
+    private async Task<Order> FindAsync(TenantId tenant, OrderId id, CancellationToken cancellationToken)
+        => await repository.GetAsync(tenant, id, cancellationToken).ConfigureAwait(false)
+            ?? throw new OrderNotFoundException(id);
+
+    /// <summary>
+    /// PostgreSQL stores microseconds. A finer value would make the create
+    /// response differ from every later read.
+    /// </summary>
+    private DateTimeOffset Now()
+    {
+        var now = time.GetUtcNow();
+        return now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond));
     }
 }

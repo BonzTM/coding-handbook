@@ -1,3 +1,4 @@
+using Orders.Core.Identity;
 using Orders.Core.Orders;
 using Orders.Infrastructure.Data;
 using Orders.Infrastructure.Data.Repositories;
@@ -21,10 +22,10 @@ public sealed class PostgresOrderRepositoryTests
         _postgres = postgres;
     }
 
-    private static TenantId FreshTenant() => new($"t-{Guid.NewGuid():N}"[..20]);
+    private static TenantId FreshTenant() => PostgresFixture.NewTenant();
 
     private static Order NewOrder(TenantId tenant, string reference, DateTimeOffset createdAt)
-        => Order.Create(tenant, reference, "cust-1", 1, createdAt);
+        => PostgresFixture.NewOrder(tenant, reference, createdAt);
 
     [Fact]
     public async Task AddThenGet_RoundTripsWithinTenant()
@@ -178,7 +179,7 @@ public sealed class PostgresOrderRepositoryTests
         }
 
         // Retrying with the version read BEFORE that write must conflict.
-        order.Amend(3, OrderStatus.Shipped, DateTimeOffset.UtcNow);
+        order.Amend(3, OrderStatus.Confirmed, DateTimeOffset.UtcNow);
         await using OrdersDbContext lateDb = _postgres.CreateContext();
         await Assert.ThrowsAsync<OrderVersionConflictException>(() =>
             new PostgresOrderRepository(lateDb).UpdateAsync(

@@ -44,7 +44,13 @@ public sealed class TestIssuer : IDisposable
     public string CreateToken(TokenSpec? spec = null)
     {
         spec ??= new TokenSpec();
-        var claims = new Dictionary<string, object>(StringComparer.Ordinal) { ["roles"] = spec.Roles };
+        var claims = new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            ["aud"] = new[] { spec.Audience },
+            ["jti"] = Guid.CreateVersion7().ToString(),
+            ["client_id"] = "orders-web",
+            ["roles"] = spec.Roles,
+        };
         if (spec.Subject is not null)
         {
             claims["sub"] = spec.Subject;
@@ -59,7 +65,6 @@ public sealed class TestIssuer : IDisposable
         var descriptor = new SecurityTokenDescriptor
         {
             Issuer = spec.Issuer,
-            Audience = spec.Audience,
             TokenType = spec.Type,
             NotBefore = now.AddHours(-1),
             IssuedAt = now.AddHours(-1),

@@ -4,19 +4,17 @@ using Orders.Core.Orders;
 
 namespace Orders.Api.Contracts;
 
-/// <summary>
-/// Wire DTO for PUT /orders/{id}. Carries the concurrency token the caller
-/// read; a stale token is a 409 conflict, never a silent lost update
-/// (csharp/services/database.md, Concurrency Tokens).
-/// </summary>
+/// <summary>The new quantity and status of an order.</summary>
 public sealed record UpdateOrderRequest
 {
-    [Range(1, Order.MaxQuantity)]
-    public required int Quantity { get; init; }
+    [Required(ErrorMessage = "required: Send the quantity.")]
+    [Range(1, Order.MaxQuantity, ErrorMessage = "out_of_range: The quantity must be from 1 to 1000.")]
+    public int? Quantity { get; init; }
 
-    [DeniedValues(OrderStatus.Unknown)]
-    public required OrderStatus Status { get; init; }
+    [Required(ErrorMessage = "required: Send the status.")]
+    public OrderStatus? Status { get; init; }
 
-    /// <summary>The version from the last read of this order.</summary>
-    public required uint Version { get; init; }
+    /// <summary>The <c>version</c> of the last read. A stale value is a 409.</summary>
+    [Required(ErrorMessage = "required: Send the version that you read.")]
+    public uint? ExpectedVersion { get; init; }
 }

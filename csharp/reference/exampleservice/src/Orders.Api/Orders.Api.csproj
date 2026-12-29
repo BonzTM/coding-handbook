@@ -13,6 +13,8 @@
   <ItemGroup>
     <!-- JWT bearer authentication against the issuer's JWKS. -->
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+    <!-- The OpenAPI document (api/openapi.json). -->
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
     <!-- OpenTelemetry: one AddServiceTelemetry() extension wires all three
          signals with OTLP export (csharp/operations/observability.md). -->
     <PackageReference Include="OpenTelemetry.Extensions.Hosting" />

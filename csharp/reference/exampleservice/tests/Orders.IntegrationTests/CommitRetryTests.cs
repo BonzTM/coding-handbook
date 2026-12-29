@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 
+using Orders.Core.Identity;
 using Orders.Core.Orders;
 using Orders.Infrastructure.Data;
 
@@ -14,13 +15,13 @@ namespace Orders.IntegrationTests;
 /// </summary>
 public sealed class CommitRetryTests(PostgresFixture postgres)
 {
-    private readonly TenantId _tenant = new($"commit-{Guid.NewGuid():N}"[..24]);
+    private readonly TenantId _tenant = PostgresFixture.NewTenant();
 
     [Fact]
     public async Task OneSaveChanges_WhenFirstCommitFails_StoresBothRows()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var commits = new FailFirstCommit();
+        var commits = new CommitFailure();
         await using OrdersDbContext db = postgres.CreateContext(commits);
         db.Orders.AddRange(NewOrder("first"), NewOrder("second"));
         commits.Arm();
@@ -34,7 +35,7 @@ public sealed class CommitRetryTests(PostgresFixture postgres)
     public async Task ExplicitTransaction_WhenFirstCommitFails_StoresBothRows()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var commits = new FailFirstCommit();
+        var commits = new CommitFailure();
         await using OrdersDbContext db = postgres.CreateContext(commits);
         var order = NewOrder("first");
         db.Orders.AddRange(order, NewOrder("second"));
@@ -50,8 +51,7 @@ public sealed class CommitRetryTests(PostgresFixture postgres)
         Assert.Equal(2, await CountAsync(cancellationToken));
     }
 
-    private Order NewOrder(string reference)
-        => Order.Create(_tenant, reference, "customer-1", quantity: 1, DateTimeOffset.UtcNow);
+    private Order NewOrder(string reference) => PostgresFixture.NewOrder(_tenant, reference);
 
     private async Task<int> CountAsync(CancellationToken cancellationToken)
     {
