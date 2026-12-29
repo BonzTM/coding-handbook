@@ -1,37 +1,49 @@
 # New Project Checklist
 
-Bootstrap checklist for a brand-new Go repo using this handbook.
+From an empty directory to a service that builds, tests and runs.
 
-## Repository Skeleton
+## Before The Code
 
-- [ ] Run `go mod init <module-path>` in the repo root.
-- [ ] Create `cmd/<app>/main.go` and keep it limited to startup, wiring, and shutdown.
-- [ ] Create `internal/config`, `internal/core`, `internal/telemetry`, and any needed transport or storage packages.
-- [ ] Add tool-only dependencies (such as `govulncheck`, `sqlc`, `golangci-lint`, or migration tooling) with `go get -tool <pkg>` (Go 1.24+); they are recorded as `tool` directives in `go.mod` and run with `go tool <name>`. Do not use the legacy `tools.go` blank-import pattern. `staticcheck` is not pinned separately — it already runs inside `golangci-lint`.
-- [ ] Decide whether the repo is a service, worker, CLI, library, or a combination, then document that shape in the repo README.
-- [ ] Mirror the reference example matching that shape ([../reference/](../reference/) — `exampleservice` for HTTP+Postgres, `examplegrpc` for gRPC, `exampleworker` for event-driven) rather than inventing a structure.
-- [ ] Decide which boundaries need explicit contracts in `api/`, transport docs, or schema sources.
-- [ ] If the repo publishes or consumes messages, decide event envelope shape, idempotency policy, ordering guarantees, retry limits, and DLQ behavior up front.
+- [ ] The [spec intake](spec-intake.md) is complete. The shape is http, grpc, worker, cli or library.
+- [ ] For more than one service, the repository has the layout of the [suite contract](../../platform/suite.md). Run the steps below for each service.
 
-## Runtime Contract
+## Create
 
-- [ ] Configuration loads in one place under `internal/config`.
-- [ ] `log/slog` is wired centrally and injected into runtime components.
-- [ ] `signal.NotifyContext` drives the process root context.
-- [ ] Health and readiness behavior is defined for networked services.
-- [ ] Database and external clients have explicit timeout and shutdown behavior.
+- [ ] Run the generator. It copies the reference and the templates, and replaces the names.
 
-## Proof And Delivery
+  ```bash
+  go run <handbook>/golang/templates/new-project.go \
+    -shape http -module github.com/<org>/<repo> -dest <directory>
+  cd <directory> && make verify
+  ```
 
-- [ ] Copy the committed [Makefile](../templates/Makefile), [.golangci.yml](../templates/.golangci.yml), and [CI workflow](../templates/github-workflows-ci.yml) into the repo so the gate is identical locally and in CI.
-- [ ] `make verify` is THE baseline gate from day one — it runs tidy-check, fmt-check, `golangci-lint` (per [../quality/linting.md](../quality/linting.md)), `go vet`, test, race, `govulncheck`, and build. This is mandatory, not an optional `staticcheck` add-on.
-- [ ] CI runs `make verify` on every push and pull request, with no green build possible while it fails.
-- [ ] A coverage stance is set per [../quality/testing.md](../quality/testing.md): mandatory paths (domain core, error/status mapping, decode paths) are covered and coverage is tracked rather than allowed to silently regress.
-- [ ] `.env.example` exists if the repo has env-driven config.
-- [ ] Initial docs link to `golang/AGENTS.md` or the repo's own equivalent fast-path contract.
+- [ ] Commit this state before you change it. The next diff then shows only your work.
+
+## Replace The Example
+
+- [ ] Replace the widget or catalog domain: `internal/core`, `internal/db`, the transport and the contract in `api/`. Change one use case at a time, and keep the gate green.
+- [ ] Replace the example migrations. Start again at `00001`.
+- [ ] A gRPC service that stores data has `internal/db` and the `-migrate` mode of the HTTP reference. Then remove the rule in `internal/config` that refuses production.
+- [ ] Remove what the project does not use. Dead example code misleads the next reader.
+
+## Fill In
+
+- [ ] Find every placeholder: `grep -rnE '<[A-Za-z][^<>]*>' --include='*.md' --include='*.y*ml' --include=CODEOWNERS . .github`
+- [ ] `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `docs/runbook.md`, `.github/SECURITY.md` and `.github/CODEOWNERS` describe this project.
+- [ ] `k8s/` names the real identity provider, collector and network peers.
+- [ ] `LICENSE` exists.
+- [ ] `decisions/0001-*.md` records the choices of the intake that differ from a default, and the revision of the handbook.
+
+## Repository Settings
+
+- [ ] `main` accepts only pull requests with a green CI. It requires an approval only when there is a second maintainer.
+- [ ] Secret scanning, push protection and private vulnerability reporting are on.
+- [ ] The release job can write packages.
 
 ## Verification
 
-```bash
-make verify   # tidy-check, fmt-check, lint, vet, test, race, vuln, build
-```
+- [ ] `make verify` exits 0 in a new clone, and `git status` is clean after it.
+- [ ] `make integration` exits 0 with `TEST_DATABASE_URL`.
+- [ ] `docker compose up --build --wait` exits 0. `/livez` and `/readyz` return 200.
+- [ ] A start with `APP_ENV=production` and no other setting fails and names the required keys.
+- [ ] CI is green for the first pull request.

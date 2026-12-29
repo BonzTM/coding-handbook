@@ -1,254 +1,123 @@
-package config
+package config_test
 
 import (
-	"log/slog"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/example/exampleservice/internal/config"
 )
 
+// production is the smallest valid production environment.
+func production(t *testing.T) {
+	t.Helper()
+	for key, value := range map[string]string{
+		"APP_ENV":       "production",
+		"DATABASE_URL":  "postgres://db/orders?sslmode=verify-full",
+		"AUTH_ISSUER":   "https://identity.example.com",
+		"AUTH_AUDIENCE": "exampleservice",
+	} {
+		t.Setenv(key, value)
+	}
+}
+
 func TestLoadDefaults(t *testing.T) {
-	// Env value takes precedence over the hard-coded default; an unset flag
-	// falls through to it.
-	t.Setenv("HTTP_ADDR", ":9090")
-	cfg, err := Load(nil)
+	production(t)
+	cfg, err := config.Load()
 	if err != nil {
-		t.Fatalf("Load: unexpected error: %v", err)
+		t.Fatal(err)
 	}
-	if cfg.HTTP.Addr != ":9090" {
-		t.Errorf("Addr = %q, want :9090 (env precedence)", cfg.HTTP.Addr)
+	if !cfg.Auth.Enabled {
+		t.Error("authentication must be on by default")
 	}
-	if cfg.HTTP.MaxBodyBytes != defaultMaxBodyBytes {
-		t.Errorf("MaxBodyBytes = %d, want default %d", cfg.HTTP.MaxBodyBytes, defaultMaxBodyBytes)
+	if got := cfg.HTTP.Addr(); got != "127.0.0.1:8080" {
+		t.Errorf("Addr() = %q", got)
 	}
-	if cfg.ShutdownGrace != defaultShutdownGrace {
-		t.Errorf("ShutdownGrace = %s, want %s", cfg.ShutdownGrace, defaultShutdownGrace)
+	budget := cfg.Shutdown.DrainDelay + cfg.Shutdown.Grace + cfg.Shutdown.Close
+	if budget >= 30*time.Second {
+		t.Errorf("the shutdown budgets add up to %s, not less than the 30s platform grace", budget)
 	}
 }
 
-func TestLoadMigrateOnStartup(t *testing.T) {
-	t.Setenv("HTTP_ADDR", ":8080")
-
-	// Default is off.
-	cfg, err := Load(nil)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Database.MigrateOnStartup {
-		t.Error("MigrateOnStartup default = true, want false")
-	}
-
-	// Flag enables it.
-	cfg, err = Load([]string{"-db-migrate-on-startup"})
-	if err != nil {
-		t.Fatalf("Load with flag: %v", err)
-	}
-	if !cfg.Database.MigrateOnStartup {
-		t.Error("MigrateOnStartup with -db-migrate-on-startup = false, want true")
+func TestLoadDevelopmentWithoutDependencies(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("AUTH_ENABLED", "false")
+	if _, err := config.Load(); err != nil {
+		t.Fatal(err)
 	}
 }
 
-func TestLoadMigrateMode(t *testing.T) {
-	t.Setenv("HTTP_ADDR", ":8080")
-
-	// -migrate without a DSN is a fail-fast config error, not a silent no-op.
-	if _, err := Load([]string{"-migrate"}); err == nil {
-		t.Fatal("Load(-migrate) without DB_DSN: expected error, got nil")
-	}
-
-	cfg, err := Load([]string{"-migrate", "-db-dsn", "postgres://localhost:5432/x"})
-	if err != nil {
-		t.Fatalf("Load(-migrate) with DSN: %v", err)
-	}
-	if !cfg.Migrate {
-		t.Error("Migrate = false, want true")
-	}
-}
-
-func TestLoadFlagsBeatEnv(t *testing.T) {
-	// Precedence: flags > environment. The env sets one value, the flag another.
-	t.Setenv("HTTP_ADDR", ":1111")
-	t.Setenv("LOG_LEVEL", "warn")
-
-	cfg, err := Load([]string{"-http-addr", ":2222"})
-	if err != nil {
-		t.Fatalf("Load: unexpected error: %v", err)
-	}
-	if cfg.HTTP.Addr != ":2222" {
-		t.Errorf("Addr = %q, want :2222 (flag beats env)", cfg.HTTP.Addr)
-	}
-	if cfg.Telemetry.LogLevel != slog.LevelWarn {
-		t.Errorf("LogLevel = %v, want warn (from env)", cfg.Telemetry.LogLevel)
-	}
-}
-
-func TestLoadInvalidLogLevel(t *testing.T) {
-	t.Setenv("HTTP_ADDR", ":8080")
-	_, err := Load([]string{"-log-level", "loud"})
-	if err == nil {
-		t.Fatal("Load with invalid log level: expected error, got nil")
-	}
-}
-
-func TestLoadMalformedEnvRejected(t *testing.T) {
-	// A malformed env value must be rejected with an actionable, key-named
-	// error — never silently defaulted — per the fail-fast contract in
-	// golang/foundations/configuration.md.
-	tests := []struct {
-		name string
-		key  string
-		bad  string
-	}{
-		{"malformed int", "DB_MAX_OPEN_CONNS", "abc"},
-		{"malformed int64", "HTTP_MAX_BODY_BYTES", "not-a-number"},
-		{"malformed duration", "HTTP_READ_TIMEOUT", "15"}, // no unit
-		{"malformed bool", "LOG_JSON", "maybe"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv("HTTP_ADDR", ":8080")
-			t.Setenv(tt.key, tt.bad)
-
-			_, err := Load(nil)
-			if err == nil {
-				t.Fatalf("Load with %s=%q: expected error, got nil (silent default?)", tt.key, tt.bad)
-			}
-			// The error must name the offending key so the operator can fix it.
-			if !strings.Contains(err.Error(), tt.key) {
-				t.Errorf("error %q does not name the offending key %q", err, tt.key)
+func TestLoadRejects(t *testing.T) {
+	for name, tc := range map[string]struct{ key, value, want string }{
+		"authentication off in production": {"AUTH_ENABLED", "false", `AUTH_ENABLED=false is not allowed when APP_ENV is "production"`},
+		"no database in production":        {"DATABASE_URL", "", "DATABASE_URL is required"},
+		"database without TLS settings":    {"DATABASE_URL", "postgres://db/orders", "sslmode=verify-full"},
+		"database without verification":    {"DATABASE_URL", "postgres://db/orders?sslmode=require", "sslmode=verify-full"},
+		"database settings as words":       {"DATABASE_URL", "host=db sslmode=verify-full", "must be a URL"},
+		"plain issuer":                     {"AUTH_ISSUER", "http://identity.example.com", "AUTH_ISSUER must be an https URL"},
+		"proxy that is not a network":      {"HTTP_TRUSTED_PROXIES", "10.0.0.1", "HTTP_TRUSTED_PROXIES must be a list of proxy networks"},
+		"every client as a proxy":          {"HTTP_TRUSTED_PROXIES", "*", "HTTP_TRUSTED_PROXIES must be a list"},
+		"every address as a proxy":         {"HTTP_TRUSTED_PROXIES", "10.0.0.0/8, 0.0.0.0/0", "HTTP_TRUSTED_PROXIES must be a list"},
+		"no issuer":                        {"AUTH_ISSUER", "", "AUTH_ISSUER is required"},
+		"no audience":                      {"AUTH_AUDIENCE", "", "AUTH_AUDIENCE is required"},
+		"plain JWKS URL":                   {"AUTH_JWKS_URL", "http://identity.example.com/jwks", "must be an https URL"},
+		"text for a number":                {"HTTP_PORT", "eighty", "HTTP_PORT must be an integer"},
+		"port out of range":                {"HTTP_PORT", "70000", "HTTP_PORT must be from 0"},
+		"duration without a unit":          {"SHUTDOWN_GRACE", "15", "SHUTDOWN_GRACE must be a duration with a unit"},
+		"unknown log level":                {"LOG_LEVEL", "loud", "LOG_LEVEL must be"},
+		"body limit of zero":               {"HTTP_MAX_BODY_BYTES", "0", "HTTP_MAX_BODY_BYTES must be positive"},
+		"idle pool above open pool":        {"DATABASE_MAX_IDLE_CONNS", "26", "DATABASE_MAX_IDLE_CONNS must be"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			production(t)
+			t.Setenv(tc.key, tc.value)
+			_, err := config.Load()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Load() error = %v, want %q", err, tc.want)
 			}
 		})
 	}
 }
 
-func TestLoadMalformedEnvNotMaskedByFlag(t *testing.T) {
-	// Even when an explicit flag supplies a valid value, a malformed env default
-	// for the SAME setting must still abort: Load checks env parse errors before
-	// flag parsing, so the bad operator input is surfaced rather than hidden.
-	t.Setenv("HTTP_ADDR", ":8080")
-	t.Setenv("DB_MAX_OPEN_CONNS", "abc")
-
-	_, err := Load([]string{"-db-max-open-conns", "10"})
-	if err == nil {
-		t.Fatal("malformed env masked by valid flag: expected error, got nil")
-	}
-	if !strings.Contains(err.Error(), "DB_MAX_OPEN_CONNS") {
-		t.Errorf("error %q does not name DB_MAX_OPEN_CONNS", err)
-	}
-}
-
-func TestLoadTelemetryTracingDefaults(t *testing.T) {
-	// With no OTLP keys set, the endpoint is empty (export disabled) and the
-	// sampling ratio falls back to the default.
-	t.Setenv("HTTP_ADDR", ":8080")
-	cfg, err := Load(nil)
-	if err != nil {
-		t.Fatalf("Load: unexpected error: %v", err)
-	}
-	if cfg.Telemetry.OTLPEndpoint != "" {
-		t.Errorf("OTLPEndpoint = %q, want empty", cfg.Telemetry.OTLPEndpoint)
-	}
-	if cfg.Telemetry.TraceSampleRatio != defaultTraceSampleRatio {
-		t.Errorf("TraceSampleRatio = %v, want %v", cfg.Telemetry.TraceSampleRatio, defaultTraceSampleRatio)
-	}
-}
-
-func TestLoadTelemetryTracingFromEnv(t *testing.T) {
-	t.Setenv("HTTP_ADDR", ":8080")
-	t.Setenv("OTLP_ENDPOINT", "otel-collector:4318")
-	t.Setenv("OTLP_INSECURE", "true")
-	t.Setenv("TRACE_SAMPLE_RATIO", "0.25")
-
-	cfg, err := Load(nil)
-	if err != nil {
-		t.Fatalf("Load: unexpected error: %v", err)
-	}
-	if cfg.Telemetry.OTLPEndpoint != "otel-collector:4318" {
-		t.Errorf("OTLPEndpoint = %q", cfg.Telemetry.OTLPEndpoint)
-	}
-	if !cfg.Telemetry.OTLPInsecure {
-		t.Error("OTLPInsecure = false, want true")
-	}
-	if cfg.Telemetry.TraceSampleRatio != 0.25 {
-		t.Errorf("TraceSampleRatio = %v, want 0.25", cfg.Telemetry.TraceSampleRatio)
-	}
-}
-
-func TestLoadInvalidSampleRatioRejected(t *testing.T) {
-	// Out-of-range and malformed sampling ratios are fail-fast.
-	t.Run("out of range", func(t *testing.T) {
-		t.Setenv("HTTP_ADDR", ":8080")
-		if _, err := Load([]string{"-trace-sample-ratio", "1.5"}); err == nil {
-			t.Fatal("expected error for ratio 1.5, got nil")
-		}
-	})
-	t.Run("malformed", func(t *testing.T) {
-		t.Setenv("HTTP_ADDR", ":8080")
-		t.Setenv("TRACE_SAMPLE_RATIO", "loads")
-		_, err := Load(nil)
-		if err == nil {
-			t.Fatal("expected error for malformed ratio, got nil")
-		}
-		if !strings.Contains(err.Error(), "TRACE_SAMPLE_RATIO") {
-			t.Errorf("error %q does not name TRACE_SAMPLE_RATIO", err)
-		}
-	})
-}
-
-func TestValidate(t *testing.T) {
-	base := func() Config {
-		return Config{
-			HTTP: HTTPConfig{
-				Addr:              ":8080",
-				ReadHeaderTimeout: 5 * time.Second,
-				MaxBodyBytes:      1 << 20,
-			},
-			Database: DatabaseConfig{
-				MaxOpenConns:    10,
-				MaxIdleConns:    10,
-				ConnMaxLifetime: time.Minute,
-			},
-			Idempotency:   IdempotencyConfig{TTL: time.Hour},
-			ShutdownGrace: 10 * time.Second,
-		}
-	}
-
-	if err := base().Validate(); err != nil {
-		t.Fatalf("base config should be valid: %v", err)
-	}
-
-	tests := []struct {
-		name   string
-		mutate func(*Config)
-	}{
-		{"empty addr", func(c *Config) { c.HTTP.Addr = "" }},
-		{"zero read-header timeout", func(c *Config) { c.HTTP.ReadHeaderTimeout = 0 }},
-		{"zero max body", func(c *Config) { c.HTTP.MaxBodyBytes = 0 }},
-		{"zero max open conns", func(c *Config) { c.Database.MaxOpenConns = 0 }},
-		{"idle exceeds open", func(c *Config) { c.Database.MaxIdleConns = 999 }},
-		{"zero conn lifetime", func(c *Config) { c.Database.ConnMaxLifetime = 0 }},
-		{"zero shutdown grace", func(c *Config) { c.ShutdownGrace = 0 }},
-		{"sample ratio too high", func(c *Config) { c.Telemetry.TraceSampleRatio = 2 }},
-		{"sample ratio negative", func(c *Config) { c.Telemetry.TraceSampleRatio = -0.1 }},
-		{"zero idempotency ttl", func(c *Config) { c.Idempotency.TTL = 0 }},
-		{"auth enabled without issuer", func(c *Config) {
-			c.Auth = AuthConfig{Enabled: true, Audience: "a", JWKSURL: "https://x/jwks"}
-		}},
-		{"auth enabled without audience", func(c *Config) {
-			c.Auth = AuthConfig{Enabled: true, Issuer: "i", JWKSURL: "https://x/jwks"}
-		}},
-		{"auth enabled without jwks url", func(c *Config) {
-			c.Auth = AuthConfig{Enabled: true, Issuer: "i", Audience: "a"}
-		}},
-		{"migrate without dsn", func(c *Config) { c.Migrate = true }},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := base()
-			tt.mutate(&c)
-			if err := c.Validate(); err == nil {
-				t.Errorf("Validate(%s): expected error, got nil", tt.name)
+// A name other than development or test has the rules of production. An absent
+// name means production.
+func TestLoadTreatsOtherEnvironmentsAsProduction(t *testing.T) {
+	for _, name := range []string{"staging", "prod", ""} {
+		t.Run("APP_ENV="+name, func(t *testing.T) {
+			production(t)
+			t.Setenv("APP_ENV", name)
+			t.Setenv("AUTH_ENABLED", "false")
+			if _, err := config.Load(); err == nil {
+				t.Fatal("Load() accepted a start without authentication")
 			}
 		})
+	}
+}
+
+func TestLoadMigrationNeedsOnlyTheDatabase(t *testing.T) {
+	if _, err := config.LoadMigration(); err == nil {
+		t.Fatal("LoadMigration() accepted a missing DATABASE_URL")
+	}
+	t.Setenv("DATABASE_URL", "postgres://db/orders?sslmode=verify-full")
+	if _, err := config.LoadMigration(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoadReportsEveryBadKeyWithoutItsValue(t *testing.T) {
+	production(t)
+	t.Setenv("HTTP_PORT", "s3cret")
+	t.Setenv("LOG_LEVEL", "loud")
+	_, err := config.Load()
+	if err == nil {
+		t.Fatal("Load() accepted bad values")
+	}
+	for _, key := range []string{"HTTP_PORT", "LOG_LEVEL"} {
+		if !strings.Contains(err.Error(), key) {
+			t.Errorf("the error does not name %s: %v", key, err)
+		}
+	}
+	if strings.Contains(err.Error(), "s3cret") {
+		t.Errorf("the error shows a value: %v", err)
 	}
 }

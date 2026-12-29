@@ -4,7 +4,7 @@ Defaults for services that return HTML to browsers: templates, static assets, se
 
 ## Default Approach
 
-A server-rendered web app **is** an HTTP service plus an HTML boundary. Everything in [http-services.md](http-services.md) still applies: the handler contract, server hardening timeouts, middleware order, pagination, and the error-envelope rules for any JSON endpoints it also exposes. This doc covers only what the HTML boundary adds.
+A server-rendered web app **is** an HTTP service plus an HTML boundary. Everything in [http-services.md](http-services.md) still applies: the handler contract, server hardening timeouts, middleware order, pagination, and the problem documents of any JSON endpoints it also exposes. This doc covers only what the HTML boundary adds.
 
 ### Scope
 
@@ -46,15 +46,15 @@ A repo serving both HTML pages and a JSON API keeps them as sibling packages (`i
 ### Sessions
 
 - Default: server-side sessions via `github.com/alexedwards/scs/v2` — session data lives in a store (its Postgres store in repos that already run Postgres; the in-memory store for tests/dev), and the cookie carries only the session token, revocable server-side.
-- Cookie flags are explicit, not defaulted: `Secure: true`, `HttpOnly: true`, `SameSite=Lax` (`Strict` where the UX tolerates it). Set them in one place in `server.go`.
+- Cookie flags are explicit, not defaulted: the `__Host-` prefix, `Secure: true`, `HttpOnly: true`, `SameSite=Lax`, as the [security contract](../../platform/security.md#browsers) says. Set them in one place in `server.go`.
 - Regenerate the session token on login and destroy the session on logout — fixation and stale-privilege defense.
 - Sessions hold identity and small UI state (flash messages), not domain data. If it belongs in the database, it does not belong in the cookie store.
 - Do not use JWTs in cookies as a session substitute: no revocation, growing claims, and a signature check is not a logout.
 
 ### CSRF
 
-- Default: the stdlib `net/http.CrossOriginProtection` (Go 1.25+) wrapped around the mux — it rejects cross-origin state-changing requests using the browser's `Sec-Fetch-Site` header, falling back to `Origin` comparison. Add legitimate cross-origin callers explicitly via `AddTrustedOrigin`; exempt webhook-style endpoints explicitly, not by disabling the middleware.
-- Escalate to token-based CSRF middleware (hidden form field) only when the app must support clients that send neither `Sec-Fetch-Site` nor `Origin` — that is an ADR per [../decisions/framework-selection.md](../decisions/framework-selection.md).
+- Default: the standard `http.CrossOriginProtection` around the mux. It rejects a cross-origin state-changing request by the browser's `Sec-Fetch-Site` header, and by `Origin` when that header is absent. A request with neither header passes, because it does not come from a browser. Add legitimate cross-origin callers explicitly via `AddTrustedOrigin`; exempt webhook-style endpoints explicitly, not by disabling the middleware.
+- An endpoint for programs, such as a webhook, authenticates by a signature or a token, not by the session cookie.
 - CSRF protection sits with the edge middleware, before session and handler logic, and applies to every non-safe method. GET handlers must not mutate state — that invariant is what makes the whole model sound.
 
 ### Security Headers
@@ -63,13 +63,13 @@ Set once, in middleware, for every HTML response:
 
 - `Content-Security-Policy` — start at `default-src 'self'; frame-ancestors 'none'` and loosen per directive with justification; a real CSP is the second XSS layer behind template escaping.
 - `X-Content-Type-Options: nosniff`
-- `Referrer-Policy: strict-origin-when-cross-origin`
+- `Referrer-Policy: no-referrer`, as in every [response](../../platform/http-contract.md#headers-and-limits)
 
 A same-origin web app needs **no CORS middleware** — the CORS stance in [http-services.md](http-services.md) applies unchanged.
 
 ### HTML Error Pages
 
-Browser-facing errors render a friendly error page (styled 404, generic 500) instead of the JSON envelope; JSON endpoints in the same binary keep the envelope. The logging rule is unchanged from [../foundations/errors-and-logging.md](../foundations/errors-and-logging.md): log once at the boundary, never leak internal detail (stack traces, SQL, dependency names) into the page body.
+Browser-facing errors render a friendly error page (styled 404, generic 500) instead of a problem document; JSON endpoints in the same binary keep the problem document. The logging rule is unchanged from [../foundations/errors-and-logging.md](../foundations/errors-and-logging.md): log once at the boundary, never leak internal detail (stack traces, SQL, dependency names) into the page body.
 
 ## Common Mistakes And Forbidden Patterns
 
@@ -81,13 +81,13 @@ Browser-facing errors render a friendly error page (styled 404, generic 500) ins
 - Domain data accumulating in the session store instead of the database.
 - Fingerprint-cached URLs whose content can change, or HTML served with long-lived cache headers.
 - Disabling CSRF protection app-wide because one webhook endpoint needed an exemption.
-- A JSON error envelope rendered to a browser page, or a stack trace rendered into HTML.
+- A problem document rendered to a browser page, or a stack trace rendered into HTML.
 
 ## Verification And Proof
 
 - handler tests with `httptest` asserting rendered HTML fragments (golden files for stable pages) and the `Content-Type`
 - a template-parse test: the full `ParseFS` set loads without error (this also runs implicitly at startup)
-- negative tests: a cross-origin POST without `Sec-Fetch-Site`/`Origin` trust is rejected; a state-changing GET does not exist
+- negative tests: a POST with `Sec-Fetch-Site: cross-site` gets 403; a state-changing GET does not exist. Do not test with a request that has no header: it passes.
 - cookie-flag assertions on the session cookie (`Secure`, `HttpOnly`, `SameSite`)
 - an XSS probe test: user input containing `<script>` round-trips escaped in the rendered page
 - `make verify` green, per the repo baseline

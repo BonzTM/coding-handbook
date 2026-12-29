@@ -1,46 +1,17 @@
-<!--
-This file is the handbook template for a repo's PR template.
-Install it at: .github/pull_request_template.md
-It mirrors checklists/pr-review.md — that checklist is the source of truth for review depth.
-Delete this comment block when installing.
--->
+## What And Why
 
-## Summary
+<!-- Two or three sentences. Link the issue. Link the decision record if this changes the architecture. -->
 
-<!-- What changed and why, in two or three sentences. Link the issue/ticket. -->
+## Proof
 
--
+<!-- The commands that you ran and their results. Name the test that fails without this change. -->
 
-## Change Type
+- [ ] `make verify` passes.
+- [ ] A test covers the change, including its failure path.
+- [ ] `.env.example`, the contract in `api/` and `CHANGELOG.md` match the change.
 
-<!-- Check all that apply. -->
+## Risk
 
-- [ ] Feature
-- [ ] Bug fix
-- [ ] Refactor (no behavior change)
-- [ ] Performance
-- [ ] Docs / tooling only
-- [ ] Dependency bump
-- [ ] Breaking change (export, wire, schema, config, or event contract)
+<!-- Does it break a client, a schema, a setting or an event? How do you roll it back? Write "None" if nothing changes for them. -->
 
-## Gates
-
-- [ ] `make verify` is green locally (tidy, fmt-check, lint, vet, test, race, vuln, build).
-- [ ] Tests added or updated that prove the actual behavior change; if this ships a feature it meets every gate in [feature-definition-of-done.md](../checklists/feature-definition-of-done.md).
-- [ ] Docs and `.env.example` updated for any new or changed config key.
-- [ ] `CHANGELOG.md` entry added for every operator-visible change (behavior, config, migration, contract).
-- [ ] ADR linked below if this change is architectural or shifts a contract (per [../decisions/architecture-decision-records.md](../decisions/architecture-decision-records.md)).
-- [ ] Compatibility / migration impact noted below if exports, wire, schema, or event payloads changed.
-
-## Compatibility / Migration
-
-<!-- Required if "Breaking change" is checked or any contract moved. State the rollback story
-     and any migration step operators must run. "None" is a valid answer for non-breaking changes. -->
-
-None.
-
-## ADR
-
-<!-- Link the ADR for architectural changes, or "N/A". -->
-
-N/A
+The full bar is the [definition of done](<HANDBOOK_URL>/checklists/feature-definition-of-done.md).

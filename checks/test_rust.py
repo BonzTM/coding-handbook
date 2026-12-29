@@ -20,9 +20,7 @@ class PolicyTests(Scratch):
         self.templates, self.package = self.root / "templates", self.root / "exampleservice"
         shutil.copytree(RUST_HANDBOOK / "templates", self.templates)
         ignored = shutil.ignore_patterns("target", ".tools", "src", "tests")
-        shutil.copytree(
-            RUST_HANDBOOK / "reference/exampleservice", self.package, ignore=ignored
-        )
+        shutil.copytree(RUST_HANDBOOK / "reference/exampleservice", self.package, ignore=ignored)
 
     def problems(self) -> list[str]:
         return [*compare_policy(self.templates, self.package), *check_gate(self.package, RUST)]
@@ -36,7 +34,12 @@ class PolicyTests(Scratch):
             ("crates/core/clippy.toml", "Timestamp::now", "Timestamp::then", "clippy.toml differs"),
             ("crates/core/Cargo.toml", "[lints]\nworkspace = true", "", "does not inherit"),
             ("Makefile", "WARNINGS := deny", "WARNINGS := warn", "does not deny warnings"),
-            ("Makefile", "verify: lock-check fmt-check", "verify: fmt-check", "missing or reordered"),
+            (
+                "Makefile",
+                "verify: lock-check fmt-check",
+                "verify: fmt-check",
+                "missing or reordered",
+            ),
         ):
             with self.subTest(expected=expected):
                 file = self.package / name

@@ -10,8 +10,9 @@
 .env.*
 *.local
 
-# Local tool binaries (buf codegen plugins) and build output
+# Build output and binaries
 .tools
+cover.out
 /bin
 /out
 /dist
@@ -19,7 +20,6 @@
 
 # Test and coverage artifacts
 *.test
-cover.out
 coverage.out
 coverage.html
 *.prof

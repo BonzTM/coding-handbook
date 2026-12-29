@@ -1,7 +1,5 @@
-// widget.v1 is the versioned wire contract for the widgets service. The package
-// and directory stay versioned even at v1, per golang/services/grpc-services.md.
-// Messages are transport DTOs, not database tables; domain logic lives in
-// internal/core, never in generated types.
+// The wire contract of the widget service. The rules are in
+// golang/services/grpc-services.md of the handbook.
 syntax = "proto3";
 
 package widget.v1;
@@ -14,10 +12,10 @@ option go_package = "github.com/example/examplegrpc/api/widget/v1;widgetv1";
 // resolved from the authenticated principal on the server, never carried in a
 // request field, so a caller cannot address another tenant's data.
 service WidgetService {
-  // CreateWidget creates a widget. Returns AlreadyExists if the id is taken and
-  // InvalidArgument on validation failure.
+  // CreateWidget returns ALREADY_EXISTS when the tenant has a widget with the
+  // name, and INVALID_ARGUMENT with a BadRequest detail for an invalid name.
   rpc CreateWidget(CreateWidgetRequest) returns (CreateWidgetResponse);
-  // GetWidget returns a widget by id, or NotFound.
+  // GetWidget returns NOT_FOUND for an absent widget and for one of another tenant.
   rpc GetWidget(GetWidgetRequest) returns (GetWidgetResponse);
   // ListWidgets returns a keyset-paginated page of widgets.
   rpc ListWidgets(ListWidgetsRequest) returns (ListWidgetsResponse);
@@ -31,7 +29,9 @@ message Widget {
 }
 
 message CreateWidgetRequest {
-  string id = 1;
+  // The server creates the identifier.
+  reserved 1;
+  reserved "id";
   string name = 2;
 }
 

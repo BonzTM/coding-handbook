@@ -25,7 +25,7 @@ Read these in the project repo, not the handbook.
 | 3 | `pyproject.toml`, `.python-version`, `uv.lock` policy | Import/distribution package names, dependency groups, tools, supported Python floor, and pinned development runtime. |
 | 4 | Project `decisions/` ADRs | Load-bearing choices, rejected alternatives, accepted consequences, and open or superseded decisions. |
 | 5 | Source package map and Import Linter contracts | Where core, adapters, config, telemetry, and workers live; which dependency directions are forbidden. |
-| 6 | Run `make verify` | Confirm lock-check, frozen sync, format-check, lint, imports, types, test, and audit pass from a clean checkout. |
+| 6 | Run `make verify` | Confirm that the gate passes from a clean checkout. |
 | 7 | Runbook | Deploy and rollback, SLOs, alerts, dashboards, failure modes, and escalation path. |
 
 Step 6 is the gate between reading and owning. If `make verify` does not pass from a clean clone, the environment or repository is not reproducible and the handoff is not done. See [templates/Makefile](templates/Makefile) and [quality/linting.md](quality/linting.md).
@@ -62,13 +62,13 @@ Treat every “I would have to ask the previous owner” as an open handoff item
 
 - Which Alembic revision is current, who applies migrations, and how are expand/contract changes rolled out?
 - How do real-PostgreSQL integration tests run, and what data cleanup or retention rules apply?
-- Which shared HTTPX/gRPC clients exist, what deadlines and retry limits apply, and what SSRF restrictions exist?
+- Which shared httpx2/gRPC clients exist, what deadlines and retry limits apply, and what SSRF restrictions exist?
 - For messages, what are the ordering, idempotency, settlement, retry, and DLQ contracts?
 
 ### Reliability And On-Call
 
-- What are the SLOs, and which Prometheus metrics, logs, and OpenTelemetry traces calculate or explain them?
-- What do `/livez`, `/readyz`, and `/metrics` prove, and which dependencies affect readiness?
+- What are the SLOs, and which metrics, logs and traces calculate or explain them?
+- What do `/livez` and `/readyz` prove, and which dependencies affect readiness?
 - What alerts fire, what is the first response, and who owns the escalation path?
 - What are the known failure modes and first fixes? Use the project runbook plus [maintainer-reference.md](maintainer-reference.md).
 

@@ -1,203 +1,208 @@
 package http
 
 import (
-	"encoding/json"
+	"context"
+	"crypto/sha256"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
+	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
+	"uuid"
 
 	"github.com/example/exampleservice/internal/core"
 	"github.com/example/exampleservice/internal/telemetry"
 )
 
-// --- Wire DTOs -------------------------------------------------------------
-//
-// These are dedicated transport types with explicit snake_case json tags, per
-// golang/foundations/serialization.md. They are mapped to/from core.Widget at
-// the boundary; core types are never serialized directly.
-
-// createWidgetRequest is the POST /widgets body.
 type createWidgetRequest struct {
-	ID   string `json:"id"`
 	Name string `json:"name"`
 }
 
-// widgetResponse is the wire representation of a widget.
 type widgetResponse struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
-	CreatedAt time.Time `json:"created_at"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
-// listWidgetsResponse is the keyset-pagination envelope mandated by
-// golang/services/http-services.md ### List Endpoints And Pagination: an items
-// array plus an opaque next_cursor. next_cursor is "" on the last page. The
-// shape is a stable wire contract shared across list endpoints.
-type listWidgetsResponse struct {
+type widgetPage struct {
 	Items      []widgetResponse `json:"items"`
-	NextCursor string           `json:"next_cursor"`
+	NextCursor *string          `json:"nextCursor"`
 }
 
-func toWidgetResponse(w core.Widget) widgetResponse {
-	return widgetResponse{
-		ID:        w.ID,
-		Name:      w.Name,
-		CreatedAt: w.CreatedAt.UTC(),
-	}
+func toResponse(w core.Widget) widgetResponse {
+	return widgetResponse{ID: w.ID, Name: w.Name, CreatedAt: w.CreatedAt}
 }
 
-// --- Handlers --------------------------------------------------------------
-//
-// Each handler follows the five-step contract: decode -> validate -> call one
-// core method -> map error -> encode.
-
-// handleCreateWidget handles POST /widgets.
-func (s *Server) handleCreateWidget(w http.ResponseWriter, r *http.Request) {
-	req, err := decodeJSON[createWidgetRequest](w, r, s.maxBodyBytes)
-	if err != nil {
-		// A decode failure is a client error; surface a 400 with the reason.
-		writeError(w, r, s.logger, fmt.Errorf("%w: %s", core.ErrInvalidWidget, err.Error()))
-		return
-	}
-
-	widget, err := s.svc.CreateWidget(r.Context(), req.ID, req.Name)
-	if err != nil {
-		writeError(w, r, s.logger, err)
-		return
-	}
-
-	// Audit the successful data-mutating write. The record names the actor, the
-	// created resource by id, and the result — never the request body (the
-	// widget's name is application payload, kept out of the audit stream). The
-	// principal is present here because requireRole(RoleWriter) already passed.
-	if p, ok := core.PrincipalFrom(r.Context()); ok {
-		s.audit.Emit(r.Context(), telemetry.AuditEvent{
-			Actor:     p.Subject,
-			Tenant:    p.TenantID,
-			Action:    auditActionWidgetCreate,
-			Resource:  widget.ID,
-			Result:    telemetry.AuditSuccess,
-			RequestID: requestIDFrom(r.Context()),
-		})
-	}
-
-	s.metrics.IncWidgetCreated()
-	writeJSON(w, r, s.logger, http.StatusCreated, toWidgetResponse(widget))
-}
-
-// handleGetWidget handles GET /widgets/{id}.
-func (s *Server) handleGetWidget(w http.ResponseWriter, r *http.Request) {
+func (s *Server) getWidget(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-
-	widget, err := s.svc.GetWidget(r.Context(), id)
-	if err != nil {
-		writeError(w, r, s.logger, err)
+	if _, err := uuid.Parse(id); err != nil {
+		// An ID in another form cannot belong to a widget.
+		s.fail(w, r, core.ErrNotFound)
 		return
 	}
-	writeJSON(w, r, s.logger, http.StatusOK, toWidgetResponse(widget))
+	widget, err := s.widgets.GetWidget(r.Context(), id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.respond(w, r, http.StatusOK, toResponse(widget))
 }
 
-// handleListWidgets handles GET /widgets with keyset pagination. It reads an
-// optional page_size (clamped server-side) and an opaque cursor query
-// parameter, decodes the cursor, asks the service for one page, and returns the
-// {items, next_cursor} envelope. A malformed cursor or non-numeric page_size is
-// a client error (400) mapped at the boundary; an oversized page_size is clamped
-// by the service, never rejected.
-func (s *Server) handleListWidgets(w http.ResponseWriter, r *http.Request) {
-	pageSize, err := parsePageSize(r.URL.Query().Get("page_size"))
+func (s *Server) listWidgets(w http.ResponseWriter, r *http.Request) {
+	size, err := pageSize(r)
 	if err != nil {
-		writeError(w, r, s.logger, err)
+		s.fail(w, r, err)
 		return
 	}
-
-	cursor, err := core.DecodeCursor(r.URL.Query().Get("cursor"))
+	after, err := core.DecodeCursor(r.URL.Query().Get("cursor"))
 	if err != nil {
-		writeError(w, r, s.logger, err)
+		s.fail(w, r, err)
 		return
 	}
-
-	page, err := s.svc.ListWidgetsPage(r.Context(), cursor, pageSize)
+	page, err := s.widgets.ListWidgets(r.Context(), after, size)
 	if err != nil {
-		writeError(w, r, s.logger, err)
+		s.fail(w, r, err)
 		return
 	}
-
-	resp := listWidgetsResponse{
-		Items:      make([]widgetResponse, 0, len(page.Widgets)),
-		NextCursor: core.EncodeCursor(page.NextCursor),
+	body := widgetPage{Items: make([]widgetResponse, len(page.Widgets))}
+	for i, widget := range page.Widgets {
+		body.Items[i] = toResponse(widget)
 	}
-	for _, wg := range page.Widgets {
-		resp.Items = append(resp.Items, toWidgetResponse(wg))
+	if page.Next != nil {
+		body.NextCursor = new(page.Next.Encode())
 	}
-	writeJSON(w, r, s.logger, http.StatusOK, resp)
+	s.respond(w, r, http.StatusOK, body)
 }
 
-// parsePageSize reads the optional page_size query parameter. An empty value
-// means "use the server default" and yields 0 (which the service treats as the
-// default). A present-but-non-numeric value is a client error mapped to 400 via
-// ErrInvalidWidget; the service clamps an oversized numeric value rather than
-// rejecting it.
-func parsePageSize(raw string) (int, error) {
+func pageSize(r *http.Request) (int, error) {
+	raw := r.URL.Query().Get("pageSize")
 	if raw == "" {
 		return 0, nil
 	}
-	n, err := strconv.Atoi(raw)
+	size, err := strconv.Atoi(raw)
 	if err != nil {
-		return 0, fmt.Errorf("%w: page_size must be an integer", core.ErrInvalidWidget)
+		return 0, core.Invalid("pageSize", core.CodeInvalidType, "Page size must be an integer.")
 	}
-	return n, nil
+	if size < 1 {
+		return 0, core.Invalid("pageSize", core.CodeOutOfRange, "Page size must be at least 1.")
+	}
+	return size, nil
 }
 
-// handleLivez reports process liveness: if this handler runs, the process is
-// alive. It must NOT depend on downstream readiness, or the platform would kill
-// a draining pod.
-func (s *Server) handleLivez(w http.ResponseWriter, r *http.Request) {
-	w.WriteHeader(http.StatusOK)
-	s.writePlain(w, r, "ok")
+// created is the result of a successful write.
+type created struct {
+	body     any
+	resource string
 }
 
-// handleReadyz reports readiness to receive traffic. It reflects the readiness
-// flag, which the shutdown sequence flips to false before draining.
-func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
-	if !s.readiness.Ready() {
-		w.WriteHeader(http.StatusServiceUnavailable)
-		s.writePlain(w, r, "not ready")
+func (s *Server) createWidget(ctx context.Context, tx core.Writer, body []byte) (created, error) {
+	in, err := decode[createWidgetRequest](body)
+	if err != nil {
+		return created{}, err
+	}
+	widget, err := s.widgets.CreateWidget(ctx, tx, in.Name)
+	if err != nil {
+		return created{}, err
+	}
+	return created{body: toResponse(widget), resource: widget.ID}, nil
+}
+
+var validKey = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+
+// idempotent runs a create in one transaction with its idempotency record. The
+// audit event and the metric follow the commit, and a replay emits neither.
+func (s *Server) idempotent(operation string, create func(context.Context, core.Writer, []byte) (created, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		key := r.Header.Get("Idempotency-Key")
+		if !validKey.MatchString(key) {
+			s.fail(w, r, errInvalidKey)
+			return
+		}
+		body, err := readJSON(r)
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		caller, _ := core.PrincipalFrom(r.Context())
+		scope := core.IdempotencyScope{TenantID: caller.TenantID, Subject: caller.Subject, Operation: operation, Key: key}
+		hash := sha256.Sum256(body)
+
+		var result created
+		resp, replayed, err := s.writes.Execute(r.Context(), scope, hash[:], func(ctx context.Context, tx core.Writer) (core.StoredResponse, error) {
+			var changeErr error
+			if result, changeErr = create(ctx, tx, body); changeErr != nil {
+				return core.StoredResponse{}, changeErr
+			}
+			raw, changeErr := json.Marshal(result.body)
+			return core.StoredResponse{Status: http.StatusCreated, Body: raw}, changeErr
+		})
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		if replayed {
+			w.Header().Set("Idempotency-Replayed", "true")
+		} else {
+			s.widgetsCreated.Add(r.Context(), 1)
+			s.audit.Emit(r.Context(), telemetry.AuditEvent{
+				Actor: caller.Subject, Tenant: caller.TenantID, Action: operation, Resource: result.resource, Result: telemetry.AuditSuccess,
+			})
+		}
+		s.write(w, r, resp.Status, "application/json", resp.Body)
+	}
+}
+
+func (s *Server) respond(w http.ResponseWriter, r *http.Request, status int, body any) {
+	raw, err := json.Marshal(body)
+	if err != nil {
+		s.fail(w, r, fmt.Errorf("marshal response: %w", err))
 		return
 	}
-	w.WriteHeader(http.StatusOK)
-	s.writePlain(w, r, "ready")
+	s.write(w, r, status, "application/json", raw)
 }
 
-// writePlain writes a short text probe body. The status is already committed,
-// so a write error is unactionable for the client; it is logged once so a
-// broken probe connection is observable rather than silently dropped.
-func (s *Server) writePlain(w http.ResponseWriter, r *http.Request, body string) {
-	if _, err := io.WriteString(w, body); err != nil {
-		s.logger.WarnContext(r.Context(), "write probe body failed",
-			"route", routePattern(r),
-			"error", err.Error(),
-		)
+func readJSON(r *http.Request) ([]byte, error) {
+	if media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || media != "application/json" {
+		return nil, errMediaType
 	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+			return nil, err //nolint:wrapcheck // classify needs the type
+		}
+		return nil, fmt.Errorf("%w: %w", errMalformedBody, err)
+	}
+	return body, nil
 }
 
-// decodeJSON bounds the body, strictly decodes a single JSON value of type T,
-// and rejects unknown fields. This is an internal/versioned surface, so the
-// strict policy (DisallowUnknownFields) applies per the serialization doc.
-func decodeJSON[T any](w http.ResponseWriter, r *http.Request, maxBytes int64) (T, error) {
+// decode parses a request body that this service owns. It rejects unknown and
+// duplicate members. It never puts the text of a JSON error in a response,
+// because that text contains Go type names.
+func decode[T any](body []byte) (T, error) {
 	var v T
-	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
-	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&v); err != nil {
-		return v, fmt.Errorf("decode %T: %w", v, err)
+	err := json.Unmarshal(body, &v, json.RejectUnknownMembers(true))
+	if err == nil {
+		return v, nil
 	}
-	// Reject trailing data so two concatenated objects are not silently
-	// accepted as one.
-	if err := dec.Decode(new(struct{})); !errors.Is(err, io.EOF) {
-		return v, errors.New("request body must contain a single JSON object")
+	invalid, ok := errors.AsType[*json.SemanticError](err)
+	if !ok {
+		return v, fmt.Errorf("%w: %w", errMalformedBody, err)
 	}
-	return v, nil
+	field := fieldPath(invalid.JSONPointer)
+	if errors.Is(err, json.ErrUnknownName) {
+		return v, core.Invalid(field, core.CodeUnknownField, "The field is not known.")
+	}
+	return v, core.Invalid(field, core.CodeInvalidType, "The value has the wrong type.")
+}
+
+// fieldPath turns the JSON Pointer /items/0/quantity into items.0.quantity.
+func fieldPath(p jsontext.Pointer) string {
+	return strings.Join(slices.Collect(p.Tokens()), ".")
 }

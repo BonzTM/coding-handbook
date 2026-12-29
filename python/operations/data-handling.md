@@ -25,11 +25,11 @@ Test fixtures, telemetry, caches, queues, search indexes, backups, and analytics
 
 ### Redaction At The Logging Boundary
 
-PII, restricted values, credentials, tokens, request/response bodies, and sensitive query parameters never enter logs, metric labels, span attributes, exception strings, or audit payloads. Operational identifiers are allowed only when classified and necessary; request/trace IDs are not user identity.
+Personal data, credentials, bodies and query strings never enter logs, metric attributes, spans or audit records. `Telemetry` removes the query string from spans, but it keeps the path.
 
-Use one allowlist-based record-filter/formatter helper at the logging sink boundary. It serializes only the stable schema, replaces known sensitive fields with a constant marker, and safely renders unknown objects without calling a secret-bearing `repr`. Pydantic `SecretStr` reduces accidental display but is not the redaction control. Unit-test the helper with nested mappings, exceptions, Pydantic models, dataclasses, and malicious objects.
+The formatter writes only scalar fields. It replaces an object with its type name, so no `repr` leaks. It cannot recognize personal data in a string. Review each `extra` field.
 
-Errors carry stable codes and safe context, not payload data. Traces follow the same allowlist; metric labels contain only bounded dimensions per [observability](observability.md).
+Errors carry stable codes and safe context, not payload data. Traces follow the same allowlist; metric attributes contain only bounded dimensions per [observability](observability.md).
 
 ### Retention And Deletion
 
@@ -70,7 +70,7 @@ Test artifacts and failure output follow the same classification/retention rules
 ## Verification And Proof
 
 ```bash
-uv run pytest -k "redact or retention or deletion or export or classification"
+uv run pytest tests/unit/telemetry/test_logging.py
 make verify
 ```
 

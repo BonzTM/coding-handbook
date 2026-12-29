@@ -61,10 +61,12 @@ Validate all of these. Reject the token if one fails.
 
 - Secrets come from the platform secret store at run time.
 - Never put them in source, images, logs, URLs, error bodies or command-line arguments.
-- Every secret has an owner and a rotation procedure.
+- Every secret has an owner and a rotation procedure. Rehearse the rotation once before release.
+- Prefer short-lived credentials from the identity of the workload over stored keys.
 
 ### Audit
 
+- The identity provider records successful logins. A service that creates its own session also records login, logout and session renewal.
 - Record authentication failures, authorization denials and changes to data, permissions or configuration.
 - Add the fields `source` (client address, or service name for an event), `actor`, `tenant`, `action`, `resource`, `result` (`success`, `failure`, `denied`, or `unknown` for a write that was cut off before its result was known).
 - Write the records to standard output in the [log format](operations.md#logs) with `"stream": "audit"`. The platform routes them by that field to a store with its own retention and access control. The operators of the application cannot change it.

@@ -1,0 +1,28 @@
+"""Command line. Destination: src/<app>/cli.py. A service does not need this file."""
+
+import argparse
+import sys
+from collections.abc import Sequence
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Declare every command and option in one place."""
+    parser = argparse.ArgumentParser(prog="<app>")
+    parser.add_argument("name", help="who to greet")
+    return parser
+
+
+def run(name: str) -> str:
+    """Do the work. Call a function of `core` here."""
+    if not name.strip():
+        raise ValueError("name must not be blank")
+    return f"Hello, {name}"
+
+
+def main(arguments: Sequence[str] | None = None) -> None:
+    """Parse, run and map an expected failure to exit status 1."""
+    options = build_parser().parse_args(arguments)
+    try:
+        sys.stdout.write(run(options.name) + "\n")
+    except ValueError as error:
+        sys.exit(f"error: {error}")
