@@ -15,6 +15,9 @@ GATES = {
     "typescript": "npm run verify",
 }
 
+PLATFORM_INDEXES = ("decisions", "fixtures")
+FIXTURE_COPIES = "platform-fixtures"
+
 
 def projects(domain: Path) -> list[Path]:
     folders = sorted(
@@ -94,7 +97,9 @@ def check_routes(text: str) -> list[str]:
 
 def check_indexes(domain: Path, files: set[Path]) -> list[str]:
     errors: list[str] = []
-    for folder in ("checklists", "recipes", "templates", "decisions"):
+    expected = ("checklists", "recipes", "templates", "decisions")
+    folders = PLATFORM_INDEXES if domain.name == "platform" else expected
+    for folder in folders:
         index = domain / folder / "README.md"
         content = prose(index)
         children = sorted(p for p in files if p.parent == index.parent and p != index)
@@ -160,14 +165,26 @@ def same_file(folder: Path, templates: Path, name: str) -> None:
         raise ValueError(f"{folder / name} differs from the template")
 
 
+def check_fixtures(root: Path, files: set[Path]) -> list[str]:
+    originals = root / "platform/fixtures"
+    errors: list[str] = []
+    for copy in sorted(file for file in files if file.parent.name == FIXTURE_COPIES):
+        original = originals / copy.name
+        if not original.is_file():
+            errors.append(f"{copy.relative_to(root)} has no platform fixture")
+        elif copy.read_bytes() != original.read_bytes():
+            errors.append(f"{copy.relative_to(root)} differs from the platform fixture")
+    return errors
+
+
 def verify_docs(root: Path) -> None:
     files = inventory(root)
     missing = sorted(p for p in files if not p.is_file())
     if missing:
         raise ValueError(f"missing files: {missing}")
-    errors = check_links(root, files)
+    errors = [*check_links(root, files), *check_fixtures(root, files)]
     domains = {p.parent for p in files if p.name == "AGENTS.md" and p.parent.parent == root}
-    required = {*GATES, "game-design", "godot"}
+    required = {*GATES, "game-design", "godot", "platform"}
     if missing_domains := required.difference(folder.name for folder in domains):
         raise ValueError(f"Missing domain instructions {sorted(missing_domains)}")
     for domain in sorted(domains):

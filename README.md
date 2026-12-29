@@ -10,6 +10,7 @@ This repository is a centralized engineering handbook for language- and stack-sp
 
 ## Current Handbooks
 
+- `platform/` - shared contracts that every language follows: errors, JSON, events, tokens, logs, metrics, deadlines, and how several services form one suite. [Point a project at this handbook](platform/README.md#point-a-project-at-this-handbook) from there
 - `golang/` - production-oriented guidance for new Go services, workers, CLIs, and libraries
 - `csharp/` - production-oriented guidance for new C#/.NET services, workers, CLIs, and libraries, developed and verified across Windows, Linux, and macOS
 - `python/` - production-oriented guidance for Python 3.11+ services, workers, CLIs, and libraries
@@ -17,11 +18,11 @@ This repository is a centralized engineering handbook for language- and stack-sp
 - `game-design/` - engine-agnostic design guidance for new game projects: design pillars, core loops, one-page system docs, and playtest-proven design decisions
 - `godot/` - production-oriented guidance for new Godot 4.x games and interactive tools, covering scene architecture, typed GDScript, data handling, and headless verification
 
-All detailed guidance lives inside the language-specific handbook directories. The repo root stays intentionally thin so it can route cleanly as more handbooks are added later.
+Values that must match across languages live in `platform/`. All other guidance lives inside the language-specific handbook directories. The repo root stays intentionally thin so it can route cleanly as more handbooks are added later.
 
 ## Verify the handbook
 
-Run `./verify` from a Linux checkout with Python 3.11+, Git, GNU Make and Bash. It uses the standard library so documentation checks can run before any package installation. It checks inline local Markdown paths and heading links, routing tables, directory indexes, gate commands, shared templates and formatter failure handling. It includes tracked and non-ignored new files. It does not fetch external links or judge design intent.
+Run `./verify` from a Linux checkout with Python 3.11+, Git, GNU Make and Bash. It uses the standard library so documentation checks can run before any package installation. It checks inline local Markdown paths and heading links, routing tables, directory indexes, gate commands, shared templates, platform fixture copies and formatter failure handling. It includes tracked and non-ignored new files. It does not fetch external links or judge design intent.
 
 Run `./verify all` for the full reference suite, or select one row below. These commands install dependencies and contact package and advisory services. Use a disposable checkout if the reference packages already contain local builds. The TypeScript gate recreates each package's `node_modules`. The Go generation check regenerates tracked stubs and fails on a diff.
 

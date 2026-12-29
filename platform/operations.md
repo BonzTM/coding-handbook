@@ -1,0 +1,121 @@
+# Operations Contract
+
+Runtime behavior that a platform team sees in the same way for every service.
+
+## Default Approach
+
+### Logs
+
+Write one JSON object per line to standard output.
+
+| Field | Rule |
+|---|---|
+| `timestamp` | RFC 3339 UTC with `Z` |
+| `level` | `debug`, `info`, `warn` or `error` |
+| `message` | fixed text. Put values in fields. |
+| `service`, `version`, `environment` | on every record |
+| `request_id` | on every record for a request |
+| `trace_id`, `span_id` | when a span is active. The [OpenTelemetry specification](https://opentelemetry.io/docs/specs/otel/compatibility/logging_trace_context/) defines these names. |
+
+- Field names use `snake_case`.
+- The web server and framework use the same format. Plain-text lines are a defect.
+- The access log records method, route template, status, duration and request ID. It never records a query string, body or token.
+- Log an error once, at the boundary that handles it.
+
+### Metrics
+
+- Use the OpenTelemetry API and [semantic conventions](https://opentelemetry.io/docs/specs/semconv/). HTTP servers emit `http.server.request.duration` in seconds with `http.request.method`, `http.route` and `http.response.status_code`.
+- Export with OTLP to a collector. The collector forwards to the metrics store. An application does not expose `/metrics`.
+- Count every request, including 401, 404, 429 and 500.
+- Name a custom metric `<domain>.<noun>.<measure>`, with a UCUM unit.
+- Never use an identifier, email address or raw path as an attribute.
+
+### Traces
+
+- Use OpenTelemetry with W3C propagation over HTTP, gRPC and events.
+- The default sampler is `parentbased_traceidratio`. Set the ratio for each environment.
+- A collector outage must not delay a request or block shutdown past its budget.
+
+### Configuration Names
+
+| Purpose | Name |
+|---|---|
+| environment | `APP_ENV`: `development`, `test` or `production` |
+| listener | `HTTP_HOST`, `HTTP_PORT`, `GRPC_PORT` |
+| database | `DATABASE_URL` |
+| log level | `LOG_LEVEL` |
+| authentication | `AUTH_ENABLED`, `AUTH_ISSUER`, `AUTH_AUDIENCE` |
+| telemetry | the [standard `OTEL_*` variables](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/), including `OTEL_SERVICE_NAME` and `OTEL_EXPORTER_OTLP_ENDPOINT` |
+
+- C# keeps the names of the .NET configuration system, for example `ASPNETCORE_ENVIRONMENT`, `ConnectionStrings__Default` and `Auth__Authority`. The meaning is the same.
+- A duration name or value states its unit.
+- An invalid or missing required value stops the start with a clear message.
+
+### Ports
+
+HTTP uses 8080. gRPC uses 9090. A container binds to `0.0.0.0`, and the manifest sets this explicitly.
+
+### Probes
+
+- `/livez` shows that the process can answer. It checks no dependency.
+- `/readyz` returns 503 during startup, during drain, and while a dependency that every request needs is unavailable. Bound the check to one second and cache it briefly.
+- The status code is the contract. The body is not.
+
+### Deadlines
+
+| Budget | Default |
+|---|---|
+| inbound request | 10 s |
+| one outbound attempt | 3 s |
+| outbound attempts in total | 3, only for idempotent calls, inside the inbound deadline |
+| drain delay: `/readyz` returns 503 and the listener still accepts | 5 s |
+| in-flight work after the listener closes | 15 s |
+| resource close and telemetry flush | 5 s |
+| platform termination grace | 30 s |
+
+Stop in this order:
+
+1. Return 503 from `/readyz`. Continue to accept and serve requests for the drain delay.
+2. Stop accepting requests, messages and scheduled work.
+3. Let accepted work finish. **Do not cancel it yet.**
+4. Cancel what remains when the in-flight budget ends.
+5. Close workers, clients and pools. Flush telemetry last.
+
+### Kubernetes
+
+- Set requests and limits, startup, readiness and liveness probes, a PodDisruptionBudget, topology spread and a NetworkPolicy.
+- Run as non-root with a read-only root filesystem, no added capabilities and `RuntimeDefault` seccomp. Set `automountServiceAccountToken: false`.
+- Apply the same security context to migration Jobs.
+- Omit `replicas` when a HorizontalPodAutoscaler owns the count.
+- Reference images by digest.
+- Give each release its own migration Job name. A Job template is immutable, so a fixed name fails on the second release. Wait for the Job before you roll out.
+
+### Data
+
+- Tables and columns use `snake_case`. Table names are plural.
+- Migrations are expand, migrate, contract. The previous application version must run against the new schema.
+- Test a restore on a schedule. An untested backup does not count.
+
+### Release Evidence
+
+1. Run the full gate on the release commit.
+2. Build the image once. Promote the same digest to every environment.
+3. Generate an SBOM and SLSA provenance. Attach both to the digest.
+4. Scan the image. Block on a fixable high or critical finding.
+5. Pin every CI action to a full commit SHA with a version comment.
+6. Give each job the least permission, a timeout and a concurrency group.
+
+## Common Mistakes And Forbidden Patterns
+
+- A listener that closes when readiness changes.
+- A shutdown that cancels accepted work first.
+- Phase budgets that add up to more than the platform grace.
+- A web server that writes its own plain-text access log.
+- A metric that misses rejected requests.
+
+## Verification And Proof
+
+- Compare a real log line with [the log fixture](fixtures/README.md).
+- Send SIGTERM during a slow request. Confirm that `/readyz` returns 503, a new request in the drain delay succeeds, and the slow request completes.
+- Stop the database. Confirm that `/readyz` returns 503 and `/livez` returns 200.
+- Stop the collector. Confirm that requests and shutdown stay inside their budgets.

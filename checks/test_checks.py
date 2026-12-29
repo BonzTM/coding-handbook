@@ -6,7 +6,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from checks.handbook import check_links, check_routes, projects, same_file, verify_makefile
+from checks.handbook import (
+    check_fixtures,
+    check_links,
+    check_routes,
+    projects,
+    same_file,
+    verify_makefile,
+)
 
 
 class DocumentationTests(unittest.TestCase):
@@ -46,6 +53,20 @@ class TemplateTests(unittest.TestCase):
             (copy / "gate").write_text("skip")
             with self.assertRaisesRegex(ValueError, "differs"):
                 same_file(copy, template, "gate")
+
+    def test_platform_fixture_copies_must_match(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            original = root / "platform/fixtures/event.json"
+            copy = root / "golang/reference/worker/testdata/platform-fixtures/event.json"
+            for file in (original, copy):
+                file.parent.mkdir(parents=True)
+                file.write_text("{}")
+            self.assertFalse(check_fixtures(root, {original, copy}))
+            copy.write_text('{"id": 1}')
+            self.assertIn("differs", check_fixtures(root, {original, copy})[0])
+            original.unlink()
+            self.assertIn("no platform fixture", check_fixtures(root, {copy})[0])
 
     def test_an_unused_formatter_target_does_not_count(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:

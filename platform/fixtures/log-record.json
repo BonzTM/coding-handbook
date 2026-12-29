@@ -1,0 +1,11 @@
+{
+  "timestamp": "2026-12-29T18:00:00Z",
+  "level": "info",
+  "message": "request completed",
+  "service": "orders",
+  "version": "1.4.0",
+  "environment": "production",
+  "request_id": "0197a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "span_id": "00f067aa0ba902b7"
+}

@@ -1,0 +1,77 @@
+# Event Contract
+
+The shape and delivery rules of every message between services.
+
+## Default Approach
+
+### Envelope
+
+Use [CloudEvents 1.0](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md) in structured JSON mode.
+
+| Attribute | Rule |
+|---|---|
+| `specversion` | `"1.0"` |
+| `id` | UUIDv7. The consumer uses `source` plus `id` to detect duplicates. |
+| `source` | `/<service-name>` |
+| `type` | `<domain>.<entity>.<past-tense-fact>.v<major>`, for example `orders.order.placed.v1` |
+| `subject` | entity identifier. Use it as the ordering key. |
+| `time` | RFC 3339 UTC time of the fact |
+| `datacontenttype` | `application/json` |
+| `traceparent` | from the [distributed tracing extension](https://github.com/cloudevents/spec/blob/main/cloudevents/extensions/distributed-tracing.md) |
+| `tenantid` | extension attribute. CloudEvents attribute names allow only lowercase letters and digits. |
+| `data` | the payload, in the same JSON rules as [http-contract.md](http-contract.md) |
+
+### Evolution
+
+- Adding a property to `data` is compatible. Consumers ignore unknown attributes and properties.
+- For a breaking change, publish a new `type` with the next major number. Publish both until no consumer reads the old one.
+- Store each payload schema at `contracts/events/<type>.schema.json`. See [suite.md](suite.md).
+
+### Publish
+
+- Write the event to an outbox table in the same transaction as the state change.
+- A relay publishes the outbox rows. Two relays must not claim the same row.
+- Delivery is at least once. A relay can publish a row twice after a crash.
+
+### Consume
+
+1. Parse the envelope.
+2. Start a transaction.
+3. Insert `source` and `id` into the inbox. If the row exists, commit and acknowledge.
+4. Apply the change in the same transaction.
+5. Commit.
+6. Acknowledge.
+
+Acknowledge a message only after its result is durable. A durable result is a commit or a stored dead letter. If the dead-letter write fails, do not acknowledge.
+
+### Retry And Dead Letters
+
+- Make five attempts in total. Use exponential backoff from 100 ms to 30 s with full jitter.
+- A timeout of one attempt counts as an attempt. Process shutdown does not.
+- Dead-letter classes are `invalid` (cannot parse or validate), `permanent` (a domain rule rejects it) and `exhausted` (no attempts left).
+- `invalid` and `permanent` go to the dead-letter store at once.
+- Alert on dead-letter depth. Every service has a documented redrive command.
+
+### Ordering
+
+Promise order only for one `subject`. Do not promise global order.
+
+### Broker
+
+Take the broker from the specification. If the specification is silent, use NATS JetStream and record an ADR.
+
+## Common Mistakes And Forbidden Patterns
+
+- A strict parser that rejects an added property.
+- An inbox insert in a different transaction from the change.
+- An acknowledgement after a failed dead-letter write.
+- A per-attempt timeout that requeues without a limit.
+- An event named after a table or a command.
+
+## Verification And Proof
+
+- Parse [the event fixture](fixtures/README.md), then parse it again with one unknown property.
+- Deliver the same event twice. Confirm one effect.
+- Fail the first attempt. Confirm that the second attempt applies the change.
+- Fail the dead-letter write. Confirm that the message is delivered again.
+- Hang one attempt. Confirm that it ends as `exhausted` after five attempts.
