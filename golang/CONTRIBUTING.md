@@ -52,4 +52,4 @@ TEST_DATABASE_URL=... ./verify golang --integration       # SQL
 
 When you change a template or the generator, also create a project of each shape in an empty directory. Run its gate, and start the compose stack of the three service shapes.
 
-The branch and commit rules are in [git-workflow.md](foundations/git-workflow.md).
+The branch and commit rules are in [git-workflow.md](../platform/process/git-workflow.md).

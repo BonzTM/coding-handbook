@@ -43,7 +43,7 @@ How to keep a Go service hard to attack. Tokens and permissions are in [identity
 - Write them at the place that acts: the transport for a refused token, the transport or the use case for a denial and for a change.
 - Use `telemetry.AuditLogger`. Its records carry `"stream": "audit"`, and `LOG_LEVEL` does not affect it.
 - The logger adds the [source](../../platform/security.md#audit). `telemetry.ClientAddress` reads `X-Forwarded-For` only behind a network in `HTTP_TRUSTED_PROXIES`, because a client can write anything into that header. A failed authentication has no actor, so the source is the only lead.
-- Record who, what, on which resource and the result. Do not record the content. See [data-handling.md](data-handling.md).
+- Record who, what, on which resource and the result. Do not record the content. See [data-handling.md](../../platform/process/data-handling.md).
 - Do not record ordinary reads, unless a regulation demands it.
 
 ### Supply Chain

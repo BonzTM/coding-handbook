@@ -20,4 +20,4 @@ For an image or a binary. A library follows [release-library-version.md](../reci
 - [ ] The image starts in a test environment. `/readyz` returns 200, and the start record has the version.
 - [ ] A `SIGTERM` during a request loses nothing.
 
-Continue with [rollout-and-slo-readiness.md](rollout-and-slo-readiness.md).
+Continue with [rollout-and-slo-readiness.md](../../platform/process/rollout-readiness.md).
