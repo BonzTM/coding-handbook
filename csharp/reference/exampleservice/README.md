@@ -3,7 +3,7 @@
 A small, complete HTTP + PostgreSQL service that is the **keystone reference**
 for the C# engineering handbook. It manages an "orders" resource end to end and
 exists to prove the handbook's guidance and committed templates work on real
-code. The language baseline is **.NET 10 / C# 14** (`global.json` pins the SDK).
+code. [global.json](global.json) pins the SDK.
 
 > **Note:** the root files (`global.json`, `Directory.Build.props`,
 > `Directory.Packages.props`, `nuget.config`, `.editorconfig`, `verify.ps1`,

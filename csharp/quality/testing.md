@@ -4,7 +4,16 @@ Testing strategy for .NET repos that need trustworthy behavior, not just green c
 
 ## Default Approach
 
-Use xUnit v3 running on Microsoft.Testing.Platform, with plain xUnit `Assert`. Tests live in the `tests/` projects the solution layout mandates — `<App>.UnitTests` and `<App>.IntegrationTests` (see [../foundations/solution-and-project-design.md](../foundations/solution-and-project-design.md)) — and the test projects copy their setup (`UseMicrosoftTestingPlatformRunner`, runner config) from the reference module's test projects ([../reference/exampleservice/tests/](../reference/exampleservice/tests/)), not from memory.
+Use xUnit v3 running on Microsoft.Testing.Platform, with plain xUnit `Assert`. Tests live in the `tests/` projects the solution layout mandates — `<App>.UnitTests` and `<App>.IntegrationTests` (see [../foundations/solution-and-project-design.md](../foundations/solution-and-project-design.md)) — and the test projects copy their setup from the reference module's test projects ([../reference/exampleservice/tests/](../reference/exampleservice/tests/)), not from memory.
+
+### Running Tests
+
+[global.json](../templates/global.json) selects the Microsoft.Testing.Platform runner. It replaces VSTest.
+
+- Pass a project with `--project`.
+- Filter with `--filter-class '*Name'` or `--filter-method '*Name'`.
+- A filter that matches no test fails the run with exit code 8.
+- Pass runner options directly. Do not put `--` before them.
 
 ### Test Taxonomy
 
@@ -180,10 +189,10 @@ Coverage is a floor and a map of untested code, never a target. A high number wi
 
 - Mandatory paths MUST be covered: the domain core, every error and status-mapping branch, and every parse/validation path that accepts untrusted input. These are where defects ship and where regressions hide.
 - Vanity paths are not chased: `Program.cs` wiring, EF Core migrations, source-generated code, and trivial property bags do not need contrived tests to lift a number.
-- Collect with `Microsoft.Testing.Extensions.CodeCoverage` — the coverage extension native to Microsoft.Testing.Platform, so it needs no separate collector process (coverlet is not the default here):
+- Reference `Microsoft.Testing.Extensions.CodeCoverage` in the test project and collect with it — the coverage extension native to Microsoft.Testing.Platform, so it needs no separate collector process (coverlet is not the default here):
 
 ```bash
-dotnet test --project tests/Orders.UnitTests -- --coverage --coverage-output-format cobertura
+dotnet test --project tests/Orders.UnitTests --coverage --coverage-output-format cobertura
 ```
 
 - Posture is no-regression / ratchet: coverage may not drop below the recorded baseline, and the baseline only moves up. The ratchet is a review policy, not automation — the baseline is recorded in the repo's docs and reviewers hold the line.
@@ -300,7 +309,8 @@ A handful of end-to-end tests prove the assembled system works; they never repla
 pwsh ./verify.ps1                # the gate: restore (locked), format-check, build (warnings-as-errors), test, audit
 pwsh ./verify.ps1 -Integration   # adds the Testcontainers suite (requires Docker)
 dotnet test --project tests/Orders.UnitTests                                        # fast inner loop
-dotnet test --project tests/Orders.UnitTests -- --coverage --coverage-output-format cobertura  # coverage, separate from the gate
+dotnet test --project tests/Orders.UnitTests --filter-class '*OrderServiceTests'    # one class
+dotnet test --project tests/Orders.UnitTests --coverage --coverage-output-format cobertura  # coverage, separate from the gate
 ```
 
 Add the following when relevant:

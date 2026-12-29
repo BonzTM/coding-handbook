@@ -34,7 +34,7 @@ Use this when work must run on a clock — every N minutes, hourly, or on a cale
 
 ## Proof
 
-- `dotnet test tests/Orders.UnitTests --filter <Job>` driving the schedule with `FakeTimeProvider` (from `Microsoft.Extensions.TimeProvider.Testing`): `Advance(period)` past a fire time, assert `RunOnceAsync` ran exactly once — no real sleeps; cite [../foundations/time.md](../foundations/time.md).
+- `dotnet test --project tests/Orders.UnitTests --filter-class '*<Job>*'` driving the schedule with `FakeTimeProvider` (from `Microsoft.Extensions.TimeProvider.Testing`): `Advance(period)` past a fire time, assert `RunOnceAsync` ran exactly once — no real sleeps; cite [../foundations/time.md](../foundations/time.md).
 - an overrun test: hold one run open past the next tick via the fake clock, assert no second concurrent run started and the overrun metric/log fired.
 - a shutdown test: stop the host mid-loop and assert `ExecuteAsync` returns within the shutdown budget.
 - where multi-replica: an integration test against a real PostgreSQL proving two contending schedulers result in exactly one successful `RunOnceAsync` per fire (advisory lock held), behind the `-Integration` switch, per [../services/database.md](../services/database.md).

@@ -30,7 +30,7 @@ Use this when the repo needs polling, queue consumption, asynchronous retries, o
 
 ## Proof
 
-- `dotnet test tests/Orders.UnitTests --filter <Worker>` covering the `RunOnceAsync` unit directly, no host required
+- `dotnet test --project tests/Orders.UnitTests --filter-class '*<Worker>*'` covering the `RunOnceAsync` unit directly, no host required
 - a cancellation test proving bounded shutdown: start the worker (or the host via `WebApplicationFactory`), trigger stop, assert `ExecuteAsync` completes within the shutdown budget
 - a retry/backoff test for failure paths, driven by a `FakeTimeProvider` where delays are involved
 - local smoke test showing start, stop, and error telemetry

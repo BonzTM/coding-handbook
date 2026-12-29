@@ -60,7 +60,7 @@ builder.Services.AddProblemDetails(options =>
     options.CustomizeProblemDetails = context =>
         context.ProblemDetails.Extensions["requestId"] = context.HttpContext.TraceIdentifier);
 
-// .NET 10 built-in minimal-API validation: DataAnnotations on request DTOs
+// Built-in minimal-API validation: DataAnnotations on request DTOs
 // are enforced before the handler runs and fail as 400 ProblemDetails.
 builder.Services.AddValidation();
 

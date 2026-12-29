@@ -16,7 +16,7 @@
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:19.0-alpine
     environment:
       # These three seed the database on first boot; the service reads the
       # composed connection string below, not these, so keep them in sync by hand.
@@ -28,7 +28,7 @@ services:
       # TEST_DATABASE_CONNECTION at this instance instead of Testcontainers.
       - "5432:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql
     healthcheck:
       # depends_on: service_healthy below blocks the migrate step until this
       # passes, so migrations never race a database that is still initializing.

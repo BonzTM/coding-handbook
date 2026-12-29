@@ -7,8 +7,7 @@ consumer/relay worker with the rigor the handbook expects at a messaging
 boundary — [csharp/services/eventing-and-messaging.md](../../services/eventing-and-messaging.md),
 plus the [add-event-consumer](../../recipes/add-event-consumer.md),
 [add-event-publisher](../../recipes/add-event-publisher.md), and
-[add-background-worker](../../recipes/add-background-worker.md) recipes. The
-language baseline is **.NET 10 / C# 14** (`global.json` pins the SDK).
+[add-background-worker](../../recipes/add-background-worker.md) recipes. [global.json](global.json) pins the SDK.
 
 It mirrors `exampleservice`'s structure, conventions, and root scaffolding
 exactly (the same template copies, including that module's flagged template

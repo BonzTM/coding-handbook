@@ -24,6 +24,14 @@ The committed [`csharp/templates/Dockerfile`](../templates/Dockerfile) and [`csh
 - `ENTRYPOINT ["dotnet", "Orders.Api.dll"]` — exec form, no shell wrapper, no init script. The `dotnet` process is PID 1 and receives `SIGTERM` directly (see Graceful Shutdown below). Shell form (`ENTRYPOINT dotnet Orders.Api.dll`) puts a shell at PID 1 and orphans signal handling.
 - `EXPOSE 8080` for documentation; it does not publish anything by itself.
 
+### CPU Requirement
+
+WARNING: .NET 11 does not start on an x86 or x64 CPU below x86-64-v2 ([breaking change](https://learn.microsoft.com/dotnet/core/compatibility/jit/11/minimum-hardware-requirements)).
+
+- x86-64-v2 needs SSE4.2, SSSE3, POPCNT and CMPXCHG16B. Precompiled framework code targets x86-64-v3. A v2 CPU runs, but starts more slowly.
+- A hypervisor can hide these flags. Check inside the guest: `grep -o -m1 -w -E 'sse4_2|avx2' /proc/cpuinfo`.
+- Set the CPU model of the virtual machine to `host` or to x86-64-v2 or later before you upgrade.
+
 ### Port And URL Contract
 
 - The ASP.NET runtime images set `ASPNETCORE_HTTP_PORTS=8080` — a non-privileged port, which is what lets the non-root user bind it. Kestrel listens on all interfaces on that port; do not bind `localhost` inside a container.

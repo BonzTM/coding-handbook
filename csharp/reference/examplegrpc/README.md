@@ -5,8 +5,7 @@ gRPC analog of [exampleservice](../exampleservice/) (the HTTP + PostgreSQL
 keystone) and mirrors its structure and conventions: a thin `Program.cs`
 composition root, an `Orders.Grpc.Core` domain with a consumer-defined store
 seam, config-gated auth and TLS, an injectable `TimeProvider`, and the single
-`pwsh ./verify.ps1` safety gate. The language baseline is **.NET 10 / C# 14**
-(`global.json` pins the SDK). Its Go twin is
+`pwsh ./verify.ps1` safety gate. [global.json](global.json) pins the SDK. Its Go twin is
 `golang/reference/examplegrpc` (widgets there, orders here - same shape).
 
 Governing docs: [grpc-services.md](../../services/grpc-services.md),

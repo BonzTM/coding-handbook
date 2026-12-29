@@ -41,7 +41,7 @@ public class OrdersGrpcFactory : WebApplicationFactory<Program>
     public FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 7, 1, 12, 0, 0, TimeSpan.Zero));
 
     /// <summary>Configuration overrides applied on top of appsettings.json.</summary>
-    protected virtual Dictionary<string, string?> Settings { get; } = new(StringComparer.Ordinal);
+    protected virtual Dictionary<string, string?> Settings { get; } = [with(StringComparer.Ordinal)];
 
     /// <summary>A channel into the in-proc server; dispose it with the test.</summary>
     public GrpcChannel CreateGrpcChannel() => GrpcChannel.ForAddress(

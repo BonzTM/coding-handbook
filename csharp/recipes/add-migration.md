@@ -43,7 +43,7 @@ Default tool is **EF Core migrations**: generated from the model diff, committed
 
 - `dotnet ef migrations has-pending-model-changes --project src/Orders.Infrastructure --startup-project src/Orders.Api` reports none — the snapshot is in sync.
 - Apply, roll back, re-apply against a real database (Testcontainers PostgreSQL, per [../quality/testing.md](../quality/testing.md)): `database update`, then `database update <PreviousMigration>`, then `database update` again — proving forward, reverse, and re-apply all succeed.
-- `dotnet test tests/Orders.IntegrationTests --filter Repository` behind the `-Integration` switch — repository tests pass against the freshly migrated schema.
+- `dotnet test --project tests/Orders.IntegrationTests --filter-class '*Repository*'` behind the `-Integration` switch — repository tests pass against the freshly migrated schema.
 - The `dotnet ef migrations script` output is attached to or summarized in the PR and reviewed.
 - For an expand/contract change, a test or documented review proving release N and N+1 application code both run correctly against the release-N schema.
 - run `pwsh ./verify.ps1` — green.

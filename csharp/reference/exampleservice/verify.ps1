@@ -130,7 +130,7 @@ function Invoke-TestStage {
         Write-Host "--- $($project.BaseName)"
         # --no-build: the build stage already compiled Release. Test projects
         # run on Microsoft.Testing.Platform via xunit.v3.
-        dotnet test $project.FullName -c Release --no-build
+        dotnet test --project $project.FullName -c Release --no-build
         Assert-LastExitCode "test ($($project.BaseName))"
     }
 }

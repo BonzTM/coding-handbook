@@ -102,7 +102,7 @@ Migrations run only behind the explicit `--migrate` step — never automatically
 ## SDK Pinning And Solution Policy
 
 - Pin the SDK with `global.json` at the repo root from day one; copy it from the template. `rollForward: latestFeature` lets patch and feature-band updates flow without editing the file while still refusing a different major version.
-- LTS releases only. Building on an STS release requires an ADR (see [../decisions/architecture-decision-records.md](../decisions/architecture-decision-records.md)).
+- Use the current stable .NET release, STS or LTS. Staying on an older release requires an ADR. See [../decisions/0001-current-stable-dotnet.md](../decisions/0001-current-stable-dotnet.md).
 - One solution per repo, in `.slnx` format. Keep a `.sln` only for tooling that cannot read `.slnx`, and generate it — do not maintain two solution files by hand.
 - `Directory.Build.props` sets the target framework, `Nullable`, `ImplicitUsings`, analyzers, and warnings-as-errors once for every project. Individual `.csproj` files do not override repo-wide policy.
 - Stay current on supported patch releases; do not let a new repo start on a stale SDK line.

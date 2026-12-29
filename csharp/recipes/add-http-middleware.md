@@ -44,4 +44,4 @@ Governing doc: [`csharp/services/http-services.md`](../services/http-services.md
 - Negative test: assert the short-circuit path — a missing/invalid credential yields `401` and the fake `next` was never invoked (`called == false`); for rate limiting, the (N+1)th request yields `429`.
 - Probe-exclusion test: via `WebApplicationFactory<Program>`, drive `/readyz` and assert the heavy middleware did not fire (e.g. a counting fake records zero, or no auth challenge occurred).
 - run `pwsh ./verify.ps1`
-- Targeted run: `dotnet test tests/Orders.UnitTests` after touching only the middleware and its tests
+- Targeted run: `dotnet test --project tests/Orders.UnitTests` after touching only the middleware and its tests

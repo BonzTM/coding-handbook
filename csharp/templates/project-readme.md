@@ -15,7 +15,7 @@ every supported config key here or in linked operator docs.
 - **Shape**: <service | worker | CLI | library> (pick one; delete the others below)
 - **Entrypoint**: `src/<App>.Api/Program.cs`
 - **Solution**: `<App>.slnx`
-- **.NET**: 10 (LTS; SDK pinned in `global.json`, `rollForward: latestFeature`)
+- **.NET**: the SDK that [global.json](global.json) pins
 - **Runtime surface**: <HTTP :8080 | gRPC :8080 | queue consumer | CLI binary | NuGet package>
 
 ## Quickstart
@@ -77,7 +77,7 @@ Architecture decisions and their rationale: [decisions/](decisions/).
 ```bash
 pwsh ./verify.ps1               # full offline gate, including the unit suite
 pwsh ./verify.ps1 -Integration  # adds the integration suite (requires Docker for Testcontainers)
-dotnet test tests/<App>.UnitTests   # narrowest loop while iterating
+dotnet test --project tests/<App>.UnitTests   # narrowest loop while iterating
 ```
 
 Integration tests at the database and external-service boundaries provision real
@@ -88,7 +88,7 @@ container). Every behavior change ships with a test that proves it.
 ## Deploy
 
 - **Artifact**: <container image | published NuGet package | dotnet tool>.
-- **Build**: multi-stage `Dockerfile` (`sdk:10.0` build, chiseled `aspnet` runtime); release builds stamp `VERSION`/`COMMIT`.
+- **Build**: multi-stage `Dockerfile` (SDK build stage, chiseled ASP.NET runtime); release builds stamp `VERSION`/`COMMIT`.
 - **Release**: tagged `v<major>.<minor>.<patch>` (the `v` prefix is required); the release workflow re-runs `verify.ps1` and publishes the image.
 - **Migrations**: applied by an explicit step (`dotnet <App>.Api.dll --migrate` Job) before rollout — never on normal startup.
 - **Rollout**: <how it ships — pipeline, command, or platform — and how to roll back.>

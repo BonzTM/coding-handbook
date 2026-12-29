@@ -8,8 +8,8 @@
 # ---- build stage ----------------------------------------------------------
 # Full SDK image; never ships. The SDK inside must satisfy the committed
 # global.json (rollForward: latestFeature), so the image tag tracks the same
-# 10.0 line the repo pins.
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+# 11.0 line the repo pins.
+FROM mcr.microsoft.com/dotnet/sdk:11.0.101-resolute@sha256:d50f6bd1a60bcc7a16eb0ea542e5663a7ddba5308a35f106c53e5c4465873831 AS build
 
 WORKDIR /src
 
@@ -19,7 +19,7 @@ WORKDIR /src
 # .editorconfig rides along because it is the single source of analyzer
 # severities - without it the in-image build re-enables rules (e.g. CS1591)
 # that Directory.Build.props' warnings-as-errors then turns fatal.
-COPY *.slnx nuget.config Directory.Build.props Directory.Packages.props .editorconfig ./
+COPY *.slnx global.json nuget.config Directory.Build.props Directory.Packages.props .editorconfig ./
 COPY src/Orders.Grpc.Api/Orders.Grpc.Api.csproj src/Orders.Grpc.Api/packages.lock.json src/Orders.Grpc.Api/
 COPY src/Orders.Grpc.Core/Orders.Grpc.Core.csproj src/Orders.Grpc.Core/packages.lock.json src/Orders.Grpc.Core/
 
@@ -61,7 +61,7 @@ RUN dotnet publish src/Orders.Grpc.Api/Orders.Grpc.Api.csproj \
 # Globalization: the -extra chiseled tag ships icu + tzdata, matching the
 # handbook default of invariant globalization OFF
 # (csharp/foundations/cross-platform.md).
-FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled-extra
+FROM mcr.microsoft.com/dotnet/aspnet:11.0.1-resolute-chiseled-extra@sha256:62902a8f21a98ade71a906ba685357939da9c385528ca7b36a3708f04e676e7f
 
 # OCI labels tie the image back to source and the release tag. The release
 # workflow's metadata step supplies richer labels; these are the offline

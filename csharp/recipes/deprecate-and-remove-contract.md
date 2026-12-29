@@ -43,8 +43,8 @@ This is a multi-release procedure, not a single PR. Removal is gated on observed
 
 - `pwsh ./verify.ps1` is green at every release in the sequence
 - the deprecation counter reads zero over the documented window before the removal PR merges (cite the metrics query / dashboard in the removal PR)
-- mixed-version compatibility test: a test that decodes a payload produced by the old contract with the new code and vice versa, e.g. `dotnet test tests/Orders.UnitTests --filter DeprecatedFieldRoundTrip`
+- mixed-version compatibility test: a test that decodes a payload produced by the old contract with the new code and vice versa, e.g. `dotnet test --project tests/Orders.UnitTests --filter-class '*DeprecatedFieldRoundTrip*'`
 - proto removal: the repo's proto-break check passes because the number/name is reserved, not reused
-- HTTP: a `WebApplicationFactory` transport test (e.g. `--filter DeprecatedRouteHeaders`) asserting the deprecated route serves the `Deprecation` and `Sunset` headers during the window, and — after the removal release — that the route is gone (`404`, or `410` if clients still probe it)
+- HTTP: a `WebApplicationFactory` transport test (e.g. `--filter-class '*DeprecatedRouteHeaders*'`) asserting the deprecated route serves the `Deprecation` and `Sunset` headers during the window, and — after the removal release — that the route is gone (`404`, or `410` if clients still probe it)
 - DB: apply the drop migration against a real database behind the `-Integration` switch, prove no live query references the dropped column, and confirm via the expand/contract proof in [../services/database.md](../services/database.md) that release N and N+1 code both run against the release-N schema
 - `CHANGELOG.md` contains the deprecation entry and, in the removal release, the removal entry with the version tag

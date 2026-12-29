@@ -23,7 +23,7 @@ namespace Orders.Worker.Infrastructure.Messaging;
 public sealed class InMemoryBroker(int capacity = 256)
 {
     private readonly Lock _gate = new();
-    private readonly Dictionary<string, Channel<EventEnvelope>> _topics = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Channel<EventEnvelope>> _topics = [with(StringComparer.Ordinal)];
     private bool _closed;
     private bool _healthy = true;
 

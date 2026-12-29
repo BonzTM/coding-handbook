@@ -21,7 +21,7 @@ is silent, the handbook governs. This file may add constraints but never weakens
 
 ## Repo-Wide Invariants
 
-- **Single solution**: `<App>.slnx` at the root; SDK pinned by `global.json` (.NET 10 LTS, `rollForward: latestFeature`).
+- **Single solution**: `<App>.slnx` at the root; SDK pinned by `global.json` (`rollForward: latestFeature`).
 - **Layout**: `src/` + `tests/` per the handbook; projects are `<App>.Api`, `<App>.Core`, `<App>.Infrastructure` plus their test projects.
 - **Thin Program.cs**: `src/<App>.Api/Program.cs` is the composition root — config, DI, telemetry, endpoint mapping, shutdown. No business logic.
 - **Boundaries by project reference**: `Core` references no app-level project and no ASP.NET/EF packages; `Api` and `Infrastructure` reference `Core`; `Api` touches `Infrastructure` types only in the composition root. `InternalsVisibleTo` only for the matching test project.

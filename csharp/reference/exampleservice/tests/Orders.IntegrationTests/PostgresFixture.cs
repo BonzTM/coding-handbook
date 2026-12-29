@@ -20,7 +20,7 @@ namespace Orders.IntegrationTests;
 public sealed class PostgresFixture : IAsyncLifetime
 {
     private readonly PostgreSqlContainer _container =
-        new PostgreSqlBuilder("postgres:16-alpine") // same image as docker-compose.yml
+        new PostgreSqlBuilder("postgres:19.0-alpine") // same image as docker-compose.yml
             .Build();
 
     public string ConnectionString => _container.GetConnectionString();

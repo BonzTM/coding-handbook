@@ -19,7 +19,7 @@ The periodic maintenance pass that drains the update queue and keeps the toolcha
 ## Toolchain
 
 - [ ] Raise the `global.json` SDK pin to a current supported line on the same cadence (`rollForward: latestFeature` absorbs feature bands, but the pinned baseline still needs a periodic reviewed bump); don't let it rot while only app packages move.
-- [ ] Keep the `TargetFramework` on the current LTS; moving to a new major is a planned migration with its own ADR per [../decisions/architecture-decision-records.md](../decisions/architecture-decision-records.md), never a rider on a dependency PR.
+- [ ] Move `TargetFramework` to a new .NET major within one quarter of its release, in its own PR, per [../decisions/0001-current-stable-dotnet.md](../decisions/0001-current-stable-dotnet.md). Read the breaking-change lists that the ADR links.
 - [ ] Re-run `pwsh ./verify.ps1` after an SDK or analyzer bump; new analyzer warnings surface here as build errors (`AnalysisLevel=latest-all` + warnings-as-errors), not in production.
 
 ## Safety

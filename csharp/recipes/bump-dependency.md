@@ -31,7 +31,7 @@ Use this when you raise a direct NuGet package's version — routinely, to clear
 
 - `pwsh ./verify.ps1` is green (its locked-mode restore proves the lock files are consistent, and NuGetAudit proves no high/critical advisory)
 - `dotnet list package --vulnerable --include-transitive` reports no known vulnerabilities (the point of a security bump)
-- targeted tests for the changed surface pass, e.g. `dotnet test tests/Orders.UnitTests --filter <DependencyFeature>`
+- targeted tests for the changed surface pass, e.g. `dotnet test --project tests/Orders.UnitTests --filter-class '*<DependencyFeature>*'`
 - `git diff Directory.Packages.props '**/packages.lock.json'` reviewed; no TFM or SDK change rides along unless intended
 - for a major bump, the ADR or PR description states what changed and why it is safe
 

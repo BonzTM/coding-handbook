@@ -33,9 +33,9 @@ Use this when a feature adds or changes one RPC on a gRPC service.
 ## Proof
 
 - `dotnet build` succeeds with warnings-as-errors (proves the proto generates cleanly)
-- table test for status mapping in `GrpcErrorMapping` covering each mapped `StatusCode`: `dotnet test tests/Orders.UnitTests --filter GrpcErrorMapping`
-- interceptor test proving exception shielding, auth rejection, and metric emission on the new method: `dotnet test tests/Orders.UnitTests --filter Interceptor`
-- Core unit test for the new behavior plus a cancellation test: `dotnet test tests/Orders.UnitTests --filter <Method>`
+- table test for status mapping in `GrpcErrorMapping` covering each mapped `StatusCode`: `dotnet test --project tests/Orders.UnitTests --filter-class '*GrpcErrorMapping*'`
+- interceptor test proving exception shielding, auth rejection, and metric emission on the new method: `dotnet test --project tests/Orders.UnitTests --filter-class '*Interceptor*'`
+- Core unit test for the new behavior plus a cancellation test: `dotnet test --project tests/Orders.UnitTests --filter-class '*<Method>*'`
 - `grpcurl -plaintext -proto api/orders/v1/orders.proto -d '{...}' localhost:<port> orders.v1.Orders/<Method>` smoke call against a locally run host
 - run `pwsh ./verify.ps1`
 

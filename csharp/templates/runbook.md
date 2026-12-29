@@ -56,7 +56,7 @@ csharp/operations/observability.md):
 
 - **Live counters:** `dotnet-counters monitor --process-id <PID>` — CPU, GC pause/heap, ThreadPool queue length, Kestrel connections/requests. First stop for latency and memory alerts.
 - **Dump capture:** `dotnet-dump collect -p <PID>` then `dotnet-dump analyze <dump>` (`clrstack`, `dumpheap -stat`) — hangs, leaks, deadlocks.
-- **In-cluster:** the chiseled runtime image has no shell; use `kubectl debug <pod> --image=mcr.microsoft.com/dotnet/sdk:10.0 --target=<container>` to attach an ephemeral container that carries the tools, or run `dotnet monitor` as a sidecar if the platform standardizes on it.
+- **In-cluster:** the chiseled runtime image has no shell; use `kubectl debug <pod> --image=<SDK_IMAGE_FROM_DOCKERFILE> --target=<container>` to attach an ephemeral container that carries the tools, or run `dotnet monitor` as a sidecar if the platform standardizes on it.
 
 ### Alert: <ALERT NAME — e.g. Availability fast burn>
 
