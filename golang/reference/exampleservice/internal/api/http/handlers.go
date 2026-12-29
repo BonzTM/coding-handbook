@@ -177,7 +177,7 @@ func readJSON(r *http.Request) ([]byte, error) {
 		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
 			return nil, err //nolint:wrapcheck // classify needs the type
 		}
-		return nil, fmt.Errorf("%w: %w", errMalformedBody, err)
+		return nil, errMalformedBody
 	}
 	return body, nil
 }
@@ -193,7 +193,7 @@ func decode[T any](body []byte) (T, error) {
 	}
 	invalid, ok := errors.AsType[*json.SemanticError](err)
 	if !ok {
-		return v, fmt.Errorf("%w: %w", errMalformedBody, err)
+		return v, errMalformedBody // the text of the decoder can quote the body
 	}
 	field := fieldPath(invalid.JSONPointer)
 	if errors.Is(err, json.ErrUnknownName) {

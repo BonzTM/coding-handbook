@@ -20,6 +20,37 @@ import (
 
 var id = telemetry.Identity{Service: "svc", Version: "v1", Environment: "test"}
 
+// refusal has the methods of a driver error whose text quotes a value.
+type refusal struct{}
+
+func (refusal) Error() string    { return `ERROR: invalid input "ada@example.com" (SQLSTATE 22P02)` }
+func (refusal) SQLState() string { return "22P02" }
+
+func TestErrorAttrsHideTheTextOfADatabase(t *testing.T) {
+	got := fmt.Sprint(telemetry.ErrorAttrs(fmt.Errorf("write the entry: %w", refusal{})))
+	if strings.Contains(got, "ada@example.com") || !strings.Contains(got, "write the entry: SQLSTATE 22P02") {
+		t.Errorf("attributes = %s", got)
+	}
+}
+
+func TestPanicText(t *testing.T) {
+	var empty []int
+	for want, cause := range map[string]func(){
+		"a bug": func() { panic("a bug") },
+		"runtime error: index out of range [0] with length 0": func() { _ = empty[0] },
+		"panic with a telemetry_test.refusal":                 func() { panic(refusal{}) },
+	} {
+		func() {
+			defer func() {
+				if got := telemetry.PanicText(recover()); got != want {
+					t.Errorf("PanicText() = %q, want %q", got, want)
+				}
+			}()
+			cause()
+		}()
+	}
+}
+
 func TestErrorRecord(t *testing.T) {
 	lines := &testutil.Lines{}
 	logger := telemetry.NewLogger(lines, id, slog.LevelInfo)

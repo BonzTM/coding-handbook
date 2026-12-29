@@ -14,6 +14,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -204,6 +205,32 @@ func TestVerifyRejects(t *testing.T) {
 			})
 		})
 	}
+}
+
+// The caller chooses the claims and the key ID of a refused token. The log must
+// not repeat them.
+func TestTheErrorOfATokenDoesNotQuoteIt(t *testing.T) {
+	const data = "ada@example.com"
+	p := newProvider(t)
+	synctest.Test(t, func(t *testing.T) {
+		claims := fixtureClaims(t)
+		v := p.start(t, claims)
+		claims["iss"], claims["exp"], claims["sub"] = data, data, data
+		unknown := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims(fixtureClaims(t)))
+		unknown.Header["kid"] = data
+		withKey, err := unknown.SignedString(p.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, token := range map[string]string{
+			"claims": sign(t, tokenOptions{jwt.SigningMethodRS256, p.key, nil, claims}), "key ID": withKey, "no token": data,
+		} {
+			_, err := v.Verify(t.Context(), token)
+			if err == nil || strings.Contains(err.Error(), data) {
+				t.Errorf("%s: Verify() error = %v", name, err)
+			}
+		}
+	})
 }
 
 // The service is not ready without keys, recovers when the provider does, and

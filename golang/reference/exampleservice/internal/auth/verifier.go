@@ -131,7 +131,7 @@ func (v *Verifier) keysURL(ctx context.Context) (string, error) {
 		JWKSURI string `json:"jwks_uri"`
 	}
 	if err := json.UnmarshalRead(resp.Body, &found); err != nil {
-		return "", fmt.Errorf("read the discovery document: %w", err)
+		return "", errors.New("the discovery document is not the expected JSON")
 	}
 	// OpenID Connect Discovery 4.3 requires the exact issuer. Another one means
 	// that the document describes another provider.

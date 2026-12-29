@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 
@@ -22,7 +23,10 @@ func Migrate(ctx context.Context, pool *sql.DB) error {
 		return err
 	}
 	if _, err := provider.Up(ctx); err != nil {
-		return fmt.Errorf("apply the migrations: %w", err)
+		if partial, ok := errors.AsType[*goose.PartialError](err); ok {
+			return failed(fmt.Sprintf("apply migration %d", partial.Failed.Source.Version), partial.Err)
+		}
+		return failed("apply the migrations", err)
 	}
 	return nil
 }
