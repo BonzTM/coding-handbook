@@ -1,80 +1,73 @@
-# Contracts and Compatibility
+# Contracts And Compatibility
 
-Schemas, APIs, messages, and public Python surfaces are first-class engineering contracts.
+How a published shape changes without breaking its consumers.
 
 ## Default Approach
 
-Every boundary has one authoritative source, owner, compatibility policy, and proof.
+Each contract has one source, one owner and one proof. [The HTTP contract](../../platform/http-contract.md#versions-and-compatibility), [the event contract](../../platform/events.md#evolution) and [the data rules](../../platform/operations.md#data) own the shared rules.
 
-| Boundary | Contract form | Primary owner |
+| Contract | Source | Owner |
 |---|---|---|
-| HTTP API | FastAPI-generated OpenAPI plus adapter DTOs, status codes, headers, and problem shape | `api/http` plus owning core use case |
-| gRPC API | versioned `.proto` source plus generated Python/stubs | `api/` plus `api/grpc` adapter |
-| database | Alembic migrations, query/transaction behavior | `db` |
-| event/message | explicit Pydantic envelope or schema, stable name, delivery/idempotency rules | owning producer and consumer adapters |
-| public library | documented exported Python API and wheel metadata | distribution owner |
+| HTTP | wire models and routes, exported to `api/openapi.json` | `api/http/` |
+| gRPC | `.proto` files | `api/proto/` |
+| events | the payload schema, envelope, ordering key and dead-letter behavior | the producer |
+| database | Alembic revisions | `db/` |
+| library | exported names, exceptions, types and wheel metadata | the distribution |
 
-### OpenAPI Is Published Evidence
+If an external registry publishes the document, write down its address and which side generates the other.
 
-FastAPI DTOs and router declarations generate the HTTP OpenAPI contract. Export and commit a normalized spec when consumers, generated clients, or compatibility tooling depend on it; CI regenerates and fails on drift. If the service publishes through an external spec registry, that registry path and generation direction are documented. Runtime code and published spec never evolve independently.
+A generated client comes from the published document, in a pinned and repeatable step. Never edit it.
 
-Generated clients consume the published spec and are generated in a reproducible pinned workflow. Do not hand-edit them. Generated code is evidence derived from the contract, not the authoritative source.
+### What Breaks A Consumer
 
-### Additive Evolution
+| Change | Compatible |
+|---|---|
+| a new field in a response or an event | yes, because a consumer ignores unknown fields |
+| a new optional request field | only if an old client keeps its behavior |
+| a new required field, a removal, a rename, another type | no |
+| stricter validation, another default, another meaning | no |
+| a new enum value | only when every consumer has a path for an unknown value |
 
-- Add optional response/event fields; tolerant consumers ignore fields they do not use.
-- Add optional request fields with server defaults only when old clients retain their prior behavior.
-- Treat required-field additions, removals, renames, type changes, tighter validation, changed defaults, and changed meaning as breaking.
-- Treat enum additions as compatibility-sensitive: consumers must have a documented unknown-value path before producers emit them.
-- Keep old and new database/application versions interoperable during rolling deploys through expand/contract migrations.
+A server rejects unknown request fields. Deploy the server before the client that sends a new field.
 
-Strict inbound DTOs reject fields not in the currently published command contract. This does not conflict with additive rollout: update the contract and server before a client sends the new field. External response/event consumers follow the tolerant-reader rule in [serialization](serialization.md).
+### Versions
 
-### Versioning
+- A library uses [PEP 440](https://peps.python.org/pep-0440/) syntax with the meaning of Semantic Versioning.
+- A breaking gRPC change gets a new package version.
+- An internal module can change together with all its callers. A name that another repository uses is published.
 
-Published Python distributions follow [PEP 440](https://peps.python.org/pep-0440/) for version syntax and Semantic Versioning for compatibility meaning. HTTP/gRPC breaking versions use an explicit path/package version and coexist during migration. Events publish a new type/schema version when meaning changes incompatibly; never mutate an old event's meaning in place.
+### Deprecate, Then Remove
 
-Internal modules may change with all in-repo callers in one change. Anything consumed outside one module/repo is published and follows the deprecation window.
+1. Ship the replacement.
+2. Mark the old surface. Name the replacement and the earliest removal.
+3. Tell the consumers, and write a changelog entry.
+4. Measure the use.
+5. Remove it in a breaking version, after the window, when the use is zero or every consumer agreed.
 
-### Deprecation And Removal
+| Surface | Mark |
+|---|---|
+| Python | `DeprecationWarning` with a correct `stacklevel`. Python hides it from end users, so a test must assert it. |
+| HTTP | the `Deprecation` header of [RFC 9745](https://www.rfc-editor.org/rfc/rfc9745), for example `Deprecation: @1798761600`, and the `Sunset` header of [RFC 8594](https://www.rfc-editor.org/rfc/rfc8594) |
+| gRPC | the `deprecated` option |
+| events | the schema |
 
-Removal is a sequence:
-
-1. Mark the surface deprecated in code/schema and name the replacement and target removal release/date.
-2. Announce it in CHANGELOG, release notes, and the channel its consumers watch.
-3. Instrument usage and wait for observed zero or explicit consumer confirmation.
-4. Remove only at the stated breaking version after the window.
-
-Python public APIs use a runtime `DeprecationWarning` with an appropriate `stacklevel` plus documentation; tests enable and assert it because that warning category is normally hidden from end users. HTTP responses send a standards-based `Deprecation` signal and a `Sunset` header whose date follows [RFC 8594](https://www.rfc-editor.org/rfc/rfc8594). Proto fields/RPCs use their schema deprecation option. Event deprecation lives in the authoritative schema/catalog.
-
-The executable procedure is [deprecate and remove contract](../recipes/deprecate-and-remove-contract.md).
-
-### Consumer Compatibility
-
-Contract tests are written from observable consumer behavior, not internal implementation. Provider tests pin response/problem examples and schema. Consumers validate used fields, tolerate additive unknown fields, and test unknown enum/version behavior. Do not require every consumer to upgrade atomically.
-
-### Message Payload Contracts
-
-Every published message has a stable event type and explicit envelope fields for event ID, source, occurred-at time, schema version, and correlation context. Document ordering key, retry/settlement, idempotency, and DLQ behavior. Producer storage and publication follow the outbox policy when one state change must atomically imply an event; see [eventing and messaging](../services/eventing-and-messaging.md).
+[Deprecate and remove contract](../recipes/deprecate-and-remove-contract.md) is the procedure.
 
 ## Common Mistakes And Forbidden Patterns
 
-- Database or domain objects reflected directly into a public payload.
-- Runtime DTOs and a committed/registered OpenAPI spec drifting independently.
-- Generated client code treated as the source or edited by hand.
-- Required additions, tighter validation, enum emission, or changed defaults called non-breaking without consumer proof.
-- A rolling migration that assumes all processes upgrade at once.
-- A public Python symbol removed after only a prose note or without a warning test.
-- HTTP deprecation with no replacement, Sunset date, usage measurement, or consumer announcement.
-- Event meaning changed in place under the same name/version.
+- A domain object or a row that is sent as it is.
+- A release that needs all consumers or all instances to upgrade at once.
+- Another meaning under the same event type or field name.
+- A removal because a date passed, without a measurement.
 
 ## Verification And Proof
 
 ```bash
-uv run pytest -k "contract or compatibility or deprecat"
-make verify
+uv run pytest tests/unit/api/http/test_contract.py tests/unit/test_openapi.py
 ```
 
-Regenerate and diff OpenAPI/stubs; run provider and consumer tests; apply migrations across mixed application versions where relevant; assert warnings/headers and replacement guidance; and require usage evidence before removal. Release notes identify every payload, config, migration, or public API compatibility effect.
+- A provider test pins the shapes that it sends. A consumer test covers the fields that it uses, one added field and an unknown enum value.
+- The CI `contract` job compares the document with the base branch.
+- The release notes name every effect on a payload, a setting, a migration or a public name.
 
-Related: [serialization](serialization.md), [gRPC services](../services/grpc-services.md), and [CI and release](../operations/ci-and-release.md).
+Related: [serialization](serialization.md), [CI and release](../operations/ci-and-release.md).

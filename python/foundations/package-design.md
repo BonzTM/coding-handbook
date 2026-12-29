@@ -1,81 +1,65 @@
 # Package Design
 
-Package boundaries, visibility rules, and dependency direction for Python code that stays maintainable under growth.
+Which package may import which, and why.
 
 ## Default Approach
 
-Prefer one distribution with a small, explicit import graph. Folder names communicate ownership; Import Linter makes the dependency direction executable.
+One distribution with a small import graph. Import Linter enforces the direction, because folder names do not.
 
 ### Dependency Direction
 
-| Package | Can depend on | Must not depend on |
+| Package | Can import | Must not import |
 |---|---|---|
-| `src/<app>/main.py` | config and every adapter needed for composition | business rules or reusable domain behavior |
-| `src/<app>/core/` | stdlib, domain values, core-owned ports | FastAPI, Pydantic DTOs, SQLAlchemy, HTTPX, telemetry SDKs |
-| `src/<app>/api/http/` | core, config, transport DTOs, telemetry facade | SQLAlchemy sessions, migrations, direct outbound clients |
-| `src/<app>/db/` | core ports and domain values, SQLAlchemy | FastAPI routers or HTTP DTOs |
-| `src/<app>/clients/` | core ports, HTTPX or external SDKs | HTTP handlers or database implementation details |
-| `src/<app>/workers/` | core use cases, broker adapters, telemetry facade | transport DTO reuse or unowned process lifecycle |
-| `src/<app>/telemetry/` | logging, metrics, tracing, health integration | business decisions |
+| `main.py` | every adapter | nothing is forbidden, but it contains no business rule |
+| `core/` | the standard library and itself | every adapter, `config`, FastAPI, Pydantic, SQLAlchemy, httpx2, OpenTelemetry |
+| `api/http/` | `core`, its wire models | `db`, `clients`, `telemetry` |
+| `db/` | `core`, `config`, SQLAlchemy | routes and wire models |
+| `clients/` | `core`, httpx2 or an SDK | routes and `db` |
+| `workers/` | `core`, a broker library | HTTP wire models, ownership of the process |
+| `telemetry/` | `config`, OpenTelemetry | business decisions |
 
-`config.py` or `config/` owns settings parsing. `api/http/` owns request/response mapping. `main.py` is the composition root and the only place allowed to know every concrete implementation.
+`config.py`, `context.py` and `lifecycle.py` hold process-wide values. An adapter can import them, but `core` cannot. [The maintainer reference](../maintainer-reference.md#architecture) says what each package owns.
 
-### Enforce The Graph
+A route never queries the database or calls another service. A repository contains no transport logic. An adapter that needs another one gets a function from `main.py`.
 
-Declare Import Linter contracts that forbid `core` importing `api`, `db`, `clients`, `config`, `telemetry`, or `workers`; forbid adapter-to-adapter shortcuts; and keep composition at the top. Run `uv run lint-imports` through `make imports`. Ruff `TID` rules govern relative and banned imports but do not replace architectural contracts.
+### Import Contracts
 
-Circular imports are design failures. Move the consumer-required abstraction inward, split a mixed-responsibility module, or inject a callback/port. Do not defer imports inside functions or create `utils.py` to conceal the cycle.
+Two contracts in `pyproject.toml` forbid an adapter in `core`, and imports between adapters. `make imports` runs them. A contract names only packages that exist, so extend both when you add a package. Ruff `TID` checks relative imports only.
 
-### Ports Are Consumer-Owned Protocols
+A circular import is a design defect. Move the `Protocol` to its consumer, split the module, or pass a function. Do not hide the cycle with an import in a function, `TYPE_CHECKING` or `lazy import`. Use `lazy import` only for a measured start-up cost, and never in a library with a floor below 3.15.
 
-Core defines narrow structural interfaces with `typing.Protocol`; adapters implement them without inheriting from framework-owned bases.
+### Ports
+
+`core` defines a small `Protocol` for each thing that it needs. An adapter implements it without inheriting.
 
 ```python
 class WidgetStore(Protocol):
     async def get(self, widget_id: WidgetId) -> Widget | None: ...
 ```
 
-Define a port only for a real boundary or test seam. Keep it focused, accept protocols where substitution matters, and return concrete domain values. Protocols are the default because Python supports structural subtyping without forcing adapter inheritance; see the [typing specification](https://typing.python.org/en/latest/spec/protocol.html).
+Define a port only for a real boundary or a test seam. Return concrete domain values.
 
-### Package Map
+### Visibility
 
-- `core/`: domain types, use cases, and consumer-owned ports.
-- `api/http/`: FastAPI routers, Pydantic HTTP DTOs, auth adaptation, and problem responses.
-- `db/`: engines, sessions, SQLAlchemy mappings, repositories, and Alembic integration.
-- `clients/`: lifespan-shared external clients, timeouts, bounded retries, and response mapping.
-- `config.py` or `config/`: settings models and startup validation.
-- `telemetry/`: logging setup, OpenTelemetry, Prometheus, and health primitives.
-- `workers/`: broker settlement, polling/scheduling loops, and drain behavior.
+A leading underscore marks an internal module or name. It is a promise about support, not a security barrier. Every re-export goes into `__all__` and becomes a compatibility promise. mypy rejects an implicit one.
 
-### Visibility And __init__.py
+### One Distribution
 
-An underscore-prefixed module or name is internal to its owning package. This is a support-policy signal, not a security boundary. Keep `__init__.py` empty by default; re-export only a small, intentional public facade. Every re-export belongs in explicit `__all__`, remains typed and documented, and becomes a compatibility commitment.
-
-Avoid star imports and implicit re-exports. Mypy strict mode's `no_implicit_reexport` behavior makes accidental facades visible.
-
-### One Distribution By Default
-
-A second distribution is justified only when it has independent consumers, versioning, ownership, release cadence, and compatibility testing. A desire to break an import cycle or share a few helpers is not justification. Record the split in an ADR and prove both built artifacts independently.
+A second distribution needs its own consumers, versions, owner, release rhythm and compatibility tests, and an ADR. Breaking a cycle or sharing a few functions is not a reason.
 
 ## Common Mistakes And Forbidden Patterns
 
-- FastAPI, Pydantic DTO, SQLAlchemy model, HTTPX response, or telemetry SDK types in core.
-- Routers querying the database or outbound client directly.
-- Protocols created for every class before a boundary or substitute exists.
-- Circular imports hidden with local imports, `TYPE_CHECKING` branches, or a junk-drawer module.
-- Wildcard imports, broad re-export facades, or business behavior in `__init__.py`.
-- `utils.py`, `common.py`, `helpers.py`, or `base.py` becoming the real architecture.
-- A second distribution created only to simulate layering.
+- A framework type in `core`.
+- A port for every class, before a second implementation or a test needs it.
+- Behavior or broad re-exports in `__init__.py`.
+- `utils.py`, `common.py`, `helpers.py` or `base.py`.
 
 ## Verification And Proof
 
 ```bash
-uv run lint-imports
-uv run ruff check .
-uv run mypy .
-make verify
+make imports types
 ```
 
-Review each new import by asking who owns the behavior and whether the dependency points inward. For every Protocol, name its consumer and substitute. For every public re-export, name the supported caller. The import contracts, type checker, and tests must all agree.
+For each new import, name the owner of the behavior. For each port, name its consumer and its substitute.
 
-Related: [shared constructs](shared-constructs.md), [typing discipline](typing-discipline.md), and [framework selection](../decisions/framework-selection.md).
+Related: [shared constructs](shared-constructs.md), [typing discipline](typing-discipline.md).

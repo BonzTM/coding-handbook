@@ -1,104 +1,155 @@
 # gRPC Services
 
-gRPC defaults for strong versioned contracts, async lifecycle ownership, and framework-free domain behavior.
+gRPC beside or in place of the HTTP adapter.
+
+This handbook has no gRPC reference package. The layout, commands and signatures below passed the full gate in a trial on the reference service. Streaming, TLS and drain were not part of the trial. Prove them in your project.
 
 ## Default Approach
 
-Use `grpcio`'s `grpc.aio` API when schemas, streaming, or polyglot clients justify gRPC. Put authoritative `.proto` files under `api/<service>/v1/`; keep generated modules separate from handwritten adapters under `src/<app>/api/grpc/`.
+HTTP is the default. Use gRPC for internal calls that need streaming or a strict schema. See [the suite rules](../../platform/suite.md#calls-between-services). Start from [the reference service](../reference/exampleservice/): settings, authentication, telemetry, database and shutdown stay the same.
 
-### Protocol Layout
+### Layout
 
 ```text
-api/orders/v1/orders.proto
-src/<app>/api/grpc/
-  server.py
-  service.py
-  errors.py
-  interceptors.py
-src/<app>/generated/orders/v1/
-  orders_pb2.py
-  orders_pb2.pyi
-  orders_pb2_grpc.py
+api/proto/orders/v1/orders.proto      # the contract
+src/<app>/generated/orders/v1/        # generated, committed, never edited
+src/<app>/api/grpc/server.py          # server, interceptors, health
+src/<app>/api/grpc/orders.py          # one servicer for each proto service
 ```
 
-Version the proto package and directory from `v1`. Messages model transport contracts, not tables or SQLAlchemy entities. Core owns use cases and plain values; the service maps protobuf requests/results at the edge.
+### Packages
 
-### Generated Stubs
+```bash
+uv add --bounds exact grpcio grpcio-health-checking protobuf
+uv add --dev --bounds exact grpcio-tools mypy-protobuf \
+  types-grpcio types-grpcio-health-checking types-protobuf
+```
 
-The default generator is pinned `grpcio-tools`. Invoke `python -m grpc_tools.protoc` with deterministic include/output paths and generate message Python, `.pyi`, and gRPC service modules using `--python_out`, `--pyi_out`, and `--grpc_python_out`; the official [Python basics guide](https://grpc.io/docs/languages/python/basics/#generating-client-and-server-code) documents those outputs.
+`grpcio` ships no types, so the stub packages are necessary for strict mypy. Keep `grpcio`, `grpcio-tools` and `types-grpcio` on one version. Upgrade them together.
 
-Commit generated stubs so consumers can build without a local compiler. CI regenerates into a clean location and fails on diff. Never edit generated code, suppress it as handwritten code, or treat it as the authoritative schema. Buf is an acceptable ADR-backed generation wrapper only when the organization already owns pinned Buf plugins and compatibility policy, matching [framework selection](../decisions/framework-selection.md).
+### Generation
 
-### Async Server Shape
+Version the package and its directory from `v1`. Add this target to the `Makefile`. Buf needs an ADR.
 
-Composition creates one `grpc.aio.server(...)`, registers interceptors, generated servicers, health, and optional reflection, then binds the configured secure listener. A handwritten servicer method validates transport semantics, maps to domain values, calls one core use case, maps the result/error, and returns a generated response.
+```make
+proto: ## Regenerate the protobuf modules.
+	uv run python -m grpc_tools.protoc \
+		-I<app>/generated=api/proto \
+		--python_out=src --grpc_python_out=src --mypy_out=src --mypy_grpc_out=src \
+		$$(find api/proto -name '*.proto')
+```
 
-Set `maximum_concurrent_rpcs` from a bounded capacity decision; the [AsyncIO API](https://grpc.github.io/grpc/python/grpc_asyncio.html#grpc.aio.server) maps excess work to `RESOURCE_EXHAUSTED`. No blocking function runs on the event loop. Start, stop with a bounded grace, and await termination under the composition-owned root task.
+WARNING: The mapping in `-I` is necessary. Without it, `orders_pb2_grpc.py` contains `from orders.v1 import orders_pb2`, which fails inside a package. gRPC documents this as a [custom package path](https://grpc.io/docs/languages/python/basics/#generating-client-and-server-code).
+
+- Create an `__init__.py` in each generated directory once.
+- Commit the output. CI runs `make proto` and then `git diff --exit-code`.
+
+### Tool Settings
+
+Add these to `pyproject.toml`. Do not widen them.
+
+```toml
+[tool.ruff]
+extend-exclude = ["src/<app>/generated"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/*/api/grpc/*.py" = ["N802"] # protobuf method names are CapWords
+
+[tool.coverage.run]
+omit = ["src/*/generated/*"]
+```
+
+### Servicer
+
+A method parses the request, calls one use case and maps the result. It does not check roles, because the use case does.
+
+```python
+class OrderServicer(orders_pb2_grpc.OrderServiceServicer):
+    @override
+    async def GetOrder(
+        self,
+        request: orders_pb2.GetOrderRequest,
+        context: grpc.aio.ServicerContext[orders_pb2.GetOrderRequest, orders_pb2.GetOrderResponse],
+    ) -> orders_pb2.GetOrderResponse:
+        try:
+            order_id = OrderId(UUID(request.id))
+        except ValueError:
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, "validation_failed")
+        try:
+            order = await self._orders.get(caller.get(), order_id)
+        except tuple(_STATUS) as error:
+            await context.abort(*_STATUS[type(error)])
+        return orders_pb2.GetOrderResponse(id=str(order.id), sku=order.sku)
+```
+
+### Status Codes
+
+Send the `code` of [the HTTP contract](../../platform/http-contract.md#errors) as the status message.
+
+| Core exception | Status |
+|---|---|
+| request does not parse | `INVALID_ARGUMENT` |
+| `InvalidTokenError` | `UNAUTHENTICATED` |
+| `ForbiddenError` | `PERMISSION_DENIED` |
+| `OrderNotFoundError` | `NOT_FOUND` |
+| `IdempotencyInProgressError` | `ABORTED` |
+| `IdempotencyMismatchError`, a broken domain rule | `FAILED_PRECONDITION` |
+| capacity limit | `RESOURCE_EXHAUSTED` |
+| `DependencyUnavailableError` | `UNAVAILABLE` |
+| anything else | `INTERNAL`, with fixed text |
+
+If a client needs the failed fields, send the standard [error details](https://grpc.io/docs/guides/error/), not a private format.
 
 ### Interceptors
 
-Server interceptors own authentication/context extraction, authorization preconditions common to all methods, request/correlation context, access logging, metrics, tracing, and unexpected-exception shielding. Register a documented order and test it. Method-specific authorization remains explicit near the adapter/use case.
+The authentication interceptor calls the same `TokenAuthenticator` as HTTP and puts the principal in a `ContextVar`. It lets only `/grpc.health.v1.Health/` through without a token.
 
-Interceptors do not consume streaming iterators, log payloads, convert cancellation into `INTERNAL`, or duplicate logs emitted by the acting boundary. Core imports no `grpc` types.
+```python
+@override
+async def intercept_service[Request, Response](
+    self,
+    continuation: Callable[
+        [grpc.HandlerCallDetails], Awaitable[grpc.RpcMethodHandler[Request, Response] | None]
+    ],
+    handler_call_details: grpc.HandlerCallDetails,
+) -> grpc.RpcMethodHandler[Request, Response] | None: ...
+```
 
-### Deadlines And Cancellation
+Return a handler that aborts with `UNAUTHENTICATED` when the token is invalid. Its kind, unary or streaming, must match the method. Add interceptors for the request ID, the access record and unexpected errors. They do the same work as [the HTTP middleware](http-services.md#middleware). An interceptor does not log a payload or read a request stream, because the servicer then misses the messages.
 
-Clients always set a timeout. Servers read `ServicerContext.time_remaining()`, reject impossible work early, and propagate the shorter remaining budget to database/outbound calls. gRPC warns that no client deadline can mean waiting effectively forever in its [deadline guide](https://grpc.io/docs/guides/deadlines/).
+### Server Limits And Deadlines
 
-Python propagation is explicit: pass the remaining timeout on each downstream RPC rather than claiming automatic propagation. Stop owned work when the context is cancelled; a server is responsible for stopping activity spawned for an expired RPC. Never swallow `CancelledError` or `grpc.aio.AbortError` after cleanup.
+- Set `maximum_concurrent_rpcs` and `grpc.max_receive_message_length`.
+- Listen on [the shared gRPC port](../../platform/operations.md#ports).
+- A client always sets a timeout. A server reads `context.time_remaining()` and passes the rest to its own calls. If the caller set no deadline, the server applies its own limit.
+- When a call is cancelled, stop the work that it started. Do not swallow `CancelledError` or the exception of `context.abort()`.
 
-### Error Mapping
+### TLS
 
-Map domain outcomes once to stable gRPC statuses:
+The mesh or the edge owns TLS. A server that callers reach directly uses server credentials and stops the start when they are missing. Never fall back to plain text. A mesh identity does not replace the token of the caller.
 
-| Domain condition | Status |
-|---|---|
-| invalid request/value | `INVALID_ARGUMENT` |
-| missing resource | `NOT_FOUND` |
-| unauthenticated caller | `UNAUTHENTICATED` |
-| authenticated but forbidden | `PERMISSION_DENIED` |
-| version/state conflict | `ABORTED` or `FAILED_PRECONDITION`, chosen per contract |
-| capacity exhausted | `RESOURCE_EXHAUSTED` |
-| caller deadline exhausted | `DEADLINE_EXCEEDED` |
-| unavailable dependency | `UNAVAILABLE` only when retry is safe |
-| unexpected failure | opaque `INTERNAL` |
+### Health And Shutdown
 
-Use safe machine-readable standard error details when clients need field violations or retry metadata; build protobuf detail types in the adapter, never core. Do not expose Python exception messages, tracebacks, dependency names, or SQL. The gRPC [status-code guide](https://grpc.io/docs/guides/status-codes/) is authoritative for semantics.
+Register `grpc.health.v1.Health`. Set `NOT_SERVING` at start and when the drain begins, wait for the drain delay, then call `server.stop(grace)` with [the in-flight budget](../../platform/operations.md#deadlines). Kubernetes has a native gRPC probe.
 
-### Health And Reflection
-
-Register the standard `grpc.health.v1.Health` service and update overall/service status: `NOT_SERVING` before startup and during drain, `SERVING` only when required dependencies can accept work. The standard supports unary `Check` and streaming `Watch`, as described in the [health guide](https://grpc.io/docs/guides/health-checking/).
-
-Enable `grpc_reflection` only when operator tooling requires it and exposure policy permits schema discovery. Register the exact public service names plus reflection/health as intended; disable or restrict it at untrusted production edges. Reflection is an operability surface, not the contract source.
-
-### Transport Security
-
-The platform edge/mesh owns TLS/mTLS when present; the app listens plaintext only inside that proven boundary. A directly exposed server uses reviewed server credentials and fails startup when configured credentials cannot load. Never silently downgrade. Authentication/authorization still applies when a mesh authenticates transport identity.
-
-### Testing
-
-Start a real `grpc.aio.Server` on loopback port `0`, register the real servicer/interceptors, connect with an `grpc.aio` channel, and close both through async context/fixture teardown. This in-process network harness proves generated serialization, status mapping, metadata, interceptor order, deadlines, health, reflection, and streaming cancellation without a deployed environment.
-
-Use hand-rolled core fakes behind Protocols. Add contract generation/compatibility proof and one `grpcurl` smoke test against the assembled local service.
+Enable reflection only on a listener that untrusted callers cannot reach.
 
 ## Common Mistakes And Forbidden Patterns
 
-- Domain rules or persistence types in generated messages/servicer methods.
-- Unversioned proto package, hand-edited stubs, or unreviewed generation diff.
-- Blocking calls, unlimited concurrent RPCs, missing client deadlines, or downstream calls given a fresh budget.
-- Raw exceptions/status text exposed; `UNKNOWN`/`INTERNAL` used for known domain outcomes.
-- Authentication, logging, or metrics duplicated across every method instead of a tested interceptor.
-- Health left `SERVING` during drain, reflection exposed by reflex, or plaintext outside a proven TLS edge.
-- Tests calling servicer methods directly and never proving channel serialization/interceptors.
+- A generated file that someone edited, or that CI does not regenerate.
+- A field number that is reused or renumbered.
+- An exception message in a status.
+- A client call without a timeout.
+- A test that calls the servicer method directly. It proves no serialization and no interceptor.
 
 ## Verification And Proof
 
 ```bash
-uv run python -m grpc_tools.protoc <project-generation-arguments>
-uv run pytest tests/api/grpc
+make proto && git diff --exit-code src
+uv run pytest tests/unit/api/grpc
 make verify
 ```
 
-Prove clean regeneration, compatibility review, every domain-status mapping, safe details, interceptor order, auth deny paths, deadline propagation, cancellation, concurrency exhaustion, streaming backpressure/drain, health transitions, reflection exposure policy, TLS failure behavior where app-owned, and loopback-channel integration. Run a bounded `grpcurl` smoke test against the built service.
+Start the real server on `127.0.0.1:0` and call it through a channel. Test success, not found, another tenant, no token, a missing role, a deadline and cancellation. Call the built image once with `grpcurl`.
 
-Related: [contracts and compatibility](../foundations/contracts-and-compatibility.md), [concurrency and asyncio](../foundations/concurrency-and-asyncio.md), and [add gRPC method](../recipes/add-grpc-method.md).
+Related: [contracts and compatibility](../foundations/contracts-and-compatibility.md), [add gRPC method](../recipes/add-grpc-method.md).

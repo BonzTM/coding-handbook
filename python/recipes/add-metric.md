@@ -1,34 +1,32 @@
 # Recipe: Add Metric
 
-Use this when production behavior needs a new counter, histogram, or gauge.
+Use this for a signal that a dashboard, an alert or an SLO needs. HTTP server and client durations exist already.
 
 ## Files To Touch
 
-- `src/<app>/telemetry/metrics.py`
-- the emitting adapter/use-case boundary
-- metric tests and dashboards/alerts when they consume the series
+- the adapter or worker that sees the outcome
+- a unit test, and the dashboard or alert that reads the metric
 
 ## Steps
 
-1. Use a counter for monotonic events, histogram for distributions, and gauge only for owned point-in-time state.
-2. Choose one stable namespaced name, base unit, help text, and finite label set before implementation.
-3. Register the collector once in the injected registry; do not register at import or against global state in reusable code.
-4. Emit at the point where the outcome is known. Choose histogram buckets from expected/service-level ranges.
-5. Review the aggregate series count across labels, replicas, and workers.
+1. Name it `<domain>.<noun>.<measure>` and give it a UCUM unit. See [platform metrics](../../platform/operations.md#metrics).
+2. Choose a counter for events, a histogram for durations and sizes, and an observable gauge for a current value.
+3. Pass the `MeterProvider` to the constructor and create the instrument there.
+4. Use attributes with a small fixed set of values. Multiply them by each other and by the replicas, and review the total.
+5. A duration in seconds gets its boundaries from `DURATION_BOUNDARIES_SECONDS`. Add the threshold of the objective there. Give another histogram its own boundaries.
+6. Count success and failure in one instrument, with an `outcome` attribute.
+7. If an alert needs a zero, add 0 for each attribute set at start. Otherwise the series does not exist before the first event.
 
 ## Invariants To Preserve
 
-- No request, user, tenant, event, raw URL/path, timestamp, or exception text as a label.
-- Metric name and label set are compatibility contracts.
-- Success, error, retry, and skipped outcomes remain distinguishable without unbounded values.
-- Core does not import prometheus-client; use a narrow telemetry seam when core must report behavior.
+- No identifier, tenant, raw path or error text is an attribute.
+- A metric name and its attributes are a contract. To rename one, publish both for one release.
+- `core` does not import OpenTelemetry.
 
 ## Proof
 
 ```bash
-uv run pytest tests/telemetry -k metric
-curl --fail --silent http://localhost:8080/metrics | grep '<metric_name>'
-make verify
+uv run pytest tests/unit/telemetry tests/unit/workers
 ```
 
-Assert collector values and enumerate every possible label value in review. Governing doc: [observability](../operations/observability.md).
+Assert the name, the value and the attributes with `InMemoryMetricReader`.

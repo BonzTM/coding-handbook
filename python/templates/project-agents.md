@@ -1,52 +1,37 @@
-<!-- Copy to AGENTS.md. Replace every <placeholder>; keep this project fast path short. -->
+<!-- Copy to AGENTS.md. Replace every <placeholder>. Keep this file short. -->
 
 # AGENTS.md - <project-name> Contract
 
-Fast-path contract for agents and reviewers. The full rules live in the Python handbook at `<handbook-url-or-path>`; this file may strengthen but never weaken them.
+Handbook: `<HANDBOOK_URL>/AGENTS.md`. The handbook owns the rules. This file adds what is specific to this project. It can strengthen a rule, but not weaken one without an ADR in `decisions/`.
 
 ## Purpose
 
 - This project is a <service | worker | CLI | library>: <one-line purpose>.
-- Use [README.md](README.md) for shape, config, and operation.
-- Run `make verify` before claiming a change complete.
+- `make verify` is the gate. Run it before you say that a change is complete.
 
-## Repo-Wide Invariants
+## Project Invariants
 
-- One PEP 621 distribution under `src/<app>/`; `requires-python = ">=3.11"`; `.python-version` is the development pin.
-- `core` imports no FastAPI, Pydantic DTO, SQLAlchemy, HTTPX, broker, or telemetry SDK type; Import Linter enforces the graph.
-- Pydantic validates trust boundaries; plain typed values cross into core.
-- Every asyncio task is TaskGroup-owned, bounded, cancellation-safe, and awaited.
-- SQLAlchemy async + asyncpg + Alembic; migrations are explicit deploy work.
-- stdlib logging is configured once; libraries configure no handler beyond `NullHandler`.
-- Every behavior change has tests; real PostgreSQL/broker behavior uses real integration proof.
-- uv owns lock/environment/build; `uv.lock` is committed for this application.
-- **Project-specific:** <additional invariant or "none">.
+- <invariant that is specific to this project, or delete this section>
 
 ## Change Routing
 
-| If changing... | Start in | Read first |
+| If you change... | Start in | Read first |
 |---|---|---|
-| startup/lifecycle | `src/<app>/main.py`, `__main__.py` | handbook `foundations/project-setup.md` |
-| domain behavior | `src/<app>/core/` | handbook `foundations/package-design.md` |
-| HTTP/gRPC | `src/<app>/api/` | handbook `services/http-services.md` or `grpc-services.md` |
-| database/schema | `src/<app>/db/`, `alembic/` | handbook `services/database.md` |
-| outbound calls | `src/<app>/clients/` | handbook `operations/resilience.md` |
-| workers/events | `src/<app>/workers/` | handbook `services/eventing-and-messaging.md` |
-| config | `src/<app>/config.py`, `.env.example`, README | handbook `foundations/configuration.md` |
-| telemetry/security | boundary adapter | handbook `operations/observability.md` / `security.md` |
-| dependencies/tooling | `pyproject.toml`, `uv.lock`, Makefile | handbook `decisions/framework-selection.md` |
-| <project-specific area> | `<path>` | `<doc>` |
+| process start, stop, wiring | `src/<app>/main.py`, `server.py` | [project setup](<HANDBOOK_URL>/foundations/project-setup.md) |
+| domain behavior | `src/<app>/core/` | [package design](<HANDBOOK_URL>/foundations/package-design.md) |
+| an HTTP endpoint or its contract | `src/<app>/api/http/`, `api/openapi.json` | [add HTTP endpoint](<HANDBOOK_URL>/recipes/add-http-endpoint.md) |
+| login, roles, tenancy | `src/<app>/clients/identity.py`, `core/service.py` | [add authentication](<HANDBOOK_URL>/recipes/add-authentication.md) |
+| tables or queries | `src/<app>/db/`, `alembic/` | [database](<HANDBOOK_URL>/services/database.md) |
+| an outbound call | `src/<app>/clients/` | [add external client](<HANDBOOK_URL>/recipes/add-external-client.md) |
+| background work or events | `src/<app>/workers/` | [add background worker](<HANDBOOK_URL>/recipes/add-background-worker.md) |
+| a setting | `src/<app>/config.py`, `.env.example`, `README.md`, `k8s/` | [add config key](<HANDBOOK_URL>/recipes/add-config-key.md) |
+| a log field, metric or trace | `src/<app>/telemetry/` | [observability](<HANDBOOK_URL>/operations/observability.md) |
+| a dependency or tool | `pyproject.toml`, `uv.lock` | [bump dependency](<HANDBOOK_URL>/recipes/bump-dependency.md) |
 
-## Working Norms
-
-- Keep changes small and preserve existing boundaries.
-- Add no dependency without written need, lock diff review, typing/license/security review, and proof.
-- Fix or report failed verification; do not hide it.
-
-## Baseline Verification
+## Verification
 
 ```bash
-make verify
+uv run pytest tests/unit/<area>   # first, the narrow test
+make verify                       # then, the gate
+make test-integration             # for a change to SQL, migrations or transactions
 ```
-
-The ordered gate is lock-check, frozen sync, format-check, lint, imports, types, test, and audit. Run narrow proof first, then the full gate locally and in CI.

@@ -52,7 +52,7 @@
 <deploy command or pipeline trigger>
 ```
 
-Confirm `make verify`, the explicit Alembic migration job, rollout readiness, and smoke checks.
+Order: migration Job, wait for success, Deployment, smoke checks. Deploy by digest.
 
 ### Rollback
 
@@ -69,7 +69,7 @@ Migration caveat: <forward-only/expand-contract recovery>.
 <drain or rollout command>
 ```
 
-Safe replica/pool/concurrency bounds: <numbers and evidence>. Shutdown grace: <seconds>, below platform termination grace.
+Limit: `maxReplicas` x `DATABASE_POOL_SIZE` must stay below the PostgreSQL connection limit. Shutdown takes at most 25 seconds.
 
 ## Dependencies And Failure Modes
 
@@ -81,7 +81,7 @@ Safe replica/pool/concurrency bounds: <numbers and evidence>. Shutdown grace: <s
 
 ## Configuration And Secrets
 
-- Settings source/table: <README/.env.example link>; pydantic-settings validates before startup.
+- Settings: the table in the project README. Invalid values stop the start and name the key.
 - Runtime config/secret store and access: <locations and owners>.
 - Rotation: <per-secret procedure without exposing values>.
 
