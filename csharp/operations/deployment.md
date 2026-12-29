@@ -1,28 +1,24 @@
 # Deployment
 
-Containerization and rollout defaults for a handbook service: build a small, hardened, reproducible image and run it so it survives the platform's lifecycle without OOM kills, CPU throttling, or truncated shutdowns.
+Build one small image and run it so that it survives the life cycle of the platform. The [operations contract](../../platform/operations.md) sets the ports, probes, deadlines and Kubernetes rules.
 
 ## Default Approach
 
-A service ships as a framework-dependent `dotnet publish` output running on the chiseled ASP.NET runtime image, non-root, one process per container. The build is multi-stage: the fat SDK image compiles, the tiny runtime image runs. Image identity is tied to the release tag, runtime resource behavior is driven by the container limits the .NET runtime already reads, and probes are wired to the same `/livez` and `/readyz` endpoints the service already exposes.
-
-The committed [`csharp/templates/Dockerfile`](../templates/Dockerfile) and [`csharp/templates/.dockerignore`](../templates/.dockerignore) are the canonical starting point; this doc is the contract they implement.
+Start from the [Dockerfile](../templates/Dockerfile) and the [manifests](../templates/README.md#template-index). Change this page and those files together.
 
 ### Multi-Stage Build
 
-- Build stage uses the official .NET SDK image; runtime stage uses the chiseled ASP.NET runtime image. Copy the verified tags from the committed [templates/Dockerfile](../templates/Dockerfile) rather than a version written in prose; the SDK the stage uses must satisfy the repo's committed [global.json](../templates/global.json).
-- Publish posture: `dotnet publish -c Release --no-restore -o /app` — framework-dependent, because the runtime already lives in the base image. Self-contained publish onto an `aspnet` base ships the runtime twice. Native AOT and ReadyToRun are not defaults; they change trimming, reflection, and diagnostic behavior and require an [ADR](../decisions/architecture-decision-records.md).
-- Layer caching: copy `global.json`, `nuget.config`, `Directory.Build.props`, `Directory.Packages.props`, the `.csproj` files, and `packages.lock.json` first and run `dotnet restore --locked-mode`, then copy source and publish with `--no-restore`. Dependency layers cache independently of code changes, and locked-mode restore proves the lockfile in the image build too ([ci-and-release.md](ci-and-release.md)).
-- Version stamping: the Docker build context has no `.git`, so MinVer cannot run inside the image build. CI computes the version from the release tag and passes it as a build arg into `-p:Version=...` (see [ci-and-release.md](ci-and-release.md)); the assembly's informational version, the OCI labels, and the VCS tag must all agree. The service logs `service`/`version`/`commit` at startup from that stamped metadata.
+- The SDK image builds, and the chiseled ASP.NET image runs. Both are pinned by digest.
+- Copy the project files, the lock files and `.editorconfig` first, and restore in locked mode. A source change then reuses that layer.
+- Publish framework-dependent. The runtime is already in the base image. Native AOT and ReadyToRun need an [ADR](../decisions/architecture-decision-records.md) with a measurement.
+- Pass `VERSION` without a `v`, and `COMMIT`. The logs, the image labels and the tag then agree.
 
 ### Runtime Image
 
-- Default runtime base: chiseled ASP.NET (Ubuntu-based, distroless-style). It ships CA certificates and a non-root `app` user, but no shell, no package manager, and no coreutils — minimal attack surface while still able to make TLS calls.
-- **Document the globalization choice.** The plain chiseled image contains no ICU and no tzdata, so it only runs apps built with `<InvariantGlobalization>true</InvariantGlobalization>`. The handbook default for services that handle user data is invariant globalization OFF, which means the `-extra` chiseled variant (ICU + tzdata included) — the committed template uses it and pins the tag. Machine-facing services may use the plain chiseled image, but only with `InvariantGlobalization` set deliberately in the csproj, never by letting culture behavior degrade silently (see [../foundations/cross-platform.md](../foundations/cross-platform.md)).
-- Copy only the publish output from the builder. No source, no NuGet cache, no SDK.
-- Non-root is the default in chiseled images; keep it that way. `USER $APP_UID` makes the intent explicit in non-chiseled variants. Never run as root.
-- `ENTRYPOINT ["dotnet", "Orders.Api.dll"]` — exec form, no shell wrapper, no init script. The `dotnet` process is PID 1 and receives `SIGTERM` directly (see Graceful Shutdown below). Shell form (`ENTRYPOINT dotnet Orders.Api.dll`) puts a shell at PID 1 and orphans signal handling.
-- `EXPOSE 8080` for documentation; it does not publish anything by itself.
+- The chiseled image has no shell and no package manager. It runs as the user 1654.
+- The `-extra` variant has ICU and time zones. The plain variant needs `InvariantGlobalization`, which is wrong for text of users ([cross-platform.md](../foundations/cross-platform.md)).
+- Write `ENTRYPOINT` in exec form. `dotnet` is then process 1 and receives SIGTERM.
+- Mount an `emptyDir` at `/tmp`. The root file system is read-only, and the runtime writes its diagnostic socket there.
 
 ### CPU Requirement
 
@@ -34,9 +30,8 @@ WARNING: .NET 11 does not start on an x86 or x64 CPU below x86-64-v2 ([breaking 
 
 ### Port And URL Contract
 
-- The ASP.NET runtime images set `ASPNETCORE_HTTP_PORTS=8080` — a non-privileged port, which is what lets the non-root user bind it. Kestrel listens on all interfaces on that port; do not bind `localhost` inside a container.
-- `ASPNETCORE_URLS`, when set, **replaces** `ASPNETCORE_HTTP_PORTS` entirely (the runtime warns and ignores the ports variable). Pick one mechanism per service — the default is to leave the image's port default alone and let the manifest own any override.
-- The port is a contract with the platform: `containerPort`, the liveness/readiness probe ports, and the Service `targetPort` in [templates/k8s-deployment.yaml](../templates/k8s-deployment.yaml) must all agree with what Kestrel binds. TLS terminates at the platform edge by default; in-cluster TLS is a [framework-selection](../decisions/framework-selection.md) choice.
+- The image listens on 8080 by default. The manifest sets `ASPNETCORE_URLS` to `http://0.0.0.0:8080` explicitly. That variable replaces `ASPNETCORE_HTTP_PORTS`.
+- A gRPC host sets its two listeners in code, from `Server:GrpcPort` and `Server:ProbesPort`.
 
 ### Container Runtime Limits
 
@@ -57,16 +52,21 @@ Secrets and environment-specific config reach the container at RUNTIME from the 
 
 ### Health Probes
 
-- Liveness probe -> `GET /livez`: process-up only. Failing it restarts the container, so it must not depend on downstreams (see [operations/observability.md](observability.md)).
-- Readiness probe -> `GET /readyz`: dependency-aware. The platform must gate traffic on readiness, so a pod whose database is unreachable is pulled from rotation instead of serving errors.
-- Keep liveness and readiness distinct — separate health-check tags, separate endpoints. A flaky dependency should fail readiness (drain traffic) without failing liveness (restart loop).
+The manifest has a startup, a liveness and a readiness probe. [http-services.md](../services/http-services.md#health-endpoints) says what each endpoint checks.
 
 ### Graceful Shutdown And Termination
 
-- On `SIGTERM` the host stops accepting new connections, Kestrel drains in-flight requests, and hosted services get their `stoppingToken` cancelled — all bounded by `HostOptions.ShutdownTimeout`. See [../foundations/cancellation-and-async.md](../foundations/cancellation-and-async.md) for the in-process contract.
-- **The ordering is strict: `terminationGracePeriodSeconds` > `HostOptions.ShutdownTimeout` > the longest in-flight request (or worker unit of work).** The platform grace must exceed the app grace — plus any `preStop` delay — or the platform sends `SIGKILL` mid-drain; the app grace must exceed the slowest request or the host abandons it at the deadline.
-- Do not rely on the defaults lining up: `HostOptions.ShutdownTimeout` defaults to 30 seconds and Kubernetes' `terminationGracePeriodSeconds` also defaults to 30 seconds — zero headroom. Set both explicitly; the committed [templates/k8s-deployment.yaml](../templates/k8s-deployment.yaml) keeps the platform grace above the app grace.
-- Budget: readiness flips to not-ready, the load balancer stops routing, in-flight requests finish, hosted services stop, *then* the process exits — all inside the platform grace. Pair shutdown with retry/timeout discipline at clients so a rolling deploy does not surface as user-visible errors (see [operations/resilience.md](resilience.md)).
+The [deadlines](../../platform/operations.md#deadlines) set the order and the budgets. In .NET:
+
+| Budget | Setting |
+|---|---|
+| drain delay | `Server:DrainDelay`, which `DrainGate` waits for |
+| in-flight work | `Server:InFlightTimeout`. `HostOptions.ShutdownTimeout` is the sum of both. |
+| telemetry flush | the exporter timeout. It runs after the host stops. |
+| termination grace | `terminationGracePeriodSeconds`, longer than the sum |
+
+- A worker has no drain delay, because nothing routes to it. Its budget is one attempt plus the settlement.
+- Do not add a `preStop` sleep. It would repeat the drain delay.
 
 ### Windows Dev, Linux Containers
 
@@ -76,16 +76,17 @@ Secrets and environment-specific config reach the container at RUNTIME from the 
 
 ### Orchestration
 
-The probes, runtime limits, and grace-period budget above are not just prose — they are committed, copyable manifests under [`csharp/templates/`](../templates/README.md):
-
-- [`docker-compose.yml`](../templates/docker-compose.yml) — the local stack: the service plus a version-pinned Postgres (the pin lives in the template) with a healthcheck and `depends_on: service_healthy`, wiring the connection string and config keys so the SQL path runs the same way CI's integration job does ([ci-and-release.md](ci-and-release.md)).
-- [`k8s-deployment.yaml`](../templates/k8s-deployment.yaml) — the production rollout: a non-root Deployment with resource requests/limits, `/livez` liveness + `/readyz` readiness probes, `terminationGracePeriodSeconds` above the app shutdown grace, a connection-string Secret, a Service, an HPA, and a migration Job (below).
-
-Copy them and adjust the image, namespace, secret name, and resource numbers; this doc is the contract they implement, so do not restate it in the manifests.
+- [docker-compose.yml](../templates/docker-compose.yml) is the local stack.
+- [k8s-deployment.yaml](../templates/k8s-deployment.yaml) is the rollout. Size the resources from a load test.
+- [k8s-migrate-job.yaml](../templates/k8s-migrate-job.yaml) is the migration of one release.
 
 ### Production Migrations
 
-The "apply before traffic" default from [services/database.md](../services/database.md) has a concrete mechanism: the deploy pipeline runs a **migration Job** — the same app image invoked with the `--migrate` flag, which applies the committed EF Core migrations and exits — and waits for it to complete before rolling the Deployment. The k8s template ships this Job as its second document. One writer applies the schema change; the new pods only start against a schema that is already in place. Auto-migrating on normal startup is never the production path — concurrent replicas would race to apply — and the locked default is an explicit migration step only (see [../recipes/add-migration.md](../recipes/add-migration.md)).
+1. Create the Job with `kubectl create`. It gets a new name for each release.
+2. Wait for it. Stop the rollout when it fails.
+3. Apply the Deployment with the same digest.
+
+Give the Job a database user that may change the schema. Give the application one that may not. The previous version of the application must run against the new schema ([add-migration.md](../recipes/add-migration.md)).
 
 ## Common Mistakes And Forbidden Patterns
 
@@ -96,19 +97,19 @@ The "apply before traffic" default from [services/database.md](../services/datab
 - Shipping the whole build context or SDK into the final image; not using a `.dockerignore`.
 - Unpinned builder image or `latest` runtime tags, making builds and rollbacks irreproducible.
 - No container memory limit, so the GC sizes itself for the node and the pod is the OOM killer's first pick; or overriding `DOTNET_GCHeapHardLimit*` without a measurement (and getting the hex value wrong).
-- Setting both `ASPNETCORE_URLS` and `ASPNETCORE_HTTP_PORTS` and being surprised which one wins; probes and Service pointing at a port Kestrel no longer binds.
+- `ASPNETCORE_URLS` together with `ASPNETCORE_HTTP_PORTS`.
 - Liveness probe that checks downstream dependencies, turning a dependency blip into a restart loop.
-- `HostOptions.ShutdownTimeout` at or above `terminationGracePeriodSeconds` (no headroom for the preStop delay and exit), so the platform cuts the drain off with `SIGKILL` — or both left at their identical 30-second defaults.
+- `HostOptions.ShutdownTimeout` at its default of 30 seconds, which is the complete termination grace of Kubernetes.
 - Auto-migrating on normal startup in production, so concurrent replicas race to apply the schema.
 
 ## Verification And Proof
 
-- `docker build` succeeds and `docker run` starts the service, which logs its `service`/`version`/`commit` at startup.
+- `docker build` succeeds and `docker run` starts the service, whose log records carry `service`, `version` and `environment`.
 - `docker inspect` shows a non-root user and the expected `ENTRYPOINT`; image inspection shows no shell, no SDK — publish output plus base only.
 - The stamped informational version matches the image's OCI labels and the VCS tag.
 - In the running container, `Environment.ProcessorCount` and the GC heap limit reflect the cgroup limits (the startup log or `dotnet-counters` confirms), not host defaults.
 - Liveness and readiness probes return the expected codes; killing a critical dependency flips `/readyz` to not-ready while `/livez` stays up, and traffic drains.
-- `docker stop` (SIGTERM) drains in-flight requests and exits cleanly inside `HostOptions.ShutdownTimeout`, itself inside the platform termination grace.
+- Send SIGTERM during a slow request. `/readyz` returns 503, a new request in the drain delay succeeds, and the slow request completes.
 - The migration Job runs the image with `--migrate`, exits 0, and the Deployment only rolls afterwards.
 
 ## Related

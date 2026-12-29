@@ -32,36 +32,37 @@ public static string ResolveUnder(string root, string userPath)
 
 ### Authentication
 
-JWT bearer is the service default. The handler fetches signing keys from the issuer's OIDC discovery document (JWKS) and refreshes them automatically — never embed or hand-roll key material.
+The [security contract](../../platform/security.md#user-and-service-tokens) names every check. `OrdersSecurityExtensions` in the [references](../reference/exampleservice/README.md) implements them:
 
 ```csharp
-builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(o =>
-    {
-        o.Authority = authOptions.Authority;   // OIDC discovery + JWKS live here
-        o.TokenValidationParameters.ValidAudience = authOptions.Audience;
-        o.MapInboundClaims = false;            // keep raw JWT claim names
-    });
+options.Authority = auth.Authority;
+options.MapInboundClaims = false;
+options.IncludeErrorDetails = false; // the 401 must not say which check failed
+options.RefreshInterval = TimeSpan.FromMinutes(1);
+options.TokenValidationParameters.ValidAudience = auth.Audience;
+options.TokenValidationParameters.ValidTypes = ["at+jwt", "application/at+jwt"];
+options.TokenValidationParameters.ValidAlgorithms = ["RS256", "ES256"];
+options.TokenValidationParameters.ClockSkew = TimeSpan.FromSeconds(60);
 ```
 
-- Authentication is on by default. The service refuses to start with it off outside Development and Test ([secure start](../../platform/security.md#secure-start)).
-- Always set and validate the audience; a token minted for another API must not work here.
-- `RequireHttpsMetadata` stays at its secure default outside local development.
-- Service-to-service callers use short-lived tokens (client credentials), never shared static API keys.
+- The handler does not check the token type, the algorithm list, `sub` or `tenant_id` by itself. Set the first two, and check the claims in `OnTokenValidated`.
+- `Auth:Enabled` is true in `appsettings.json`. Only `appsettings.Development.json` turns it off. An options validator stops the start in every other case ([secure start](../../platform/security.md#secure-start)).
+- Report "not ready" until the first fetch of the signing keys succeeds. The handler keeps the keys after that, so an outage of the provider does not stop validation.
+- A call to another service uses the client credentials grant. Do not forward the token of the user.
 
 ### Authorization
-
-Deny by default: a fallback policy requires an authenticated user on every endpoint, and anonymous access is an explicit, reviewable opt-in.
 
 ```csharp
 builder.Services.AddAuthorizationBuilder()
     .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
-    .AddPolicy("orders:write", p => p.RequireRole("orders-admin"));
+    .AddPolicy(OrdersPolicies.Write, policy => policy.RequireRole(OrderRoles.Writer));
 ```
 
-- Name policies after capabilities (`orders:write`), attach them to route groups with `RequireAuthorization`, and keep role/claim mapping in one place.
-- Ownership and tenancy checks are resource-based: an `AuthorizationHandler<TRequirement, TResource>` invoked via `IAuthorizationService.AuthorizeAsync(user, order, requirement)` after the resource loads — never a string comparison scattered through endpoint bodies.
-- Authorization decisions live in handlers and policies, not in unrelated helper classes; a denial returns 403 through the standard `ProblemDetails` envelope and emits an audit event (below).
+- The fallback policy protects every endpoint, also one that you map later. A probe opts out with `AllowAnonymous`.
+- Name a policy after the capability. Attach it to the route.
+- Check the role again in the use case. `CallerPrincipal` is its first parameter, so the rule also holds for a worker or a second transport.
+- Take the tenant from `CallerPrincipal` only, and filter every query by it. Return "not found" for a resource of another tenant.
+- For a rule that depends on the resource, load it first, and then check it in the use case.
 
 ### Secrets
 
@@ -84,13 +85,13 @@ Anything the service must hold encrypted at rest under its own key — auth cook
 
 ### Audit Logging
 
-Audit logs answer "who did what, to what, when, and with what result" for security- and compliance-relevant actions. They are distinct from operational/access logs (see [observability.md](observability.md)): access logs serve debugging and traffic analysis and are sampled, rotated, and discarded freely; audit logs are evidence and are governed accordingly.
+The [audit contract](../../platform/security.md#audit) sets the events and the fields. In C#:
 
-- Emit an audit event for security-relevant actions: authentication success and failure, authorization denials, privileged or data-mutating actions, and changes to configuration, secrets, or permissions. Emit it at the action boundary — the endpoint or command handler that performs the action — not deep in shared helpers. Do not audit ordinary reads at the same volume as writes; audit reads only where compliance demands it (e.g. access to a regulated record).
-- Use a structured schema with the full WHO / WHAT / WHEN / WHERE on every record: WHO is the principal (actor) plus tenant/org; WHAT is the action, the target resource, and the result (allowed/denied, success/failure); WHEN is a UTC timestamp (see [../foundations/time.md](../foundations/time.md)); WHERE is the request id and source (caller IP / service identity). A denial or failure is as important to record as a success.
-- Keep audit logs on their OWN stream and sink, separate from operational logs, so they carry their own retention, access controls, and integrity guarantees. Where compliance requires it, the sink is append-only and tamper-evident; define a retention period aligned to the governing regime rather than the default operational log retention.
-- Never put secrets or PII payloads in audit records. Audit the fact and identity of the action (resource id, principal, result), not the sensitive contents — redact or reference by id. See [data-handling.md](data-handling.md) for what counts as sensitive and how to redact it.
-- Use a DEDICATED `ILogger` category (e.g. `Orders.Audit`, via source-generated `[LoggerMessage]` methods with `actor`, `action`, `resource`, `result` properties) routed by the logging pipeline to the audit sink — not the shared application logger — or the audit backend the org mandates. Route the specific backend (SIEM, managed audit service, append-only store) to [../decisions/framework-selection.md](../decisions/framework-selection.md).
+- Write the records with `AuditLogger` and its own logger category. A filter in code fixes the level of that category, so `Logging:LogLevel` cannot silence it.
+- Record a failed authentication in `OnChallenge`, and a denial in an `IAuthorizationMiddlewareResultHandler`. Record a denial from Core in the exception handler.
+- Record a change after the commit, not inside a transaction that can run again.
+- Name a resource by its ID. Never write a payload, a token or a secret.
+- Decide the retention and the access with the owner of the platform. Audit records stay longer than application logs.
 
 ### Supply-Chain Rules
 
@@ -111,7 +112,7 @@ Decide HOW a vulnerability reaches you before one does, so a reporter never has 
 ### Build Hardening
 
 - Release builds under warnings-as-errors through the one gate: `pwsh ./verify.ps1`.
-- Enable `ContinuousIntegrationBuild` in CI so deterministic builds embed no local paths in PDBs or artifacts.
+- The release workflow sets `ContinuousIntegrationBuild` for packages, so they hold no local path. It scans and attests images ([ci-and-release.md](ci-and-release.md)).
 - Ship the chiseled, non-root runtime image from the [Dockerfile template](../templates/Dockerfile) — no shell, no SDK, no package manager in production layers; see [deployment.md](deployment.md).
 - `ASPNETCORE_ENVIRONMENT=Production` keeps the developer exception page, detailed errors, and OpenAPI UI off outside Development — never re-enable them in production config.
 
@@ -122,16 +123,16 @@ Decide HOW a vulnerability reaches you before one does, so a reporter never has 
 - a secret value logged in startup, debug, or error output, or surfaced in an exception message or `ProblemDetails` body
 - no rotation path, so a leaked credential is valid forever and cannot be cheaply revoked
 - `.env` files used outside local development, or a real `.env` committed (commit `.env.example` only); `dotnet user-secrets` treated as a production mechanism
-- endpoints that skip the fallback policy silently — `AllowAnonymous` without a review-visible justification
+- `AllowAnonymous` on anything other than a probe or a public endpoint of the specification
 - token validation with audience or issuer checks disabled "to make it work"
 - `Auth:Enabled=false` in `appsettings.json`, or a warning in place of a refused start
-- auth logic mixed into unrelated helper classes instead of policies and authorization handlers
+- a role check on the route only
 - path handling that assumes `Path.Combine` alone makes untrusted input safe
 - homegrown crypto or token code when Data Protection or `System.Security.Cryptography` already solves it
 - multi-replica services with an unconfigured Data Protection key ring, so sessions and protected tokens break on every deploy
 - publicly disclosing an unpatched vulnerability (issue, PR, commit message, or release note) before a fix ships
 - no private report path, so a reporter's only option is a public issue that exposes the flaw
-- conflating audit logs with access/operational logs — routing them to the same stream, where audit evidence inherits short operational retention and loose access controls
+- audit records without `"stream": "audit"`, so the platform cannot route them
 - auditing reads at the same volume as writes, drowning the security signal in routine-access noise
 - secret values or PII payloads written into audit records instead of redacted or referenced by resource id
 - recording only successful actions, so authorization denials and authn failures leave no audit trail
@@ -140,7 +141,8 @@ Decide HOW a vulnerability reaches you before one does, so a reporter never has 
 
 - run `pwsh ./verify.ps1` — restore (locked), format-check, build (warnings-as-errors), test, audit; the audit stage fails on high/critical advisories
 - a startup test that Production with authentication off fails
-- targeted negative tests for auth (missing/expired/wrong-audience token → 401, missing role → 403), validation, path traversal, and outbound-client restrictions
+- a test for each rejected token of the [security contract](../../platform/security.md#verification-and-proof), for a missing role, and for a resource of another tenant
+- tests for path traversal and for outbound destinations
 - release build audit showing no local paths or secret material embedded in the artifact
 - image and log scan confirming no secret values appear in any layer, build arg, or emitted log line
 - rotation exercised end to end: rotate the credential and confirm the running process picks up the new value (via config reload or rolling restart) without a redeploy of code
@@ -148,6 +150,5 @@ Decide HOW a vulnerability reaches you before one does, so a reporter never has 
 - dependency review for every newly introduced non-trivial package
 - `SECURITY.md` present for externally-facing services and published libraries, naming a private report path (no public issue) and an acknowledgement/triage SLA
 - disclosure path known and tested: a reporter (or internal tester) can reach the private channel and gets the documented acknowledgement
-- each security-relevant action (authn success/failure, authz denial, privileged or data-mutating change) emits an audit event carrying the full who / what / when / result
-- audit logs land on a separate sink from operational logs, with a defined retention period and access controls aligned to the governing compliance regime
+- one audit record for a failed authentication, a denial and a change, also with the log level `Error`
 - audit records contain no secret or PII payloads — spot-check a denial and a privileged-write event to confirm sensitive data is redacted or referenced by id
