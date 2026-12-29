@@ -12,7 +12,7 @@ namespace Orders.Worker.Infrastructure.Data;
 /// (platform/events.md, Consume). There is no moment when a crash can keep one of
 /// them and lose another.
 /// </summary>
-internal sealed class ShipmentStore(WorkerDbContext db, TimeProvider time) : IShipmentStore
+internal sealed class ShipmentStore(WorkerDbContext db, ConsumerName consumer, TimeProvider time) : IShipmentStore
 {
     public Task<bool> AddAsync(
         CloudEvent received, Shipment shipment, CloudEvent outgoing, CancellationToken cancellationToken)
@@ -65,9 +65,9 @@ internal sealed class ShipmentStore(WorkerDbContext db, TimeProvider time) : ISh
         var now = time.GetUtcNow();
         int rows = await db.Database.ExecuteSqlAsync(
             $"""
-            INSERT INTO inbox_messages (source, event_id, attempts, received_at, processed_at)
-            VALUES ({received.Source}, {received.Id}, 1, {now}, {now})
-            ON CONFLICT (source, event_id) DO UPDATE SET processed_at = excluded.processed_at
+            INSERT INTO inbox_messages (consumer, source, event_id, attempts, received_at, processed_at)
+            VALUES ({consumer.Value}, {received.Source}, {received.Id}, 1, {now}, {now})
+            ON CONFLICT (consumer, source, event_id) DO UPDATE SET processed_at = excluded.processed_at
             WHERE inbox_messages.processed_at IS NULL
             """,
             cancellationToken).ConfigureAwait(false);

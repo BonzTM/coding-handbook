@@ -23,7 +23,8 @@ internal sealed class InboxMessageConfiguration : IEntityTypeConfiguration<Inbox
 {
     public void Configure(EntityTypeBuilder<InboxMessage> builder)
     {
-        builder.HasKey(m => new { m.Source, m.EventId });
+        builder.HasKey(m => new { m.Consumer, m.Source, m.EventId });
+        builder.Property(m => m.Consumer).HasMaxLength(CloudEvent.MaxAttributeLength);
         builder.Property(m => m.Source).HasMaxLength(CloudEvent.MaxAttributeLength);
         builder.Property(m => m.EventId).HasMaxLength(CloudEvent.MaxAttributeLength);
         builder.HasIndex(m => m.ReceivedAt); // for the retention job
@@ -51,7 +52,8 @@ internal sealed class DeadLetterRecordConfiguration : IEntityTypeConfiguration<D
     public void Configure(EntityTypeBuilder<DeadLetterRecord> builder)
     {
         builder.ToTable("dead_letters");
-        builder.HasKey(d => d.Fingerprint);
+        builder.HasKey(d => new { d.Queue, d.Fingerprint });
+        builder.Property(d => d.Queue).HasMaxLength(CloudEvent.MaxAttributeLength);
         builder.Property(d => d.Fingerprint).HasMaxLength(64);
         builder.Property(d => d.Class).HasMaxLength(16).HasConversion(
             value => DeadLetterClassNames.ToName(value), name => DeadLetterClassNames.Parse(name));

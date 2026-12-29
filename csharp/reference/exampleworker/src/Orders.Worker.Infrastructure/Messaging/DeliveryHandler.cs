@@ -61,7 +61,7 @@ internal sealed partial class DeliveryHandler(
 
         if (result.IsOutage)
         {
-            await WithTimeoutAsync(token => delivery.ReturnAsync(TimeSpan.Zero, token)).ConfigureAwait(false);
+            await TrySettleAsync(token => delivery.ReturnAsync(TimeSpan.Zero, token)).ConfigureAwait(false);
         }
 
         metrics.MessageHandled(result.Outcome, time.GetElapsedTime(start));
@@ -150,7 +150,7 @@ internal sealed partial class DeliveryHandler(
         }
 
         LogRetry(failure, attempt, delay.TotalSeconds);
-        await WithTimeoutAsync(token => delivery.ReturnAsync(delay, token)).ConfigureAwait(false);
+        await TrySettleAsync(token => delivery.ReturnAsync(delay, token)).ConfigureAwait(false);
         return new DeliveryResult("retried");
     }
 
@@ -185,8 +185,27 @@ internal sealed partial class DeliveryHandler(
 
     private async Task<DeliveryResult> AcknowledgeAsync(Delivery delivery, string outcome)
     {
-        await WithTimeoutAsync(delivery.AcknowledgeAsync).ConfigureAwait(false);
+        await TrySettleAsync(delivery.AcknowledgeAsync).ConfigureAwait(false);
         return new DeliveryResult(outcome);
+    }
+
+    /// <summary>
+    /// A failure here loses nothing: the result is durable, and the broker delivers
+    /// the message again. A redelivery loop shows only in this count.
+    /// </summary>
+    private async Task TrySettleAsync(Func<CancellationToken, Task> settle)
+    {
+        try
+        {
+            await WithTimeoutAsync(settle).ConfigureAwait(false);
+        }
+#pragma warning disable CA1031 // It says nothing about the message or the store.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            metrics.SettlementFailed();
+            LogNotSettled(exception);
+        }
     }
 
     private async Task WithTimeoutAsync(Func<CancellationToken, Task> action)
@@ -209,6 +228,9 @@ internal sealed partial class DeliveryHandler(
 
     [LoggerMessage(Level = LogLevel.Error, Message = "event dead-lettered")]
     private partial void LogDeadLettered(Exception exception, string deadLetterClass, int attempt);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "event not settled")]
+    private partial void LogNotSettled(Exception exception);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "store unavailable, event returned")]
     private partial void LogOutage(Exception exception);

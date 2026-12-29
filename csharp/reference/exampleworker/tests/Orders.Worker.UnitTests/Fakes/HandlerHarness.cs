@@ -30,6 +30,7 @@ internal sealed class HandlerHarness : IDisposable
             .BuildServiceProvider();
         var meters = _services.GetRequiredService<IMeterFactory>();
         Durations = new MetricCollector<double>(meters, WorkerTelemetry.Name, "messaging.process.duration", Time);
+        Unsettled = new MetricCollector<long>(meters, WorkerTelemetry.Name, "orders.event.unsettled", Time);
         Handler = new DeliveryHandler(
             _services.GetRequiredService<IServiceScopeFactory>(),
             Retries,
@@ -56,11 +57,14 @@ internal sealed class HandlerHarness : IDisposable
     /// <summary>Reads only the meter of this harness, so parallel tests cannot disturb it.</summary>
     public MetricCollector<double> Durations { get; }
 
+    public MetricCollector<long> Unsettled { get; }
+
     public DeliveryHandler Handler { get; }
 
     public void Dispose()
     {
         Durations.Dispose();
+        Unsettled.Dispose();
         Logs.Dispose();
         _services.Dispose();
     }

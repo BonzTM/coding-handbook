@@ -22,6 +22,8 @@ public static class WorkerInfrastructureExtensions
         AddOptions(services);
         services.AddDbContextPool<WorkerDbContext>((provider, options) =>
             options.UseWorkerDatabase(provider.GetRequiredService<IOptions<DatabaseOptions>>().Value.Default));
+        services.AddSingleton(provider =>
+            new ConsumerName(provider.GetRequiredService<IOptions<BrokerOptions>>().Value.Consumer));
         services.AddScoped<IShipmentStore, ShipmentStore>();
         services.AddScoped<IDeliveryStore, DeliveryStore>();
         services.AddScoped<ShipmentRequester>();

@@ -27,6 +27,19 @@ public sealed class DeliveryHandlerTests : IDisposable
             (audit.Field("source"), audit.Field("tenant"), audit.Field("action"), audit.Field("result")));
     }
 
+    /// <summary>The change is committed. The next delivery is a duplicate, and nothing is an outage.</summary>
+    [Fact]
+    public async Task FailedAcknowledgement_IsCounted_AndTheResultStays()
+    {
+        var delivery = new FakeDelivery(TestEvents.Placed()) { IsBrokerDown = true };
+
+        var result = await _harness.Handler.HandleAsync(delivery);
+
+        Assert.Equal("applied", result.Outcome);
+        Assert.Empty(delivery.Settlements);
+        Assert.Equal(1, _harness.Unsettled.LastMeasurement?.Value);
+    }
+
     [Fact]
     public async Task ProcessedEvent_IsAcknowledged_WithoutWork()
     {

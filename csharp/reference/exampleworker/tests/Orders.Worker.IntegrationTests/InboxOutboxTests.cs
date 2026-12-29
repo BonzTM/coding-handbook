@@ -25,6 +25,7 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
 {
     private readonly FakeTimeProvider _time = new(DateTimeOffset.UtcNow);
     private readonly RecordingPublisher _publisher = new();
+    private readonly ConsumerName _consumer = new("orders-worker");
     private string _database = string.Empty;
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
@@ -113,6 +114,65 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
         Assert.Equal(3, _publisher.EventIds.Count);
     }
 
+    /// <summary>One event that the broker never takes must not stop the others (platform/events.md, Publish).</summary>
+    [Fact]
+    public async Task RefusedRow_BecomesADeadLetter_AndLaterRowsAreSent()
+    {
+        await HandleAsync(Events.Placed());
+        await HandleAsync(Events.Placed());
+        string refused = await FirstWaitingAsync();
+        _publisher.Refused = refused;
+
+        var passes = new List<RelayResult>();
+        for (int i = 0; i < RetryPolicy.MaxAttempts; i++)
+        {
+            passes.Add(await RelayAsync());
+        }
+
+        var next = await RelayAsync();
+        _publisher.Refused = null;
+        var redriven = await RedriveAsync(DeadLetterClass.Exhausted);
+        var last = await RelayAsync();
+
+        Assert.Equal([false, false, false, false, true], passes.Select(pass => pass.IsRowMoved));
+        Assert.Equal((1, null), (next.Sent, next.Failure));
+        Assert.Equal((1, 0), redriven);
+        Assert.Equal(1, last.Sent);
+        Assert.Equal(refused, _publisher.EventIds[^1]);
+    }
+
+    [Fact]
+    public async Task UnreachableBroker_CountsNoRefusal()
+    {
+        await HandleAsync(Events.Placed());
+        _publisher.FailAt = 1;
+        for (int i = 0; i < 10; i++)
+        {
+            await RelayAsync();
+        }
+
+        await using var db = WorkerFixture.CreateContext(_database);
+        Assert.Equal(0, (await db.OutboxMessages.SingleAsync(Token)).Refusals);
+        Assert.False(await db.DeadLetters.AnyAsync(Token));
+    }
+
+    [Fact]
+    public async Task TwoConsumersInOneDatabase_BothApplyTheEvent()
+    {
+        var placed = Events.Placed();
+        var other = new ConsumerName("billing-worker");
+        await using var db = WorkerFixture.CreateContext(_database);
+        Assert.True(await HandleAsync(placed));
+
+        int attempt = await new DeliveryStore(db, other, _time).BeginAttemptAsync(placed, Token);
+        await db.Shipments.ExecuteDeleteAsync(Token); // The other consumer has its own table in a real service.
+        var shipment = await new ShipmentRequester(new ShipmentStore(db, other, _time), _time).HandleAsync(placed, Token);
+
+        Assert.Equal(1, attempt);
+        Assert.NotNull(shipment);
+        Assert.Equal(0, await BeginAttemptAsync(placed));
+    }
+
     [Fact]
     public async Task SecondRelay_DoesNothing_WhileTheFirstRuns()
     {
@@ -176,8 +236,8 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
         await using var up = WorkerFixture.CreateContext(_database);
         await using var down = WorkerFixture.CreateContext("Host=127.0.0.1;Port=1;Database=worker");
 
-        Assert.True(await new DeliveryStore(up, _time).IsAvailableAsync(Token));
-        Assert.False(await new DeliveryStore(down, _time).IsAvailableAsync(Token));
+        Assert.True(await new DeliveryStore(up, _consumer, _time).IsAvailableAsync(Token));
+        Assert.False(await new DeliveryStore(down, _consumer, _time).IsAvailableAsync(Token));
     }
 
     [Fact]
@@ -220,7 +280,13 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
     private async Task<bool> HandleAsync(CloudEvent placed, IInterceptor? interceptor = null)
     {
         await using var db = WorkerFixture.CreateContext(_database, interceptor is null ? [] : [interceptor]);
-        return await new ShipmentRequester(new ShipmentStore(db, _time), _time).HandleAsync(placed, Token) is not null;
+        return await new ShipmentRequester(new ShipmentStore(db, _consumer, _time), _time).HandleAsync(placed, Token) is not null;
+    }
+
+    private async Task<string> FirstWaitingAsync()
+    {
+        await using var db = WorkerFixture.CreateContext(_database);
+        return await db.OutboxMessages.OrderBy(m => m.Sequence).Select(m => m.EventId).FirstAsync(Token);
     }
 
     private async Task<RelayResult> RelayAsync()
@@ -232,26 +298,26 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
     private async Task AddDeadLetterAsync(DeadLetterClass deadLetterClass, byte[] body)
     {
         await using var db = WorkerFixture.CreateContext(_database);
-        await new DeliveryStore(db, _time).AddDeadLetterAsync(new DeadLetter(deadLetterClass, "reason", 5, body), Token);
+        await new DeliveryStore(db, _consumer, _time).AddDeadLetterAsync(new DeadLetter(deadLetterClass, "reason", 5, body), Token);
     }
 
     private async Task<int> BeginAttemptAsync(CloudEvent placed)
     {
         await using var db = WorkerFixture.CreateContext(_database);
-        return await new DeliveryStore(db, _time).BeginAttemptAsync(placed, Token);
+        return await new DeliveryStore(db, _consumer, _time).BeginAttemptAsync(placed, Token);
     }
 
     private async Task TakeBackAttemptAsync(CloudEvent placed)
     {
         await using var db = WorkerFixture.CreateContext(_database);
-        await new DeliveryStore(db, _time).TakeBackAttemptAsync(placed, Token);
+        await new DeliveryStore(db, _consumer, _time).TakeBackAttemptAsync(placed, Token);
     }
 
     private async Task<(int Applied, int Failed)> RedriveAsync(DeadLetterClass deadLetterClass)
     {
         await using var db = WorkerFixture.CreateContext(_database);
-        var requester = new ShipmentRequester(new ShipmentStore(db, _time), _time);
-        return await new DeadLetterRedriver(db, requester, _time).RedriveAsync(deadLetterClass, Token);
+        var requester = new ShipmentRequester(new ShipmentStore(db, _consumer, _time), _time);
+        return await new DeadLetterRedriver(db, _consumer, requester, _time).RedriveAsync(deadLetterClass, Token);
     }
 
     private async Task<(int Shipments, int Inbox, int Outbox)> CountAsync()
@@ -269,12 +335,20 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
 
         public int? FailAt { get; set; }
 
+        /// <summary>The ID that a working broker does not take.</summary>
+        public string? Refused { get; set; }
+
         public Func<Task> During { get; set; } = () => Task.CompletedTask;
 
         public async Task PublishAsync(
             string eventId, string eventType, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
         {
             await During();
+            if (eventId == Refused)
+            {
+                throw new EventRefusedException("too large");
+            }
+
             if (EventIds.Count + 1 == FailAt)
             {
                 throw new InvalidOperationException("The broker does not answer.");

@@ -19,7 +19,7 @@ internal sealed partial class OutboxRelayService(
         while (!stoppingToken.IsCancellationRequested)
         {
             var result = await RunPassAsync().ConfigureAwait(false);
-            failures = result.Failure is null ? 0 : failures + 1;
+            failures = result.Failure is null || result.IsRowMoved ? 0 : failures + 1;
             if (failures > 0 || result.Sent < OutboxRelay.BatchSize)
             {
                 // The rows wait safely, so the relay never gives up.
@@ -40,7 +40,11 @@ internal sealed partial class OutboxRelayService(
             await using var scope = scopes.CreateAsyncScope();
             var relay = scope.ServiceProvider.GetRequiredService<OutboxRelay>();
             var result = await relay.PublishPendingAsync(timeout.Token).ConfigureAwait(false);
-            if (result.Failure is not null)
+            if (result.IsRowMoved)
+            {
+                LogRowMoved(result.Failure);
+            }
+            else if (result.Failure is not null)
             {
                 LogRelayFailed(result.Failure);
             }
@@ -58,4 +62,7 @@ internal sealed partial class OutboxRelayService(
 
     [LoggerMessage(Level = LogLevel.Error, Message = "outbox relay failed")]
     private partial void LogRelayFailed(Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "outbox event dead-lettered")]
+    private partial void LogRowMoved(Exception? exception);
 }

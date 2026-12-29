@@ -78,6 +78,12 @@ internal sealed class NatsBroker : IMessageSource, IEventPublisher, IAsyncDispos
     public async Task PublishAsync(
         string eventId, string eventType, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
     {
+        int limit = _connection.ServerInfo?.MaxPayload ?? int.MaxValue;
+        if (body.Length > limit)
+        {
+            throw new EventRefusedException($"The event has {body.Length} bytes. The server takes {limit}.");
+        }
+
         var acknowledgement = await _jetStream.PublishAsync(
             eventType,
             body,
@@ -86,7 +92,9 @@ internal sealed class NatsBroker : IMessageSource, IEventPublisher, IAsyncDispos
             cancellationToken: cancellationToken).ConfigureAwait(false);
         if (acknowledgement.Error is { } error)
         {
-            throw new NatsJSApiException(error);
+            // 5xx: the server lacks space or a leader, which says nothing about this event.
+            var failure = new NatsJSApiException(error);
+            throw error.Code < 500 ? new EventRefusedException("The stream refused the event.", failure) : failure;
         }
 
         // A duplicate is a success: the broker already has this event.

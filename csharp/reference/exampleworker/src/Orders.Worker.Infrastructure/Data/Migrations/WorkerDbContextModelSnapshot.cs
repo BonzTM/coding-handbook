@@ -16,7 +16,7 @@ partial class WorkerDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261229185144_InitialCreate";
+    public override string LastMigrationId => "20261229192644_InitialCreate";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -61,6 +61,11 @@ partial class WorkerDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("Orders.Worker.Infrastructure.Data.DeadLetterRecord", b =>
             {
+                b.Property<string>("Queue")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)")
+                    .HasColumnName("queue");
+
                 b.Property<string>("Fingerprint")
                     .HasMaxLength(64)
                     .HasColumnType("character varying(64)")
@@ -95,7 +100,7 @@ partial class WorkerDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("redriven_at");
 
-                b.HasKey("Fingerprint")
+                b.HasKey("Queue", "Fingerprint")
                     .HasName("pk_dead_letters");
 
                 b.ToTable("dead_letters");
@@ -103,6 +108,11 @@ partial class WorkerDbContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("Orders.Worker.Infrastructure.Data.InboxMessage", b =>
             {
+                b.Property<string>("Consumer")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)")
+                    .HasColumnName("consumer");
+
                 b.Property<string>("Source")
                     .HasMaxLength(256)
                     .HasColumnType("character varying(256)")
@@ -125,7 +135,7 @@ partial class WorkerDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("received_at");
 
-                b.HasKey("Source", "EventId")
+                b.HasKey("Consumer", "Source", "EventId")
                     .HasName("pk_inbox_messages");
 
                 b.HasIndex("ReceivedAt")
@@ -163,6 +173,10 @@ partial class WorkerDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(256)
                     .HasColumnType("character varying(256)")
                     .HasColumnName("event_type");
+
+                b.Property<int>("Refusals")
+                    .HasColumnType("integer")
+                    .HasColumnName("refusals");
 
                 b.Property<DateTimeOffset?>("SentAt")
                     .HasColumnType("timestamp with time zone")

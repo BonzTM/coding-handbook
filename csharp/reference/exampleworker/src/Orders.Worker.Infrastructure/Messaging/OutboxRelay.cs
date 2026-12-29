@@ -5,14 +5,19 @@ using Orders.Worker.Infrastructure.Data;
 
 namespace Orders.Worker.Infrastructure.Messaging;
 
-/// <summary>The result of one pass. The failure stopped the pass after <see cref="Sent"/> messages.</summary>
-internal sealed record RelayResult(int Sent, Exception? Failure);
+/// <summary>
+/// The result of one pass. The failure stopped the pass after <see cref="Sent"/>
+/// messages. <see cref="IsRowMoved"/> is true when the refused row is out of the way.
+/// </summary>
+internal sealed record RelayResult(int Sent, Exception? Failure, bool IsRowMoved = false);
 
 /// <summary>
 /// Publishes the waiting outbox rows in order (platform/events.md, Publish). One
 /// transaction holds an advisory lock for the pass, so only one relay runs at a
 /// time. SELECT ... FOR UPDATE SKIP LOCKED would also prevent a double claim, but
-/// two relays could then publish two events of one entity in the wrong order.
+/// two relays could then publish two events of one entity in the wrong order. No
+/// request waits for the lock, and the caller bounds the pass, so the publish may
+/// happen inside the transaction.
 /// </summary>
 internal sealed class OutboxRelay(WorkerDbContext db, IEventPublisher publisher, TimeProvider time)
 {
@@ -44,13 +49,38 @@ internal sealed class OutboxRelay(WorkerDbContext db, IEventPublisher publisher,
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
         var (sent, failure) = await PublishInOrderAsync(pending, cancellationToken).ConfigureAwait(false);
+        bool isMoved = failure is EventRefusedException
+            && await CountRefusalAsync(pending[sent.Count], failure, cancellationToken).ConfigureAwait(false);
         var now = time.GetUtcNow();
         await db.OutboxMessages
             .Where(m => sent.Contains(m.Sequence))
             .ExecuteUpdateAsync(row => row.SetProperty(m => m.SentAt, now), cancellationToken)
             .ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return new RelayResult(sent.Count, failure);
+        return new RelayResult(sent.Count, failure, isMoved);
+    }
+
+    /// <summary>
+    /// A row that the broker refuses five times would block every row behind it. It
+    /// becomes a dead letter. A broker that does not answer counts nothing.
+    /// </summary>
+    private async Task<bool> CountRefusalAsync(
+        OutboxMessage message, Exception refusal, CancellationToken cancellationToken)
+    {
+        int refusals = message.Refusals + 1;
+        var row = db.OutboxMessages.Where(m => m.Sequence == message.Sequence);
+        if (refusals < RetryPolicy.MaxAttempts)
+        {
+            await row.ExecuteUpdateAsync(set => set.SetProperty(m => m.Refusals, refusals), cancellationToken)
+                .ConfigureAwait(false);
+            return false;
+        }
+
+        var letter = new DeadLetter(DeadLetterClass.Exhausted, refusal.Message, refusals, message.Body);
+        await db.AddDeadLetterAsync(DeadLetterRecord.Outbox, letter, time.GetUtcNow(), cancellationToken)
+            .ConfigureAwait(false);
+        await row.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        return true;
     }
 
     /// <summary>Stops at the first failure, because a later event must not overtake.</summary>

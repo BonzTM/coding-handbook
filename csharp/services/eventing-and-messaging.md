@@ -23,7 +23,7 @@ How a C# service consumes and publishes events. The envelope, the retry schedule
 
 1. Parse. A broken message is a dead letter at once.
 2. Count the attempt in the inbox row, in its own short transaction. The answer also shows a duplicate and a message that used all attempts.
-3. Begin a transaction. Mark the inbox row as processed. If it already is, stop: another replica was faster.
+3. Begin a transaction. Mark the inbox row as processed. If it already is, stop: another replica was faster. The key of the row is the consumer name, `source` and `id`. Without the name, a second consumer in the same database would lose the event.
 4. Store the change and the outgoing events. Commit.
 5. Acknowledge.
 
@@ -47,19 +47,21 @@ JetStream redelivers a message after its delay, and other messages can overtake 
 - After a failed attempt, call `IsAvailableAsync` once. If it fails, it is an outage. The exception alone cannot tell: a timeout can come from this event or from a database that is gone.
 - In an outage, return the message, fail readiness and stop fetching. `EventConsumerService` checks with growing waits, takes the count back, and continues.
 - Set `MaxDeliver` to unlimited. JetStream would otherwise drop the message without a dead letter.
+- A failed acknowledgement or return is no outage. The result is durable, and the broker delivers the message again. Count it, because a redelivery loop shows nowhere else.
 - Set `AckWait` above the attempt timeout plus the settlement.
 - Store the complete body, the class, the reason and the attempts.
-- Ship a redrive command. Apply the stored event in this service only, because the other consumers already have it. An operator starts it. Never redrive in a loop.
+- Ship a redrive command. Apply a received event in this service only, because the other consumers already have it. Put an event that the broker refused back into the outbox. An operator starts it. Never redrive in a loop.
 - Write into the runbook what lands there, who gets the alert, and how the redrive works.
 
 ### Outbox And Relay
 
 - Write the outbox row in the transaction of the change. Never publish from a request handler: the commit or the publish can fail alone.
-- Let one relay run at a time. `OutboxRelay` holds an advisory lock for each pass.
+- Let one relay run at a time. `OutboxRelay` holds an advisory lock for each pass and publishes inside that transaction. This is the only allowed network call in a transaction: no request waits for its lock, and a pass ends after 10 seconds.
 
 WARNING: `FOR UPDATE SKIP LOCKED` prevents a double claim, but it does not keep the order. Two relays can publish two events of one entity in the wrong order.
 
 - Stop the pass at the first failure. Mark the rows that were sent.
+- When the broker answers and refuses a row, count it. After five refusals, move the row to the dead letters. It would otherwise block every row behind it. `NatsBroker` throws `EventRefusedException` for that, for example for an event over the size limit. A broker that does not answer, or that has no space, counts nothing.
 - A crash after the publish sends the row again. The inbox of the consumer handles that, so the relay needs no more logic.
 - Send the event ID as `Nats-Msg-Id`. The broker then drops a quick duplicate.
 - Two transactions that change the same entity must lock its row first. The outbox order is then the commit order.
@@ -72,6 +74,7 @@ Delete sent outbox rows and old inbox rows on a schedule. Keep the inbox longer 
 
 - Continue the trace of `traceparent` in a consumer span. Put the active span into each outgoing event.
 - `WorkerMetrics` emits the [metrics of a consumer](../../platform/operations.md#metrics), the outbox age and the outage state. The age rises also while no measurement succeeds.
+- `outcome` separates applied events, duplicates, retries, dead letters and outages. `orders.event.unsettled` counts failed acknowledgements.
 - Alert on an outage, on the age of the oldest event, on the outbox age and on dead letters. The age is the first sign that a consumer falls behind.
 - Log each retry, dead letter and outage once.
 - Never use an event ID, a subject or a tenant as a metric attribute.
@@ -91,7 +94,7 @@ Delete sent outbox rows and old inbox rows on a schedule. Keep the inbox longer 
 - Parse the [event fixture](../../platform/fixtures/README.md), also with an unknown member.
 - Test each result with a fake delivery and `FakeTimeProvider`: applied, duplicate, invalid, rejected, failed, timed out, and an event whose process died five times.
 - Keep the store down for longer than the retry schedule while events arrive. Confirm no dead letter, one fetched message, and every event processed afterwards.
-- On PostgreSQL: parallel duplicates, a lost commit, two relays at the same time, and an event that a constraint always refuses. That one ends as `exhausted`, and the next one is applied.
+- On PostgreSQL: parallel duplicates, a lost commit, two consumers in one database, two relays at the same time, a row that the broker refuses, and an event that a constraint always refuses. That one ends as `exhausted`, and the next one is applied.
 - On the real broker: delayed redelivery before any other event, and the complete path.
 - Stop the worker during an event. The event completes, and the next one stays in the broker.
 - Run `pwsh ./verify.ps1 -Integration`.

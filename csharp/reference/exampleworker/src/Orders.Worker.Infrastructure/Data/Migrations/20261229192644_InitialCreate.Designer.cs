@@ -12,8 +12,8 @@ using Orders.Worker.Infrastructure.Data;
 namespace Orders.Worker.Infrastructure.Data.Migrations;
 
 [DbContext(typeof(WorkerDbContext))]
-[Migration("20261229185144_InitialCreate")]
-partial class _20261229185144_InitialCreate
+[Migration("20261229192644_InitialCreate")]
+partial class _20261229192644_InitialCreate
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -59,6 +59,11 @@ partial class _20261229185144_InitialCreate
 
         modelBuilder.Entity("Orders.Worker.Infrastructure.Data.DeadLetterRecord", b =>
             {
+                b.Property<string>("Queue")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)")
+                    .HasColumnName("queue");
+
                 b.Property<string>("Fingerprint")
                     .HasMaxLength(64)
                     .HasColumnType("character varying(64)")
@@ -93,7 +98,7 @@ partial class _20261229185144_InitialCreate
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("redriven_at");
 
-                b.HasKey("Fingerprint")
+                b.HasKey("Queue", "Fingerprint")
                     .HasName("pk_dead_letters");
 
                 b.ToTable("dead_letters");
@@ -101,6 +106,11 @@ partial class _20261229185144_InitialCreate
 
         modelBuilder.Entity("Orders.Worker.Infrastructure.Data.InboxMessage", b =>
             {
+                b.Property<string>("Consumer")
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)")
+                    .HasColumnName("consumer");
+
                 b.Property<string>("Source")
                     .HasMaxLength(256)
                     .HasColumnType("character varying(256)")
@@ -123,7 +133,7 @@ partial class _20261229185144_InitialCreate
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("received_at");
 
-                b.HasKey("Source", "EventId")
+                b.HasKey("Consumer", "Source", "EventId")
                     .HasName("pk_inbox_messages");
 
                 b.HasIndex("ReceivedAt")
@@ -161,6 +171,10 @@ partial class _20261229185144_InitialCreate
                     .HasMaxLength(256)
                     .HasColumnType("character varying(256)")
                     .HasColumnName("event_type");
+
+                b.Property<int>("Refusals")
+                    .HasColumnType("integer")
+                    .HasColumnName("refusals");
 
                 b.Property<DateTimeOffset?>("SentAt")
                     .HasColumnType("timestamp with time zone")

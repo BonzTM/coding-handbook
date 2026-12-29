@@ -59,6 +59,16 @@ public sealed class NatsBrokerTests(WorkerFixture fixture)
     }
 
     [Fact]
+    public async Task EventOverTheLimitOfTheServer_IsRefused()
+    {
+        await using var broker = fixture.CreateBroker(_consumer);
+        Assert.True(await broker.IsReachableAsync(Token));
+
+        await Assert.ThrowsAsync<EventRefusedException>(
+            () => broker.PublishAsync("large", OrderPlaced.EventType, new byte[2 * 1024 * 1024], Token));
+    }
+
+    [Fact]
     public async Task Event_TravelsFromTheBrokerThroughTheDatabaseToTheBroker()
     {
         string database = await fixture.CreateDatabaseAsync(Token);
@@ -109,6 +119,7 @@ public sealed class NatsBrokerTests(WorkerFixture fixture)
             .AddSingleton(TimeProvider.System)
             .AddSingleton<IEventPublisher>(broker)
             .AddScoped(_ => WorkerFixture.CreateContext(database))
+            .AddSingleton(new ConsumerName("orders-worker"))
             .AddScoped<IShipmentStore, ShipmentStore>()
             .AddScoped<IDeliveryStore, DeliveryStore>()
             .AddScoped<ShipmentRequester>()

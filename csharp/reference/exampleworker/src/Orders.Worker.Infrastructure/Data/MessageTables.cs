@@ -3,11 +3,14 @@ using Orders.Worker.Core.Messaging;
 namespace Orders.Worker.Infrastructure.Data;
 
 /// <summary>
-/// One received event. The key makes a duplicate visible, and
+/// One received event of one consumer. The key makes a duplicate visible, and
 /// <see cref="ProcessedAt"/> says whether the change is committed.
 /// </summary>
 public sealed class InboxMessage
 {
+    /// <summary>Without it, a second consumer in this database would lose the event.</summary>
+    public required string Consumer { get; init; }
+
     public required string Source { get; init; }
 
     public required string EventId { get; init; }
@@ -37,12 +40,21 @@ public sealed class OutboxMessage
 
     public required DateTimeOffset CreatedAt { get; init; }
 
+    /// <summary>How often the broker answered and refused this row.</summary>
+    public int Refusals { get; init; }
+
     public DateTimeOffset? SentAt { get; init; }
 }
 
 /// <summary>One message that needs an operator.</summary>
 public sealed class DeadLetterRecord
 {
+    /// <summary>The value of <see cref="Queue"/> for an event that the broker refused.</summary>
+    public const string Outbox = "outbox";
+
+    /// <summary>The consumer that could not apply the message, or <see cref="Outbox"/>.</summary>
+    public required string Queue { get; init; }
+
     /// <summary>SHA-256 of the body, in hex. A second write of the same message changes nothing.</summary>
     public required string Fingerprint { get; init; }
 

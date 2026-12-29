@@ -23,6 +23,7 @@ internal sealed class WorkerMetrics
     };
 
     private readonly Histogram<double> _duration;
+    private readonly Counter<long> _unsettled;
 
     private readonly TimeProvider _time;
 
@@ -38,6 +39,8 @@ internal sealed class WorkerMetrics
 #pragma warning restore CA2000
         _duration = meter.CreateHistogram<double>(
             "messaging.process.duration", "s", "Time to handle and settle one message.", tags: null, _seconds);
+        _unsettled = meter.CreateCounter<long>(
+            "orders.event.unsettled", "{message}", "Failed acknowledgements and returns. The broker delivers the message again.");
         meter.CreateObservableGauge(
             "orders.event.pending", () => _backlog.Messages, "{message}", "Messages that wait for this consumer.");
         meter.CreateObservableGauge(
@@ -54,6 +57,8 @@ internal sealed class WorkerMetrics
 
     public void MessageHandled(string outcome, TimeSpan duration)
         => _duration.Record(duration.TotalSeconds, new KeyValuePair<string, object?>("outcome", outcome));
+
+    public void SettlementFailed() => _unsettled.Add(1);
 
     public void BacklogObserved(Backlog backlog) => Volatile.Write(ref _backlog, backlog);
 

@@ -7,7 +7,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace Orders.Worker.Infrastructure.Data.Migrations;
 
 /// <inheritdoc />
-public partial class _20261229185144_InitialCreate : Migration
+public partial class _20261229192644_InitialCreate : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -16,6 +16,7 @@ public partial class _20261229185144_InitialCreate : Migration
             name: "dead_letters",
             columns: table => new
             {
+                queue = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: false),
                 fingerprint = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
                 @class = table.Column<string>(name: "class", type: "character varying(16)", maxLength: 16, nullable: false),
                 reason = table.Column<string>(type: "character varying(1024)", maxLength: 1024, nullable: false),
@@ -26,13 +27,14 @@ public partial class _20261229185144_InitialCreate : Migration
             },
             constraints: table =>
             {
-                table.PrimaryKey("pk_dead_letters", x => x.fingerprint);
+                table.PrimaryKey("pk_dead_letters", x => new { x.queue, x.fingerprint });
             });
 
         migrationBuilder.CreateTable(
             name: "inbox_messages",
             columns: table => new
             {
+                consumer = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: false),
                 source = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: false),
                 event_id = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: false),
                 attempts = table.Column<int>(type: "integer", nullable: false),
@@ -41,7 +43,7 @@ public partial class _20261229185144_InitialCreate : Migration
             },
             constraints: table =>
             {
-                table.PrimaryKey("pk_inbox_messages", x => new { x.source, x.event_id });
+                table.PrimaryKey("pk_inbox_messages", x => new { x.consumer, x.source, x.event_id });
             });
 
         migrationBuilder.CreateTable(
@@ -54,6 +56,7 @@ public partial class _20261229185144_InitialCreate : Migration
                 event_type = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: false),
                 body = table.Column<byte[]>(type: "bytea", nullable: false),
                 created_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
+                refusals = table.Column<int>(type: "integer", nullable: false),
                 sent_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true)
             },
             constraints: table =>
