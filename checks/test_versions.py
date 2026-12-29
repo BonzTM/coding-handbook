@@ -64,5 +64,4 @@ class VersionTests(Scratch):
 
     def test_a_home_must_state_its_version(self) -> None:
         self.write("golang/Dockerfile", "FROM scratch\n")
-        with self.assertRaisesRegex(ValueError, "does not state the Go version"):
-            self.problems()
+        self.assertEqual(self.problems(), ["golang/Dockerfile does not state the Go version"])

@@ -30,6 +30,8 @@ class Manifest:
 
 @dataclass(frozen=True)
 class Language:
+    """The parts of a language handbook that the checks need."""
+
     gate: str
     stages: Mapping[str, str]
     """Required gate stages in order. Each value is a pattern that the stage must run."""
@@ -45,9 +47,17 @@ class Language:
     """The gate as the CI template writes it, when it differs from `gate`."""
     copies: tuple[str, ...] = ()
     """Template files that every reference holding them must keep identical."""
+    mirrors: tuple[str, ...] = ()
+    """Template files that match the reference service after their placeholders are filled."""
     manifest: Manifest | None = None
     suite: Suite | None = None
     probe: Callable[[Path], None] | None = None
+
+    def fill(self, text: str) -> str:
+        """Replace the template placeholders with the example values."""
+        for placeholder, value in self.values.items():
+            text = text.replace(placeholder, value)
+        return text
 
 
 GO = Language(
@@ -70,6 +80,7 @@ GO = Language(
     },
     relock=("go mod tidy",),
     compile=("go build ./...",),
+    mirrors=(".golangci.yml", ".dockerignore"),
     suite=Suite(
         "go test -count=1 -tags=integration ./...",
         "**/*_test.go",
@@ -133,6 +144,7 @@ CSHARP = Language(
         "nuget.config",
         ".gitattributes",
     ),
+    mirrors=(".editorconfig",),
     manifest=Manifest(
         "Directory.Packages.props",
         "Directory.Packages.props",

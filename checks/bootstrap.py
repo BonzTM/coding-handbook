@@ -20,17 +20,11 @@ BUILD_OUTPUT = shutil.ignore_patterns(
 )
 
 
-def fill(text: str, language: Language) -> str:
-    for placeholder, value in language.values.items():
-        text = text.replace(placeholder, value)
-    return text
-
-
 def destinations(templates: Path, language: Language) -> dict[Path, str]:
     """Read where each template goes from the Template Index. Numbered records are optional."""
     index = (templates / "README.md").read_text(encoding="utf-8")
     return {
-        templates / name: fill(target, language)
+        templates / name: language.fill(target)
         for name, target in INDEX_ROW.findall(index)
         if "NNNN" not in target
     }
@@ -47,7 +41,7 @@ def install(templates: Path, project: Path, language: Language, *, source: bool)
             continue
         file = project / target
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(fill(template.read_text(encoding="utf-8"), language), encoding="utf-8")
+        file.write_text(language.fill(template.read_text(encoding="utf-8")), encoding="utf-8")
         installed.append(target)
     return installed
 

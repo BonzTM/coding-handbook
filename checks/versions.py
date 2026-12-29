@@ -171,10 +171,11 @@ def matches(root: Path, files: set[Path], glob: str, pattern: str) -> Iterator[t
 
 
 def read_home(root: Path, home: Home) -> str:
-    found = re.search(home.pattern, (root / home.file).read_text(encoding="utf-8"), re.MULTILINE)
-    if not found:
-        raise ValueError(f"{home.file} does not state the {home.name} version")
-    return found[1]
+    """Return the version, or nothing when the home does not state one."""
+    file = root / home.file
+    text = file.read_text(encoding="utf-8") if file.is_file() else ""
+    found = re.search(home.pattern, text, re.MULTILINE)
+    return found[1] if found else ""
 
 
 def in_scope(page: Path, home: Home) -> bool:
@@ -220,11 +221,14 @@ def check_prose(root: Path, files: set[Path], versions: dict[Home, str]) -> list
 
 def check_versions(root: Path, files: set[Path], homes: tuple[Home, ...] = HOMES) -> list[str]:
     versions = {home: read_home(root, home) for home in homes}
-    errors = [
+    unknown = [home for home, version in versions.items() if not version]
+    known = {home: version for home, version in versions.items() if version}
+    errors = [f"{home.file} does not state the {home.name} version" for home in unknown]
+    errors.extend(
         f"{place} uses {home.name} {found}; {home.file} says {version}"
-        for home, version in versions.items()
+        for home, version in known.items()
         for use in home.uses
         for place, found in matches(root, files, use.glob, use.pattern)
         if not agrees(version, found, use.parts)
-    ]
-    return [*errors, *check_prose(root, files, versions)]
+    )
+    return [*errors, *check_prose(root, files, known)]

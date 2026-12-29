@@ -7,7 +7,7 @@ import subprocess
 from collections.abc import Iterable
 from pathlib import Path
 
-from checks.gates import check_copies, check_gate, check_pins
+from checks.gates import check_copies, check_gate, check_mirrors, check_pins
 from checks.languages import LANGUAGES, Language
 from checks.links import check_links, prose
 from checks.versions import check_versions
@@ -17,6 +17,7 @@ DOMAINS = {*LANGUAGES, "game-design", "godot", "platform"}
 SUPPORT_FOLDERS = {"checks"}
 PLATFORM_INDEXES = ("decisions", "fixtures")
 FIXTURE_COPIES = "platform-fixtures"
+SERVICE = "reference/exampleservice"
 ROUTES = "| Change Type | Start Here | Also Update | Verify Or Confirm |"
 
 
@@ -109,8 +110,11 @@ def check_domain(root: Path, domain: Path, files: set[Path]) -> list[str]:
         return ["has no AGENTS.md"]
     errors = [
         f"{page} does not list it"
-        for page, entry in (("AGENTS.md", f"{domain.name}/AGENTS.md"), ("README.md", domain.name))
-        if f"`{entry}" not in prose(root / page)
+        for page, entry in (
+            ("AGENTS.md", f"`{domain.name}/AGENTS.md`"),
+            ("README.md", f"- `{domain.name}/`"),
+        )
+        if entry not in prose(root / page)
     ]
     errors.extend(check_routes(prose(domain / "AGENTS.md"), domain))
     return [*errors, *check_indexes(domain, files)]
@@ -139,6 +143,7 @@ def check_language(domain: Path, language: Language) -> list[str]:
     if language.gate not in prose(domain / "AGENTS.md"):
         errors.append(f"{domain.name}/AGENTS.md does not document {language.gate}")
     errors.extend(check_gate(templates, language))
+    errors.extend(check_mirrors(templates, domain / SERVICE, language))
     for folder in projects(domain):
         errors.extend(check_gate(folder, language))
         errors.extend(check_copies(templates, folder, language.copies))

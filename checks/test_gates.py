@@ -5,7 +5,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from checks.gates import check_copies, check_gate, check_pins
+from checks.gates import check_copies, check_gate, check_mirrors, check_pins
 from checks.handbook import projects
 from checks.languages import CSHARP, GO, TYPESCRIPT, Language
 from checks.test_checks import Scratch
@@ -69,6 +69,15 @@ class CopyTests(Scratch):
         self.assertEqual(check_copies(*folders, ("gate",)), [])
         self.write("reference/gate", "skip")
         self.assertIn("differs", check_copies(*folders, ("gate",))[0])
+
+    def test_a_filled_template_must_match_the_service(self) -> None:
+        language = Language("make verify", {}, values={"<app>": "shop"}, mirrors=("lint.yml",))
+        self.write("templates/lint.yml", "module: <app>\n")
+        self.write("service/lint.yml", "module: shop\n")
+        folders = self.root / "templates", self.root / "service"
+        self.assertEqual(check_mirrors(*folders, language), [])
+        self.write("templates/lint.yml", "")
+        self.assertIn("differs", check_mirrors(*folders, language)[0])
 
     def test_shared_dependencies_need_one_version(self) -> None:
         manifest = TYPESCRIPT.manifest

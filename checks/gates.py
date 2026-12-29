@@ -89,3 +89,12 @@ def check_copies(templates: Path, folder: Path, names: tuple[str, ...]) -> list[
         if (folder / name).is_file()
         and (folder / name).read_bytes() != (templates / name).read_bytes()
     ]
+
+
+def check_mirrors(templates: Path, service: Path, language: Language) -> list[str]:
+    return [
+        f"{service / name} differs from the filled template"
+        for name in language.mirrors
+        if language.fill((templates / name).read_text(encoding="utf-8"))
+        != (service / name).read_text(encoding="utf-8")
+    ]
