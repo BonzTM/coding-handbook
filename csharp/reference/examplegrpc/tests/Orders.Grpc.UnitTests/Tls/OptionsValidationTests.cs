@@ -10,7 +10,7 @@ namespace Orders.Grpc.UnitTests.Tls;
 /// <summary>
 /// Startup invariants ValidateOnStart enforces
 /// (csharp/foundations/configuration.md): half a TLS key pair, mTLS without
-/// server TLS, or enabled auth without a real token are config ERRORS that
+/// server TLS, or enabled auth without an issuer are config ERRORS that
 /// kill the process at deploy time - not warnings.
 /// </summary>
 public sealed class OptionsValidationTests
@@ -68,23 +68,15 @@ public sealed class OptionsValidationTests
     }
 
     [Fact]
-    public void Auth_EnabledWithoutToken_Fails()
+    public void Auth_EnabledWithoutIssuer_Fails()
     {
-        var result = _auth.Validate(null, new AuthOptions { Enabled = true, BearerToken = "" });
+        var result = _auth.Validate(null, new AuthOptions { Audience = "orders" });
 
         Assert.True(result.Failed);
     }
 
     [Fact]
-    public void Auth_EnabledWithShortToken_Fails()
-    {
-        var result = _auth.Validate(null, new AuthOptions { Enabled = true, BearerToken = "short" });
-
-        Assert.True(result.Failed);
-    }
-
-    [Fact]
-    public void Auth_Disabled_NeedsNoToken()
+    public void Auth_DisabledInDevelopment_NeedsNoIssuer()
     {
         Assert.True(_auth.Validate(null, new AuthOptions { Enabled = false }).Succeeded);
     }

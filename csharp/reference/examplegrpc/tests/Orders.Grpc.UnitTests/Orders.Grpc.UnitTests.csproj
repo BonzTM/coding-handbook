@@ -22,7 +22,13 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- One method for each call type (Transport/CallTypeSecurityTests.cs). -->
+    <Protobuf Include="Protos/probe.proto" GrpcServices="Both" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Grpc.AspNetCore" />
     <!-- In-proc host via WebApplicationFactory<Program>. -->
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <!-- The gRPC client channel the transport tests dial through TestServer. -->

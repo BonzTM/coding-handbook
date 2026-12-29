@@ -26,13 +26,13 @@ public sealed class SecureStartTests
     }
 
     [Fact]
-    public void CommittedSettings_InProduction_RequireAToken()
+    public void CommittedSettings_InProduction_RequireAnIssuer()
     {
         using var factory = new EnvironmentFactory("Production", ("Tls:AllowPlaintext", "true"));
 
         var error = Assert.Throws<OptionsValidationException>(factory.CreateClient);
 
-        Assert.Contains("Auth:BearerToken must be", error.Message, StringComparison.Ordinal);
+        Assert.Contains("Auth:Authority is required", error.Message, StringComparison.Ordinal);
     }
 
     [Theory]

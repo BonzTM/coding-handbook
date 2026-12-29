@@ -12,31 +12,22 @@ internal sealed class AuthOptions
 {
     public const string SectionName = "Auth";
 
-    /// <summary>When false, every call runs as the synthetic local-dev principal.</summary>
+    /// <summary>When false, the local-dev scheme authenticates a synthetic principal.</summary>
     public bool Enabled { get; init; } = true;
 
-    /// <summary>
-    /// The single accepted bearer token - the dependency-free reference
-    /// authenticator, mirroring the Go reference. Production swaps a JWT/JWKS
-    /// validator in behind the same <see cref="IAuthenticator"/> seam (the
-    /// keystone exampleservice module shows that wiring end to end).
-    /// Supply it via environment (Auth__BearerToken), never in this repo.
-    /// </summary>
-    public string BearerToken { get; init; } = string.Empty;
+    /// <summary>OIDC issuer; discovery + JWKS live under it. Also the pinned `iss`.</summary>
+    public string Authority { get; init; } = string.Empty;
 
-    /// <summary>Tenant the static-token principal is scoped to.</summary>
-    public string Tenant { get; init; } = "tenant-a";
+    /// <summary>The pinned `aud`; a token minted for another API must not work here.</summary>
+    public string Audience { get; init; } = string.Empty;
 }
 
 /// <summary>
-/// Conditional requirements DataAnnotations cannot express: when auth is
-/// enabled, a non-trivial bearer token and a tenant are mandatory. Runs at
-/// startup via ValidateOnStart (csharp/foundations/configuration.md).
+/// Runs at startup through ValidateOnStart, before the listener opens. An
+/// absent environment name means Production, so the default is the strict case.
 /// </summary>
 internal sealed class AuthOptionsValidator(IHostEnvironment environment) : IValidateOptions<AuthOptions>
 {
-    private const int MinTokenLength = 16;
-
     public ValidateOptionsResult Validate(string? name, AuthOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -49,14 +40,14 @@ internal sealed class AuthOptionsValidator(IHostEnvironment environment) : IVali
         }
 
         var failures = new List<string>(capacity: 2);
-        if (string.IsNullOrWhiteSpace(options.BearerToken) || options.BearerToken.Length < MinTokenLength)
+        if (string.IsNullOrWhiteSpace(options.Authority))
         {
-            failures.Add($"Auth:BearerToken must be at least {MinTokenLength} characters when Auth:Enabled is true.");
+            failures.Add("Auth:Authority is required when Auth:Enabled is true.");
         }
 
-        if (string.IsNullOrWhiteSpace(options.Tenant))
+        if (string.IsNullOrWhiteSpace(options.Audience))
         {
-            failures.Add("Auth:Tenant is required when Auth:Enabled is true.");
+            failures.Add("Auth:Audience is required when Auth:Enabled is true.");
         }
 
         return failures.Count == 0

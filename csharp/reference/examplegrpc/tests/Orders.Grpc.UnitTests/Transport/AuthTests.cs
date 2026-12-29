@@ -3,80 +3,96 @@ using Grpc.Health.V1;
 
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 
-using Orders.Grpc.Api.Auth;
 using Orders.Grpc.Api.V1;
-using Orders.Grpc.Core.Identity;
+using Orders.Grpc.UnitTests.Fakes;
 
 using Xunit;
 
 namespace Orders.Grpc.UnitTests.Transport;
 
 /// <summary>
-/// The auth interceptor's contract: with `Auth:Enabled=true` a missing or
-/// wrong bearer token is UNAUTHENTICATED (generic message - never which check
-/// failed), the configured token succeeds, health stays reachable without a
-/// token (the kubelet analog), and a principal without the writer role is
-/// PERMISSION_DENIED from the domain, not the interceptor.
+/// The token rules of platform/security.md against the real JwtBearer handler:
+/// each rejected check is UNAUTHENTICATED without a reason, and a valid token
+/// without the role is PERMISSION_DENIED from the domain.
 /// </summary>
-public sealed class AuthTests
+public sealed class AuthTests : IDisposable
 {
-    private const string ValidToken = "test-bearer-token-0123456789abcdef";
+    private readonly JwtFactory _factory = new();
 
-    [Fact]
-    public async Task AuthEnabled_MissingToken_IsUnauthenticated()
+    public static TheoryData<string, TokenSpec> RejectedTokens() => new()
     {
-        using var factory = new AuthEnabledFactory();
-        using var channel = factory.CreateGrpcChannel();
-        var client = new OrdersService.OrdersServiceClient(channel);
+        { "wrong issuer", new TokenSpec { Issuer = "https://other.test" } },
+        { "wrong audience", new TokenSpec { Audience = "billing" } },
+        { "ID token type", new TokenSpec { Type = "JWT" } },
+        { "no signature", new TokenSpec { Algorithm = "none" } },
+        { "algorithm confusion", new TokenSpec { Algorithm = "HS256" } },
+        { "algorithm outside the allowlist", new TokenSpec { Algorithm = "RS512" } },
+        { "expired", new TokenSpec { Lifetime = TimeSpan.FromMinutes(-5) } },
+        { "no tenant", new TokenSpec { Tenant = null } },
+        { "empty tenant", new TokenSpec { Tenant = "" } },
+        { "no subject", new TokenSpec { Subject = null } },
+    };
 
-        var exception = await Assert.ThrowsAsync<RpcException>(async () =>
-            await client.GetOrderAsync(
-                new GetOrderRequest { Id = Guid.CreateVersion7().ToString("D") },
-                cancellationToken: TestContext.Current.CancellationToken));
+    [Theory]
+    [MemberData(nameof(RejectedTokens))]
+    public async Task InvalidToken_IsUnauthenticated(string reason, TokenSpec token)
+    {
+        ArgumentNullException.ThrowIfNull(token);
 
-        Assert.Equal(StatusCode.Unauthenticated, exception.StatusCode);
-        Assert.Equal("invalid or missing bearer token", exception.Status.Detail);
+        var error = await Assert.ThrowsAsync<RpcException>(
+            () => ListAsync(_factory.Issuer.CreateToken(token)));
+
+        Assert.True(error.StatusCode == StatusCode.Unauthenticated, $"{reason}: {error.StatusCode}");
     }
 
     [Fact]
-    public async Task AuthEnabled_WrongToken_IsUnauthenticated()
+    public async Task TokenFromAnotherKey_IsUnauthenticated()
     {
-        using var factory = new AuthEnabledFactory();
-        using var channel = factory.CreateGrpcChannel();
-        var client = new OrdersService.OrdersServiceClient(channel);
+        using var impostor = new TestIssuer();
 
-        var exception = await Assert.ThrowsAsync<RpcException>(async () =>
-            await client.CreateOrderAsync(
-                new CreateOrderRequest { ExternalReference = "ord-1", CustomerId = "cust-1", Quantity = 1 },
-                new Metadata { { "authorization", "Bearer wrong-token-wrong-token" } },
-                cancellationToken: TestContext.Current.CancellationToken));
+        var error = await Assert.ThrowsAsync<RpcException>(() => ListAsync(impostor.CreateToken()));
 
-        Assert.Equal(StatusCode.Unauthenticated, exception.StatusCode);
+        Assert.Equal(StatusCode.Unauthenticated, error.StatusCode);
     }
 
     [Fact]
-    public async Task AuthEnabled_ConfiguredToken_Succeeds()
+    public async Task RejectedCall_HasAnAccessRecord()
     {
-        using var factory = new AuthEnabledFactory();
-        using var channel = factory.CreateGrpcChannel();
-        var client = new OrdersService.OrdersServiceClient(channel);
+        await Assert.ThrowsAsync<RpcException>(() => ListAsync(token: null));
 
-        var created = await client.CreateOrderAsync(
+        Assert.Single(_factory.Logs.Snapshot(), record => record.Message.StartsWith(
+            "rpc /orders.v1.OrdersService/ListOrders Unauthenticated", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ValidToken_Succeeds_AndSurvivesAnIssuerOutage()
+    {
+        await ListAsync(_factory.Issuer.CreateToken());
+        _factory.Issuer.IsAvailable = false;
+
+        await ListAsync(_factory.Issuer.CreateToken());
+    }
+
+    [Fact]
+    public async Task TokenWithoutWriterRole_CreateIsPermissionDenied()
+    {
+        using var channel = _factory.CreateGrpcChannel();
+        var client = new OrdersService.OrdersServiceClient(channel);
+        string token = _factory.Issuer.CreateToken(new TokenSpec { Roles = ["orders.reader"] });
+
+        var error = await Assert.ThrowsAsync<RpcException>(async () => await client.CreateOrderAsync(
             new CreateOrderRequest { ExternalReference = "ord-1", CustomerId = "cust-1", Quantity = 1 },
-            new Metadata { { "authorization", $"Bearer {ValidToken}" } },
-            cancellationToken: TestContext.Current.CancellationToken);
+            Bearer(token),
+            cancellationToken: TestContext.Current.CancellationToken));
 
-        Assert.Equal("ord-1", created.Order.ExternalReference);
+        Assert.Equal(StatusCode.PermissionDenied, error.StatusCode);
     }
 
     [Fact]
-    public async Task AuthEnabled_HealthService_NeedsNoToken()
+    public async Task HealthService_NeedsNoToken()
     {
-        using var factory = new AuthEnabledFactory();
-        using var channel = factory.CreateGrpcChannel();
+        using var channel = _factory.CreateGrpcChannel();
         var health = new Health.HealthClient(channel);
 
         var response = await health.CheckAsync(
@@ -85,51 +101,43 @@ public sealed class AuthTests
         Assert.Equal(HealthCheckResponse.Types.ServingStatus.Serving, response.Status);
     }
 
-    [Fact]
-    public async Task PrincipalWithoutWriterRole_CreateIsPermissionDenied()
+    public void Dispose() => _factory.Dispose();
+
+    private async Task ListAsync(string? token)
     {
-        using var factory = new ReaderOnlyPrincipalFactory();
-        using var channel = factory.CreateGrpcChannel();
+        using var channel = _factory.CreateGrpcChannel();
         var client = new OrdersService.OrdersServiceClient(channel);
-
-        var exception = await Assert.ThrowsAsync<RpcException>(async () =>
-            await client.CreateOrderAsync(
-                new CreateOrderRequest { ExternalReference = "ord-1", CustomerId = "cust-1", Quantity = 1 },
-                cancellationToken: TestContext.Current.CancellationToken));
-
-        Assert.Equal(StatusCode.PermissionDenied, exception.StatusCode);
+        await client.ListOrdersAsync(
+            new ListOrdersRequest(),
+            token is null ? [] : Bearer(token),
+            cancellationToken: TestContext.Current.CancellationToken);
     }
 
-    /// <summary>Production-shaped host: static-token auth on, everything else defaults.</summary>
-    private sealed class AuthEnabledFactory : OrdersGrpcFactory
-    {
-        protected override Dictionary<string, string?> Settings { get; } = new(StringComparer.Ordinal)
-        {
-            ["Auth:Enabled"] = "true",
-            ["Auth:BearerToken"] = ValidToken,
-            ["Auth:Tenant"] = "tenant-a",
-        };
-    }
+    private static Metadata Bearer(string token) => new() { { "authorization", $"Bearer {token}" } };
 
-    /// <summary>Swaps the authenticator seam for one resolving a reader-only principal.</summary>
-    private sealed class ReaderOnlyPrincipalFactory : OrdersGrpcFactory
+    private sealed class JwtFactory : OrdersGrpcFactory
     {
+        public TestIssuer Issuer { get; } = new();
+
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             base.ConfigureWebHost(builder);
-            builder.ConfigureTestServices(services =>
+            foreach (var (key, value) in TestIssuer.Settings)
             {
-                services.RemoveAll<IAuthenticator>();
-                services.AddSingleton<IAuthenticator>(new StubAuthenticator(new CallerPrincipal(
-                    "reader", new TenantId("tenant-a"), [OrderRoles.Reader])));
-            });
-        }
-    }
+                builder.UseSetting(key, value);
+            }
 
-    private sealed class StubAuthenticator(CallerPrincipal principal) : IAuthenticator
-    {
-        public ValueTask<CallerPrincipal?> AuthenticateAsync(
-            string? bearerToken, CancellationToken cancellationToken)
-            => ValueTask.FromResult<CallerPrincipal?>(principal);
+            builder.ConfigureTestServices(Issuer.Configure);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                Issuer.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
     }
 }

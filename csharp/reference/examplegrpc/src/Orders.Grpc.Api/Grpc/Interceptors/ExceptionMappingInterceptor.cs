@@ -4,13 +4,11 @@ using Grpc.Core.Interceptors;
 namespace Orders.Grpc.Api.Grpc.Interceptors;
 
 /// <summary>
-/// INNERMOST interceptor (csharp/services/grpc-services.md): everything above
-/// it observes a proper <see cref="RpcException"/>, never a raw domain
-/// exception. Known domain exceptions map through GrpcErrorMapping (validation
-/// failures carry a google.rpc.BadRequest detail); cancellation maps to
-/// CANCELLED or DEADLINE_EXCEEDED; anything unexpected is logged ONCE with its
-/// stack and shielded behind a generic INTERNAL so internals never leak
-/// (csharp/foundations/errors-and-logging.md).
+/// Maps every exception to a status (csharp/services/grpc-services.md). Known
+/// domain exceptions map through <see cref="GrpcErrorMapping"/>. Anything else
+/// is logged once with its stack and becomes a generic INTERNAL. An interceptor
+/// sees only the call types that it overrides, so this class overrides all four
+/// and InterceptorCoverageTests fails if one is missing.
 /// </summary>
 internal sealed partial class ExceptionMappingInterceptor(
     ILogger<ExceptionMappingInterceptor> logger) : Interceptor
@@ -20,7 +18,6 @@ internal sealed partial class ExceptionMappingInterceptor(
         ServerCallContext context,
         UnaryServerMethod<TRequest, TResponse> continuation)
     {
-        ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(continuation);
         try
         {
@@ -28,7 +25,23 @@ internal sealed partial class ExceptionMappingInterceptor(
         }
         catch (Exception exception) when (exception is not RpcException)
         {
-            throw MapToRpcException(exception, context);
+            throw ToRpcException(exception, context);
+        }
+    }
+
+    public override async Task<TResponse> ClientStreamingServerHandler<TRequest, TResponse>(
+        IAsyncStreamReader<TRequest> requestStream,
+        ServerCallContext context,
+        ClientStreamingServerMethod<TRequest, TResponse> continuation)
+    {
+        ArgumentNullException.ThrowIfNull(continuation);
+        try
+        {
+            return await continuation(requestStream, context).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not RpcException)
+        {
+            throw ToRpcException(exception, context);
         }
     }
 
@@ -38,7 +51,6 @@ internal sealed partial class ExceptionMappingInterceptor(
         ServerCallContext context,
         ServerStreamingServerMethod<TRequest, TResponse> continuation)
     {
-        ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(continuation);
         try
         {
@@ -46,18 +58,34 @@ internal sealed partial class ExceptionMappingInterceptor(
         }
         catch (Exception exception) when (exception is not RpcException)
         {
-            throw MapToRpcException(exception, context);
+            throw ToRpcException(exception, context);
         }
     }
 
-    private RpcException MapToRpcException(Exception exception, ServerCallContext context)
+    public override async Task DuplexStreamingServerHandler<TRequest, TResponse>(
+        IAsyncStreamReader<TRequest> requestStream,
+        IServerStreamWriter<TResponse> responseStream,
+        ServerCallContext context,
+        DuplexStreamingServerMethod<TRequest, TResponse> continuation)
+    {
+        ArgumentNullException.ThrowIfNull(continuation);
+        try
+        {
+            await continuation(requestStream, responseStream, context).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is not RpcException)
+        {
+            throw ToRpcException(exception, context);
+        }
+    }
+
+    private RpcException ToRpcException(Exception exception, ServerCallContext context)
     {
         if (exception is OperationCanceledException)
         {
-            // Client cancellation (or an expired client deadline - the
-            // framework cancels context.CancellationToken for both) maps to
-            // CANCELLED; a cancellation the CLIENT did not cause can only be
-            // the server-side deadline ceiling (RpcDeadlineGuard).
+            // The call token fires for a client cancellation and for the client's
+            // own deadline. Any other cancellation is the server-side ceiling
+            // (RpcDeadlineGuard).
             return context.CancellationToken.IsCancellationRequested
                 ? new RpcException(new Status(StatusCode.Cancelled, "call cancelled"))
                 : new RpcException(new Status(
@@ -70,12 +98,10 @@ internal sealed partial class ExceptionMappingInterceptor(
             return mapped;
         }
 
-        // Unexpected: log once with the stack, shield the client.
         LogUnexpected(exception, context.Method);
         return new RpcException(new Status(StatusCode.Internal, "internal error"));
     }
 
-    [LoggerMessage(Level = LogLevel.Error,
-        Message = "unexpected exception in {Method}")]
+    [LoggerMessage(Level = LogLevel.Error, Message = "unexpected exception in {Method}")]
     private partial void LogUnexpected(Exception exception, string method);
 }

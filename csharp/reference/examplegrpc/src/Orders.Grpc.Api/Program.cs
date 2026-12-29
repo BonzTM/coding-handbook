@@ -11,7 +11,6 @@ using Microsoft.Extensions.Options;
 using Orders.Grpc.Api;
 using Orders.Grpc.Api.Auth;
 using Orders.Grpc.Api.Grpc;
-using Orders.Grpc.Api.Grpc.Interceptors;
 using Orders.Grpc.Api.Telemetry;
 using Orders.Grpc.Api.Tls;
 using Orders.Grpc.Core.Orders;
@@ -29,11 +28,6 @@ builder.Services.AddOptions<ServerOptions>()
     .BindConfiguration(ServerOptions.SectionName)
     .ValidateDataAnnotations()
     .ValidateOnStart();
-builder.Services.AddOptions<AuthOptions>()
-    .BindConfiguration(AuthOptions.SectionName)
-    .ValidateDataAnnotations()
-    .ValidateOnStart();
-builder.Services.AddSingleton<IValidateOptions<AuthOptions>, AuthOptionsValidator>();
 builder.Services.AddOptions<TlsOptions>()
     .BindConfiguration(TlsOptions.SectionName)
     .ValidateDataAnnotations()
@@ -54,34 +48,11 @@ builder.AddServiceTelemetry();
 builder.Services.AddSingleton<IOrderStore, InMemoryOrderStore>();
 builder.Services.AddSingleton<OrderService>();
 
-// Auth seam, config-gated exactly like the keystone: enabled wires the
-// static-token authenticator (production swaps a JWT/JWKS validator behind
-// the same interface); disabled wires the synthetic local-dev principal.
-var auth = builder.Configuration.GetSection(AuthOptions.SectionName).Get<AuthOptions>() ?? new AuthOptions();
-if (auth.Enabled)
-{
-    builder.Services.AddSingleton<IAuthenticator, StaticTokenAuthenticator>();
-}
-else
-{
-    builder.Services.AddSingleton<IAuthenticator, LocalDevAuthenticator>();
-}
+// JWT authentication and the deny-by-default fallback policy
+// (csharp/operations/security.md).
+builder.AddOrdersSecurity();
 
-// The interceptor chain. Registration order = execution order; the pinned
-// contract is logging (outermost, observes the final mapped status) -> auth
-// (rejects before any handler work) -> exception mapping (innermost, nothing
-// unmapped escapes). Registered globally so every service - including ones
-// added later - is authenticated by default; health and reflection are the
-// interceptor's two documented exemptions (csharp/services/grpc-services.md).
-builder.Services.AddSingleton<RequestLoggingInterceptor>();
-builder.Services.AddSingleton<AuthInterceptor>();
-builder.Services.AddSingleton<ExceptionMappingInterceptor>();
-builder.Services.AddGrpc(options =>
-{
-    options.Interceptors.Add<RequestLoggingInterceptor>();
-    options.Interceptors.Add<AuthInterceptor>();
-    options.Interceptors.Add<ExceptionMappingInterceptor>();
-});
+builder.AddOrdersGrpc();
 
 // grpc.health.v1 over the SAME health-check registrations as /livez//readyz;
 // reflection so grpcurl works without local protos (config-gated - internal
@@ -114,23 +85,25 @@ if (!tls.HasServerTls)
     StartupLog.PlaintextListener(app.Logger, server.GrpcPort);
 }
 
-// The gRPC surface.
+app.UseOrdersGrpcPipeline();
+
+// The fallback policy protects every service without its own metadata. Health,
+// reflection and the probes opt out, because the kubelet and grpcurl send no
+// token.
 app.MapGrpcService<OrdersGrpcService>();
-app.MapGrpcHealthChecksService();
+app.MapGrpcHealthChecksService().AllowAnonymous();
 if (server.EnableReflection)
 {
-    app.MapGrpcReflectionService();
+    app.MapGrpcReflectionService().AllowAnonymous();
 }
 
-// HTTP probes on the probes listener (csharp/operations/observability.md):
-// /livez runs no checks - a dead dependency must not restart the pod; /readyz
-// runs the "ready"-tagged checks (none in this module - no dependencies) and
-// sheds traffic instead.
-app.MapHealthChecks("/livez", new HealthCheckOptions { Predicate = _ => false });
+// /livez runs no checks. /readyz runs the "ready"-tagged checks (none in this
+// module). See csharp/operations/observability.md.
+app.MapHealthChecks("/livez", new HealthCheckOptions { Predicate = _ => false }).AllowAnonymous();
 app.MapHealthChecks("/readyz", new HealthCheckOptions
 {
     Predicate = registration => registration.Tags.Contains("ready"),
-});
+}).AllowAnonymous();
 
 await app.RunAsync();
 

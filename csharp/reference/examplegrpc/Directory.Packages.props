@@ -74,4 +74,13 @@
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- JWT bearer authentication against the issuer's JWKS
+         (../operations/security.md). -->
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.1" />
+    <!-- GHSA-jhxf-6qff-p2jg (CVE-2026-128145): JwtBearer 11.0.1 resolves
+         Microsoft.Bcl.Cryptography 10.0.2 through Microsoft.IdentityModel. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
+  </ItemGroup>
+
 </Project>

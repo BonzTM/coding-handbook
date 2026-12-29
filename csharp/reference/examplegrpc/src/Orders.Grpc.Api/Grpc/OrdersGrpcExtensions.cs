@@ -1,0 +1,33 @@
+using Orders.Grpc.Api.Grpc.Interceptors;
+using Orders.Grpc.Api.Middleware;
+
+namespace Orders.Grpc.Api.Grpc;
+
+/// <summary>
+/// The gRPC layer and the middleware around it. Program.cs and
+/// CallTypeSecurityTests use the same two methods, so the test proves the
+/// production pipeline for a service that does not exist yet.
+/// </summary>
+internal static class OrdersGrpcExtensions
+{
+    public static WebApplicationBuilder AddOrdersGrpc(this WebApplicationBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.Services.AddGrpc(options => options.Interceptors.Add<ExceptionMappingInterceptor>());
+        return builder;
+    }
+
+    /// <summary>
+    /// Authentication and the access log are middleware, not interceptors. They
+    /// must also cover calls that never reach the gRPC layer
+    /// (csharp/services/grpc-services.md).
+    /// </summary>
+    public static WebApplication UseOrdersGrpcPipeline(this WebApplication app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+        app.UseMiddleware<RpcAccessLogMiddleware>();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        return app;
+    }
+}

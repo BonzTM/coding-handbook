@@ -4,6 +4,7 @@ using Grpc.Core;
 
 using Microsoft.Extensions.Options;
 
+using Orders.Grpc.Api.Auth;
 using Orders.Grpc.Api.Telemetry;
 using Orders.Grpc.Api.V1;
 using Orders.Grpc.Core.Orders;
@@ -33,10 +34,10 @@ internal sealed class OrdersGrpcService(
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(context);
-        var principal = context.GetPrincipal();
+        var caller = context.GetHttpContext().User.RequiredCaller();
         using var guard = RpcDeadlineGuard.Bind(context, serverOptions.Value.MaxRpcDuration, time);
         var order = await orders.CreateAsync(
-            principal, request.ExternalReference, request.CustomerId, request.Quantity, guard.Token)
+            caller, request.ExternalReference, request.CustomerId, request.Quantity, guard.Token)
             .ConfigureAwait(false);
         metrics.OrderCreated();
         return new CreateOrderResponse { Order = ToWire(order) };
@@ -55,9 +56,9 @@ internal sealed class OrdersGrpcService(
             throw new OrderValidationException([new FieldViolation("id", "id must be a UUID")]);
         }
 
-        var principal = context.GetPrincipal();
+        var caller = context.GetHttpContext().User.RequiredCaller();
         using var guard = RpcDeadlineGuard.Bind(context, serverOptions.Value.MaxRpcDuration, time);
-        var order = await orders.GetAsync(principal, id, guard.Token).ConfigureAwait(false);
+        var order = await orders.GetAsync(caller, id, guard.Token).ConfigureAwait(false);
         return new GetOrderResponse { Order = ToWire(order) };
     }
 
@@ -77,10 +78,10 @@ internal sealed class OrdersGrpcService(
             cursor = decoded;
         }
 
-        var principal = context.GetPrincipal();
+        var caller = context.GetHttpContext().User.RequiredCaller();
         using var guard = RpcDeadlineGuard.Bind(context, serverOptions.Value.MaxRpcDuration, time);
         var page = await orders.ListAsync(
-            principal, new OrderListQuery(request.PageSize, cursor), guard.Token)
+            caller, new OrderListQuery(request.PageSize, cursor), guard.Token)
             .ConfigureAwait(false);
 
         var response = new ListOrdersResponse { NextPageToken = page.NextCursor ?? string.Empty };
@@ -99,9 +100,9 @@ internal sealed class OrdersGrpcService(
     {
         ArgumentNullException.ThrowIfNull(responseStream);
         ArgumentNullException.ThrowIfNull(context);
-        var principal = context.GetPrincipal();
+        var caller = context.GetHttpContext().User.RequiredCaller();
         using var guard = RpcDeadlineGuard.Bind(context, serverOptions.Value.MaxRpcDuration, time);
-        await foreach (var order in orders.StreamAsync(principal, guard.Token).ConfigureAwait(false))
+        await foreach (var order in orders.StreamAsync(caller, guard.Token).ConfigureAwait(false))
         {
             await responseStream
                 .WriteAsync(new StreamOrdersResponse { Order = ToWire(order) }, guard.Token)

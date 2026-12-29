@@ -17,8 +17,8 @@ Use this when a feature adds or changes one RPC on a gRPC service.
 1. Edit the proto under the versioned package: add the RPC and its request/response messages, give every field an explicit number, and `reserve` the numbers and names of any removed fields. Do not renumber existing fields.
 2. Build to regenerate: `dotnet build src/Orders.Api` — Grpc.Tools regenerates the base class and messages deterministically from the proto. Nothing generated is committed, so there is no stub-drift check to run; the proto diff is the whole contract diff.
 3. Add or update the Core method that owns the behavior. Core takes and returns domain types, not generated proto message types — Core has no Grpc or proto references.
-4. Implement the override in `OrdersGrpcService.cs` (derived from the generated `Orders.OrdersBase`): map the request message to domain input, call exactly one Core method passing `context.CancellationToken`, map domain errors to a `RpcException` with the right `StatusCode` via `GrpcErrorMapping`, and build the response message. Attach machine-readable detail (field errors, retry hints) via the `google.rpc.Status` detail model built once in the exception-mapping interceptor — the handbook default per [../services/grpc-services.md](../services/grpc-services.md) (### Error Details), exemplified in [../reference/examplegrpc/](../reference/examplegrpc/); do not invent per-method trailer formats.
-5. Confirm the registered interceptors already cover exception shielding, auth, access logging, tracing, and metrics; add a metric hook only if the existing interceptor does not capture the new RPC. Use low-cardinality tags (method name, status code) and never request, user, or tenant IDs.
+4. Implement the override in `OrdersGrpcService.cs` (derived from the generated `OrdersService.OrdersServiceBase`): map the request message to domain input, call exactly one Core method passing `context.CancellationToken`, map domain errors to a `RpcException` with the right `StatusCode` via `GrpcErrorMapping`, and build the response message. Attach machine-readable detail (field errors, retry hints) via the `google.rpc.Status` detail model built once in the exception-mapping interceptor — the handbook default per [../services/grpc-services.md](../services/grpc-services.md) (### Error Details), exemplified in [../reference/examplegrpc/](../reference/examplegrpc/); do not invent per-method trailer formats.
+5. Confirm that the fallback policy covers the method: call it without a token and expect `UNAUTHENTICATED`. Add a policy when it needs one. Use low-cardinality metric tags (method, status), never request, user or tenant IDs.
 6. Verify the server honors `context.CancellationToken` (deadline expiry and client disconnect both cancel it) and self-protects against unbounded work even when the client sets no deadline — see [../foundations/cancellation-and-async.md](../foundations/cancellation-and-async.md).
 
 ## Invariants To Preserve
@@ -34,9 +34,9 @@ Use this when a feature adds or changes one RPC on a gRPC service.
 
 - `dotnet build` succeeds with warnings-as-errors (proves the proto generates cleanly)
 - table test for status mapping in `GrpcErrorMapping` covering each mapped `StatusCode`: `dotnet test --project tests/Orders.UnitTests --filter-class '*GrpcErrorMapping*'`
-- interceptor test proving exception shielding, auth rejection, and metric emission on the new method: `dotnet test --project tests/Orders.UnitTests --filter-class '*Interceptor*'`
+- transport test proving auth rejection and exception shielding on the new method: `dotnet test --project tests/Orders.UnitTests --filter-class '*OrdersGrpcServiceTests'`
 - Core unit test for the new behavior plus a cancellation test: `dotnet test --project tests/Orders.UnitTests --filter-class '*<Method>*'`
-- `grpcurl -plaintext -proto api/orders/v1/orders.proto -d '{...}' localhost:<port> orders.v1.Orders/<Method>` smoke call against a locally run host
+- `grpcurl -plaintext -proto api/orders/v1/orders.proto -d '{...}' localhost:<port> orders.v1.OrdersService/<Method>` smoke call against a locally run host
 - run `pwsh ./verify.ps1`
 
 Governing doc: [grpc-services.md](../services/grpc-services.md). The HTTP analog is [add-http-endpoint.md](add-http-endpoint.md). If the method calls another service, see [add-external-client.md](add-external-client.md). To retire an RPC or field, see [deprecate-and-remove-contract.md](deprecate-and-remove-contract.md).

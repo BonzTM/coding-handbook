@@ -39,10 +39,9 @@ src/Orders.Grpc.Api/           transport host
                                BadRequest details (mapped once, at the boundary)
   Grpc/RpcDeadlineGuard.cs     server-side ceiling when the client sends no
                                deadline
-  Grpc/Interceptors/           the pinned chain: logging -> auth -> exception
-                               mapping
-  Auth/                        IAuthenticator seam: static-token (Auth:Enabled
-                               =true) or synthetic local-dev principal
+  Grpc/Interceptors/           exception mapping for all four call types
+  Middleware/                  one access record for each RPC
+  Auth/                        JWT validation, fallback policy, local-dev scheme
   Tls/                         config-gated TLS/mTLS: options trio validation,
                                PEM loading, CA-bundle client-cert validator
   Telemetry/                   AddServiceTelemetry() (OTel over OTLP), metrics
@@ -84,22 +83,13 @@ Configuration keys are documented in
 secret-free - it doubles as the `.env.example`); environment variables
 override it (`Section__Key`).
 
-## Interceptor chain (the order contract)
+## Pipeline
 
-Registration order = execution order
-([grpc-services.md](../../services/grpc-services.md)):
+`UseOrdersGrpcPipeline` sets the order ([grpc-services.md](../../services/grpc-services.md)):
 
-1. **`RequestLoggingInterceptor`** - outermost, so it records the status the
-   client actually saw; one line per RPC (method, code, duration, request id -
-   a well-formed inbound `x-request-id` is adopted, a malformed one replaced).
-2. **`AuthInterceptor`** - rejects before any handler work. Registered
-   globally so a future service is authenticated by default (fail closed);
-   health and reflection are the two documented exemptions.
-3. **`ExceptionMappingInterceptor`** - innermost: nothing unmapped escapes.
-   Everything above it observes a proper `RpcException`.
-
-Tracing is not an interceptor - OpenTelemetry's ASP.NET Core instrumentation
-already covers gRPC calls.
+1. `RpcAccessLogMiddleware` writes one record for each call, including a rejected one.
+2. ASP.NET Core authentication and the fallback authorization policy reject a call without a valid token. They cover all four call types.
+3. `ExceptionMappingInterceptor` maps every exception to a status. It overrides all four call types, and `InterceptorCoverageTests` proves it.
 
 ## Errors
 
@@ -149,14 +139,10 @@ probes it in-cluster).
 
 ## Security & identity
 
-- **Authentication** is a seam (`IAuthenticator`), config-gated exactly like
-  the keystone: `Auth:Enabled=true` wires a constant-time static-bearer-token
-  authenticator (the dependency-free reference implementation, mirroring the
-  Go module); `Auth:Enabled=false` (the committed local default) wires a
-  synthetic local-dev principal so the service boots offline. Production
-  swaps a JWT/JWKS validator in behind the same interface - the keystone
-  module shows that wiring end to end. The UNAUTHENTICATED message never says
-  which check failed; the reason is logged server-side.
+- **Authentication** uses the JwtBearer handler with the rules of
+  [platform/security.md](../../../platform/security.md#user-and-service-tokens).
+  `appsettings.Development.json` replaces it with a synthetic local principal.
+  The service refuses to start that way outside Development and Test.
 - **Authorization** lives in the domain: `OrderService` requires
   `orders.reader` / `orders.writer` roles on the `CallerPrincipal`, so the
   rules hold no matter which transport fronts the domain.

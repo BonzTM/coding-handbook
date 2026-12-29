@@ -16,9 +16,9 @@ api/orders/v1/
 src/Orders.Api/Grpc/
   OrdersGrpcService.cs
   Interceptors/
-    RequestLoggingInterceptor.cs
-    AuthInterceptor.cs
     ExceptionMappingInterceptor.cs
+src/Orders.Api/Middleware/
+  RpcAccessLogMiddleware.cs
 ```
 
 - Always version the proto package and directory, even at `v1`:
@@ -70,20 +70,25 @@ public sealed class OrdersGrpcService(IOrderService orders) : OrdersService.Orde
 }
 ```
 
-- Interceptors own cross-cutting behavior. Registration order is execution order — the first registered interceptor is the outermost. Pin the order and keep it stable:
+- Authenticate and authorize with ASP.NET Core, not with an interceptor. `AddJwtBearer` plus the fallback policy runs before the gRPC layer. It covers all four call types and every service that you map later. The wiring is the same as for HTTP ([../operations/security.md](../operations/security.md)).
+- Write the access log in middleware outside authentication, so that a rejected call has a record.
+- Use an interceptor only for exception mapping:
 
 ```csharp
-builder.Services.AddGrpc(options =>
-{
-    // Registration order = execution order. Outermost first.
-    options.Interceptors.Add<RequestLoggingInterceptor>();   // observes the final mapped status
-    options.Interceptors.Add<AuthInterceptor>();             // rejects before any handler work
-    options.Interceptors.Add<ExceptionMappingInterceptor>(); // innermost: nothing unmapped escapes
-});
+builder.Services.AddGrpc(options => options.Interceptors.Add<ExceptionMappingInterceptor>());
+
+app.UseMiddleware<RpcAccessLogMiddleware>();
+app.UseAuthentication();
+app.UseAuthorization();
+app.MapGrpcService<OrdersGrpcService>();
+app.MapGrpcHealthChecksService().AllowAnonymous();
 ```
 
-  Logging sits outermost so it records the status the client actually saw; exception mapping sits innermost so every interceptor above it observes a proper `RpcException`, not a raw domain exception. Tracing is not an interceptor — OpenTelemetry's ASP.NET Core instrumentation already covers gRPC calls ([../operations/observability.md](../operations/observability.md)).
-  A global `AuthInterceptor` also intercepts the health and reflection services — which must serve without credentials (the kubelet and `grpcurl` do not authenticate). Exempt exactly those service prefixes (`/grpc.health.v1.Health/`, `/grpc.reflection.`) inside the interceptor, fail-closed for everything else; see the reference implementation in [../reference/examplegrpc/](../reference/examplegrpc/).
+WARNING: The base `Interceptor` passes a call through when you do not override its call type. An interceptor that overrides only the unary handler does nothing for the other three.
+
+- Override all four server handlers in every interceptor. [InterceptorCoverageTests](../reference/examplegrpc/tests/Orders.Grpc.UnitTests/Grpc/InterceptorCoverageTests.cs) lists the call types by reflection and fails when one is missing.
+- Mark health and reflection `AllowAnonymous`. The kubelet and `grpcurl` send no token.
+- Tracing is not an interceptor. The ASP.NET Core instrumentation covers gRPC calls ([../operations/observability.md](../operations/observability.md)).
 - Deadlines: clients set them, servers respect them. `context.CancellationToken` fires on client cancellation *and* deadline expiry — pass it through every Core and I/O call ([../foundations/cancellation-and-async.md](../foundations/cancellation-and-async.md)). For service-to-service fan-out, register clients through the gRPC client factory with `EnableCallContextPropagation()` so the inbound deadline and cancellation flow to outbound calls automatically. Servers still protect themselves from unbounded work; a missing client deadline is not permission to run forever.
 - Expose the gRPC health service for deployability, and reflection so `grpcurl` works without local protos:
 
@@ -92,8 +97,8 @@ builder.Services.AddGrpcHealthChecks();
 builder.Services.AddGrpcReflection();
 
 app.MapGrpcService<OrdersGrpcService>();
-app.MapGrpcHealthChecksService();
-app.MapGrpcReflectionService(); // internal services; config-gate off at public edges
+app.MapGrpcHealthChecksService().AllowAnonymous();
+app.MapGrpcReflectionService().AllowAnonymous(); // internal services; config-gate off at public edges
 ```
 
   `AddGrpcHealthChecks` reuses the same `Microsoft.Extensions.Diagnostics.HealthChecks` registrations as `/livez` and `/readyz` — one set of checks, two transports. Register at least one check (a trivial `"self"` check for a dependency-free service): with zero registrations the HTTP endpoints return `200` but the gRPC health service answers `UNKNOWN`, not `SERVING`.
@@ -164,7 +169,7 @@ builder.WebHost.ConfigureKestrel(kestrel =>
 ```
 
   Validate the trio together at startup: a client-CA path without a server cert/key is a config error, not a warning. If a mesh (Istio/Linkerd) already provides mutual TLS at the sidecar, do not double-terminate — run the listener as plaintext HTTP/2 *inside* the pod (`Protocols: Http2` on an `http://` URL) and let the mesh own the edge.
-- Keep it config-gated: no certificate configured selects the insecure local/dev listener so the service boots offline — the same gating pattern as auth and tracing. Options validation with `ValidateOnStart` enforces the invariants ([../foundations/configuration.md](../foundations/configuration.md)).
+- Without a certificate, the listener is plaintext. Startup must refuse that outside Development and Test, unless an explicit setting says that a mesh encrypts the traffic. Options validation with `ValidateOnStart` enforces this ([../foundations/configuration.md](../foundations/configuration.md)).
 
 ## Common Mistakes And Forbidden Patterns
 
@@ -173,7 +178,8 @@ builder.WebHost.ConfigureKestrel(kestrel =>
 - committing or hand-editing code generated into `obj/`, or generating with an ad-hoc local `protoc` instead of the `Protobuf` build items
 - returning raw internal errors to clients, or letting unmapped exceptions surface as `Unknown`
 - ignoring `context.CancellationToken` — Core calls that outlive the client's deadline
-- interceptor order left to whoever registered last, instead of the pinned logging → auth → exception-mapping contract
+- authentication, authorization or access logs in an interceptor
+- an interceptor that does not override all four server call types
 - proto files that mirror database tables instead of transport contracts
 - flattening a field-validation failure into a bare `InvalidArgument` message with no `google.rpc.BadRequest` detail, so clients cannot map errors to fields
 - building `Google.Rpc` detail types inside Core instead of at the transport boundary, coupling domain logic to the wire format
@@ -183,6 +189,7 @@ builder.WebHost.ConfigureKestrel(kestrel =>
 ## Verification And Proof
 
 - `dotnet build` regenerates stubs from `api/` protos — a stale or hand-edited contract cannot survive the gate; run `pwsh ./verify.ps1` (restore (locked), format-check, build (warnings-as-errors), test, audit)
+- a deny test for each call type, on a service without its own authorization metadata ([CallTypeSecurityTests](../reference/examplegrpc/tests/Orders.Grpc.UnitTests/Transport/CallTypeSecurityTests.cs))
 - service tests for status mapping and interceptor behavior, in-proc via `WebApplicationFactory` with a `GrpcChannel` ([../quality/testing.md](../quality/testing.md))
 - a test that asserts a validation failure returns `InvalidArgument` *and* a `google.rpc.BadRequest` detail with the expected `{field, description}` violations — decode the detail with `GetRpcStatus()`/`GetDetail<BadRequest>()`, do not match the message string
 - a TLS/mTLS test: the server rejects a missing/invalid client cert when a client CA is configured, and startup fails when a configured key pair cannot load
