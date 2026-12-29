@@ -32,3 +32,11 @@ it("rejects a malformed deep-link parameter without requesting it", async () => 
     "The widget address is invalid",
   );
 });
+
+it("says that an unknown page does not exist", async () => {
+  renderApp("/nope");
+
+  expect(
+    await screen.findByRole("heading", { name: "Page not found" }),
+  ).toBeVisible();
+});
