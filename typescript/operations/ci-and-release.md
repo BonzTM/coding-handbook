@@ -36,7 +36,7 @@ Run the same gate locally and in CI. Then release the artifact that passed it.
 The [operations contract](../../platform/operations.md#release-evidence) owns the evidence. Copy [the release workflow](../templates/github-workflows-release.yml).
 
 - Release only a commit that passed both suites. `release-version.mjs` compares the tag with the package version.
-- In a suite, follow the comments at the top of the workflow and the [suite rules](../../platform/suite.md#ci-and-release).
+- In a suite, create the service with `new-project.mjs --suite`. It sets the tag filter, the folder and the image name of the [suite rules](../../platform/suite.md#ci-and-release).
 - **Image:** build once, push by digest, scan, attest, then add the version tag. A failed scan leaves no tag. Promote the digest through a controlled stage with smoke tests and a condition that stops it.
 - **Package:** inspect `npm pack` and install the file in a clean consumer. Then publish as [security.md](security.md#dependencies) describes.
 - The `image` job runs in the environment `release`, and the `package` job in `npm`. Create both with a rule for the release tags, and with a reviewer when the project has a second maintainer. A pull request from a fork never reaches it. Publish and deploy actions leave an audit trail.
