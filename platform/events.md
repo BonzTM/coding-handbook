@@ -6,7 +6,7 @@ The shape and delivery rules of every message between services.
 
 ### Envelope
 
-Use [CloudEvents 1.0](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md) in structured JSON mode.
+Use [CloudEvents 1.0](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md) in structured JSON mode, with content type `application/cloudevents+json`.
 
 | Attribute | Rule |
 |---|---|
@@ -46,8 +46,9 @@ Acknowledge a message only after its result is durable. A durable result is a co
 
 ### Retry And Dead Letters
 
-- Make five attempts in total. Use exponential backoff from 100 ms to 30 s with full jitter.
-- A timeout of one attempt counts as an attempt. Process shutdown does not.
+- Make five attempts in total. The four waits have ceilings of 1, 4, 16 and 60 seconds, with full jitter. A short database restart must not dead-letter the queue.
+- Use the delayed redelivery of the broker. Do not hold the message in a sleep.
+- One attempt has a timeout of 10 seconds. A timeout counts as an attempt. Process shutdown does not.
 - Dead-letter classes are `invalid` (cannot parse or validate), `permanent` (a domain rule rejects it) and `exhausted` (no attempts left).
 - `invalid` and `permanent` go to the dead-letter store at once.
 - Alert on dead-letter depth. Every service has a documented redrive command.

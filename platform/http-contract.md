@@ -11,6 +11,7 @@ The shape of every JSON API in the suite.
 - Identifiers are strings. The server creates them as UUIDv7.
 - Enum values are lowercase strings. Use `snake_case` for more than one word.
 - Money is an object: `{"amountMinor": 1999, "currency": "USD"}`. `amountMinor` is an integer in the minor unit of the ISO 4217 currency. Never send money as a JSON decimal.
+- Send an integer above 9007199254740991 (2^53 - 1) as a string.
 - Emit every documented property. Use `null` for "known to be empty". Use `[]`, not `null`, for an empty list.
 
 ### Unknown Properties
@@ -20,7 +21,7 @@ The shape of every JSON API in the suite.
 
 ### Errors
 
-Every failure uses [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html) with `Content-Type: application/problem+json`. This includes unmatched routes, wrong methods, malformed JSON and unhandled errors.
+Every failure that the application produces uses [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html) with `Content-Type: application/problem+json`. This includes unmatched routes, wrong methods, malformed JSON and unhandled errors. The HTTP parser answers malformed HTTP itself.
 
 | Member | Rule |
 |---|---|
@@ -28,28 +29,35 @@ Every failure uses [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html) with 
 | `title` | short, fixed text for this type |
 | `status` | same as the HTTP status |
 | `detail` | safe text for this occurrence. Never include an internal type name, SQL or a stack trace. |
-| `code` | stable `snake_case` value. Clients branch on this member. |
+| `code` | stable `snake_case` value from the table below, or a domain code of the service. Clients branch on this member. |
 | `requestId` | same value as the `X-Request-Id` response header |
-| `errors` | validation failures only: `[{"field": "items.0.quantity", "code": "out_of_range", "message": "..."}]`. `field` is the JSON path as the client sent it. |
+| `errors` | validation failures only: `[{"field": "items.0.quantity", "code": "out_of_range", "message": "..."}]`. `field` is the JSON path as the client sent it. `code` is `required`, `invalid_type`, `invalid_format`, `out_of_range`, `too_short`, `too_long`, `not_allowed` or `unknown_field`. Translate the names of the validation library to these. |
 
-| Condition | Status |
-|---|---|
-| malformed JSON, wrong type, unknown property, missing property, value out of range | 400 |
-| no token or invalid token | 401 |
-| valid token without permission | 403 |
-| resource absent, or owned by another tenant | 404 |
-| conflict with current state, or idempotency key still in progress | 409 |
-| body over the limit | 413 |
-| valid shape that breaks a domain rule, or idempotency key reused with a different body | 422 |
-| rate limit | 429 with `Retry-After` |
-| unhandled error | 500 |
-| required dependency unavailable | 503 |
-| request deadline exceeded | 504 |
+| Condition | Status | `code` |
+|---|---|---|
+| malformed JSON | 400 | `malformed_request` |
+| wrong type, unknown property, missing property, value out of range | 400 | `validation_failed` |
+| idempotency key missing or invalid | 400 | `idempotency_key_invalid` |
+| no token or invalid token | 401 | `unauthenticated` |
+| valid token without permission | 403 | `forbidden` |
+| resource or route absent, or resource owned by another tenant | 404 | `not_found` |
+| method not supported on the route | 405 with `Allow` | `method_not_allowed` |
+| conflict with current state | 409 | `conflict` or a domain code |
+| stale `expectedVersion` | 409 | `version_conflict` |
+| idempotency key still in progress | 409 with `Retry-After` | `idempotency_in_progress` |
+| body over the limit | 413 | `payload_too_large` |
+| content type not supported | 415 | `unsupported_media_type` |
+| valid shape that breaks a domain rule | 422 | a domain code |
+| idempotency key reused with a different body | 422 | `idempotency_key_reused` |
+| rate limit | 429 with `Retry-After` | `rate_limited` |
+| unhandled error | 500 | `internal_error` |
+| required dependency unavailable | 503 | `dependency_unavailable` |
+| request deadline exceeded | 504 | `deadline_exceeded` |
 
 ### Lists
 
-- Response: `{"items": [...], "nextCursor": "..."}`. `nextCursor` is `null` on the last page.
-- Query: `pageSize` and `cursor`. The default page size is 20. The maximum is 100. Clamp a larger value.
+- Response: `{"items": [...], "nextCursor": "..."}`. `nextCursor` is a string, or `null` on the last page.
+- Query: `pageSize` and `cursor`. The default page size is 20. The maximum is 100. Clamp a larger value. A value below 1 or not a number returns 400.
 - A cursor is opaque and stable under inserts. Do not use offsets.
 
 ### Versions And Compatibility
@@ -63,12 +71,13 @@ Every failure uses [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457.html) with 
 
 A `POST` that creates something or starts work requires `Idempotency-Key`. The semantics follow [draft-ietf-httpapi-idempotency-key-header](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/), which is an Internet-Draft, not an RFC.
 
-- The key is 1 to 128 characters. A missing or longer key returns 400.
-- Scope the key to tenant, operation and key.
+- The key matches `^[A-Za-z0-9._:-]{1,128}$`. The draft defines a quoted string. This suite sends the value without quotes.
+- Scope the record to tenant, `sub`, operation and key. Another user must not receive the stored response.
 - Apply the body limit before you read the body to hash it.
-- Claim the key, write the change and store the response in **one database transaction**. If the transaction rolls back, the claim disappears and a retry can succeed.
+- Use **one database transaction** for the claim, the change and the stored response. If it rolls back, the claim disappears and a retry can succeed.
+- At the start of the transaction, take `pg_try_advisory_xact_lock` on a hash of the scope. If it returns false, return 409. Without the lock, a duplicate `INSERT` waits for the first transaction and never reports "in progress".
 - Return the stored status and body on a replay. Add `Idempotency-Replayed: true`.
-- Never store a 5xx response or a cancelled request. The client must be able to retry.
+- Store only a 2xx response. After any other result or a cancelled request, the client can retry with the same key.
 - Keep records for 24 hours.
 
 ### Concurrent Updates
@@ -80,12 +89,12 @@ Responses for mutable resources carry an integer `version`. An update sends `exp
 - `X-Request-Id`: accept `^[A-Za-z0-9._-]{1,64}$`. Replace anything else with a new value. Always return it.
 - `traceparent`: accept and propagate [W3C Trace Context](https://www.w3.org/TR/trace-context/).
 - Every response sets `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. Authenticated responses set `Cache-Control: no-store`.
-- The default body limit is 1 MiB. It applies to all middleware and handlers that read the body.
+- The default body limit is 1 MiB. It applies when the body is read, in all middleware and handlers. An oversized request without a valid token therefore gets 401.
 - The default server-side request deadline is 10 seconds.
 
 ### Middleware Order
 
-From outside to inside: request ID, access log and metrics, panic or exception recovery, security headers, body limit, deadline, authentication, rate limit, authorization, idempotency, handler. An error response at any layer therefore has a request ID, a log record and a metric.
+From outside to inside: request ID, security headers, access log and metrics, panic or exception recovery, body limit, deadline, authentication, rate limit, authorization, idempotency, handler. An error response at any layer therefore has a request ID, the security headers, a log record and a metric. Write the security headers when the response starts, because some frameworks clear headers when they handle an exception.
 
 ## Common Mistakes And Forbidden Patterns
 
@@ -98,6 +107,7 @@ From outside to inside: request ID, access log and metrics, panic or exception r
 ## Verification And Proof
 
 - Compare a real error, validation error and list response with [the fixtures](fixtures/README.md).
-- Test an unmatched route, a wrong method, malformed JSON and an unhandled error.
+- Test an unmatched route, a wrong method, malformed JSON and an unhandled error. Confirm the request ID and security headers on each.
 - Send a body over the limit to the route that has idempotency. Confirm 413 and bounded memory.
+- Send two requests with the same key at the same time. Confirm one effect and one 409.
 - Cancel a request in progress, then retry with the same key. Confirm that the retry succeeds.

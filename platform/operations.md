@@ -15,6 +15,9 @@ Write one JSON object per line to standard output.
 | `message` | fixed text. Put values in fields. |
 | `service`, `version`, `environment` | on every record |
 | `request_id` | on every record for a request |
+| `http_method`, `http_route`, `http_status`, `duration_ms` | on the access record |
+| `error_type`, `error_message`, `error_stack` | on an error record |
+| `stream` | `audit` on [audit records](security.md#audit). Absent on others. |
 | `trace_id`, `span_id` | when a span is active. The [OpenTelemetry specification](https://opentelemetry.io/docs/specs/otel/compatibility/logging_trace_context/) defines these names. |
 
 - Field names use `snake_case`.
@@ -26,7 +29,7 @@ Write one JSON object per line to standard output.
 
 - Use the OpenTelemetry API and [semantic conventions](https://opentelemetry.io/docs/specs/semconv/). HTTP servers emit `http.server.request.duration` in seconds with `http.request.method`, `http.route` and `http.response.status_code`.
 - Export with OTLP to a collector. The collector forwards to the metrics store. An application does not expose `/metrics`.
-- Count every request, including 401, 404, 429 and 500.
+- Count every request, including 401, 404, 429 and 500. Do not count probes.
 - Name a custom metric `<domain>.<noun>.<measure>`, with a UCUM unit.
 - Never use an identifier, email address or raw path as an attribute.
 
@@ -40,7 +43,7 @@ Write one JSON object per line to standard output.
 
 | Purpose | Name |
 |---|---|
-| environment | `APP_ENV`: `development`, `test` or `production` |
+| environment | `APP_ENV`: any lowercase name. The default is `production`. Only `development` and `test` relax a security rule. |
 | listener | `HTTP_HOST`, `HTTP_PORT`, `GRPC_PORT` |
 | database | `DATABASE_URL` |
 | log level | `LOG_LEVEL` |
@@ -48,6 +51,8 @@ Write one JSON object per line to standard output.
 | telemetry | the [standard `OTEL_*` variables](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/), including `OTEL_SERVICE_NAME` and `OTEL_EXPORTER_OTLP_ENDPOINT` |
 
 - C# keeps the names of the .NET configuration system, for example `ASPNETCORE_ENVIRONMENT`, `ConnectionStrings__Default` and `Auth__Authority`. The meaning is the same.
+- Node.js also needs `NODE_ENV=production` outside development, because libraries read it.
+- If `OTEL_EXPORTER_OTLP_ENDPOINT` is not set, export nothing. Do not use the localhost default of the SDK.
 - A duration name or value states its unit.
 - An invalid or missing required value stops the start with a clear message.
 
@@ -60,6 +65,7 @@ HTTP uses 8080. gRPC uses 9090. A container binds to `0.0.0.0`, and the manifest
 - `/livez` shows that the process can answer. It checks no dependency.
 - `/readyz` returns 503 during startup, during drain, and while a dependency that every request needs is unavailable. Bound the check to one second and cache it briefly.
 - The status code is the contract. The body is not.
+- Probes skip authentication, rate limits, the access log and request metrics.
 
 ### Deadlines
 

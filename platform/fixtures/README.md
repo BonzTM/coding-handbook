@@ -8,7 +8,7 @@ One example of each shared shape. Treat these files as the contract.
 | `problem-validation.json` | error body with field failures | [http-contract.md](../http-contract.md#errors) |
 | `page.json` | list response | [http-contract.md](../http-contract.md#lists) |
 | `event.json` | event envelope | [events.md](../events.md#envelope) |
-| `log-record.json` | one log line for a request | [operations.md](../operations.md#logs) |
+| `log-record.json` | the access record of one request | [operations.md](../operations.md#logs) |
 | `access-token-claims.json` | access token payload | [security.md](../security.md#user-and-service-tokens) |
 
 ## Use In A Reference

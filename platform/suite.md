@@ -22,6 +22,7 @@ AGENTS.md               routes to each service and to this handbook
 ```
 
 - Each directory under `services/` is a complete project from its language handbook, with its own lockfile and gate. "Repository root" in a language handbook means this directory.
+- A repository with one service keeps its contracts in `api/`, with the same content as `contracts/`.
 - Services share contracts, not code. Do not import one service from another.
 - Use separate repositories when teams, access rules or release cycles differ. Then publish `contracts/` as a versioned package.
 
@@ -56,6 +57,7 @@ Start with one deployable. Split when a part needs its own scaling, failure isol
 ### Local Development
 
 - `docker compose up --wait` starts the suite with databases, broker, identity provider and collector.
+- Every long-running service has a healthcheck. Each migration job has a dependant with `condition: service_completed_successfully`. Without one, `--wait` fails when the job exits.
 - Inside the network, every service listens on its standard port. On the host, assign ports in one table in the root README: 8080, 8081, 8082 for services, 5432 for PostgreSQL.
 - A developer can run one service from source against the rest in containers.
 - Local authentication uses a local identity provider with test users. It does not use the authentication switch.
@@ -74,7 +76,7 @@ Keep end-to-end tests few. A failure that a contract test can find belongs in a 
 
 - Select jobs by path. A change in `contracts/` runs every user of that contract.
 - One required status job summarizes the selected jobs.
-- Release each service on its own version. Tag it `<service>/v<semver>`.
+- Release each service on its own version. Tag it `<service>/v<semver>`. Change the tag filter of the release workflow from `v*` to `<service>/v*`.
 
 ### Deploy Order
 

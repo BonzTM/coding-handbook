@@ -7,7 +7,7 @@ Authentication, authorization and tenancy for every service.
 ### Secure Start
 
 - Authentication is on by default.
-- A service refuses to start when authentication is off and the environment is not `development` or `test`.
+- A service refuses to start when authentication is off and the environment is not `development` or `test`. Every other name, for example `staging`, has the rules of production.
 - If the environment setting is absent, the service treats it as `production`.
 - The local development principal exists only when authentication is off.
 
@@ -21,14 +21,14 @@ Validate all of these. Reject the token if one fails.
 |---|---|
 | signature | key from the provider's JWKS, selected by `kid` |
 | `alg` | fixed allowlist, by default `RS256` and `ES256`. Never `none`. Never take the choice from the token. |
-| `typ` | `at+jwt`. If the provider cannot send it, record an ADR and separate access tokens from ID tokens by audience. |
+| `typ` | `at+jwt` or `application/at+jwt`. If the provider cannot send it, record an ADR and separate access tokens from ID tokens by audience. |
 | `iss` | exact match |
 | `aud` | contains this service |
 | `exp`, `nbf` | current time, with at most 60 seconds of clock skew |
 | `sub`, `tenant_id` | present and not empty |
 
 - Cache the JWKS. Refresh it on an unknown `kid`, at most once per minute.
-- A provider outage must not stop validation with cached keys.
+- A provider outage must not stop validation with cached keys. Set the cache lifetime of the library to at least 24 hours, because common defaults are minutes.
 - Report "not ready" until the first JWKS fetch succeeds.
 - Return 401 for every failure. Do not say which check failed.
 
@@ -37,19 +37,21 @@ Validate all of these. Reject the token if one fails.
 - `sub` identifies the caller. `tenant_id` identifies the tenant. `roles` is an array of strings.
 - A role is `<resource>.<action>`, for example `orders.reader` and `orders.writer`.
 - Authorization denies by default. Check it at the use-case boundary, not only in the route.
-- Take the tenant from the token only. Never take it from a path, query, header or body.
+- For a request, take the tenant from the token only. Never take it from a path, query, header or body.
+- For an event, take the tenant from the `tenantid` attribute.
 - Every query on tenant data filters by tenant. A resource of another tenant returns 404.
 
 ### Service-To-Service
 
 - Each service has its own identity. It gets a token with the client credentials grant and the audience of the called service.
+- A service requests one token for each tenant that it acts for. The provider sets `tenant_id`. A role that crosses tenants needs an ADR.
 - To act for a user, exchange the user's token with [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html). Do not forward a token whose audience is another service.
 - Do not use a shared static token.
 - Network location is not authentication.
 
 ### Browsers
 
-- A browser application uses a backend-for-frontend. The backend holds the tokens. The browser holds an `HttpOnly`, `Secure`, `SameSite=Lax` session cookie with the `__Host-` prefix.
+- A browser application calls only its own origin and uses a backend-for-frontend. The backend holds the tokens. The browser holds an `HttpOnly`, `Secure`, `SameSite=Lax` session cookie with the `__Host-` prefix.
 - Do not store tokens in `localStorage` or `sessionStorage`.
 - State-changing requests need CSRF protection.
 - CORS is off by default. If it is necessary, use an exact origin allowlist.
@@ -63,8 +65,9 @@ Validate all of these. Reject the token if one fails.
 ### Audit
 
 - Record authentication failures, authorization denials and changes to data, permissions or configuration.
-- Fields: `timestamp`, `actor`, `tenant`, `action`, `resource`, `result` (`success`, `failure`, `denied`), `request_id`.
-- Write to a separate stream. The application log level must not affect it.
+- Add the fields `actor`, `tenant`, `action`, `resource`, `result` (`success`, `failure`, `denied`).
+- Write the records to standard output in the [log format](operations.md#logs) with `"stream": "audit"`. The platform routes them by that field.
+- Use a logger that the application log level does not affect.
 
 ## Common Mistakes And Forbidden Patterns
 

@@ -25,6 +25,7 @@ No check compared one language with another.
 | Events | CloudEvents 1.0 | published standard; Go and C# already used its names |
 | Logs | `snake_case` with `trace_id` and `span_id` | names from the OpenTelemetry specification |
 | Metrics | OpenTelemetry with OTLP | one pipeline for traces and metrics in all languages |
+| Idempotency | one transaction with an advisory lock | a separate claim can stay in progress after a crash and block retries for 24 hours |
 | Token claims | `sub`, `tenant_id`, `roles` | matches RFC 9068 style and Go |
 
 ## Alternatives
