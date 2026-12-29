@@ -26,6 +26,18 @@ CARGO_SQLX = PATH="$(dir $(SQLX)):$$PATH" cargo sqlx
 export CARGO_BUILD_WARNINGS := deny
 export RUSTDOCFLAGS := -D warnings
 
+# The queries are checked in a new database, which is dropped afterward. A changed
+# migration then cannot clash with an earlier run, and projects can share a server.
+define prepare
+@: $${DATABASE_URL:?set DATABASE_URL to a disposable PostgreSQL server}
+url="$${DATABASE_URL%%\?*}"; \
+export DATABASE_URL="$${url%/*}/sqlx_$$$$$${DATABASE_URL:$${#url}}"; \
+trap '$(CARGO_SQLX) database drop -y' EXIT; \
+$(CARGO_SQLX) database create; \
+(cd crates/service && $(CARGO_SQLX) migrate run); \
+$(CARGO_SQLX) prepare --workspace $(1) -- --all-targets --all-features
+endef
+
 .PHONY: help lock-check fmt fmt-check lint test doc deny build verify run test-db test-integration migration sqlx-prepare sqlx-check cover openapi openapi-breaking
 
 help: ## Show this help.
@@ -73,12 +85,10 @@ migration: $(SQLX) ## Create a migration: make migration NAME=add_colour
 	$(CARGO_SQLX) migrate add -r "$(NAME)" --source crates/service/migrations
 
 sqlx-prepare: $(SQLX) ## Refresh .sqlx after a query or schema change. Needs DATABASE_URL.
-	cd crates/service && $(CARGO_SQLX) migrate run
-	$(CARGO_SQLX) prepare --workspace -- --all-targets --all-features
+	$(call prepare,)
 
 sqlx-check: $(SQLX) ## Fail if .sqlx does not match the queries. Needs DATABASE_URL.
-	cd crates/service && $(CARGO_SQLX) migrate run
-	$(CARGO_SQLX) prepare --workspace --check -- --all-targets --all-features
+	$(call prepare,--check)
 
 openapi: ## Write api/openapi.json from the wire types.
 	UPDATE_OPENAPI=1 cargo test --locked --workspace --all-features openapi
