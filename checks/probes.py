@@ -157,7 +157,9 @@ def check_rust(domain: Path) -> None:
         root = Path(scratch) / "service"
         ignored = shutil.ignore_patterns("target", ".tools")
         shutil.copytree(domain / "reference/exampleservice", root, ignore=ignored)
-        source, manifest = (root / "crates/core" / name for name in ("src/ambient.rs", "Cargo.toml"))
+        source, manifest = (
+            root / "crates/core" / name for name in ("src/ambient.rs", "Cargo.toml")
+        )
         original = {file: file.read_text() for file in (source, manifest, root / "Cargo.lock")}
         for file, change, failure, command in (
             (source, "", "", clippy),

@@ -9,6 +9,7 @@ from checks.rust import compare_policy
 
 Commands = tuple[str, ...]
 
+
 @dataclass(frozen=True)
 class Suite:
     """Integration tests. A package has them when a file matches `glob` and contains `text`."""
@@ -17,6 +18,7 @@ class Suite:
     glob: str
     text: str
     variable: str = ""
+
 
 @dataclass(frozen=True)
 class UnitTests:
@@ -28,6 +30,7 @@ class UnitTests:
     prepare: Commands = ()
     """Commands that build, after `install`, what the runs share."""
 
+
 @dataclass(frozen=True)
 class Manifest:
     """A dependency manifest whose pins must match between the templates and the references."""
@@ -35,6 +38,7 @@ class Manifest:
     template: str
     reference: str
     pin: str
+
 
 @dataclass(frozen=True)
 class Repeats:
@@ -45,6 +49,7 @@ class Repeats:
     """The name, in which `{reference}` stands for the folder of the reference."""
     references: tuple[str, ...] = ()
     """The references that repeat the code. Without a list, every reference is compared."""
+
 
 @dataclass(frozen=True)
 class Generator:
@@ -57,6 +62,7 @@ class Generator:
     """The call. It names `{source}`, `{shape}` and the new folder `{project}`."""
     install: Mapping[str, str] = field(default_factory=dict)
     """The command between creation and gate for a shape. `*` is every other shape."""
+
 
 @dataclass(frozen=True)
 class Language:
@@ -103,6 +109,7 @@ class Language:
         for placeholder, value in self.values.items():
             text = text.replace(placeholder, value)
         return text
+
 
 GO = Language(
     gate="make verify",
