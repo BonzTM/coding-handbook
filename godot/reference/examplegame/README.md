@@ -12,9 +12,11 @@ GODOT=/path/to/godot ./verify.sh
 | Path | Shows |
 |---|---|
 | `verify.sh` | the whole gate: format, lint, import, script check, balance check, tests, full-disk test, export, `.pck` check, start of the exported game |
-| `tools/` | engine and GUT installers, script check, balance generator, SBOM and release packaging |
+| `tools/` | engine and GUT installers, script check, balance generator, save fixture, SBOM and release packaging |
 | `design/balance/enemies.csv` | the balance workbook export. `tools/generate_balance.gd` writes `data/enemies/*.tres` from it |
 | `persistence/`, `autoload/save_service.gd` | versioned JSON saves and settings with a verified write and a backup |
+| `autoload/pause_service.gd` | the one owner of the pause, which works in both states |
+| `localization/text.csv` | translation keys with plural forms and contexts |
 | `characters/goblin/` | a self-contained scene with typed signals |
 | `harvest/`, `test/fixtures/scenarios/` | rules without a scene, and a [scenario](../../quality/gameplay-harness.md) that a test replays from the start and from a snapshot |
 | `test/` | GUT tests in `unit/`, `integration/` and `full_disk/`. The gate runs `full_disk` with a file size limit |

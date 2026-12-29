@@ -1,0 +1,6 @@
+key,?plural,?context,en,de
+ENEMY_GOBLIN,,,Goblin,Goblin
+COINS,COINS_PLURAL,,%d coin,%d Münze
+,,,%d coins,%d Münzen
+CLOSE,,Actions,Close,Schließen
+CLOSE,,Distance,Near,Nah

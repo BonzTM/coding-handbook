@@ -69,6 +69,12 @@ func test_settings_round_trip_and_reject_bad_values() -> void:
 		assert_almost_eq(SaveService.load_settings(SETTINGS).master_volume, 0.8, 0.0001, bad)
 
 
+func test_settings_of_another_version_keep_their_valid_fields() -> void:
+	for text: String in ['{"version": 99, "master_volume": 0.25}', '{"master_volume": 0.25}']:
+		_put(SETTINGS, text)
+		assert_almost_eq(SaveService.load_settings(SETTINGS).master_volume, 0.25, 0.0001, text)
+
+
 func test_settings_file_cannot_run_code() -> void:
 	var source: String = "extends RefCounted\n\n\nfunc _init() -> void:\n\t%s\n"
 	source = source % 'FileAccess.open(\\"%s\\", FileAccess.WRITE)' % MARKER
