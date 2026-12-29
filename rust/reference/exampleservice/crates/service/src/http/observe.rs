@@ -170,3 +170,68 @@ fn method_label(method: &Method) -> &'static str {
         _ => "_OTHER",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::{fmt::Debug, sync::Mutex};
+
+    use opentelemetry::metrics::{MeterProvider, noop::NoopMeterProvider};
+    use tracing::{
+        Subscriber,
+        field::{Field, Visit},
+        span,
+    };
+    use tracing_subscriber::{Layer, layer::Context, prelude::*};
+
+    use super::*;
+
+    /// Keeps each attribute that a span records after it started. The `Debug`
+    /// form has quotes around a string.
+    #[derive(Clone, Default)]
+    struct Attributes(Arc<Mutex<Vec<(&'static str, String)>>>);
+
+    impl Visit for Attributes {
+        fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
+            let attribute = (field.name(), format!("{value:?}"));
+            self.0.lock().unwrap().push(attribute);
+        }
+    }
+
+    impl<S: Subscriber> Layer<S> for Attributes {
+        fn on_record(&self, _: &span::Id, values: &span::Record<'_>, _: Context<'_, S>) {
+            values.record(&mut self.clone());
+        }
+    }
+
+    /// The types are those of the semantic conventions. A router test cannot
+    /// check this, because a parallel test without a subscriber can disable the
+    /// span for all threads.
+    #[test]
+    fn a_failed_request_marks_its_span() {
+        let attributes = Attributes::default();
+        let subscriber = tracing_subscriber::registry().with(attributes.clone());
+        tracing::subscriber::with_default(subscriber, || {
+            let headers = HeaderMap::new();
+            let id = RequestId::from_headers(&headers);
+            drop(RequestRecord {
+                metrics: Metrics::new(&NoopMeterProvider::new().meter("test")),
+                span: request_span(&headers, "GET", None, &id),
+                method: "GET",
+                route: None,
+                started: Instant::now(),
+                status: 503,
+            });
+        });
+        let attributes = attributes.0.lock().unwrap();
+        for (name, value) in [
+            ("http.response.status_code", "503"),
+            ("error.type", "\"503\""),
+            ("otel.status_code", "\"ERROR\""),
+        ] {
+            assert!(
+                attributes.contains(&(name, value.to_owned())),
+                "{attributes:?}"
+            );
+        }
+    }
+}

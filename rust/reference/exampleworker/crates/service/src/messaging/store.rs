@@ -26,8 +26,10 @@ pub enum Attempt {
 /// What a finished attempt did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Applied {
-    /// The event changed the catalog, or was older than what the catalog has.
+    /// The event changed the catalog.
     Processed,
+    /// The catalog has a newer version, so nothing changed.
+    Outdated,
     /// Another delivery of the event was applied meanwhile.
     Duplicate,
 }

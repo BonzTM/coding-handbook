@@ -179,6 +179,40 @@ async fn a_key_in_use_reports_in_progress_at_once(pool: PgPool) {
     assert!(matches!(created, Ok(CreateOutcome::Created(_))));
 }
 
+/// The client goes away, or its request reaches the time limit. The key must be
+/// free for its next attempt.
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_cancelled_create_can_be_repeated_with_its_key(pool: PgPool) {
+    let service = service(pool.clone());
+    let mut blocker = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE widgets IN EXCLUSIVE MODE")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let (limit, both) = (Duration::from_millis(200), caller("t1"));
+    let cancelled = create(&service, &both, "One", "k1");
+    assert!(tokio::time::timeout(limit, cancelled).await.is_err());
+    blocker.rollback().await.unwrap();
+
+    // The server ends the abandoned statement on its own.
+    let repeated = async {
+        loop {
+            match create(&service, &both, "One", "k1").await {
+                Err(WidgetError::InProgress) => tokio::time::sleep(Duration::from_millis(10)).await,
+                outcome => return outcome,
+            }
+        }
+    };
+    let repeated = tokio::time::timeout(Duration::from_secs(5), repeated).await;
+    assert!(matches!(repeated, Ok(Ok(CreateOutcome::Created(_)))));
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM widgets")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 1);
+}
+
 #[sqlx::test]
 #[ignore = "needs DATABASE_URL"]
 async fn pages_cover_ties_without_overlap(pool: PgPool) {

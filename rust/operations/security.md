@@ -80,6 +80,8 @@ Every build script and procedural macro runs code on your machine and in CI. Tre
 
 [`http/audit.rs`](../reference/exampleservice/crates/service/src/http/audit.rs) derives a record from the response: one for each write, each denial, and each request without a valid token. A new route is covered without code in its handler. In gRPC, a method is audited unless the contract marks it with `NO_SIDE_EFFECTS`.
 
+A worker writes one record for each event that changes data. The producer of the event is the `source` and the `actor`. An attempt that was cut off gets the result `unknown`. See [`consumer.rs`](../reference/exampleworker/crates/service/src/messaging/consumer.rs).
+
 - The record is written in `Drop`. A write that a timeout or a disconnect cuts short therefore gets the result `unknown`. It may have committed.
 - `LOG_LEVEL` does not affect it.
 - Record reads only where a regulation asks for it.

@@ -95,7 +95,8 @@ async fn concurrent_events_of_one_widget_end_in_the_newest_version(pool: PgPool)
         })
         .collect();
     for attempt in attempts {
-        assert_eq!(attempt.await.unwrap().unwrap(), Applied::Processed);
+        // The older one changes nothing when it comes last.
+        assert_ne!(attempt.await.unwrap().unwrap(), Applied::Duplicate);
     }
     let entry: (i64, String) = sqlx::query_as("SELECT version, name FROM catalog_entries")
         .fetch_one(&pool)
@@ -240,6 +241,9 @@ async fn a_redrive_leaves_other_consumers_alone(pool: PgPool) {
     let other = "INSERT INTO inbox_events (consumer, source, id, attempts, settled_at)
                  VALUES ('billing', '/widgets', 'e1', 1, now())";
     sqlx::query(other).execute(&pool).await.unwrap();
+    let key = event(&created("e1", "e1", 1, "One")).key;
+    let first = store.begin_attempt(&key).await.unwrap();
+    assert_eq!(first, Attempt::Number(1), "each consumer counts for itself");
     park(&store, "e1").await;
     store.redrive(TEN, &broker).await.unwrap();
     let left = "SELECT count(*) FROM inbox_events WHERE consumer = 'billing'";

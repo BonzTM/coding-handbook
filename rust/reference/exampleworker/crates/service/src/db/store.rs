@@ -107,14 +107,16 @@ impl EventStore for PgStore {
         }
         lock_widget(&mut tx, event).await?;
         let current = find_entry(&mut tx, event).await?;
-        if let Decision::Store(entry, announcement) =
-            exampleworker_core::decide(current.as_ref(), event)?
-        {
+        let decision = exampleworker_core::decide(current.as_ref(), event)?;
+        let applied = if let Decision::Store(entry, announcement) = decision {
             store_entry(&mut tx, event, &entry).await?;
             announce(&mut tx, event, &announcement).await?;
-        }
+            Applied::Processed
+        } else {
+            Applied::Outdated
+        };
         tx.commit().await.map_err(failed)?;
-        Ok(Applied::Processed)
+        Ok(applied)
     }
 
     async fn park(&self, letter: &DeadLetter) -> Result<(), StoreError> {
