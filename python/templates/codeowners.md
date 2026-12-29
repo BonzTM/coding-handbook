@@ -1,17 +1,11 @@
-# Destination: .github/CODEOWNERS. Replace every <owner> and <app>.
-# Last matching pattern wins; order general to specific.
-*                           <@org/team-platform>
-/src/<app>/core/            <@org/team-domain>
-/src/<app>/api/             <@org/team-api>
-/src/<app>/clients/         <@org/team-integrations>
-/src/<app>/db/              <@org/team-data>
-/src/<app>/workers/         <@org/team-messaging>
-/src/<app>/telemetry/       <@org/team-observability>
-/alembic/                   <@org/team-data>
-/api/                       <@org/team-api>
-/.github/                   <@org/team-platform>
-/Makefile                   <@org/team-platform>
-/pyproject.toml             <@org/team-platform>
-/uv.lock                    <@org/team-platform>
-/AGENTS.md                  <@org/team-platform>
-/README.md                  <@org/team-platform>
+# Destination: .github/CODEOWNERS. The last matching pattern wins.
+# With one maintainer, keep only the first rule.
+*                           <@owner>
+/src/<app>/core/            <@domain-owner>
+/src/<app>/db/              <@data-owner>
+/alembic/                   <@data-owner>
+/api/                       <@api-owner>
+/.github/                   <@platform-owner>
+/Dockerfile                 <@platform-owner>
+/k8s/                       <@platform-owner>
+/uv.lock                    <@platform-owner>

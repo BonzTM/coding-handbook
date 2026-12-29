@@ -1,50 +1,120 @@
-# Protected tag release. Destination: .github/workflows/release.yml.
-# Select exactly one artifact path with repository variables.
+# Destination: .github/workflows/release.yml. Keep one path: `image` for a service,
+# `build-package` and `publish-package` for a library. Delete the other.
+# In a suite repository, change the tag filter to "<service>/v*".
 name: release
 
 on:
   push:
     tags: ["v*"]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/<org>/<repo>
+
 jobs:
-  publish-python:
-    if: ${{ vars.PUBLISH_PYPI == 'true' }}
+  verify:
     runs-on: ubuntu-latest
-    environment: pypi
-    permissions:
-      contents: read
-      id-token: write
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          enable-cache: true
+          enable-cache: false
+      - name: Require the tag to equal the package version
+        run: test "${GITHUB_REF_NAME##*v}" = "$(uv version --short)"
       - run: make verify
-      - run: uv build --no-sources
-      - run: uv run --with ./dist/*.whl --no-project -- python -c "import <package>"
-      - run: uv publish
+      - run: make test-integration
 
-  publish-image:
-    if: ${{ vars.PUBLISH_IMAGE == 'true' }}
+  image:
+    needs: verify
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Push without a tag. The tag appears only after the scan passes.
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          build-args: |
+            VERSION=${{ github.ref_name }}
+            COMMIT=${{ github.sha }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          sbom: true
+          provenance: mode=max
+      - uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+      - name: Tag the scanned digest and record it
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          docker buildx imagetools create --tag "${IMAGE}:${GITHUB_REF_NAME}" "${IMAGE}@${DIGEST}"
+          echo "Deploy \`${IMAGE}@${DIGEST}\`" >> "${GITHUB_STEP_SUMMARY}"
+
+  build-package:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          enable-cache: true
-      - run: make verify
-      - name: Log in to ghcr.io
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-      - name: Build and push immutable release image
-        run: |
-          CREATED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          IMAGE="ghcr.io/<org>/<repo>:${GITHUB_REF_NAME}"
-          docker build \
-            --build-arg VERSION="${GITHUB_REF_NAME}" \
-            --build-arg COMMIT="${GITHUB_SHA}" \
-            --build-arg CREATED="${CREATED}" \
-            -t "${IMAGE}" .
-          docker push "${IMAGE}"
+          enable-cache: false
+      - run: uv build --no-sources
+      - run: uv run --isolated --no-project --with dist/*.whl python -c "import <app>"
+      - run: uv run --isolated --no-project --with dist/*.tar.gz python -c "import <app>"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+
+  # Only this job can publish. It runs no project code.
+  publish-package:
+    needs: build-package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      # Trusted Publishing. This action also creates the PEP 740 attestations.
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
