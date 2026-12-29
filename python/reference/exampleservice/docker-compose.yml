@@ -39,6 +39,7 @@ services:
       CATALOG_BASE_URL: http://catalog.invalid
       CATALOG_API_KEY: local-only
     mem_limit: 1g
+    read_only: true # as in the Kubernetes manifest
     ports:
       - "127.0.0.1:8080:8080"
     healthcheck:

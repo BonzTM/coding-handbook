@@ -1,5 +1,6 @@
 """One log format, with audit records that LOG_LEVEL cannot silence."""
 
+import asyncio
 import json
 import logging
 import logging.config
@@ -12,6 +13,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from exampleservice.config import Settings
 from exampleservice.context import request_id, source
 from exampleservice.core.audit import AuditEvent, AuditResult
+from exampleservice.core.models import Order
 from exampleservice.telemetry.audit import LogAuditSink
 from exampleservice.telemetry.logging import configure_logging
 from tests.conftest import Harness
@@ -118,3 +120,49 @@ def test_error_and_trace_fields_are_separate(
     assert "Traceback" in record["error_stack"]
     assert (len(record["trace_id"]), len(record["span_id"])) == (32, 16)
     assert record["object"] == "Settings"
+
+
+def test_exception_text_keeps_the_first_line_without_the_query_string(
+    settings: Settings, capsys: pytest.CaptureFixture[str]
+) -> None:
+    configure_logging(settings)
+    email = "jane@example.org"  # a variable, because a traceback shows the source line
+
+    try:
+        try:
+            raise ExceptionGroup("tasks", [ValueError(f"check failed\nDETAIL:  row ({email})")])
+        except ExceptionGroup as group:
+            raise RuntimeError(f"404 for https://c.example.com/v1?email={email}") from group
+    except RuntimeError:
+        logging.getLogger("exampleservice").exception("failed")
+
+    (record,) = _records(capsys)
+    assert record["error_message"] == "404 for https://c.example.com/v1"
+    assert "ValueError: check failed\n" in record["error_stack"]
+    assert record["error_stack"].index("ValueError") < record["error_stack"].index("RuntimeError")
+    assert "jane" not in json.dumps(record)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_requests_keep_their_own_request_id(
+    http: Harness, settings: Settings, capsys: pytest.CaptureFixture[str]
+) -> None:
+    configure_logging(settings)
+    both_inside = asyncio.Barrier(2)
+
+    async def wait_for_the_other(*_: object, **__: object) -> list[Order]:
+        await both_inside.wait()
+        return []
+
+    http.repository.list_newest = wait_for_the_other  # type: ignore[method-assign] # one seam
+    paths = ("/orders?pageSize=1", "/orders?pageSize=2")
+    async with asyncio.timeout(5):
+        answers = await asyncio.gather(
+            *(
+                http.client.get(path, headers={"X-Request-Id": f"request-{number}"})
+                for number, path in enumerate(paths)
+            )
+        )
+
+    assert [answer.headers["x-request-id"] for answer in answers] == ["request-0", "request-1"]
+    assert {record["request_id"] for record in _records(capsys)} == {"request-0", "request-1"}

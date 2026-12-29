@@ -3,10 +3,12 @@
 import base64
 import binascii
 from datetime import datetime
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field
 from pydantic.alias_generators import to_camel
+from pydantic_core import PydanticCustomError
 
 from exampleservice.core.models import Order, OrderId, OrderPage
 
@@ -16,13 +18,34 @@ _UUID_BYTES = 16
 class WireModel(BaseModel):
     """`snake_case` in Python, `camelCase` in JSON."""
 
-    model_config = ConfigDict(alias_generator=to_camel, validate_by_name=True)
+    model_config = ConfigDict(
+        alias_generator=to_camel, validate_by_name=True, hide_input_in_errors=True
+    )
 
 
-class CreateOrderRequest(WireModel):
-    """Strict inbound command. An unknown property is an error."""
+class RequestModel(WireModel):
+    """Strict inbound command. Only the documented names are accepted.
 
-    model_config = ConfigDict(extra="forbid", strict=True)
+    FastAPI validates parsed JSON, and strict mode then refuses text for a UUID, a time
+    or an enum. Use `Identifier` and `Instant`, and `Field(strict=False)` on an enum.
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True, validate_by_name=False)
+
+
+def _require_time_text(value: object) -> object:
+    """Refuse a number. Pydantic would read it as seconds since 1970."""
+    if isinstance(value, str) and "T" in value:
+        return value
+    raise PydanticCustomError("datetime_format", "Input should be an RFC 3339 time")
+
+
+type Identifier = Annotated[UUID, Field(strict=False)]
+type Instant = Annotated[AwareDatetime, Field(strict=False), BeforeValidator(_require_time_text)]
+
+
+class CreateOrderRequest(RequestModel):
+    """The command that creates one order."""
 
     # The first character cannot be a dot, so a SKU is never a `..` path segment.
     sku: str = Field(max_length=64, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
