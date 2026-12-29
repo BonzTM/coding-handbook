@@ -1,7 +1,7 @@
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use jiff::Timestamp;
 
-use crate::{Widget, WidgetId};
+use crate::{FieldViolation, ViolationCode, Widget, WidgetId};
 
 /// Number of widgets in one page, always between 1 and [`PageSize::MAX`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,11 +11,26 @@ impl PageSize {
     /// Largest page the service returns.
     pub const MAX: u16 = 100;
     const DEFAULT: u16 = 20;
+    const FIELD: &'static str = "pageSize";
 
-    /// Uses the default when absent and clamps values outside the range.
-    #[must_use]
-    pub fn from_request(requested: Option<u16>) -> Self {
-        Self(requested.unwrap_or(Self::DEFAULT).clamp(1, Self::MAX))
+    /// Reads the number that a client asked for. Uses the default when it is
+    /// absent, and the maximum when it is larger.
+    ///
+    /// # Errors
+    ///
+    /// Returns the violation when the text is not a number of at least 1.
+    pub fn parse(requested: Option<&str>) -> Result<Self, FieldViolation> {
+        let Some(raw) = requested else {
+            return Ok(Self(Self::DEFAULT));
+        };
+        let reject = |code, message| FieldViolation::new(Self::FIELD, code, message);
+        match raw.parse::<i64>() {
+            Ok(size @ 1..) => Ok(Self(
+                u16::try_from(size).unwrap_or(Self::MAX).min(Self::MAX),
+            )),
+            Ok(_) => Err(reject(ViolationCode::OutOfRange, "must be at least 1")),
+            Err(_) => Err(reject(ViolationCode::InvalidType, "must be a whole number")),
+        }
     }
 
     /// Returns the size.
@@ -36,29 +51,29 @@ pub struct Cursor {
     pub id: WidgetId,
 }
 
-/// The supplied cursor was not produced by this service.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("cursor is not valid")]
-pub struct InvalidCursor;
-
 impl Cursor {
-    // Longest valid token: a 20-digit instant, a separator, and a 64-byte id.
+    // Longest valid token: a 20-digit instant, a separator, and an id.
     const MAX_TOKEN_BYTES: usize = 128;
+    const FIELD: &'static str = "cursor";
 
     /// Encodes the position as URL-safe text.
     #[must_use]
     pub fn encode(&self) -> String {
         let micros = self.created_at.as_microsecond();
-        URL_SAFE_NO_PAD.encode(format!("{micros}.{}", self.id.as_str()))
+        URL_SAFE_NO_PAD.encode(format!("{micros}.{}", self.id.as_uuid()))
     }
 
     /// Decodes text produced by [`Cursor::encode`].
     ///
     /// # Errors
     ///
-    /// Returns [`InvalidCursor`] for any other input.
-    pub fn decode(token: &str) -> Result<Self, InvalidCursor> {
-        Self::try_decode(token).ok_or(InvalidCursor)
+    /// Returns the violation for any other input.
+    pub fn decode(token: &str) -> Result<Self, FieldViolation> {
+        let invalid = || {
+            let message = "must be the nextCursor of an earlier page";
+            FieldViolation::new(Self::FIELD, ViolationCode::InvalidFormat, message)
+        };
+        Self::try_decode(token).ok_or_else(invalid)
     }
 
     fn try_decode(token: &str) -> Option<Self> {
@@ -76,7 +91,7 @@ impl Cursor {
         }
         Some(Self {
             created_at,
-            id: WidgetId::parse(id).ok()?,
+            id: WidgetId::parse(id)?,
         })
     }
 }
@@ -85,7 +100,7 @@ impl From<&Widget> for Cursor {
     fn from(widget: &Widget) -> Self {
         Self {
             created_at: widget.created_at,
-            id: widget.id.clone(),
+            id: widget.id,
         }
     }
 }
@@ -112,23 +127,24 @@ impl Page {
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
+    use uuid::Uuid;
 
     use super::*;
 
     proptest! {
         #[test]
-        fn encoded_cursor_round_trips(micros in 0_i64..4_102_444_800_000_000, id in "[A-Za-z0-9_-]{1,64}") {
+        fn encoded_cursor_round_trips(micros in 0_i64..4_102_444_800_000_000, id: u128) {
             let cursor = Cursor {
                 created_at: Timestamp::from_microsecond(micros).unwrap(),
-                id: WidgetId::parse(&id).unwrap(),
+                id: WidgetId::new(Uuid::from_u128(id)),
             };
             prop_assert_eq!(Cursor::decode(&cursor.encode()), Ok(cursor));
         }
 
         #[test]
         fn arbitrary_text_never_panics(token in ".{0,200}") {
-            if let Ok(cursor) = Cursor::decode(&token) {
-                prop_assert!(!cursor.id.as_str().is_empty());
+            if let Err(violation) = Cursor::decode(&token) {
+                prop_assert_eq!(violation.code, ViolationCode::InvalidFormat);
             }
         }
     }
@@ -136,15 +152,28 @@ mod tests {
     #[test]
     fn instants_before_the_epoch_are_rejected() {
         for micros in [-1, Timestamp::MIN.as_microsecond()] {
-            let token = URL_SAFE_NO_PAD.encode(format!("{micros}.w1"));
-            assert_eq!(Cursor::decode(&token), Err(InvalidCursor));
+            let id = Uuid::from_u128(1);
+            let token = URL_SAFE_NO_PAD.encode(format!("{micros}.{id}"));
+            assert!(Cursor::decode(&token).is_err());
         }
     }
 
     #[test]
-    fn page_size_defaults_and_clamps() {
-        for (requested, expected) in [(None, 20), (Some(0), 1), (Some(7), 7), (Some(500), 100)] {
-            assert_eq!(PageSize::from_request(requested).get(), expected);
+    fn page_size_defaults_clamps_and_rejects() {
+        for (requested, expected) in [
+            (None, 20),
+            (Some("7"), 7),
+            (Some("500"), 100),
+            (Some("99999999"), 100),
+        ] {
+            assert_eq!(PageSize::parse(requested).unwrap().get(), expected);
+        }
+        for (requested, code) in [
+            ("0", ViolationCode::OutOfRange),
+            ("-1", ViolationCode::OutOfRange),
+            ("ten", ViolationCode::InvalidType),
+        ] {
+            assert_eq!(PageSize::parse(Some(requested)).unwrap_err().code, code);
         }
     }
 }

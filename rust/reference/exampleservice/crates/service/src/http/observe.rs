@@ -1,6 +1,10 @@
 //! Request identity, tracing, access log, and latency.
 
-use std::time::Instant;
+use std::{
+    net::{IpAddr, Ipv4Addr},
+    sync::Arc,
+    time::Instant,
+};
 
 use axum::{
     extract::{MatchedPath, Request, State},
@@ -8,18 +12,21 @@ use axum::{
     middleware::Next,
     response::Response,
 };
-use opentelemetry::{global, trace::TraceContextExt};
-use opentelemetry_http::HeaderExtractor;
+use ipnet::IpNet;
 use tracing::{Instrument, Span, field, info, info_span};
-use tracing_opentelemetry::OpenTelemetrySpanExt;
 use uuid::Uuid;
 
-use crate::metrics::{Metrics, RequestLabels};
+use super::source::{Peer, client_address};
+use crate::{metrics::Metrics, telemetry};
 
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 const MAX_REQUEST_ID_BYTES: usize = 64;
 // No response was sent. nginx logs the same status for this case.
 const CLIENT_CLOSED_REQUEST: u16 = 499;
+
+/// Address of the client, for audit records.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Client(pub(crate) IpAddr);
 
 /// Correlation id of one request.
 #[derive(Debug, Clone)]
@@ -28,9 +35,10 @@ pub(crate) struct RequestId(HeaderValue);
 impl RequestId {
     /// Keeps a well-formed id from the caller, otherwise creates one.
     fn from_headers(headers: &HeaderMap) -> Self {
+        let allowed = |byte: &u8| byte.is_ascii_alphanumeric() || b"._-".contains(byte);
         let well_formed = |value: &&HeaderValue| {
             (1..=MAX_REQUEST_ID_BYTES).contains(&value.len())
-                && value.as_bytes().iter().all(u8::is_ascii_graphic)
+                && value.as_bytes().iter().all(allowed)
         };
         let id = headers.get(REQUEST_ID).filter(well_formed).cloned();
         Self(id.unwrap_or_else(|| {
@@ -44,6 +52,14 @@ impl RequestId {
     }
 }
 
+/// What [`request`] needs.
+#[derive(Debug, Clone)]
+pub(crate) struct Observer {
+    pub(crate) metrics: Metrics,
+    /// Networks whose `X-Forwarded-For` is used.
+    pub(crate) trusted_proxies: Arc<[IpNet]>,
+}
+
 /// Records one request when it is dropped.
 ///
 /// A client that disconnects drops the request before it returns. Recording in
@@ -52,7 +68,7 @@ struct RequestRecord {
     metrics: Metrics,
     span: Span,
     method: &'static str,
-    route: String,
+    route: Option<String>,
     started: Instant,
     status: u16,
 }
@@ -61,39 +77,41 @@ impl Drop for RequestRecord {
     fn drop(&mut self) {
         let elapsed = self.started.elapsed();
         self.span.record("http.response.status_code", self.status);
+        if self.status >= 500 {
+            self.span.record("error.type", self.status);
+            self.span.record("otel.status_code", "ERROR");
+        }
+        let route = self.route.as_deref();
         self.span.in_scope(|| {
             info!(
-                status = self.status,
+                http_method = self.method,
+                http_route = route.unwrap_or("unmatched"),
+                http_status = self.status,
                 duration_ms = elapsed.as_secs_f64() * 1000.0,
                 "request completed"
             );
         });
-        let labels = RequestLabels {
-            method: self.method,
-            route: std::mem::take(&mut self.route),
-            status: self.status,
-        };
-        self.metrics.record_request(&labels, elapsed);
+        self.metrics
+            .record_request(self.method, route, self.status, elapsed);
     }
 }
 
 /// Wraps a request in a span and records how it ended.
 pub(crate) async fn request(
-    State(metrics): State<Metrics>,
+    State(observer): State<Observer>,
     mut request: Request,
     next: Next,
 ) -> Response {
     let id = RequestId::from_headers(request.headers());
     let method = method_label(request.method());
-    let route = request
-        .extensions()
-        .get::<MatchedPath>()
-        .map_or("unmatched", MatchedPath::as_str)
-        .to_owned();
-    let span = request_span(request.headers(), method, &route, &id);
+    let route = request.extensions().get::<MatchedPath>();
+    let route = route.map(|route| route.as_str().to_owned());
+    let span = request_span(request.headers(), method, route.as_deref(), &id);
+    let client = client(&request, &observer.trusted_proxies);
+    request.extensions_mut().insert(client);
     request.extensions_mut().insert(id.clone());
     let mut record = RequestRecord {
-        metrics,
+        metrics: observer.metrics,
         span: span.clone(),
         method,
         route,
@@ -107,24 +125,30 @@ pub(crate) async fn request(
     response
 }
 
-fn request_span(headers: &HeaderMap, method: &str, route: &str, id: &RequestId) -> Span {
+fn client(request: &Request, trusted: &[IpNet]) -> Client {
+    // Only a test calls the router without a connection.
+    let unknown = Peer(Ipv4Addr::UNSPECIFIED.into());
+    let Peer(peer) = request.extensions().get().copied().unwrap_or(unknown);
+    Client(client_address(peer, request.headers(), trusted))
+}
+
+/// The fields with a dot go to the trace, and the others to the log.
+fn request_span(headers: &HeaderMap, method: &str, route: Option<&str>, id: &RequestId) -> Span {
     let span = info_span!(
         "http_request",
-        otel.name = format!("{method} {route}"),
+        otel.name = format!("{method} {}", route.unwrap_or_default()).trim_end(),
         otel.kind = "server",
+        otel.status_code = field::Empty,
         http.request.method = method,
         http.route = route,
         http.response.status_code = field::Empty,
+        error.type = field::Empty,
         request_id = id.as_str(),
         trace_id = field::Empty,
+        span_id = field::Empty,
     );
-    let parent =
-        global::get_text_map_propagator(|propagator| propagator.extract(&HeaderExtractor(headers)));
-    // Fails only when no exporter is configured, and then nothing needs it.
-    if span.set_parent(parent).is_ok() {
-        let trace_id = span.context().span().span_context().trace_id();
-        span.record("trace_id", field::display(trace_id));
-    }
+    let parent = headers.get("traceparent");
+    telemetry::continue_trace(&span, parent.and_then(|value| value.to_str().ok()));
     span
 }
 
@@ -138,6 +162,6 @@ fn method_label(method: &Method) -> &'static str {
         Method::PATCH => "PATCH",
         Method::DELETE => "DELETE",
         Method::OPTIONS => "OPTIONS",
-        _ => "OTHER",
+        _ => "_OTHER",
     }
 }

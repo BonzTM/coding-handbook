@@ -1,11 +1,14 @@
-use std::{sync::Arc, time::Duration};
+use std::{error::Error, sync::Arc, time::Duration};
 
 use jiff::Timestamp;
 
 use crate::{
-    Clock, CreateOutcome, CreateWidget, Cursor, IdempotencyKey, NewWidget, Page, PageSize,
-    Principal, Role, Widget, WidgetError, WidgetId, WidgetStore,
+    Ambient, CreateOutcome, CreateWidget, Cursor, IdempotencyKey, NewWidget, Page, PageSize,
+    Principal, Reply, Role, Scope, Widget, WidgetError, WidgetId, WidgetStore,
 };
+
+/// How long a create request stays replayable. A client must not retry later.
+const KEY_LIFETIME: Duration = Duration::from_hours(24);
 
 /// Widget use cases.
 ///
@@ -14,46 +17,45 @@ use crate::{
 #[derive(Debug)]
 pub struct WidgetService<S> {
     store: S,
-    clock: Arc<dyn Clock>,
-    key_ttl: Duration,
+    ambient: Arc<dyn Ambient>,
 }
 
 impl<S: WidgetStore> WidgetService<S> {
-    /// Builds the service. `key_ttl` is how long a create stays replayable.
+    /// Builds the service.
     #[must_use]
-    pub fn new(store: S, clock: Arc<dyn Clock>, key_ttl: Duration) -> Self {
-        Self {
-            store,
-            clock,
-            key_ttl,
-        }
+    pub fn new(store: S, ambient: Arc<dyn Ambient>) -> Self {
+        Self { store, ambient }
     }
 
-    /// Creates a widget, or returns the widget an earlier request with the
-    /// same key created.
+    /// Creates a widget, or returns the reply of an earlier request with the
+    /// same key. `encode` builds the reply that is stored with the widget.
     ///
     /// # Errors
     ///
-    /// Fails when the caller is not a writer, the id is taken, the key belongs
+    /// Fails when the caller is not a writer, the name is taken, the key belongs
     /// to another request, or storage fails.
     pub async fn create(
         &self,
         caller: &Principal,
         command: CreateWidget,
         key: IdempotencyKey,
+        encode: impl FnOnce(&Widget) -> Result<Reply, Box<dyn Error + Send + Sync>>,
     ) -> Result<CreateOutcome, WidgetError> {
         caller.require(Role::Writer)?;
         let now = self.now();
+        let fingerprint = command.fingerprint();
+        let widget = Widget {
+            id: self.ambient.new_widget_id(),
+            tenant: caller.tenant.clone(),
+            name: command.name,
+            created_at: now,
+        };
         let new = NewWidget {
-            fingerprint: command.fingerprint(),
-            key,
-            key_expires_at: now.saturating_add(self.key_ttl).unwrap_or(Timestamp::MAX),
-            widget: Widget {
-                id: command.id,
-                tenant: caller.tenant.clone(),
-                name: command.name,
-                created_at: now,
-            },
+            scope: Scope::new(caller, "create_widget", key),
+            fingerprint,
+            reply: encode(&widget).map_err(WidgetError::Encoding)?,
+            expires_at: now.saturating_add(KEY_LIFETIME).unwrap_or(Timestamp::MAX),
+            widget,
         };
         Ok(self.store.create(new).await?)
     }
@@ -64,7 +66,7 @@ impl<S: WidgetStore> WidgetService<S> {
     ///
     /// Fails when the caller is not a reader, the tenant has no such widget,
     /// or storage fails.
-    pub async fn get(&self, caller: &Principal, id: &WidgetId) -> Result<Widget, WidgetError> {
+    pub async fn get(&self, caller: &Principal, id: WidgetId) -> Result<Widget, WidgetError> {
         caller.require(Role::Reader)?;
         self.store
             .get(&caller.tenant, id)
@@ -91,13 +93,15 @@ impl<S: WidgetStore> WidgetService<S> {
         Ok(Page::from_overfetch(widgets, size))
     }
 
-    /// Deletes expired idempotency records and returns how many were removed.
+    /// Deletes up to `limit` expired idempotency records and returns how many
+    /// were removed.
     ///
     /// # Errors
     ///
     /// Fails when storage fails.
-    pub async fn purge_expired_keys(&self) -> Result<u64, WidgetError> {
-        Ok(self.store.purge_expired_keys(self.now()).await?)
+    pub async fn purge_expired_keys(&self, limit: u16) -> Result<u64, WidgetError> {
+        let now = self.now();
+        Ok(self.store.purge_expired_keys(now, limit).await?)
     }
 
     /// Checks that storage can serve requests.
@@ -112,7 +116,7 @@ impl<S: WidgetStore> WidgetService<S> {
     // PostgreSQL and cursors carry microseconds. Truncate here so a value read
     // back equals the value returned from create, and pages do not overlap.
     fn now(&self) -> Timestamp {
-        let now = self.clock.now();
+        let now = self.ambient.now();
         Timestamp::from_microsecond(now.as_microsecond()).unwrap_or(now)
     }
 }

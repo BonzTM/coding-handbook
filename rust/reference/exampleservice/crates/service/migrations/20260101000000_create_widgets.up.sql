@@ -1,9 +1,9 @@
 CREATE TABLE widgets (
+    id         UUID        PRIMARY KEY,
     tenant_id  TEXT        NOT NULL,
-    id         TEXT        NOT NULL,
     name       TEXT        NOT NULL,
     created_at TIMESTAMPTZ NOT NULL,
-    PRIMARY KEY (tenant_id, id)
+    CONSTRAINT widgets_tenant_name_key UNIQUE (tenant_id, name)
 );
 
 -- Serves each list page as one index range scan.

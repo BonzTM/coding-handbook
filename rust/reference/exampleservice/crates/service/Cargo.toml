@@ -15,18 +15,18 @@ clap.workspace = true
 exampleservice-core.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
+ipnet.workspace = true
 jiff.workspace = true
 jiff-sqlx.workspace = true
 jsonwebtoken.workspace = true
 opentelemetry.workspace = true
-opentelemetry-http.workspace = true
 opentelemetry-otlp.workspace = true
 opentelemetry_sdk.workspace = true
-prometheus-client.workspace = true
 reqwest.workspace = true
 secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_path_to_error.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
@@ -36,6 +36,7 @@ tracing.workspace = true
 tracing-opentelemetry.workspace = true
 tracing-subscriber.workspace = true
 url.workspace = true
+utoipa.workspace = true
 uuid.workspace = true
 
 # One integration test binary links once instead of once per file.
@@ -45,6 +46,7 @@ path = "tests/it/main.rs"
 
 [dev-dependencies]
 http-body-util.workspace = true
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
 rcgen.workspace = true
 tokio = { workspace = true, features = ["io-util", "test-util"] }
 tower.workspace = true

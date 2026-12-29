@@ -89,7 +89,7 @@ async fn valid_token_is_accepted_and_scoped_to_its_roles() {
     let token = trust.issuer.token(&Issuer::claims());
     assert_eq!(trust.list(&token).await, StatusCode::OK);
 
-    let mut write = create_request("k1", r#"{"id":"w1","name":"One"}"#);
+    let mut write = create_request("k1", r#"{"name":"One"}"#);
     // The scheme of RFC 9110 has no case.
     let bearer = format!("bearer {token}").parse().unwrap();
     write.headers_mut().insert("authorization", bearer);
@@ -155,7 +155,7 @@ async fn rejection_body_does_not_name_the_failed_check() {
     let reply = trust.app.get("/widgets").await;
     assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
     assert_eq!(reply.headers["www-authenticate"], "Bearer");
-    assert_eq!(reply.json()["message"], "a valid bearer token is required");
+    assert_eq!(reply.json()["detail"], "a valid bearer token is required");
 }
 
 #[tokio::test]

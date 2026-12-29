@@ -9,6 +9,7 @@ mod database;
 mod environment;
 mod parse;
 mod secrets;
+mod shutdown;
 mod telemetry;
 
 use std::{
@@ -20,6 +21,7 @@ use std::{
 
 use anyhow::ensure;
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
+use ipnet::IpNet;
 
 pub(crate) use self::auth::trusted;
 use self::{auth::AuthArgs, parse::duration};
@@ -28,6 +30,7 @@ pub use self::{
     database::{DatabaseConfig, DatabaseLimits, LimitSource},
     environment::Environment,
     secrets::{Lookup, from_process},
+    shutdown::ShutdownConfig,
     telemetry::{LogFormat, TelemetryConfig},
 };
 
@@ -87,12 +90,8 @@ pub struct ConfigArgs {
     auth: AuthArgs,
     #[command(flatten)]
     telemetry: TelemetryConfig,
-    /// How long a create request stays replayable.
-    #[arg(long, env = "IDEMPOTENCY_TTL", default_value = "24h", value_parser = duration)]
-    idempotency_ttl: Duration,
-    /// Time allowed for in-flight work after a stop signal.
-    #[arg(long, env = "SHUTDOWN_GRACE", default_value = "15s", value_parser = duration)]
-    shutdown_grace: Duration,
+    #[command(flatten)]
+    shutdown: ShutdownConfig,
 }
 
 /// Validated settings.
@@ -108,10 +107,8 @@ pub struct Config {
     pub auth: AuthConfig,
     /// Log and trace settings.
     pub telemetry: TelemetryConfig,
-    /// How long a create request stays replayable.
-    pub idempotency_ttl: Duration,
-    /// Time allowed for in-flight work after a stop signal.
-    pub shutdown_grace: Duration,
+    /// Time budgets of a stop.
+    pub shutdown: ShutdownConfig,
 }
 
 impl Config {
@@ -121,15 +118,14 @@ impl Config {
     ///
     /// Names the setting that is missing, malformed, or not allowed.
     pub fn load(args: ConfigArgs, environment: Lookup<'_>) -> anyhow::Result<Self> {
-        args.http.check(args.shutdown_grace)?;
+        args.http.check(args.shutdown.grace)?;
         Ok(Self {
             storage: args.storage.validate(&args.app_env, environment)?,
             auth: args.auth.validate(&args.app_env)?,
             environment: args.app_env,
             http: args.http,
             telemetry: args.telemetry,
-            idempotency_ttl: args.idempotency_ttl,
-            shutdown_grace: args.shutdown_grace,
+            shutdown: args.shutdown,
         })
     }
 }
@@ -137,15 +133,19 @@ impl Config {
 /// Settings of the `migrate` command. It needs no identity settings.
 #[derive(Debug)]
 pub(crate) struct MigrationConfig {
+    pub(crate) environment: Environment,
     pub(crate) database: DatabaseConfig,
     pub(crate) telemetry: TelemetryConfig,
+    pub(crate) shutdown: ShutdownConfig,
 }
 
 impl MigrationConfig {
     pub(crate) fn load(args: ConfigArgs, environment: Lookup<'_>) -> anyhow::Result<Self> {
         Ok(Self {
             database: DatabaseConfig::load(args.storage.limits, &args.app_env, environment)?,
+            environment: args.app_env,
             telemetry: args.telemetry,
+            shutdown: args.shutdown,
         })
     }
 }
@@ -173,7 +173,7 @@ pub struct HttpConfig {
     #[arg(
         long = "http-max-body-bytes",
         env = "HTTP_MAX_BODY_BYTES",
-        default_value = "65536"
+        default_value = "1048576"
     )]
     pub max_body_bytes: NonZeroUsize,
     /// Largest number of open connections. More clients wait in the backlog.
@@ -183,6 +183,31 @@ pub struct HttpConfig {
         default_value = "1024"
     )]
     pub max_connections: NonZeroUsize,
+    /// Largest number of requests in progress. The service rejects more with 503.
+    #[arg(
+        long = "http-max-concurrent-requests",
+        env = "HTTP_MAX_CONCURRENT_REQUESTS",
+        default_value = "1000"
+    )]
+    pub max_concurrent_requests: NonZeroUsize,
+    /// Networks of the proxies in front, such as `10.0.0.0/8`. Audit records take
+    /// the client address from `X-Forwarded-For` only when one of them sent it.
+    #[arg(
+        long = "http-trusted-proxies",
+        env = "HTTP_TRUSTED_PROXIES",
+        value_delimiter = ',',
+        value_parser = network
+    )]
+    pub trusted_proxies: Vec<IpNet>,
+}
+
+/// Refuses a network of all addresses. Each caller could then choose its own.
+fn network(raw: &str) -> Result<IpNet, String> {
+    let network: IpNet = raw.trim().parse().map_err(|error| format!("{error}"))?;
+    if network.prefix_len() == 0 {
+        return Err("must not contain every address".to_owned());
+    }
+    Ok(network)
 }
 
 impl HttpConfig {
@@ -277,6 +302,8 @@ mod tests {
             "--log-level=app=loud",
             "--http-idle-timeout=1s",
             "--shutdown-grace=10s",
+            "--http-trusted-proxies=*",
+            "--http-trusted-proxies=10.0.0.0/8,0.0.0.0/0",
         ] {
             let flags = [&LOCAL[..], &[bad]].concat();
             assert!(load(&flags, "").is_err(), "{bad} must be rejected");

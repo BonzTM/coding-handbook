@@ -2,44 +2,57 @@ use std::error::Error;
 
 use jiff::Timestamp;
 
-use crate::{Cursor, Fingerprint, IdempotencyKey, TenantId, Widget, WidgetId};
+use crate::{Cursor, Fingerprint, Scope, TenantId, Widget, WidgetId};
 
 /// Widget to persist, with the record that makes the write safe to retry.
 #[derive(Debug, Clone)]
 pub struct NewWidget {
     /// Widget to insert.
     pub widget: Widget,
-    /// Key the client sent.
-    pub key: IdempotencyKey,
+    /// Owner of the stored reply.
+    pub scope: Scope,
     /// Digest of the request the key belongs to.
     pub fingerprint: Fingerprint,
+    /// Reply to store for a retry.
+    pub reply: Reply,
     /// Instant after which the key can be used again.
-    pub key_expires_at: Timestamp,
+    pub expires_at: Timestamp,
+}
+
+/// Encoded reply of the transport. This crate stores it and never reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    /// Status code of the transport.
+    pub status: u16,
+    /// Address of the created resource.
+    pub location: String,
+    /// Encoded body.
+    pub body: Vec<u8>,
 }
 
 /// Result of a create request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CreateOutcome {
     /// This request inserted the widget.
-    Created(Widget),
+    Created(Reply),
     /// An earlier request with the same key inserted it.
-    Replayed(Widget),
+    Replayed(Reply),
 }
 
 /// Failure reported by a [`WidgetStore`].
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum StoreError {
-    /// The tenant already has a widget with this id.
-    #[error("widget id is taken")]
-    AlreadyExists,
+    /// The tenant already has a widget with this name.
+    #[error("widget name is taken")]
+    NameTaken,
     /// The key belongs to a request with another fingerprint.
     #[error("idempotency key belongs to another request")]
     IdempotencyKeyReused,
     /// Another transaction holds the key.
     #[error("idempotency key is locked by a running request")]
     InProgress,
-    /// The storage engine failed.
+    /// The storage engine failed. The text of the source must not quote data.
     #[error("storage engine failed")]
     Unavailable(#[source] Box<dyn Error + Send + Sync>),
 }
@@ -59,7 +72,7 @@ pub trait WidgetStore: Send + Sync + 'static {
     fn get(
         &self,
         tenant: &TenantId,
-        id: &WidgetId,
+        id: WidgetId,
     ) -> impl Future<Output = Result<Option<Widget>, StoreError>> + Send;
 
     /// Returns up to `limit` widgets after the cursor, ordered by
@@ -71,10 +84,12 @@ pub trait WidgetStore: Send + Sync + 'static {
         limit: u16,
     ) -> impl Future<Output = Result<Vec<Widget>, StoreError>> + Send;
 
-    /// Deletes idempotency records that expired before `now`.
+    /// Deletes up to `limit` idempotency records that expired before `now`, and
+    /// returns how many.
     fn purge_expired_keys(
         &self,
         now: Timestamp,
+        limit: u16,
     ) -> impl Future<Output = Result<u64, StoreError>> + Send;
 
     /// Checks that storage can serve requests.

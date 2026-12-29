@@ -1,40 +1,64 @@
-//! Liveness, readiness, and metrics endpoints. They are not traced or logged.
+//! Liveness and readiness. They are not traced, logged, or counted.
 
-use axum::{
-    Extension,
-    extract::State,
-    http::{StatusCode, header::CONTENT_TYPE},
-    response::{IntoResponse, Response},
-};
+use std::{error::Error, time::Duration};
+
+use axum::{extract::State, http::StatusCode};
 use exampleservice_core::WidgetStore;
+use tokio::{
+    sync::Mutex,
+    time::{Instant, timeout},
+};
 use tracing::warn;
 
 use super::AppState;
-use crate::metrics::{self, Metrics};
 
-/// Reports that the process can answer. Checks no dependency.
+const CHECK_LIMIT: Duration = Duration::from_secs(1);
+/// Probes can come from many places, and storage answers only one of them.
+const CACHE_TIME: Duration = Duration::from_secs(1);
+
+/// Last answer of storage.
+#[derive(Debug, Default)]
+pub struct StorageCheck(Mutex<Option<(Instant, bool)>>);
+
+impl StorageCheck {
+    async fn is_ok(&self, check: impl Future<Output = bool>) -> bool {
+        let mut last = self.0.lock().await;
+        if let Some((at, answer)) = *last
+            && at.elapsed() < CACHE_TIME
+        {
+            return answer;
+        }
+        let answer = timeout(CHECK_LIMIT, check).await.unwrap_or(false);
+        *last = Some((Instant::now(), answer));
+        answer
+    }
+}
+
+/// Reports that the process can answer. Checks no dependency, and stays the
+/// same while the process drains.
 pub(crate) async fn live() -> StatusCode {
     StatusCode::OK
 }
 
 /// Reports whether the process should receive traffic.
 pub(crate) async fn ready<S: WidgetStore>(State(state): State<AppState<S>>) -> StatusCode {
-    if state.stopping.is_cancelled() || !state.authenticator.is_ready() {
-        return StatusCode::SERVICE_UNAVAILABLE;
-    }
-    match state.widgets.ready().await {
-        Ok(()) => StatusCode::OK,
-        Err(error) => {
-            warn!(error = &error as &dyn std::error::Error, "not ready");
-            StatusCode::SERVICE_UNAVAILABLE
+    let check = async {
+        let answer = state.widgets.ready().await;
+        if let Err(error) = &answer {
+            warn!(
+                error_type = "storage",
+                error = error as &dyn Error,
+                "not ready"
+            );
         }
-    }
-}
-
-/// Returns metrics in the Prometheus text format.
-pub(crate) async fn metrics(Extension(metrics): Extension<Metrics>) -> Response {
-    match metrics.encode() {
-        Ok(text) => ([(CONTENT_TYPE, metrics::CONTENT_TYPE)], text).into_response(),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        answer.is_ok()
+    };
+    if !state.draining.is_cancelled()
+        && state.authenticator.is_ready()
+        && state.storage.is_ok(check).await
+    {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
     }
 }

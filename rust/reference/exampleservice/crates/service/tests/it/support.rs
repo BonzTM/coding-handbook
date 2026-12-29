@@ -1,6 +1,9 @@
 //! Builders shared by the test modules.
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering::SeqCst},
+};
 
 use axum::{
     Router,
@@ -10,25 +13,36 @@ use axum::{
 use exampleservice::{
     auth::Authenticator,
     config::{AuthConfig, Cli, Config, DatabaseConfig, StorageConfig},
-    http::{AppState, router},
+    http::{AppState, StorageCheck, router},
     metrics::Metrics,
 };
 use exampleservice_core::{
-    Clock, CreateOutcome, Cursor, MemoryStore, NewWidget, StoreError, TenantId, Widget, WidgetId,
+    Ambient, CreateOutcome, Cursor, MemoryStore, NewWidget, StoreError, TenantId, Widget, WidgetId,
     WidgetService, WidgetStore,
 };
 use http_body_util::BodyExt;
 use jiff::Timestamp;
+use opentelemetry::metrics::MeterProvider;
+use opentelemetry_sdk::metrics::{
+    InMemoryMetricExporter, SdkMeterProvider,
+    data::{AggregatedMetrics, HistogramDataPoint, MetricData, ScopeMetrics},
+};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
+use uuid::Uuid;
 
-#[derive(Debug)]
-pub(crate) struct FixedClock;
+/// A fixed instant, and identifiers that count up.
+#[derive(Debug, Default)]
+pub(crate) struct Fixed(AtomicU64);
 
-impl Clock for FixedClock {
+impl Ambient for Fixed {
     fn now(&self) -> Timestamp {
         "2026-01-02T03:04:05Z".parse().unwrap()
+    }
+
+    fn new_widget_id(&self) -> WidgetId {
+        WidgetId::new(Uuid::from_u128(self.0.fetch_add(1, SeqCst).into()))
     }
 }
 
@@ -64,24 +78,55 @@ impl Reply {
 /// The router under test, called in process.
 pub(crate) struct App {
     router: Router,
-    pub(crate) stopping: CancellationToken,
+    pub(crate) draining: CancellationToken,
+    meters: SdkMeterProvider,
+    exported: InMemoryMetricExporter,
 }
 
 impl App {
     pub(crate) fn new<S: WidgetStore>(store: S, authenticator: Authenticator) -> Self {
-        let stopping = CancellationToken::new();
-        let config = config(&[]);
-        let widgets = WidgetService::new(store, Arc::new(FixedClock), config.idempotency_ttl);
+        Self::with_flags(store, authenticator, &[])
+    }
+
+    pub(crate) fn with_flags<S: WidgetStore>(
+        store: S,
+        authenticator: Authenticator,
+        flags: &[&str],
+    ) -> Self {
+        let exported = InMemoryMetricExporter::default();
+        let meters = SdkMeterProvider::builder();
+        let meters = meters.with_periodic_exporter(exported.clone()).build();
+        let draining = CancellationToken::new();
         let state = AppState {
-            widgets: Arc::new(widgets),
+            widgets: Arc::new(WidgetService::new(store, Arc::new(Fixed::default()))),
             authenticator: Arc::new(authenticator),
-            metrics: Metrics::new(None),
-            stopping: stopping.clone(),
+            metrics: Metrics::new(&meters.meter("test")),
+            storage: Arc::new(StorageCheck::default()),
+            draining: draining.clone(),
         };
         Self {
-            router: router(state, &config.http),
-            stopping,
+            router: router(state, &config(flags).http),
+            draining,
+            meters,
+            exported,
         }
+    }
+
+    /// Returns one line for each series of the request metric, such as
+    /// `GET /widgets/{id} 404: 1`.
+    pub(crate) fn request_counts(&self) -> Vec<String> {
+        self.meters.force_flush().unwrap();
+        let exports = self.exported.get_finished_metrics().unwrap();
+        let scopes = exports.last().unwrap().scope_metrics();
+        let mut metrics = scopes.flat_map(ScopeMetrics::metrics);
+        let metric = metrics.find(|metric| metric.name() == "http.server.request.duration");
+        let AggregatedMetrics::F64(MetricData::Histogram(durations)) = metric.unwrap().data()
+        else {
+            panic!("the durations must be a histogram");
+        };
+        let mut lines: Vec<_> = durations.data_points().map(series).collect();
+        lines.sort();
+        lines
     }
 
     pub(crate) fn local<S: WidgetStore>(store: S) -> Self {
@@ -91,6 +136,11 @@ impl App {
 
     pub(crate) fn in_memory() -> Self {
         Self::local(MemoryStore::default())
+    }
+
+    /// Sends a request that is not awaited here.
+    pub(crate) fn router(&self) -> Router {
+        self.router.clone()
     }
 
     pub(crate) async fn send(&self, request: Request<Body>) -> Reply {
@@ -112,6 +162,21 @@ impl App {
     pub(crate) async fn create(&self, key: &str, body: &str) -> Reply {
         self.send(create_request(key, body)).await
     }
+}
+
+fn series(point: &HistogramDataPoint<f64>) -> String {
+    let value = |name: &str| {
+        let mut attributes = point.attributes();
+        let found = attributes.find(|attribute| attribute.key.as_str() == name);
+        found.map_or("-".to_owned(), |attribute| attribute.value.to_string())
+    };
+    format!(
+        "{} {} {}: {}",
+        value("http.request.method"),
+        value("http.route"),
+        value("http.response.status_code"),
+        point.count()
+    )
 }
 
 pub(crate) fn create_request(key: &str, body: &str) -> Request<Body> {
@@ -145,7 +210,7 @@ impl WidgetStore for FaultyStore {
         self.fail().await
     }
 
-    async fn get(&self, _: &TenantId, _: &WidgetId) -> Result<Option<Widget>, StoreError> {
+    async fn get(&self, _: &TenantId, _: WidgetId) -> Result<Option<Widget>, StoreError> {
         self.fail().await
     }
 
@@ -158,7 +223,7 @@ impl WidgetStore for FaultyStore {
         self.fail().await
     }
 
-    async fn purge_expired_keys(&self, _: Timestamp) -> Result<u64, StoreError> {
+    async fn purge_expired_keys(&self, _: Timestamp, _: u16) -> Result<u64, StoreError> {
         self.fail().await
     }
 

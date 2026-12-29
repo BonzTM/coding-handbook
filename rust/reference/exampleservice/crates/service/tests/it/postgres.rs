@@ -5,33 +5,35 @@
 
 use std::{sync::Arc, time::Duration};
 
-use exampleservice::db::{self, PgStore};
+use exampleservice::db::{self, DbFault, PgStore};
 use exampleservice_core::{
-    Clock, CreateOutcome, CreateWidget, IdempotencyKey, PageSize, Principal, Role, TenantId,
-    Widget, WidgetError, WidgetId, WidgetService, WidgetStore,
+    Ambient, CreateOutcome, CreateWidget, IdempotencyKey, PageSize, Principal, Reply, Role,
+    TenantId, Widget, WidgetError, WidgetId, WidgetName, WidgetService, WidgetStore,
 };
 use jiff::Timestamp;
-use sqlx::{PgPool, postgres::PgConnectOptions};
+use sqlx::{PgPool, postgres::PgPoolOptions};
+use uuid::Uuid;
 
-use crate::support::{FixedClock, postgres_config};
+use crate::support::{Fixed, postgres_config};
 
-/// Clock that has moved past the lifetime of keys made at [`FixedClock`].
+const DAY: Duration = Duration::from_hours(24);
+
+/// Clock that has moved past the lifetime of keys made at [`Fixed`].
 #[derive(Debug)]
 struct NextDay;
 
-impl Clock for NextDay {
+impl Ambient for NextDay {
     fn now(&self) -> Timestamp {
-        FixedClock
-            .now()
-            .checked_add(Duration::from_hours(24))
-            .unwrap()
+        Fixed::default().now().checked_add(DAY).unwrap()
+    }
+
+    fn new_widget_id(&self) -> WidgetId {
+        WidgetId::new(Uuid::now_v7())
     }
 }
 
-const HOUR: Duration = Duration::from_hours(1);
-
 fn service(pool: PgPool) -> WidgetService<PgStore> {
-    WidgetService::new(PgStore::new(pool), Arc::new(FixedClock), HOUR)
+    WidgetService::new(PgStore::new(pool), Arc::new(Fixed::default()))
 }
 
 fn caller(tenant: &str) -> Principal {
@@ -42,32 +44,45 @@ fn caller(tenant: &str) -> Principal {
     }
 }
 
-fn command(id: &str) -> CreateWidget {
-    CreateWidget::parse(id, "name").unwrap()
-}
-
-fn key(raw: &str) -> IdempotencyKey {
-    IdempotencyKey::parse(raw).unwrap()
+/// Creates a widget for a caller. The reply holds its id.
+async fn create(
+    service: &WidgetService<PgStore>,
+    caller: &Principal,
+    name: &str,
+    key: &str,
+) -> Result<CreateOutcome, WidgetError> {
+    let command = CreateWidget::new(WidgetName::parse(name).unwrap());
+    let key = IdempotencyKey::parse(key).unwrap();
+    let encode = |widget: &Widget| {
+        Ok(Reply {
+            status: 201,
+            location: widget.id.as_uuid().to_string(),
+            body: b"{}".to_vec(),
+        })
+    };
+    service.create(caller, command, key, encode).await
 }
 
 #[sqlx::test]
 #[ignore = "needs DATABASE_URL"]
-async fn created_widget_reads_back_equal(pool: PgPool) {
+async fn a_created_widget_can_be_read_in_its_tenant(pool: PgPool) {
     let service = service(pool);
-    let outcome = service
-        .create(&caller("t1"), command("w1"), key("k1"))
-        .await;
-    let CreateOutcome::Created(created) = outcome.unwrap() else {
+    let outcome = create(&service, &caller("t1"), "One", "k1").await;
+    let CreateOutcome::Created(reply) = outcome.unwrap() else {
         panic!("first request must create");
     };
-    let id = WidgetId::parse("w1").unwrap();
-    assert_eq!(service.get(&caller("t1"), &id).await.unwrap(), created);
-    assert!(matches!(
-        service.get(&caller("t2"), &id).await,
-        Err(WidgetError::NotFound)
-    ));
+    let id = WidgetId::parse(&reply.location).unwrap();
+    let widget = service.get(&caller("t1"), id).await.unwrap();
+    assert_eq!(widget.name.as_str(), "One");
+    assert_eq!(widget.created_at, Fixed::default().now());
+    let other = service.get(&caller("t2"), id).await;
+    assert!(matches!(other, Err(WidgetError::NotFound)));
+
+    let retry = create(&service, &caller("t1"), "One", "k1").await;
+    assert_eq!(retry.unwrap(), CreateOutcome::Replayed(reply));
 }
 
+/// Every attempt creates, replays, or is told to retry. None waits.
 #[sqlx::test]
 #[ignore = "needs DATABASE_URL"]
 async fn concurrent_retries_insert_one_widget(pool: PgPool) {
@@ -75,17 +90,15 @@ async fn concurrent_retries_insert_one_widget(pool: PgPool) {
     let attempts: Vec<_> = (0..8)
         .map(|_| {
             let service = Arc::clone(&service);
-            tokio::spawn(async move {
-                service
-                    .create(&caller("t1"), command("w1"), key("k1"))
-                    .await
-            })
+            tokio::spawn(async move { create(&service, &caller("t1"), "One", "k1").await })
         })
         .collect();
     let mut created = 0;
     for attempt in attempts {
-        if let CreateOutcome::Created(_) = attempt.await.unwrap().unwrap() {
-            created += 1;
+        match attempt.await.unwrap() {
+            Ok(CreateOutcome::Created(_)) => created += 1,
+            Ok(CreateOutcome::Replayed(_)) | Err(WidgetError::InProgress) => {}
+            Err(other) => panic!("{other:?}"),
         }
     }
     assert_eq!(created, 1);
@@ -93,40 +106,49 @@ async fn concurrent_retries_insert_one_widget(pool: PgPool) {
 
 #[sqlx::test]
 #[ignore = "needs DATABASE_URL"]
-async fn failed_create_does_not_consume_its_key(pool: PgPool) {
+async fn a_failed_create_does_not_consume_its_key(pool: PgPool) {
     let service = service(pool);
     let writer = caller("t1");
-    service
-        .create(&writer, command("w1"), key("k1"))
-        .await
-        .unwrap();
+    create(&service, &writer, "One", "k1").await.unwrap();
 
-    let duplicate = service.create(&writer, command("w1"), key("k2")).await;
-    assert!(matches!(duplicate, Err(WidgetError::AlreadyExists)));
-    let reused = service.create(&writer, command("w2"), key("k1")).await;
+    let taken = create(&service, &writer, "One", "k2").await;
+    assert!(matches!(taken, Err(WidgetError::NameTaken)));
+    let reused = create(&service, &writer, "Two", "k1").await;
     assert!(matches!(reused, Err(WidgetError::IdempotencyKeyReused)));
-    // The failed attempt rolled its key back, so the key is still free.
-    let fresh = service.create(&writer, command("w3"), key("k2")).await;
+    // The failed attempt rolled back, so its key is still free.
+    let fresh = create(&service, &writer, "Three", "k2").await;
     assert!(matches!(fresh, Ok(CreateOutcome::Created(_))));
 }
 
+/// The first request has not finished, so the second one must not wait for it.
 #[sqlx::test]
 #[ignore = "needs DATABASE_URL"]
-async fn a_locked_key_reports_in_progress(pool: PgPool) {
-    let mut holder = pool.begin().await.unwrap();
-    sqlx::query("INSERT INTO idempotency_keys VALUES ('t1', 'k1', '', 'w1', now())")
-        .execute(&mut *holder)
+async fn a_key_in_use_reports_in_progress_at_once(pool: PgPool) {
+    let service = Arc::new(service(pool.clone()));
+    // The insert of the first request waits for this lock.
+    let mut blocker = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE widgets IN EXCLUSIVE MODE")
+        .execute(&mut *blocker)
         .await
         .unwrap();
+    let first = Arc::clone(&service);
+    let first = tokio::spawn(async move { create(&first, &caller("t1"), "One", "k1").await });
+    let holds = "SELECT EXISTS (SELECT FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+                 WHERE d.datname = current_database() AND l.locktype = 'advisory')";
+    while !sqlx::query_scalar::<_, bool>(holds)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
 
-    let options = PgConnectOptions::clone(&pool.connect_options());
-    let impatient = PgPool::connect_with(options.options([("lock_timeout", "100ms")]))
-        .await
-        .unwrap();
-    let blocked = service(impatient)
-        .create(&caller("t1"), command("w1"), key("k1"))
-        .await;
-    assert!(matches!(blocked, Err(WidgetError::InProgress)));
+    let second = create(&service, &caller("t1"), "One", "k1").await;
+    assert!(matches!(second, Err(WidgetError::InProgress)));
+    // Another caller can use the same key.
+    blocker.rollback().await.unwrap();
+    let created = first.await.unwrap();
+    assert!(matches!(created, Ok(CreateOutcome::Created(_))));
 }
 
 #[sqlx::test]
@@ -134,23 +156,19 @@ async fn a_locked_key_reports_in_progress(pool: PgPool) {
 async fn pages_cover_ties_without_overlap(pool: PgPool) {
     let service = service(pool);
     let both = caller("t1");
-    for id in ["c", "a", "b"] {
-        service.create(&both, command(id), key(id)).await.unwrap();
+    for name in ["a", "b", "c"] {
+        create(&service, &both, name, name).await.unwrap();
     }
-    let size = PageSize::from_request(Some(2));
+    let size = PageSize::parse(Some("2")).unwrap();
     let first = service.list(&both, None, size).await.unwrap();
-    let last = service
-        .list(&both, first.next.as_ref(), size)
-        .await
-        .unwrap();
-    let ids = |widgets: &[Widget]| -> Vec<_> {
-        widgets
-            .iter()
-            .map(|widget| widget.id.as_str().to_owned())
-            .collect()
+    let last = service.list(&both, first.next.as_ref(), size);
+    let last = last.await.unwrap();
+    let names = |widgets: &[Widget]| -> Vec<_> {
+        let names = widgets.iter().map(|widget| widget.name.as_str().to_owned());
+        names.collect()
     };
-    assert_eq!(ids(&first.widgets), ["a", "b"]);
-    assert_eq!(ids(&last.widgets), ["c"]);
+    assert_eq!(names(&first.widgets), ["a", "b"]);
+    assert_eq!(names(&last.widgets), ["c"]);
     assert_eq!(last.next, None);
 }
 
@@ -158,33 +176,57 @@ async fn pages_cover_ties_without_overlap(pool: PgPool) {
 #[ignore = "needs DATABASE_URL"]
 async fn an_expired_key_can_be_used_again(pool: PgPool) {
     let writer = caller("t1");
-    service(pool.clone())
-        .create(&writer, command("w1"), key("k1"))
-        .await
-        .unwrap();
-    let later = WidgetService::new(PgStore::new(pool), Arc::new(NextDay), HOUR);
+    let first = service(pool.clone());
+    create(&first, &writer, "One", "k1").await.unwrap();
+    let later = WidgetService::new(PgStore::new(pool), Arc::new(NextDay));
 
-    let reused = later.create(&writer, command("w2"), key("k1")).await;
+    let reused = create(&later, &writer, "Two", "k1").await;
     assert!(matches!(reused, Ok(CreateOutcome::Created(_))));
     // The key now belongs to the second request.
-    let retry = later.create(&writer, command("w2"), key("k1")).await;
+    let retry = create(&later, &writer, "Two", "k1").await;
     assert!(matches!(retry, Ok(CreateOutcome::Replayed(_))));
 }
 
 #[sqlx::test]
 #[ignore = "needs DATABASE_URL"]
-async fn only_expired_keys_are_purged(pool: PgPool) {
+async fn only_expired_keys_are_purged_and_in_batches(pool: PgPool) {
     let store = PgStore::new(pool);
-    let service = WidgetService::new(store.clone(), Arc::new(FixedClock), HOUR);
-    service
-        .create(&caller("t1"), command("w1"), key("k1"))
-        .await
-        .unwrap();
+    let service = WidgetService::new(store.clone(), Arc::new(Fixed::default()));
+    for name in ["a", "b", "c"] {
+        create(&service, &caller("t1"), name, name).await.unwrap();
+    }
+    let start = Fixed::default().now();
+    assert_eq!(store.purge_expired_keys(start, 2).await.unwrap(), 0);
+    let expiry = start.checked_add(DAY).unwrap();
+    for removed in [2, 1, 0] {
+        assert_eq!(store.purge_expired_keys(expiry, 2).await.unwrap(), removed);
+    }
+}
 
-    let start = FixedClock.now();
-    assert_eq!(store.purge_expired_keys(start).await.unwrap(), 0);
-    let expiry = start.checked_add(HOUR).unwrap();
-    assert_eq!(store.purge_expired_keys(expiry).await.unwrap(), 1);
+/// A replica that is busy must not lose its traffic.
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_full_pool_is_still_ready(pool: PgPool) {
+    let small = PgPoolOptions::new().max_connections(1);
+    let options = (*pool.connect_options()).clone();
+    let small = small.connect_with(options).await.unwrap();
+    let store = PgStore::new(small.clone());
+    store.ping().await.unwrap();
+    let _busy = small.acquire().await.unwrap();
+    let answer = tokio::time::timeout(Duration::from_secs(1), store.ping()).await;
+    answer.unwrap().unwrap();
+}
+
+/// The server quotes the value that it refuses.
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_database_error_names_its_code_and_no_data(pool: PgPool) {
+    let refused = sqlx::query("SELECT 'marked'::date").execute(&pool).await;
+    let error = refused.unwrap_err();
+    assert!(error.to_string().contains("marked"));
+    let fault = DbFault::from(error);
+    assert_eq!(fault.to_string(), "SQLSTATE 22007");
+    assert!(!format!("{fault:?}").contains("marked"));
 }
 
 #[sqlx::test(migrations = false)]
@@ -194,9 +236,7 @@ async fn migrations_apply_revert_and_reapply(pool: PgPool) {
     migrator.run(&pool).await.unwrap();
     migrator.undo(&pool, 0).await.unwrap();
     migrator.run(&pool).await.unwrap();
-    let created = service(pool)
-        .create(&caller("t1"), command("w1"), key("k1"))
-        .await;
+    let created = create(&service(pool), &caller("t1"), "One", "k1").await;
     assert!(matches!(created, Ok(CreateOutcome::Created(_))));
 }
 

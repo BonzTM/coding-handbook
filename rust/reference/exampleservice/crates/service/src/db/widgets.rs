@@ -1,14 +1,16 @@
 //! Widget queries. The macros check each statement against the schema.
 
 use exampleservice_core::{
-    CreateOutcome, Cursor, NewWidget, StoreError, TenantId, Widget, WidgetId, WidgetName,
-    WidgetStore,
+    CreateOutcome, Cursor, NewWidget, Reply, Scope, StoreError, TenantId, Widget, WidgetId,
+    WidgetName, WidgetStore,
 };
 use jiff_sqlx::ToSqlx;
-use sqlx::{PgConnection, PgPool, error::DatabaseError};
+use sqlx::{PgConnection, PgPool};
+use uuid::Uuid;
 
-// https://www.postgresql.org/docs/current/errcodes-appendix.html
-const LOCK_NOT_AVAILABLE: &str = "55P03";
+use super::fault::DbFault;
+
+const UNIQUE_NAME: &str = "widgets_tenant_name_key";
 
 /// Stores widgets in `PostgreSQL`.
 #[derive(Debug, Clone)]
@@ -22,10 +24,16 @@ impl PgStore {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+
+    /// Reports whether running requests use every connection.
+    fn is_full(&self) -> bool {
+        let limit = self.pool.options().get_max_connections();
+        self.pool.num_idle() == 0 && self.pool.size() >= limit
+    }
 }
 
 struct WidgetRow {
-    id: String,
+    id: Uuid,
     name: String,
     created_at: jiff_sqlx::Timestamp,
 }
@@ -33,13 +41,11 @@ struct WidgetRow {
 impl WidgetRow {
     /// Rows pass the same checks as requests, so a bad row fails here.
     fn into_widget(self, tenant: &TenantId) -> Result<Widget, StoreError> {
-        let corrupt = |violation: exampleservice_core::FieldViolation| {
-            StoreError::Unavailable(format!("stored {} is invalid", violation.field).into())
-        };
+        let name = WidgetName::parse(&self.name);
         Ok(Widget {
-            id: WidgetId::parse(&self.id).map_err(corrupt)?,
+            id: WidgetId::new(self.id),
             tenant: tenant.clone(),
-            name: WidgetName::parse(&self.name).map_err(corrupt)?,
+            name: name.map_err(|bad| corrupt(&bad.field))?,
             created_at: self.created_at.to_jiff(),
         })
     }
@@ -49,28 +55,31 @@ impl WidgetStore for PgStore {
     async fn create(&self, new: NewWidget) -> Result<CreateOutcome, StoreError> {
         // Dropping the transaction on an early return rolls it back.
         let mut tx = self.pool.begin().await.map_err(unavailable)?;
-        if !claim_key(&mut tx, &new).await? {
-            return replay(&mut tx, &new).await;
+        if !lock_scope(&mut tx, &new.scope).await? {
+            return Err(StoreError::InProgress);
+        }
+        if let Some(reply) = stored_reply(&mut tx, &new).await? {
+            return Ok(CreateOutcome::Replayed(reply));
         }
         insert(&mut tx, &new.widget).await?;
+        store_reply(&mut tx, &new).await?;
         tx.commit().await.map_err(unavailable)?;
-        Ok(CreateOutcome::Created(new.widget))
+        Ok(CreateOutcome::Created(new.reply))
     }
 
-    async fn get(&self, tenant: &TenantId, id: &WidgetId) -> Result<Option<Widget>, StoreError> {
-        sqlx::query_as!(
+    async fn get(&self, tenant: &TenantId, id: WidgetId) -> Result<Option<Widget>, StoreError> {
+        let row = sqlx::query_as!(
             WidgetRow,
             r#"SELECT id, name, created_at AS "created_at: _"
                FROM widgets
                WHERE tenant_id = $1 AND id = $2"#,
             tenant.as_str(),
-            id.as_str(),
+            id.as_uuid(),
         )
         .fetch_optional(&self.pool)
         .await
-        .map_err(unavailable)?
-        .map(|row| row.into_widget(tenant))
-        .transpose()
+        .map_err(unavailable)?;
+        row.map(|row| row.into_widget(tenant)).transpose()
     }
 
     async fn list(
@@ -79,31 +88,27 @@ impl WidgetStore for PgStore {
         after: Option<&Cursor>,
         limit: u16,
     ) -> Result<Vec<Widget>, StoreError> {
-        sqlx::query_as!(
-            WidgetRow,
-            r#"SELECT id, name, created_at AS "created_at: _"
-               FROM widgets
-               WHERE tenant_id = $1
-                 AND ($2::timestamptz IS NULL OR (created_at, id) > ($2, $3))
-               ORDER BY created_at, id
-               LIMIT $4"#,
-            tenant.as_str(),
-            after.map(|cursor| cursor.created_at.to_sqlx()) as _,
-            after.map(|cursor| cursor.id.as_str()),
-            i64::from(limit),
-        )
-        .fetch_all(&self.pool)
-        .await
-        .map_err(unavailable)?
-        .into_iter()
-        .map(|row| row.into_widget(tenant))
-        .collect()
+        let rows = match after {
+            None => first_page(&self.pool, tenant, limit).await,
+            Some(cursor) => next_page(&self.pool, tenant, cursor, limit).await,
+        };
+        let rows = rows.map_err(unavailable)?.into_iter();
+        rows.map(|row| row.into_widget(tenant)).collect()
     }
 
-    async fn purge_expired_keys(&self, now: jiff::Timestamp) -> Result<u64, StoreError> {
+    async fn purge_expired_keys(
+        &self,
+        now: jiff::Timestamp,
+        limit: u16,
+    ) -> Result<u64, StoreError> {
         sqlx::query!(
-            "DELETE FROM idempotency_keys WHERE expires_at <= $1",
+            "DELETE FROM idempotency_keys WHERE (tenant_id, subject, operation, key) IN (
+                 SELECT tenant_id, subject, operation, key FROM idempotency_keys
+                 WHERE expires_at <= $1
+                 ORDER BY expires_at
+                 LIMIT $2)",
             now.to_sqlx() as _,
+            i64::from(limit),
         )
         .execute(&self.pool)
         .await
@@ -112,6 +117,11 @@ impl WidgetStore for PgStore {
     }
 
     async fn ping(&self) -> Result<(), StoreError> {
+        // A busy replica must stay ready. Otherwise its load moves to the
+        // others, and they fail next.
+        if self.is_full() {
+            return Ok(());
+        }
         sqlx::query("SELECT 1")
             .execute(&self.pool)
             .await
@@ -120,89 +130,134 @@ impl WidgetStore for PgStore {
     }
 }
 
-/// Takes the idempotency key for this transaction.
-///
-/// Returns `false` when a finished request owns it. A concurrent request with
-/// the same key waits here until the first one commits or the lock times out.
-async fn claim_key(tx: &mut PgConnection, new: &NewWidget) -> Result<bool, StoreError> {
-    sqlx::query!(
-        "INSERT INTO idempotency_keys (tenant_id, key, fingerprint, widget_id, expires_at)
-         VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (tenant_id, key) DO UPDATE
-           SET fingerprint = EXCLUDED.fingerprint,
-               widget_id = EXCLUDED.widget_id,
-               expires_at = EXCLUDED.expires_at
-           WHERE idempotency_keys.expires_at <= $6",
-        new.widget.tenant.as_str(),
-        new.key.as_str(),
-        new.fingerprint.as_bytes(),
-        new.widget.id.as_str(),
-        new.key_expires_at.to_sqlx() as _,
-        new.widget.created_at.to_sqlx() as _,
+/// Takes the scope for this transaction. A second request with the same key
+/// gets `false` at once. An insert would wait for the first one instead.
+async fn lock_scope(tx: &mut PgConnection, scope: &Scope) -> Result<bool, StoreError> {
+    sqlx::query_scalar!(
+        r#"SELECT pg_try_advisory_xact_lock($1) AS "locked!""#,
+        scope.lock_id()
     )
-    .execute(tx)
+    .fetch_one(tx)
     .await
-    .map(|done| done.rows_affected() == 1)
-    .map_err(|error| match code(&error).as_deref() {
-        Some(LOCK_NOT_AVAILABLE) => StoreError::InProgress,
-        _ => unavailable(error),
-    })
+    .map_err(unavailable)
 }
 
-async fn replay(tx: &mut PgConnection, new: &NewWidget) -> Result<CreateOutcome, StoreError> {
-    let tenant = &new.widget.tenant;
+async fn stored_reply(tx: &mut PgConnection, new: &NewWidget) -> Result<Option<Reply>, StoreError> {
     let row = sqlx::query!(
-        r#"SELECT k.fingerprint, w.id, w.name, w.created_at AS "created_at: jiff_sqlx::Timestamp"
-           FROM idempotency_keys k
-           JOIN widgets w ON w.tenant_id = k.tenant_id AND w.id = k.widget_id
-           WHERE k.tenant_id = $1 AND k.key = $2"#,
-        tenant.as_str(),
-        new.key.as_str(),
+        "SELECT fingerprint, response_status, response_location, response_body
+         FROM idempotency_keys
+         WHERE tenant_id = $1 AND subject = $2 AND operation = $3 AND key = $4
+           AND expires_at > $5",
+        new.scope.tenant,
+        new.scope.subject,
+        new.scope.operation,
+        new.scope.key.as_str(),
+        new.widget.created_at.to_sqlx() as _,
     )
     .fetch_optional(tx)
     .await
-    .map_err(unavailable)?
-    // The record expired and was purged between the two statements.
-    .ok_or(StoreError::InProgress)?;
+    .map_err(unavailable)?;
+    let Some(row) = row else { return Ok(None) };
     if row.fingerprint != new.fingerprint.as_bytes() {
         return Err(StoreError::IdempotencyKeyReused);
     }
-    let stored = WidgetRow {
-        id: row.id,
-        name: row.name,
-        created_at: row.created_at,
-    };
-    Ok(CreateOutcome::Replayed(stored.into_widget(tenant)?))
+    let status = u16::try_from(row.response_status).ok();
+    Ok(Some(Reply {
+        status: status.ok_or_else(|| corrupt("response_status"))?,
+        location: row.response_location,
+        body: row.response_body,
+    }))
+}
+
+/// Replaces an expired row. No other row can exist, because this transaction
+/// holds the lock of the scope.
+async fn store_reply(tx: &mut PgConnection, new: &NewWidget) -> Result<(), StoreError> {
+    sqlx::query!(
+        "INSERT INTO idempotency_keys (tenant_id, subject, operation, key, fingerprint,
+             response_status, response_location, response_body, expires_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         ON CONFLICT (tenant_id, subject, operation, key) DO UPDATE
+           SET fingerprint = EXCLUDED.fingerprint,
+               response_status = EXCLUDED.response_status,
+               response_location = EXCLUDED.response_location,
+               response_body = EXCLUDED.response_body,
+               expires_at = EXCLUDED.expires_at",
+        new.scope.tenant,
+        new.scope.subject,
+        new.scope.operation,
+        new.scope.key.as_str(),
+        new.fingerprint.as_bytes(),
+        i32::from(new.reply.status),
+        new.reply.location,
+        new.reply.body,
+        new.expires_at.to_sqlx() as _,
+    )
+    .execute(tx)
+    .await
+    .map(|_| ())
+    .map_err(unavailable)
 }
 
 async fn insert(tx: &mut PgConnection, widget: &Widget) -> Result<(), StoreError> {
     sqlx::query!(
-        "INSERT INTO widgets (tenant_id, id, name, created_at) VALUES ($1, $2, $3, $4)",
+        "INSERT INTO widgets (id, tenant_id, name, created_at) VALUES ($1, $2, $3, $4)",
+        widget.id.as_uuid(),
         widget.tenant.as_str(),
-        widget.id.as_str(),
         widget.name.as_str(),
         widget.created_at.to_sqlx() as _,
     )
     .execute(tx)
     .await
     .map(|_| ())
-    .map_err(|error| {
-        if error
-            .as_database_error()
-            .is_some_and(DatabaseError::is_unique_violation)
-        {
-            StoreError::AlreadyExists
-        } else {
-            unavailable(error)
-        }
+    .map_err(|error| match error.as_database_error() {
+        Some(refused) if refused.constraint() == Some(UNIQUE_NAME) => StoreError::NameTaken,
+        _ => unavailable(error),
     })
 }
 
-fn code(error: &sqlx::Error) -> Option<String> {
-    let code = error.as_database_error()?.code()?;
-    Some(code.into_owned())
+// One statement with `$2 IS NULL OR …` can get a plan that reads every row of
+// the tenant for each page.
+async fn first_page(pool: &PgPool, tenant: &TenantId, limit: u16) -> sqlx::Result<Vec<WidgetRow>> {
+    sqlx::query_as!(
+        WidgetRow,
+        r#"SELECT id, name, created_at AS "created_at: _"
+           FROM widgets
+           WHERE tenant_id = $1
+           ORDER BY created_at, id
+           LIMIT $2"#,
+        tenant.as_str(),
+        i64::from(limit),
+    )
+    .fetch_all(pool)
+    .await
+}
+
+async fn next_page(
+    pool: &PgPool,
+    tenant: &TenantId,
+    after: &Cursor,
+    limit: u16,
+) -> sqlx::Result<Vec<WidgetRow>> {
+    sqlx::query_as!(
+        WidgetRow,
+        r#"SELECT id, name, created_at AS "created_at: _"
+           FROM widgets
+           WHERE tenant_id = $1 AND (created_at, id) > ($2, $3)
+           ORDER BY created_at, id
+           LIMIT $4"#,
+        tenant.as_str(),
+        after.created_at.to_sqlx() as _,
+        after.id.as_uuid(),
+        i64::from(limit),
+    )
+    .fetch_all(pool)
+    .await
+}
+
+fn corrupt(column: &str) -> StoreError {
+    StoreError::Unavailable(format!("stored {column} is invalid").into())
 }
 
 fn unavailable(error: sqlx::Error) -> StoreError {
-    StoreError::Unavailable(Box::new(error))
+    StoreError::Unavailable(Box::new(DbFault::from(error)))
 }

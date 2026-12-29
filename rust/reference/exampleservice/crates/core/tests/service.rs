@@ -6,39 +6,83 @@
 )]
 
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering::SeqCst},
+    },
     time::Duration,
 };
 
 use exampleservice_core::{
-    Clock, CreateOutcome, CreateWidget, IdempotencyKey, MemoryStore, PageSize, Principal, Role,
-    TenantId, WidgetError, WidgetId, WidgetService,
+    Ambient, CreateOutcome, CreateWidget, IdempotencyKey, MemoryStore, PageSize, Principal, Reply,
+    Role, TenantId, Widget, WidgetError, WidgetId, WidgetName, WidgetService,
 };
 use jiff::Timestamp;
+use uuid::Uuid;
 
-const HOUR: Duration = Duration::from_hours(1);
+const DAY: Duration = Duration::from_hours(24);
 
+/// Clock that a test moves, and identifiers that count up.
 #[derive(Debug)]
-struct ManualClock(Mutex<Timestamp>);
+struct Manual {
+    now: Mutex<Timestamp>,
+    ids: AtomicU64,
+}
 
-impl ManualClock {
+impl Manual {
     fn advance(&self, by: Duration) {
-        let mut now = self.0.lock().unwrap();
+        let mut now = self.now.lock().unwrap();
         *now = now.checked_add(by).unwrap();
     }
 }
 
-impl Clock for ManualClock {
+impl Ambient for Manual {
     fn now(&self) -> Timestamp {
-        *self.0.lock().unwrap()
+        *self.now.lock().unwrap()
+    }
+
+    fn new_widget_id(&self) -> WidgetId {
+        let id = self.ids.fetch_add(1, SeqCst);
+        WidgetId::new(Uuid::from_u128(id.into()))
     }
 }
 
-fn setup() -> (WidgetService<MemoryStore>, Arc<ManualClock>) {
+struct Setup {
+    widgets: WidgetService<MemoryStore>,
+    ambient: Arc<Manual>,
+}
+
+fn setup() -> Setup {
     let start = "2026-01-02T03:04:05.123456789Z".parse().unwrap();
-    let clock = Arc::new(ManualClock(Mutex::new(start)));
-    let service = WidgetService::new(MemoryStore::default(), clock.clone(), HOUR);
-    (service, clock)
+    let ambient = Arc::new(Manual {
+        now: Mutex::new(start),
+        ids: AtomicU64::new(1),
+    });
+    let widgets = WidgetService::new(MemoryStore::default(), ambient.clone());
+    Setup { widgets, ambient }
+}
+
+/// Encodes a widget as its number and name.
+fn reply(widget: &Widget) -> Reply {
+    Reply {
+        status: 201,
+        location: widget.id.as_uuid().as_u128().to_string(),
+        body: widget.name.as_str().as_bytes().to_vec(),
+    }
+}
+
+impl Setup {
+    async fn create(
+        &self,
+        caller: &Principal,
+        name: &str,
+        key: &str,
+    ) -> Result<CreateOutcome, WidgetError> {
+        let command = CreateWidget::new(WidgetName::parse(name).unwrap());
+        let key = IdempotencyKey::parse(key).unwrap();
+        let encode = |widget: &Widget| Ok(reply(widget));
+        self.widgets.create(caller, command, key, encode).await
+    }
 }
 
 fn caller(tenant: &str, roles: &[Role]) -> Principal {
@@ -49,167 +93,133 @@ fn caller(tenant: &str, roles: &[Role]) -> Principal {
     }
 }
 
-fn command(id: &str, name: &str) -> CreateWidget {
-    CreateWidget::parse(id, name).unwrap()
-}
-
-fn key(raw: &str) -> IdempotencyKey {
-    IdempotencyKey::parse(raw).unwrap()
-}
-
 #[tokio::test]
-async fn retry_replays_the_first_result() {
-    let (service, clock) = setup();
+async fn a_retry_replays_the_first_reply() {
+    let setup = setup();
     let writer = caller("t1", &[Role::Writer]);
-
-    let first = service
-        .create(&writer, command("w1", "One"), key("k1"))
-        .await;
-    let CreateOutcome::Created(created) = first.unwrap() else {
+    let Ok(CreateOutcome::Created(first)) = setup.create(&writer, "One", "k1").await else {
         panic!("first request must create");
     };
-    clock.advance(Duration::from_mins(5));
-    let retry = service
-        .create(&writer, command("w1", "One"), key("k1"))
-        .await;
-
-    assert_eq!(retry.unwrap(), CreateOutcome::Replayed(created));
+    setup.ambient.advance(Duration::from_secs(24 * 3600 - 1));
+    let retry = setup.create(&writer, "One", "k1").await;
+    assert_eq!(retry.unwrap(), CreateOutcome::Replayed(first));
 }
 
 #[tokio::test]
-async fn key_reuse_with_other_input_is_rejected_until_it_expires() {
-    let (service, clock) = setup();
+async fn a_key_belongs_to_one_request_for_a_day() {
+    let setup = setup();
     let writer = caller("t1", &[Role::Writer]);
-    service
-        .create(&writer, command("w1", "One"), key("k1"))
-        .await
-        .unwrap();
-
-    let reused = service
-        .create(&writer, command("w2", "Two"), key("k1"))
-        .await;
+    setup.create(&writer, "One", "k1").await.unwrap();
+    let reused = setup.create(&writer, "Two", "k1").await;
     assert!(matches!(reused, Err(WidgetError::IdempotencyKeyReused)));
 
-    clock.advance(HOUR);
-    let after_expiry = service
-        .create(&writer, command("w2", "Two"), key("k1"))
-        .await;
+    setup.ambient.advance(DAY);
+    let after_expiry = setup.create(&writer, "Two", "k1").await;
     assert!(matches!(after_expiry, Ok(CreateOutcome::Created(_))));
 }
 
+/// Another user of the tenant must not receive the stored reply.
 #[tokio::test]
-async fn duplicate_id_with_a_new_key_conflicts() {
-    let (service, _) = setup();
+async fn a_key_belongs_to_one_caller() {
+    let setup = setup();
     let writer = caller("t1", &[Role::Writer]);
-    service
-        .create(&writer, command("w1", "One"), key("k1"))
-        .await
-        .unwrap();
+    setup.create(&writer, "One", "k1").await.unwrap();
+    let colleague = Principal {
+        subject: "user-2".to_owned(),
+        ..writer
+    };
+    let other = setup.create(&colleague, "Two", "k1").await;
+    assert!(matches!(other, Ok(CreateOutcome::Created(_))));
+}
 
-    let duplicate = service
-        .create(&writer, command("w1", "One"), key("k2"))
-        .await;
-    assert!(matches!(duplicate, Err(WidgetError::AlreadyExists)));
+#[tokio::test]
+async fn a_name_is_unique_in_its_tenant() {
+    let setup = setup();
+    let writer = caller("t1", &[Role::Writer]);
+    setup.create(&writer, "One", "k1").await.unwrap();
+    let taken = setup.create(&writer, "One", "k2").await;
+    assert!(matches!(taken, Err(WidgetError::NameTaken)));
+
+    let neighbor = caller("t2", &[Role::Writer]);
+    let created = setup.create(&neighbor, "One", "k1").await;
+    assert!(matches!(created, Ok(CreateOutcome::Created(_))));
 }
 
 #[tokio::test]
 async fn tenants_cannot_see_each_other() {
-    let (service, _) = setup();
+    let setup = setup();
     let writer = caller("t1", &[Role::Writer]);
-    service
-        .create(&writer, command("w1", "One"), key("k1"))
-        .await
-        .unwrap();
+    setup.create(&writer, "One", "k1").await.unwrap();
 
     let other = caller("t2", &[Role::Reader]);
-    let id = WidgetId::parse("w1").unwrap();
-    assert!(matches!(
-        service.get(&other, &id).await,
-        Err(WidgetError::NotFound)
-    ));
-    let page = service
-        .list(&other, None, PageSize::from_request(None))
-        .await
-        .unwrap();
+    let id = WidgetId::new(Uuid::from_u128(1));
+    let found = setup.widgets.get(&other, id).await;
+    assert!(matches!(found, Err(WidgetError::NotFound)));
+    let size = PageSize::parse(None).unwrap();
+    let page = setup.widgets.list(&other, None, size).await.unwrap();
     assert_eq!(page.widgets, []);
 }
 
 #[tokio::test]
 async fn each_operation_requires_its_role() {
-    let (service, _) = setup();
-    let id = WidgetId::parse("w1").unwrap();
-
+    let setup = setup();
     let reader = caller("t1", &[Role::Reader]);
-    let created = service
-        .create(&reader, command("w1", "One"), key("k1"))
-        .await;
-    assert!(matches!(
-        created,
-        Err(WidgetError::Forbidden {
-            required: Role::Writer
-        })
-    ));
+    let created = setup.create(&reader, "One", "k1").await;
+    let Err(WidgetError::Forbidden { required }) = created else {
+        panic!("a reader must not create");
+    };
+    assert_eq!(required, Role::Writer);
 
     let writer = caller("t1", &[Role::Writer]);
-    let read = service.get(&writer, &id).await;
-    assert!(matches!(
-        read,
-        Err(WidgetError::Forbidden {
-            required: Role::Reader
-        })
-    ));
+    let id = WidgetId::new(Uuid::from_u128(1));
+    let Err(WidgetError::Forbidden { required }) = setup.widgets.get(&writer, id).await else {
+        panic!("a writer must not read");
+    };
+    assert_eq!(required, Role::Reader);
 }
 
 #[tokio::test]
 async fn pages_cover_every_widget_once_when_instants_tie() {
-    let (service, clock) = setup();
+    let setup = setup();
     let both = caller("t1", &[Role::Reader, Role::Writer]);
-    for id in ["c", "a", "b", "e", "d"] {
-        if id == "e" {
-            clock.advance(Duration::from_secs(1));
+    for name in ["a", "b", "c", "d", "e"] {
+        if name == "d" {
+            setup.ambient.advance(Duration::from_secs(1));
         }
-        service
-            .create(&both, command(id, "n"), key(id))
-            .await
-            .unwrap();
+        setup.create(&both, name, name).await.unwrap();
     }
 
+    let size = PageSize::parse(Some("2")).unwrap();
     let mut seen = Vec::new();
     let mut cursor = None;
     loop {
-        let size = PageSize::from_request(Some(2));
-        let page = service.list(&both, cursor.as_ref(), size).await.unwrap();
-        seen.extend(
-            page.widgets
-                .iter()
-                .map(|widget| widget.id.as_str().to_owned()),
-        );
+        let page = setup.widgets.list(&both, cursor.as_ref(), size);
+        let page = page.await.unwrap();
+        seen.extend(page.widgets.into_iter().map(|widget| widget.name));
         cursor = page.next;
         if cursor.is_none() {
             break;
         }
     }
+    let seen: Vec<_> = seen.iter().map(WidgetName::as_str).collect();
     assert_eq!(seen, ["a", "b", "c", "d", "e"]);
 }
 
 #[tokio::test]
-async fn purge_removes_only_expired_keys() {
-    let (service, clock) = setup();
+async fn a_purge_removes_expired_keys_in_batches() {
+    let setup = setup();
     let writer = caller("t1", &[Role::Writer]);
-    service
-        .create(&writer, command("w1", "One"), key("old"))
-        .await
-        .unwrap();
-    clock.advance(Duration::from_mins(30));
-    service
-        .create(&writer, command("w2", "Two"), key("new"))
-        .await
-        .unwrap();
-    clock.advance(Duration::from_mins(30));
+    for name in ["a", "b", "c"] {
+        setup.create(&writer, name, name).await.unwrap();
+    }
+    setup.ambient.advance(DAY / 2);
+    setup.create(&writer, "new", "new").await.unwrap();
+    setup.ambient.advance(DAY / 2);
 
-    assert_eq!(service.purge_expired_keys().await.unwrap(), 1);
-    let retry = service
-        .create(&writer, command("w2", "Two"), key("new"))
-        .await;
+    for removed in [2, 1, 0] {
+        let purged = setup.widgets.purge_expired_keys(2).await;
+        assert_eq!(purged.unwrap(), removed);
+    }
+    let retry = setup.create(&writer, "new", "new").await;
     assert!(matches!(retry, Ok(CreateOutcome::Replayed(_))));
 }

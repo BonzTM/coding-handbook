@@ -1,8 +1,8 @@
 //! Connection handling with limits that `axum::serve` does not offer.
 
-use std::{sync::Arc, time::Duration};
+use std::{error::Error, net::SocketAddr, sync::Arc, time::Duration};
 
-use axum::Router;
+use axum::{Extension, Router};
 use hyper::server::conn::http1;
 use hyper_util::{
     rt::TokioIo,
@@ -11,12 +11,12 @@ use hyper_util::{
 };
 use tokio::{
     net::{TcpListener, TcpStream},
-    sync::Semaphore,
+    sync::{OwnedSemaphorePermit, Semaphore},
 };
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error};
 
-use super::head_timer::HeadTimer;
+use super::{head_timer::HeadTimer, source::Peer};
 use crate::config::HttpConfig;
 
 // Accept fails when the process runs out of file descriptors. Wait for
@@ -49,8 +49,11 @@ pub async fn accept(
         .run_until_cancelled(accept_one(&listener, &slots))
         .await
     {
-        let Some((stream, slot)) = next else { continue };
-        let connection = serve(stream, app.clone(), config.clone(), connections.watcher());
+        let Some((stream, peer, slot)) = next else {
+            continue;
+        };
+        let app = app.clone().layer(Extension(Peer(peer.ip())));
+        let connection = serve(stream, app, config.clone(), connections.watcher());
         tokio::spawn(async move {
             connection.await;
             drop(slot);
@@ -64,18 +67,22 @@ pub async fn accept(
 async fn accept_one(
     listener: &TcpListener,
     slots: &Arc<Semaphore>,
-) -> Option<(TcpStream, tokio::sync::OwnedSemaphorePermit)> {
+) -> Option<(TcpStream, SocketAddr, OwnedSemaphorePermit)> {
     let slot = Arc::clone(slots).acquire_owned().await.ok()?;
     match listener.accept().await {
-        Ok((stream, _)) => {
+        Ok((stream, peer)) => {
             // A small response must not wait for an earlier acknowledgement.
             if let Err(error) = stream.set_nodelay(true) {
                 debug!(%error, "cannot set TCP_NODELAY");
             }
-            Some((stream, slot))
+            Some((stream, peer, slot))
         }
         Err(error) => {
-            error!(%error, "accept failed");
+            error!(
+                error_type = "network",
+                error = &error as &dyn Error,
+                "accept failed"
+            );
             tokio::time::sleep(ACCEPT_RETRY_DELAY).await;
             None
         }

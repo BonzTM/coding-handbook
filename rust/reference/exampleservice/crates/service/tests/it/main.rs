@@ -9,6 +9,7 @@
 
 mod auth;
 mod cli;
+mod contract;
 mod issuer;
 mod postgres;
 mod process;
