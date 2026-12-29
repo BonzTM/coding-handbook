@@ -25,6 +25,9 @@ namespace Orders.Worker.IntegrationTests;
 /// </summary>
 public sealed class WorkerFixture : IAsyncLifetime
 {
+    /// <summary>The collection of the tests that publish. They count messages, so they cannot run in parallel.</summary>
+    public const string SharedStream = "shared stream";
+
     private const long MemoryLimit = 1L << 30;
 
     private readonly PostgreSqlContainer _postgres =
@@ -77,6 +80,9 @@ public sealed class WorkerFixture : IAsyncLifetime
         };
         return CreateContext(owner.ConnectionString);
     }
+
+    internal static DatabasePing CreatePing(string connectionString)
+        => new(Options.Create(new DatabaseOptions { Default = connectionString }));
 
     public static WorkerDbContext CreateContext(string connectionString, params IInterceptor[] interceptors)
     {

@@ -24,6 +24,17 @@ internal sealed class ServerOptions
     [Range(1_024, 32 * 1024 * 1024)]
     public int MaxMessageBytes { get; init; } = 1024 * 1024;
 
+    /// <summary>
+    /// Calls in progress. The next one gets RESOURCE_EXHAUSTED at once. An open stream
+    /// counts for its whole life. Size it with a load test.
+    /// </summary>
+    [Range(1, 100_000)]
+    public int MaxConcurrentCalls { get; init; } = 200;
+
+    /// <summary>For each port. A gRPC client needs one connection for all its calls.</summary>
+    [Range(1, 100_000)]
+    public int MaxConnections { get; init; } = 1_000;
+
     /// <summary>Reflection publishes the complete schema without a token. Use it in Development.</summary>
     public bool EnableReflection { get; init; }
 

@@ -32,7 +32,8 @@ WARNING: `MaxRetryAttempts` counts the retries **after** the first attempt. Thre
 
 - Retry only what is safe to repeat: a read, or a write with an idempotency key. The handler also retries `POST` by default, so call `Retry.DisableForUnsafeHttpMethods()`. After a timeout, you do not know whether the payment happened.
 - The handler retries network errors, 408, 429 and 5xx. A 400, 401, 403, 404 or 422 fails again in the same way.
-- Keep the exponential delay and the jitter. Clients that retry at the same moment turn a short failure into an outage. `Retry-After` wins over the own delay.
+- Keep the exponential delay and the jitter. Clients that retry at the same moment turn a short failure into an outage.
+- The handler follows every `Retry-After`. A wait that ends after the total timeout holds the request for nothing. [RetryInsideTheTotalTimeout](../recipes/add-external-client.md#steps) ends such a call at once.
 - Only the layer next to the dependency retries.
 - An own loop has a maximum, a total time, jitter and a token.
 
@@ -72,9 +73,9 @@ The hedging handler sends a second request when the first is slow. Use it only f
 
 - A dependency that hangs fails inside the budget, not after a default.
 - A failing `GET` makes three calls, and a failing `POST` one. Count them in a stub handler.
-- A 400 makes one call.
+- A 400 makes one call. So does a 503 with a `Retry-After` that does not fit.
 - After enough failures, the next call fails without reaching the stub.
 - A load test above the capacity gives fast 503 answers, and the accepted requests stay fast.
 - The metrics of the meter `Polly` show attempts and breaker changes for each dependency.
-- Tests use `FakeTimeProvider`. Nothing waits for a real delay.
+- The handler takes its clock from the container. With a `FakeTimeProvider` that stands still, a retry waits forever. Use short real waits, or advance the clock.
 - Run `pwsh ./verify.ps1`.

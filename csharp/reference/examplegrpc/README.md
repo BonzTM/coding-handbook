@@ -30,7 +30,7 @@ There is no integration suite, because the service has no external dependency.
 |---|---|
 | `api/orders/v1/orders.proto` | The contract. The build generates the C# code into `obj/`. Nothing generated is committed. |
 | `src/Orders.Grpc.Core/` | Domain without gRPC types. `OrderService` checks the role and the tenant. |
-| `src/Orders.Grpc.Api/Grpc/OrdersGrpcExtensions.cs` | The pipeline: request ID, access log, authentication, authorization, exception mapping |
+| `src/Orders.Grpc.Api/Grpc/OrdersGrpcExtensions.cs` | The pipeline: request ID, access log, call limit, authentication, authorization, exception mapping |
 | `src/Orders.Grpc.Api/Grpc/GrpcErrorMapping.cs` | Domain exceptions to status codes, with `google.rpc.BadRequest` details for each invalid field |
 | `src/Orders.Grpc.Api/Grpc/Interceptors/` | The exception boundary for all four call types |
 | `src/Orders.Grpc.Api/Grpc/RpcDeadlineGuard.cs` | The server limit for each RPC |

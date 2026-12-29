@@ -39,6 +39,7 @@ src/Orders.Infrastructure/Data/
 | `Connection Idle Lifetime` | 300 s | how fast the pool shrinks |
 
 - When the pool is empty, a caller waits for `Timeout` (15 s) and then gets "the connection pool has been exhausted". Waiting requests come before errors, so watch the pool with the meter `Npgsql` ([observability.md](../operations/observability.md#metrics)).
+- The [readiness check](http-services.md#health-endpoints) has one more connection for each replica, outside this pool.
 - Limits that are too short cost a new TLS connection every few requests.
 - Keep the command timeout inside the deadline of the request. Its default is 30 s.
 

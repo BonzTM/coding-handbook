@@ -21,7 +21,7 @@ public sealed class WorkerHostTests
     private static readonly (string Key, string Value)[] _completeSettings =
     [
         ("ConnectionStrings:Default", "Host=127.0.0.1;Port=1;Database=worker;SSL Mode=VerifyFull"),
-        ("Broker:Servers", "nats://127.0.0.1:1"),
+        ("Broker:Servers", "tls://127.0.0.1:1"),
         ("Broker:CredentialsFile", "/var/run/secrets/nats/worker.creds"),
     ];
 
@@ -54,6 +54,19 @@ public sealed class WorkerHostTests
         string message = await RefuseAsync("Production", ("ConnectionStrings:Default", connectionString));
 
         Assert.Contains("SSL Mode=VerifyFull", message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("nats://broker:4222")]
+    [InlineData("broker:4222")]
+    [InlineData("tls://broker-1:4222,nats://broker-2:4222")]
+    [InlineData("tls://user:pass-1234@broker:4222")]
+    public async Task BrokerWithoutTls_OrWithCredentialsInTheAddress_FailsStartup(string servers)
+    {
+        string message = await RefuseAsync("Production", ("Broker:Servers", servers));
+
+        Assert.Contains("Broker:Servers needs tls://", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("pass-1234", message, StringComparison.Ordinal);
     }
 
     [Fact]

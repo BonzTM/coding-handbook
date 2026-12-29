@@ -1,4 +1,3 @@
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 using Orders.Infrastructure.Data;
@@ -10,7 +9,7 @@ namespace Orders.Infrastructure.Health;
 /// second. A short cache keeps frequent probes from becoming database load
 /// (platform/operations.md, Probes).
 /// </summary>
-internal sealed class DatabaseReadinessCheck(IServiceScopeFactory scopes, TimeProvider time) : IHealthCheck
+internal sealed class DatabaseReadinessCheck(DatabasePing database, TimeProvider time) : IHealthCheck
 {
     private static readonly TimeSpan _cacheLifetime = TimeSpan.FromSeconds(2);
 
@@ -22,20 +21,13 @@ internal sealed class DatabaseReadinessCheck(IServiceScopeFactory scopes, TimePr
         var latest = Volatile.Read(ref _latest);
         if (latest is null || time.GetElapsedTime(latest.TakenAt) > _cacheLifetime)
         {
-            latest = new Snapshot(time.GetTimestamp(), await AnswersAsync(cancellationToken).ConfigureAwait(false));
+            latest = new Snapshot(time.GetTimestamp(), await database.AnswersAsync(cancellationToken).ConfigureAwait(false));
             Volatile.Write(ref _latest, latest);
         }
 
         return latest.IsReachable
             ? HealthCheckResult.Healthy()
             : HealthCheckResult.Unhealthy("PostgreSQL does not answer.");
-    }
-
-    private async Task<bool> AnswersAsync(CancellationToken cancellationToken)
-    {
-        await using var scope = scopes.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<OrdersDbContext>();
-        return await db.Database.AnswersAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private sealed record Snapshot(long TakenAt, bool IsReachable);

@@ -12,6 +12,8 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Orders.Worker.Core/Orders.Worker.Core.csproj" />
     <ProjectReference Include="../../src/Orders.Worker.Infrastructure/Orders.Worker.Infrastructure.csproj" />
+    <!-- RedriveCommandTests starts the program. -->
+    <ProjectReference Include="../../src/Orders.Worker/Orders.Worker.csproj" />
   </ItemGroup>
 
   <ItemGroup>

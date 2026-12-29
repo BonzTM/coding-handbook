@@ -6,10 +6,11 @@ using Orders.Worker.Core.Messaging;
 namespace Orders.Worker.Infrastructure.Data;
 
 /// <summary>The attempts, in the inbox row of each event, and the dead letters.</summary>
-internal sealed class DeliveryStore(WorkerDbContext db, ConsumerName consumer, TimeProvider time) : IDeliveryStore
+internal sealed class DeliveryStore(
+    WorkerDbContext db, DatabasePing database, ConsumerName consumer, TimeProvider time) : IDeliveryStore
 {
     public Task<bool> IsAvailableAsync(CancellationToken cancellationToken)
-        => db.Database.AnswersAsync(cancellationToken);
+        => database.AnswersAsync(cancellationToken);
 
     public Task<int> BeginAttemptAsync(CloudEvent received, CancellationToken cancellationToken)
     {

@@ -16,8 +16,10 @@ internal sealed class ShipmentStore(WorkerDbContext db, ConsumerName consumer, T
 {
     public Task<bool> AddAsync(
         CloudEvent received, Shipment shipment, CloudEvent outgoing, CancellationToken cancellationToken)
-        => db.Database.CreateExecutionStrategy().ExecuteAsync(
-            token => AddOnceAsync(received, shipment, outgoing, token), cancellationToken);
+        => db.Database.CurrentTransaction is null
+            ? db.Database.CreateExecutionStrategy().ExecuteAsync(
+                token => AddOnceAsync(received, shipment, outgoing, token), cancellationToken)
+            : AddInTransactionAsync(received, shipment, outgoing, cancellationToken); // a redrive owns it
 
     /// <summary>
     /// One try. When a commit succeeded but its answer was lost, the next try finds
@@ -28,6 +30,14 @@ internal sealed class ShipmentStore(WorkerDbContext db, ConsumerName consumer, T
     {
         db.ChangeTracker.Clear();
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        bool isNew = await AddInTransactionAsync(received, shipment, outgoing, cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return isNew;
+    }
+
+    private async Task<bool> AddInTransactionAsync(
+        CloudEvent received, Shipment shipment, CloudEvent outgoing, CancellationToken cancellationToken)
+    {
         if (!await TryMarkProcessedAsync(received, cancellationToken).ConfigureAwait(false))
         {
             return false;
@@ -51,7 +61,6 @@ internal sealed class ShipmentStore(WorkerDbContext db, ConsumerName consumer, T
             throw new RejectedEventException("The order already has a shipment.");
         }
 
-        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return true;
     }
 

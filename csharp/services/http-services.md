@@ -152,7 +152,7 @@ WARNING: Without `AllowAnonymous`, the fallback policy answers 401 and the platf
 
 - `/livez` runs no check. A dead database must not cause restarts.
 - `/readyz` runs the checks with the tag `ready`: the drain gate, the database and the first fetch of the signing keys. Add every dependency that all requests need.
-- Check the database with one query on a connection of the pool. `CanConnectAsync` opens a new connection and retries, so it needs up to a minute to say no.
+- Check the database with one query over a [connection of its own](../../platform/operations.md#probes). `DatabasePing` in the reference has a data source with one connection. In the pool of the requests, the check waits while all connections are in use, and a busy replica looks like a broken one. `CanConnectAsync` retries, so it needs up to a minute to say no.
 - Register each check with a timeout. The [probe rules](../../platform/operations.md#probes) set the values.
 
 ### Graceful Shutdown And Drain
