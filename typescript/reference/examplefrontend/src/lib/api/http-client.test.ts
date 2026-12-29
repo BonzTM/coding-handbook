@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
 import { HttpResponse, http } from "msw";
-import { z } from "zod/v4";
+import { z } from "zod";
+import { problem } from "../../mocks/handlers.js";
 import { server } from "../../test/server.js";
-import type { ApiError } from "./errors.js";
 import { ApiClient } from "./http-client.js";
 
 const client = new ApiClient(new URL("http://localhost/"));
@@ -15,31 +15,19 @@ it("rejects a success response that fails its Zod contract", async () => {
   ).rejects.toMatchObject({ kind: "invalid-response" });
 });
 
-it("maps an HTTP problem without exposing unchecked response fields", async () => {
+it("maps an HTTP problem to its stable code", async () => {
   server.use(
-    http.get("*/problem", () =>
-      HttpResponse.json(
-        {
-          type: "/problems/forbidden",
-          title: "Forbidden",
-          status: 403,
-          detail: "You cannot read this widget",
-          internal_stack: "secret",
-        },
-        { status: 403 },
-      ),
-    ),
+    http.get("*/problem", () => problem(403, "forbidden", "Forbidden")),
   );
 
-  const request = client.requestJson("problem", z.object({ ok: z.boolean() }));
-
-  await expect(request).rejects.toEqual(
-    expect.objectContaining({
-      kind: "http",
-      message: "You cannot read this widget",
-      status: 403,
-    } satisfies Partial<ApiError>),
-  );
+  await expect(
+    client.requestJson("problem", z.object({ ok: z.boolean() })),
+  ).rejects.toMatchObject({
+    kind: "http",
+    status: 403,
+    code: "forbidden",
+    requestId: "request-1",
+  });
 });
 
 it("maps a caller abort separately from network failure", async () => {

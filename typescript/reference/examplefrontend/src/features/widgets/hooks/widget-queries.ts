@@ -5,18 +5,12 @@ import {
   useQueryClient,
   type InfiniteData,
 } from "@tanstack/react-query";
-import type {
-  CreateWidgetInput,
-  Widget,
-  WidgetPage,
-} from "../api/widget-schemas.js";
+import type { CreateWidgetInput, WidgetPage } from "../api/widget-schemas.js";
 import { useWidgetsApi } from "../widgets-context.js";
-
-const widgetListKey = ["widgets", "list", { pageSize: 20 }] as const;
 
 export const widgetKeys = {
   all: ["widgets"] as const,
-  list: () => widgetListKey,
+  list: () => ["widgets", "list"] as const,
   detail: (id: string) => ["widgets", "detail", id] as const,
 };
 
@@ -25,9 +19,8 @@ export function useWidgets() {
   return useInfiniteQuery({
     queryKey: widgetKeys.list(),
     queryFn: ({ pageParam, signal }) => api.list(pageParam, signal),
-    initialPageParam: "",
-    getNextPageParam: (page) =>
-      page.next_cursor.length > 0 ? page.next_cursor : undefined,
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.nextCursor,
   });
 }
 
@@ -44,26 +37,9 @@ export function useCreateWidget() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: CreateWidgetInput) => api.create(input),
-    onMutate: async (input) => {
-      await queryClient.cancelQueries({ queryKey: widgetKeys.list() });
-      const previous = queryClient.getQueryData<InfiniteData<WidgetPage>>(
-        widgetKeys.list(),
-      );
-      queryClient.setQueryData<InfiniteData<WidgetPage>>(
-        widgetKeys.list(),
-        (current) => addOptimisticWidget(current, input),
-      );
-      return { previous };
-    },
-    onError: (_error, _input, context) => {
-      if (context?.previous !== undefined) {
-        queryClient.setQueryData(widgetKeys.list(), context.previous);
-      }
-    },
-    onSuccess: (widget) => {
+    // The server creates the identifier, so the list waits for the response.
+    onSuccess: async (widget) => {
       queryClient.setQueryData(widgetKeys.detail(widget.id), widget);
-    },
-    onSettled: async () => {
       await queryClient.invalidateQueries({ queryKey: widgetKeys.list() });
     },
   });
@@ -97,32 +73,6 @@ export function useDeleteWidget() {
       await queryClient.invalidateQueries({ queryKey: widgetKeys.list() });
     },
   });
-}
-
-function addOptimisticWidget(
-  current: InfiniteData<WidgetPage> | undefined,
-  input: CreateWidgetInput,
-): InfiniteData<WidgetPage> | undefined {
-  const firstPage = current?.pages[0];
-  if (current === undefined || firstPage === undefined) {
-    return current;
-  }
-  const now = new Date(0).toISOString();
-  const optimistic: Widget = {
-    id: input.id,
-    name: input.name,
-    description: input.description,
-    created_at: now,
-    updated_at: now,
-    version: 1,
-  };
-  return {
-    ...current,
-    pages: [
-      { ...firstPage, items: [optimistic, ...firstPage.items] },
-      ...current.pages.slice(1),
-    ],
-  };
 }
 
 function removeWidget(

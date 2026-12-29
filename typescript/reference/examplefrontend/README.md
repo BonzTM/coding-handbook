@@ -1,68 +1,49 @@
 # examplefrontend
 
-A complete React 19 and Vite widget administration application that proves the TypeScript handbook's frontend composition, data, accessibility, testing, audit, and build rules together.
+A React application for the widgets of [exampleservice](../exampleservice/).
 
-## What It Is
+**The API that it calls stands in for a backend-for-frontend.** The browser calls only its own origin, below `/api/`. In production, a backend-for-frontend answers there. It holds the tokens and gives the browser a session cookie, as the [browser rules](../../../platform/security.md#browsers) say. This repository has no reference for it. In development, the Vite proxy takes its place: it removes `/api` and adds a token on the server side.
 
-- React 19 function components with React Router route composition, a lazy detail route, Suspense status UI, router errors, and a final class render-error boundary.
-- TanStack Query-owned server state with a resource query-key factory, cursor pagination, bounded retry defaults, precise invalidation, response-driven detail caching, and reversible optimistic create/delete updates.
-- A single typed fetch boundary with URL ownership, JSON headers, a ten-second timeout, caller cancellation, one-megabyte response bounds, safe HTTP error mapping, and Zod-parsed responses.
-- Wire schemas matching [exampleservice](../exampleservice/)'s widget list, create, get, and delete contract without importing backend implementation types.
-- A native create form with Zod validation, associated accessible errors, invalid-field focus, retained input, idempotency keys, and duplicate-submit prevention.
-- Vitest with jsdom, React Testing Library, user-event, and MSW. Tests use accessible roles and names and reject every unhandled request.
+## What It Shows
 
-## Requirements
+- Routes with lazy loading, error boundaries, page titles and direct links.
+- TanStack Query for server state: cursor pages, precise invalidation, and a delete that rolls back.
+- One API client with a time limit, cancellation, a size limit and tolerant Zod parsing.
+- A form with connected errors, focus on the first invalid field, and one idempotency key for each set of values.
+- Tests by role and name, MSW for the API, and one test against a real Vite server.
 
-- Node.js, in the release that `.nvmrc` pins
-- npm and the committed `package-lock.json`
-- The sibling [exampleservice](../exampleservice/) on port 3000 for live API development, or the opt-in MSW browser worker
+## Run It
 
-## Setup And Run
+With mock data and no backend:
 
 ```bash
 npm ci
-cp .env.example .env
+VITE_ENABLE_MSW=true npm run dev
+```
+
+With the service: start its [compose stack](../exampleservice/README.md#run-it), get a token as described there, then:
+
+```bash
+cp .env.example .env.local    # set DEV_ACCESS_TOKEN
 npm run dev
 ```
 
-Vite proxies `/widgets` to `http://localhost:3000` by default. To work entirely offline, set `VITE_ENABLE_MSW=true`; the browser then starts the committed `public/mockServiceWorker.js` and uses the same contract-validating handlers as the test suite. Recreate that generated worker after an MSW upgrade with `npx msw init public --save`.
+After an MSW upgrade, run `npx msw init public --save`.
 
-`VITE_API_BASE_URL` may point at another public HTTP(S) API origin. Like every Vite-exposed value, it is public configuration and must never contain a secret.
+## Configuration
 
-## Package Map
+| Key                | Read by    | Meaning                                                          |
+| ------------------ | ---------- | ---------------------------------------------------------------- |
+| `API_TARGET`       | dev server | the service behind the proxy, `http://localhost:8080` by default |
+| `DEV_ACCESS_TOKEN` | dev server | the token that the proxy adds. It never reaches the browser.     |
+| `VITE_ENABLE_MSW`  | browser    | `true` answers API calls with the test handlers                  |
 
-| Path                               | Responsibility                                                                    |
-| ---------------------------------- | --------------------------------------------------------------------------------- |
-| `src/app/`                         | router, providers, QueryClient defaults, Suspense, and error-boundary composition |
-| `src/routes/`                      | list and lazy detail navigation boundaries, route params, and page titles         |
-| `src/features/widgets/api/`        | exampleservice-compatible Zod wire schemas and widget API slice                   |
-| `src/features/widgets/hooks/`      | query keys, queries, optimistic mutations, rollback, and invalidation             |
-| `src/features/widgets/components/` | accessible create form and cursor-paginated widget list                           |
-| `src/components/`                  | shared presentation-only status UI                                                |
-| `src/lib/api/`                     | bounded fetch, abort propagation, response parsing, and typed errors              |
-| `src/mocks/`                       | shared browser/test MSW handlers                                                  |
-| `src/test/`                        | jsdom polyfills, MSW lifecycle, and application render composition                |
+A `VITE_` value is public.
 
-## Verification
-
-Unit tests run offline. [npm audit](https://docs.npmjs.com/cli/v11/commands/npm-audit/) requires registry access. The canonical gate runs formatting, ESLint with React Hooks and jsx-a11y at zero warnings, strict type checking, Vitest, the high-severity npm audit policy, and the Vite production build:
+## Verify And Deliver
 
 ```bash
 npm run verify
-# equivalent shim
-make verify
 ```
 
-Tests cover list loading/error/success and cursor pagination, accessible client validation, optimistic create plus invalidation, delete, navigation and cold deep links, malformed route input, Zod response rejection, caller abort, and HTTP problem mapping.
-
-## Release And Recovery
-
-`npm run build` writes fingerprinted static assets to `dist/`; this exemplar therefore has no Dockerfile. Publish that immutable directory through the approved static host or CDN. Serve HTML with revalidation/no-cache, fingerprinted assets with long immutable caching, and an SPA deep-link fallback that excludes `/widgets` API paths and missing assets. Set CSP and other security headers at the delivery layer, keep source maps private unless a review approves publication, and roll back by restoring the prior artifact digest.
-
-## Related Exemplars And Handbook Docs
-
-- [exampleservice](../exampleservice/) implements the HTTP and PostgreSQL widget contract consumed here.
-- [exampleworker](../exampleworker/) projects widget-domain events with bounded at-least-once processing.
-- [React applications](../../services/react-applications.md) governs components, routing, forms, accessibility, errors, and assets.
-- [Frontend data and state](../../services/frontend-data-and-state.md) governs QueryClient defaults, keys, cancellation, optimistic updates, and invalidation.
-- [Testing](../../quality/testing.md), [linting](../../quality/linting.md), and [deployment](../../operations/deployment.md) define the verification and static-delivery proof.
+`npm run build` writes `dist/`. [Deployment](../../operations/deployment.md#frontend) says how to serve it.

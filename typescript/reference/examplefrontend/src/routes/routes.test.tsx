@@ -17,7 +17,7 @@ it("navigates from the list to a lazy widget detail route", async () => {
 });
 
 it("loads a widget detail from a direct deep link", async () => {
-  renderApp("/widgets/6ba7b810-9dad-41d1-80b4-00c04fd430c8");
+  renderApp("/widgets/0197a1b2-0000-7000-8000-000000000002");
 
   expect(
     await screen.findByRole("heading", { name: "Gauge", level: 1 }),

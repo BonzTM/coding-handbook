@@ -7,8 +7,6 @@ import {
   type WidgetPage,
 } from "./widget-schemas.js";
 
-const PAGE_SIZE = 20;
-
 export class WidgetsApi {
   readonly #client: ApiClient;
 
@@ -16,16 +14,11 @@ export class WidgetsApi {
     this.#client = client;
   }
 
-  list(cursor: string, signal: AbortSignal): Promise<WidgetPage> {
-    const query = new URLSearchParams({ page_size: String(PAGE_SIZE) });
-    if (cursor.length > 0) {
-      query.set("cursor", cursor);
-    }
-    return this.#client.requestJson(
-      `widgets?${query.toString()}`,
-      widgetPageSchema,
-      { signal },
-    );
+  list(cursor: string | null, signal: AbortSignal): Promise<WidgetPage> {
+    const query = cursor === null ? "" : `?${new URLSearchParams({ cursor })}`;
+    return this.#client.requestJson(`widgets${query}`, widgetPageSchema, {
+      signal,
+    });
   }
 
   get(id: string, signal: AbortSignal): Promise<Widget> {
@@ -36,15 +29,11 @@ export class WidgetsApi {
     );
   }
 
-  create(input: CreateWidgetInput): Promise<Widget> {
+  create({ idempotencyKey, ...body }: CreateWidgetInput): Promise<Widget> {
     return this.#client.requestJson("widgets", widgetSchema, {
       method: "POST",
-      headers: { "idempotency-key": input.idempotencyKey },
-      body: {
-        id: input.id,
-        name: input.name,
-        description: input.description,
-      },
+      headers: { "idempotency-key": idempotencyKey },
+      body,
     });
   }
 

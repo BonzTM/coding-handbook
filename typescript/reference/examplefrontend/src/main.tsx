@@ -1,28 +1,25 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { ApiClient } from "./lib/api/http-client.js";
-import { readPublicConfig } from "./lib/config.js";
-import { WidgetsApi } from "./features/widgets/api/widgets-api.js";
 import { AppProviders } from "./app/providers.js";
 import { createQueryClient } from "./app/query-client.js";
 import { createAppRouter } from "./app/router.js";
+import { WidgetsApi } from "./features/widgets/api/widgets-api.js";
+import { ApiClient } from "./lib/api/http-client.js";
 import "./styles.css";
 
 async function start(): Promise<void> {
-  const config = readPublicConfig(import.meta.env, window.location.origin);
-  if (import.meta.env.DEV && config.enableMsw) {
+  if (import.meta.env.DEV && import.meta.env.VITE_ENABLE_MSW === "true") {
     const { worker } = await import("./mocks/browser.js");
     await worker.start({ onUnhandledFrame: "bypass" });
   }
-  const rootElement = document.querySelector<HTMLElement>("#root");
-  if (rootElement === null) {
-    throw new Error("Application root element is missing");
-  }
-  const api = new WidgetsApi(new ApiClient(new URL(config.apiBaseUrl)));
-  createRoot(rootElement).render(
+  const root = document.querySelector("#root");
+  if (root === null) throw new Error("the root element is missing");
+  // The browser calls only its own origin. See README.md.
+  const client = new ApiClient(new URL("/api/", window.location.origin));
+  createRoot(root).render(
     <StrictMode>
       <AppProviders
-        api={api}
+        api={new WidgetsApi(client)}
         queryClient={createQueryClient()}
         router={createAppRouter()}
       />
@@ -30,6 +27,6 @@ async function start(): Promise<void> {
   );
 }
 
-void start().catch((error: unknown) => {
-  console.error("Application startup failed", error);
+start().catch((error: unknown) => {
+  console.error("application startup failed", error);
 });
