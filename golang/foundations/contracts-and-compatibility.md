@@ -19,7 +19,7 @@ In a repository with several services, these files are in `contracts/`. See the 
 
 - **Safe:** a new endpoint, a new optional input, a new member in an output, a new field number, a new exported name.
 - **Breaking:** a removal, a rename, another type, a new required input, a stricter check, another meaning of an old value.
-- **Dangerous:** a new value of an output enum. Tell clients in the contract that they must accept unknown values.
+- **Dangerous:** a new value of an output enum. It breaks each client that rejects unknown values. Add it only when all clients map an unknown value to a [safe default](data-modeling.md#enums).
 - **Breaking in Go only:** a new method on an exported interface, or a new field in a struct that users compare or write without names.
 
 ### Remove A Contract
