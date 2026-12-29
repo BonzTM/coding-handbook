@@ -4,7 +4,12 @@ export type FetchJsonOptions = Readonly<{
   signal: AbortSignal;
   timeoutMs: number;
   maxBytes: number;
+  method?: string;
+  headers?: Readonly<Record<string, string>>;
+  body?: string;
 }>;
+
+const JSON_TYPE = /^application\/(?:[\w.-]+\+)?json$/i;
 
 /** Reads one bounded JSON document. The caller must parse the result. */
 export async function fetchJson(
@@ -12,7 +17,9 @@ export async function fetchJson(
   options: FetchJsonOptions,
 ): Promise<unknown> {
   const response = await fetch(url, {
-    headers: { accept: "application/json" },
+    method: options.method ?? "GET",
+    headers: { accept: "application/json", ...options.headers },
+    body: options.body ?? null,
     redirect: "error",
     signal: AbortSignal.any([
       options.signal,
@@ -22,6 +29,11 @@ export async function fetchJson(
   if (!response.ok || response.body === null) {
     await response.body?.cancel();
     throw new ServiceError(`${url.host} returned ${String(response.status)}`);
+  }
+  const type = response.headers.get("content-type")?.split(";", 1)[0]?.trim();
+  if (!JSON_TYPE.test(type ?? "")) {
+    await response.body.cancel();
+    throw new ServiceError(`${url.host} did not return JSON`);
   }
   const text = await readBounded(response.body, options.maxBytes);
   return JSON.parse(text) as unknown;

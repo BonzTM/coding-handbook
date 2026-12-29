@@ -60,7 +60,50 @@ A React application calls only its own origin. A backend-for-frontend holds the 
 
 - Take the origin from configuration. Never fetch a URL that a caller supplies.
 - Refuse redirects, check the content type, bound the bytes, and set a time limit. Copy [fetch-json.ts](../reference/exampleservice/src/lib/http/fetch-json.ts).
-- If the product needs a caller's URL, allow only listed schemes, hosts and ports. Resolve the address, reject private ranges, and connect to that address, because DNS can change. Add an egress rule in the network.
+- The [security contract](../../platform/security.md#outbound-requests) says when a caller's URL is allowed and which addresses to refuse. Add an egress rule in the network.
+
+WARNING: A check inside the `lookup` option of a request is not enough. Node.js does not call it for a literal address such as `http://127.0.0.1`. `fetch` has no such option.
+
+Check first, then connect to the address that you checked:
+
+```ts
+import { lookup } from "node:dns/promises";
+import { request, type RequestOptions } from "node:https";
+import { BlockList } from "node:net";
+
+const refused = new BlockList();
+const ipv4 = "0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/3";
+const ipv6 = "::/128 ::1/128 64:ff9b::/96 fc00::/7 fe80::/10 ff00::/8";
+for (const [family, list] of [["ipv4", ipv4], ["ipv6", ipv6]] as const) {
+  for (const network of list.split(" ")) {
+    const [address = "", prefix] = network.split("/");
+    refused.addSubnet(address, Number(prefix), family);
+  }
+}
+
+export async function requestPublicUrl(url: URL, options: RequestOptions) {
+  if (url.protocol !== "https:" || url.port !== "") {
+    throw new ServiceError("the URL is not allowed");
+  }
+  const found = await lookup(url.hostname.replace(/^\[|\]$/g, ""), { all: true });
+  const [first] = found;
+  const isRefused = found.some(({ address, family }) =>
+    refused.check(address, family === 6 ? "ipv6" : "ipv4"),
+  );
+  if (first === undefined || isRefused) {
+    throw new ServiceError("the address is not allowed");
+  }
+  return request(url, {
+    ...options,
+    lookup: (_host, { all }, done) => {
+      if (all === true) done(null, [first]);
+      else done(null, first.address, first.family);
+    },
+  });
+}
+```
+
+`request` follows no redirect. Bound the time with a signal, and bound the bytes of the answer.
 
 ### Dependencies
 
@@ -79,7 +122,7 @@ A React application calls only its own origin. A backend-for-frontend holds the 
 - Read the lockfile diff of every change.
 - Run `npm audit` in the gate. Judge an advisory by reachability, severity and fix. An exception needs an owner, a reason, a compensating control, an issue and an expiry date. Never turn the audit off.
 
-Publish packages with [trusted publishing](https://docs.npmjs.com/trusted-publishers). The workflow gets a short-lived identity, and npm adds provenance. Use `npm stage publish`, so that a maintainer approves the version with 2FA. Do not store an npm token.
+Publish packages with [trusted publishing](https://docs.npmjs.com/trusted-publishers). The workflow gets a short-lived identity. npm adds provenance [only when the repository and the package are public](https://docs.npmjs.com/trusted-publishers). For a private one, record the commit and the checksum in the release notes. Use `npm stage publish`, so that a maintainer approves the version with 2FA. Do not store an npm token.
 
 ### Audit
 
@@ -88,7 +131,7 @@ Use a separate logger with a fixed level. `LOG_LEVEL` must not change it. Emit t
 The `source` field is `request.ip`. By default, this is the direct peer. Give Fastify's `trustProxy` the networks of `HTTP_TRUSTED_PROXIES`, never `true`. The [configuration schema](../reference/exampleservice/src/config/index.ts) refuses `*` and a prefix of `/0`, because each caller could then choose its own address.
 
 - Record facts and identifiers. A record contains no secret and no payload.
-- Policy decides whether a read of regulated data, the retention, the export and the deletion need a record.
+- Record a read of regulated data when a policy requires it. Law and policy set the retention, access, export and deletion of the audit records.
 - Decide what happens when a critical record cannot be written. It must not disappear silently.
 
 ### Vulnerability Reports

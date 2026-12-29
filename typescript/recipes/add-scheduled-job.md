@@ -16,7 +16,7 @@ Use this when work runs later or repeatedly. Rules: [timers and schedules](../fo
 3. Persist the intent when it must not get lost.
 4. Bound the runs, the batch, the concurrency, the retries and the time.
 5. Prevent an overlap, or make the work idempotent. With more than one replica, take an advisory lock.
-6. On shutdown, clear the timer and wait for the current run within the budget.
+6. Pass the signal of the process to the job, and check it between batches. On shutdown, clear the timer and wait for the current run. A job that ignores the signal uses up the close budget, and then the pool and telemetry do not close.
 7. Record the result, the duration and the missed runs.
 8. Write the manual start, the diagnosis and the replay in the runbook.
 
@@ -33,5 +33,5 @@ npm run verify
 ## Proof
 
 - Tests use the fake clock or fake timers. They cover the exact time, a missed run, an overlap, a duplicate and a restart, and daylight-saving gaps and folds when a local rule exists.
-- No handle stays open. A smoke test proves the bounded stop.
+- A test stops the job between two batches. No handle stays open.
 - `npm run verify` is green.
