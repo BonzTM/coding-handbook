@@ -1,6 +1,6 @@
 [package]
 name = "exampleworker-core"
-description = "Widget event rules, retry policy, and the storage contract they need"
+description = "Catalog rules, event types, and the retry policy"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,7 +9,6 @@ publish.workspace = true
 
 # This list is the architecture rule: no broker client, driver, or runtime.
 [dependencies]
-jiff.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

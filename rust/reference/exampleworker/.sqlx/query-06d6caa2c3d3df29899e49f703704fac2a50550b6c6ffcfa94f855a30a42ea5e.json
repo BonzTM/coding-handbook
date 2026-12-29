@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH refused AS (DELETE FROM outbox_events WHERE id = $1 RETURNING topic, body)\n             INSERT INTO dead_letters (topic, body, class, reason)\n             SELECT topic, body, 'exhausted', $2 FROM refused",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "06d6caa2c3d3df29899e49f703704fac2a50550b6c6ffcfa94f855a30a42ea5e"
+}

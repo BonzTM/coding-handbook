@@ -1,6 +1,7 @@
 # Send only what the build reads.
 *
 !.cargo
+!.sqlx
 !Cargo.lock
 !Cargo.toml
 !crates

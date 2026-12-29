@@ -1,6 +1,6 @@
 [package]
 name = "exampleworker"
-description = "Event worker reference for the Rust handbook"
+description = "Event worker with PostgreSQL and NATS, a reference for the Rust handbook"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,17 +10,21 @@ autotests = false
 
 [dependencies]
 anyhow.workspace = true
+async-nats.workspace = true
 axum.workspace = true
 clap.workspace = true
 exampleworker-core.workspace = true
+futures-util.workspace = true
 jiff.workspace = true
 opentelemetry.workspace = true
 opentelemetry-otlp.workspace = true
 opentelemetry_sdk.workspace = true
 prometheus-client.workspace = true
 rand.workspace = true
+secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sqlx.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
@@ -28,6 +32,7 @@ tracing.workspace = true
 tracing-opentelemetry.workspace = true
 tracing-subscriber.workspace = true
 url.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

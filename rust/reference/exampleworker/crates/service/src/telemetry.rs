@@ -1,16 +1,17 @@
 //! Logs and trace export.
 
-use std::{backtrace::Backtrace, panic, time::Duration};
+use std::{backtrace::Backtrace, collections::HashMap, panic, time::Duration};
 
 use anyhow::Context;
-use opentelemetry::{global, trace::TracerProvider};
+use opentelemetry::{Context as TraceContext, global, trace::TracerProvider};
 use opentelemetry_otlp::WithExportConfig;
 use opentelemetry_sdk::{
     Resource,
     propagation::TraceContextPropagator,
     trace::{Sampler, SdkTracerProvider},
 };
-use tracing::{Subscriber, error};
+use tracing::{Span, Subscriber, error};
+use tracing_opentelemetry::OpenTelemetrySpanExt;
 use tracing_subscriber::{
     Layer, Registry, filter::LevelFilter, fmt, layer::SubscriberExt, registry::LookupSpan,
     util::SubscriberInitExt,
@@ -63,6 +64,27 @@ impl Telemetry {
             error!("trace export did not finish before the timeout");
         }
     }
+}
+
+const TRACEPARENT: &str = "traceparent";
+
+/// Makes the span a child of the trace that an event carries.
+pub(crate) fn continue_trace(span: &Span, traceparent: Option<&str>) {
+    let Some(value) = traceparent else { return };
+    let carrier = HashMap::from([(TRACEPARENT.to_owned(), value.to_owned())]);
+    let parent: TraceContext = global::get_text_map_propagator(|format| format.extract(&carrier));
+    if let Err(error) = span.set_parent(parent) {
+        // Expected when no exporter is configured.
+        tracing::trace!(?error, "span has no trace context");
+    }
+}
+
+/// Returns the trace context of the current span for an outgoing event.
+pub(crate) fn current_traceparent() -> Option<String> {
+    let mut carrier = HashMap::new();
+    let context = Span::current().context();
+    global::get_text_map_propagator(|format| format.inject_context(&context, &mut carrier));
+    carrier.remove(TRACEPARENT)
 }
 
 fn subscriber(config: &TelemetryConfig) -> impl Subscriber + for<'a> LookupSpan<'a> + Send + Sync {

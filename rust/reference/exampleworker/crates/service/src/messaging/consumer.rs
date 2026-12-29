@@ -1,184 +1,310 @@
-//! The consume loop: decode, apply, retry, park.
+//! The consume loop: count, apply, retry, park, and pause in an outage.
 
-use std::sync::Arc;
-
-use exampleworker_core::{
-    Applied, ApplyError, Backoff, Clock, InvalidEvent, Projection, StorageError,
+use std::{
+    error::Error,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
 };
-use jiff::Timestamp;
-use opentelemetry::global;
-use tokio::time::sleep;
-use tokio_util::sync::CancellationToken;
+
+use exampleworker_core::{Backoff, EventKey, WidgetEvent};
+use tokio::time::{Instant, sleep, timeout};
+use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 use tracing::{Instrument, Span, error, field, info, info_span, warn};
-use tracing_opentelemetry::OpenTelemetrySpanExt;
 
 use super::{
-    broker::{Broker, Delivery, Message},
-    wire,
+    broker::{Broker, Delivery},
+    envelope,
+    store::{Applied, ApplyError, Attempt, DeadLetter, EventStore, FailureClass},
 };
-use crate::metrics::Metrics;
+use crate::{metrics::Metrics, telemetry};
 
-/// An event that can never succeed. An operator must look at it.
-#[derive(Debug, Clone)]
-pub struct DeadLetter {
-    /// The original message, so it can be replayed.
-    pub message: Message,
-    /// Why it cannot succeed.
-    pub reason: String,
-    /// When it was parked.
-    pub parked_at: Timestamp,
+const MAX_ATTEMPTS: u32 = 5;
+/// Limit of one attempt. It is shorter than the shutdown grace period, so a
+/// stop never interrupts an attempt.
+const ATTEMPT_LIMIT: Duration = Duration::from_secs(10);
+/// Limit of each short call to storage around an attempt.
+const STORE_LIMIT: Duration = Duration::from_secs(3);
+/// Waits between attempts, and between checks in an outage.
+const WAITS: Backoff = Backoff::new(Duration::from_secs(1), 4, Duration::from_mins(1));
+
+/// Whether this process can handle messages.
+#[derive(Debug, Clone, Default)]
+pub struct Health(Arc<AtomicBool>);
+
+impl Health {
+    /// Returns `false` until storage has answered, and in an outage.
+    #[must_use]
+    pub fn is_ready(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    fn set(&self, ready: bool) {
+        self.0.store(ready, Ordering::Relaxed);
+    }
 }
 
-/// Durable storage for parked events.
-pub trait DeadLetters: Send + Sync + 'static {
-    /// Stores the event. A failed `ack` parks the same event again.
-    fn park(&self, letter: DeadLetter) -> impl Future<Output = Result<(), StorageError>> + Send;
-}
-
-/// Consumes one stream of events in order.
+/// Consumes events one at a time.
 ///
-/// Events for one widget must stay in order, so this loop handles one event at
-/// a time. To add throughput, add partitions and replicas.
-///
-/// Storage failures are retried without a limit. Giving up would park every
-/// event of a long outage, and replaying them later would break the order.
+/// Events of one widget must not run at the same time. Another replica can
+/// still reorder them, and so can a delayed retry. The version of the event
+/// decides then.
 #[derive(Debug)]
-pub struct Consumer<B, P, D> {
+pub struct Consumer<B, S> {
     /// Source of events.
     pub broker: B,
-    /// State the events change.
-    pub projection: P,
-    /// Where failed events are parked.
-    pub dead_letters: D,
-    /// Source of the current instant.
-    pub clock: Arc<dyn Clock>,
+    /// The consumer's own database.
+    pub store: Arc<S>,
     /// Outcome counters.
     pub metrics: Metrics,
-    /// Wait between attempts.
-    pub backoff: Backoff,
+    /// Tells the readiness probe about an outage.
+    pub health: Health,
 }
 
-enum Outcome {
-    Settled(&'static str),
-    Parked(DeadLetter),
-    Stopped,
+/// What the loop does next.
+enum Flow {
+    Continue,
+    /// Storage is down. The attempt of this event must not count.
+    Outage(Option<EventKey>),
 }
 
-impl<B: Broker, P: Projection, D: DeadLetters> Consumer<B, P, D> {
-    /// Consumes events until `stop` is cancelled.
-    ///
-    /// The event being handled when `stop` is cancelled finishes first, unless
-    /// it is waiting to be retried. In that case it returns to the queue.
-    ///
-    /// # Errors
-    ///
-    /// Never fails today. The result lets the caller supervise every task the
-    /// same way.
-    pub async fn run(&self, stop: CancellationToken) -> anyhow::Result<()> {
+/// Outcome for the metric, and what the loop does next.
+type Handled = (&'static str, Flow);
+
+/// Why an attempt did not apply the event.
+enum Failure {
+    Rejected(String),
+    Retry(String),
+}
+
+impl<B: Broker, S: EventStore> Consumer<B, S> {
+    /// Consumes events until `stop` is cancelled. The event being handled then
+    /// finishes first.
+    pub async fn run(&self, stop: CancellationToken) {
         let mut failures: u32 = 0;
+        self.wait_for_store(None, &stop).await;
         while let Some(received) = stop.run_until_cancelled(self.broker.receive()).await {
             match received {
                 Ok(delivery) => {
                     failures = 0;
-                    let span = message_span(delivery.message());
-                    self.handle(delivery, &stop).instrument(span).await;
+                    if let Flow::Outage(interrupted) = self.observe(delivery).await {
+                        self.wait_for_store(interrupted, &stop).await;
+                    }
                 }
                 Err(error) => {
                     failures = failures.saturating_add(1);
-                    error!(
-                        error = &error as &dyn std::error::Error,
-                        failures, "receive failed"
-                    );
-                    self.pause(failures, &stop).await;
+                    error!(error = &error as &dyn Error, failures, "receive failed");
+                    pause(failures, &stop).await;
                 }
             }
         }
-        Ok(())
     }
 
-    async fn handle(&self, delivery: B::Delivery, stop: &CancellationToken) {
-        let outcome = match self.process(delivery.message(), stop).await {
-            Outcome::Settled(outcome) => outcome,
-            Outcome::Parked(letter) => {
-                warn!(reason = letter.reason, "event parked");
-                if let Err(error) = self.dead_letters.park(letter).await {
-                    // Dropping the delivery returns it to the queue.
-                    error!(
-                        error = &error as &dyn std::error::Error,
-                        "cannot park event"
-                    );
-                    self.pause(1, stop).await;
-                    return;
-                }
-                "parked"
+    async fn observe(&self, delivery: B::Delivery) -> Flow {
+        let started = Instant::now();
+        let topic = delivery.message().topic.clone();
+        let span = info_span!(
+            "process_event",
+            otel.name = format!("process {topic}"),
+            otel.kind = "consumer",
+            messaging.message.id = field::Empty,
+        );
+        let (outcome, flow) = self.handle(delivery).instrument(span).await;
+        self.metrics
+            .record_consumed(&topic, outcome, started.elapsed());
+        flow
+    }
+
+    async fn handle(&self, delivery: B::Delivery) -> Handled {
+        let (event, traceparent) = match envelope::decode(&delivery.message().body) {
+            Ok(decoded) => decoded,
+            Err(invalid) => {
+                let class = FailureClass::Invalid;
+                return self.park(delivery, None, class, invalid.to_string()).await;
             }
-            Outcome::Stopped => return,
         };
-        // A failed ack causes a redelivery, which the projection ignores.
+        let span = Span::current();
+        span.record("messaging.message.id", event.key.id());
+        telemetry::continue_trace(&span, traceparent.as_deref());
+
+        match timeout(STORE_LIMIT, self.store.begin_attempt(&event.key)).await {
+            Ok(Ok(Attempt::AlreadySettled)) => self.settle(delivery, "duplicate").await,
+            Ok(Ok(Attempt::Number(attempt))) if attempt > MAX_ATTEMPTS => {
+                let reason = "the process ended in every attempt".to_owned();
+                let class = FailureClass::Exhausted;
+                self.park(delivery, Some(event.key), class, reason).await
+            }
+            Ok(Ok(Attempt::Number(attempt))) => self.process(delivery, event, attempt).await,
+            Ok(Err(error)) => self.bookkeeping_failed(delivery, &error).await,
+            Err(slow) => self.bookkeeping_failed(delivery, &slow).await,
+        }
+    }
+
+    async fn process(&self, delivery: B::Delivery, event: WidgetEvent, attempt: u32) -> Handled {
+        match self.attempt(&event).await {
+            Ok(Applied::Processed) => self.settle(delivery, "processed").await,
+            Ok(Applied::Duplicate) => self.settle(delivery, "duplicate").await,
+            Err(Failure::Rejected(reason)) => {
+                let class = FailureClass::Permanent;
+                self.park(delivery, Some(event.key), class, reason).await
+            }
+            Err(Failure::Retry(reason)) => {
+                self.attempt_failed(delivery, event.key, attempt, reason)
+                    .await
+            }
+        }
+    }
+
+    /// Applies the event in a task of its own, so a panic is a failed attempt
+    /// and not the end of the process.
+    async fn attempt(&self, event: &WidgetEvent) -> Result<Applied, Failure> {
+        let (store, event) = (Arc::clone(&self.store), event.clone());
+        let work = async move { store.apply(&event).await }.in_current_span();
+        match timeout(ATTEMPT_LIMIT, AbortOnDropHandle::new(tokio::spawn(work))).await {
+            Ok(Ok(Ok(applied))) => Ok(applied),
+            Ok(Ok(Err(ApplyError::Rejected(rule)))) => Err(Failure::Rejected(rule.to_string())),
+            Ok(Ok(Err(ApplyError::Store(error)))) => Err(Failure::Retry(chain(&error))),
+            Ok(Err(panicked)) => Err(Failure::Retry(panicked.to_string())),
+            Err(_) => Err(Failure::Retry("the attempt exceeded 10 s".to_owned())),
+        }
+    }
+
+    /// Decides what a failed attempt means. The error does not show whether
+    /// storage is down or refuses this event. A check of storage does.
+    async fn attempt_failed(
+        &self,
+        delivery: B::Delivery,
+        key: EventKey,
+        attempt: u32,
+        reason: String,
+    ) -> Handled {
+        if !self.store_answers().await {
+            self.give_back(delivery, Duration::ZERO).await;
+            return ("returned", Flow::Outage(Some(key)));
+        }
+        if attempt == MAX_ATTEMPTS {
+            let class = FailureClass::Exhausted;
+            return self.park(delivery, Some(key), class, reason).await;
+        }
+        let delay = WAITS.delay(attempt, rand::random());
+        warn!(attempt, ?delay, reason, "attempt failed; will retry");
+        self.give_back(delivery, delay).await;
+        ("retry", Flow::Continue)
+    }
+
+    /// Returns a message whose attempt or dead letter could not be written.
+    async fn bookkeeping_failed(
+        &self,
+        delivery: B::Delivery,
+        error: &(dyn Error + Send + Sync + 'static),
+    ) -> Handled {
+        let answers = self.store_answers().await;
+        warn!(
+            error = error as &dyn Error,
+            answers, "storage refused the bookkeeping"
+        );
+        if answers {
+            // Only this message has a problem, so only this message waits.
+            self.give_back(delivery, WAITS.ceiling(MAX_ATTEMPTS)).await;
+            return ("retry", Flow::Continue);
+        }
+        self.give_back(delivery, Duration::ZERO).await;
+        ("returned", Flow::Outage(None))
+    }
+
+    /// Stores a dead letter. The message is acknowledged only after that.
+    async fn park(
+        &self,
+        delivery: B::Delivery,
+        key: Option<EventKey>,
+        class: FailureClass,
+        reason: String,
+    ) -> Handled {
+        let letter = DeadLetter {
+            message: delivery.message().clone(),
+            key,
+            class,
+            reason,
+        };
+        match timeout(STORE_LIMIT, self.store.park(&letter)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => return self.bookkeeping_failed(delivery, &error).await,
+            Err(slow) => return self.bookkeeping_failed(delivery, &slow).await,
+        }
+        let class = class.as_str();
+        error!(class, reason = letter.reason, "event parked");
+        self.settle(delivery, class).await
+    }
+
+    /// Acknowledges. A failure only leads to a redelivery, which the inbox
+    /// recognizes.
+    async fn settle(&self, delivery: B::Delivery, outcome: &'static str) -> Handled {
         if let Err(error) = delivery.ack().await {
-            warn!(error = &error as &dyn std::error::Error, "ack failed");
+            self.metrics.record_ack_failure();
+            warn!(error = &error as &dyn Error, "acknowledge failed");
         }
-        self.metrics.record_consumed(outcome);
+        (outcome, Flow::Continue)
     }
 
-    async fn process(&self, message: &Message, stop: &CancellationToken) -> Outcome {
-        let event = match wire::decode(&message.body) {
-            Ok(event) => event,
-            Err(error) => return self.reject(message, &error),
-        };
-        Span::current().record("messaging.message.id", event.id.as_str());
-        let mut attempt: u32 = 1;
-        loop {
-            let failure = match self.projection.apply(&event, self.clock.now()).await {
-                Ok(Applied::New) => {
-                    info!(attempt, "event applied");
-                    return Outcome::Settled("applied");
-                }
-                Ok(Applied::Duplicate) => {
-                    info!("duplicate event ignored");
-                    return Outcome::Settled("duplicate");
-                }
-                Err(ApplyError::Rejected(error)) => return self.reject(message, &error),
-                Err(ApplyError::Storage(failure)) => failure,
-            };
-            warn!(
-                error = &failure as &dyn std::error::Error,
-                attempt, "attempt failed; will retry"
-            );
-            self.metrics.record_retry();
-            if !self.pause(attempt, stop).await {
-                return Outcome::Stopped;
+    /// Returns the message. If that fails, the broker delivers it again after
+    /// its own timeout.
+    async fn give_back(&self, delivery: B::Delivery, delay: Duration) {
+        if let Err(error) = delivery.give_back(delay).await {
+            warn!(error = &error as &dyn Error, "return failed");
+        }
+    }
+
+    async fn store_answers(&self) -> bool {
+        matches!(timeout(STORE_LIMIT, self.store.check()).await, Ok(Ok(())))
+    }
+
+    /// Pauses until storage answers. An outage is not a fault of a message, so
+    /// the number of checks has no limit.
+    async fn wait_for_store(&self, interrupted: Option<EventKey>, stop: &CancellationToken) {
+        let mut checks: u32 = 0;
+        while !self.recovered(interrupted.as_ref()).await {
+            if checks == 0 {
+                self.health.set(false);
+                self.metrics.set_paused(true);
+                error!("storage does not answer; consumption pauses");
             }
-            attempt = attempt.saturating_add(1);
+            checks = checks.saturating_add(1);
+            if !pause(checks, stop).await {
+                return;
+            }
         }
+        if checks > 0 {
+            info!(checks, "storage answers; consumption resumes");
+        }
+        self.metrics.set_paused(false);
+        self.health.set(true);
     }
 
-    fn reject(&self, message: &Message, error: &InvalidEvent) -> Outcome {
-        Outcome::Parked(DeadLetter {
-            message: message.clone(),
-            reason: error.to_string(),
-            parked_at: self.clock.now(),
-        })
-    }
-
-    /// Waits before the next attempt. Returns `false` when stopped first.
-    async fn pause(&self, attempt: u32, stop: &CancellationToken) -> bool {
-        let delay = self.backoff.delay(attempt, rand::random());
-        stop.run_until_cancelled(sleep(delay)).await.is_some()
+    async fn recovered(&self, interrupted: Option<&EventKey>) -> bool {
+        let Some(key) = interrupted else {
+            return self.store_answers().await;
+        };
+        let taken_back = timeout(STORE_LIMIT, self.store.take_back_attempt(key)).await;
+        matches!(taken_back, Ok(Ok(())))
     }
 }
 
-/// Continues the producer's trace when the message carries one.
-fn message_span(message: &Message) -> Span {
-    let span = info_span!(
-        "process_event",
-        otel.kind = "consumer",
-        messaging.message.id = field::Empty,
-    );
-    let parent = global::get_text_map_propagator(|propagator| propagator.extract(&message.headers));
-    if let Err(error) = span.set_parent(parent) {
-        // Expected when no exporter is configured.
-        tracing::trace!(?error, "span has no trace context");
+/// Waits before the next attempt or check. Returns `false` when stopped first.
+async fn pause(attempt: u32, stop: &CancellationToken) -> bool {
+    let delay = WAITS.delay(attempt, rand::random());
+    stop.run_until_cancelled(sleep(delay)).await.is_some()
+}
+
+/// Joins an error with its sources, for the dead letter.
+fn chain(error: &dyn Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
     }
-    span
+    text
 }

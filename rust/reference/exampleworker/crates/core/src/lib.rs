@@ -1,13 +1,13 @@
-//! Widget event rules, retry policy, and the storage contract they need.
+//! Catalog rules, event types, and the retry policy.
 //!
 //! This crate has no broker client, database driver, or async runtime.
 
 mod backoff;
-mod clock;
+mod catalog;
 mod event;
-mod projection;
 
 pub use backoff::Backoff;
-pub use clock::Clock;
-pub use event::{EventId, InvalidEvent, WidgetChange, WidgetEvent, WidgetKey};
-pub use projection::{Applied, ApplyError, Projection, StorageError};
+pub use catalog::{Announcement, Decision, Entry, Rejected, decide};
+pub use event::{
+    EventKey, InvalidEvent, Version, WidgetChange, WidgetEvent, WidgetKey, WidgetName,
+};

@@ -36,8 +36,10 @@ deny = [
   { crate = "native-tls", use-instead = "rustls" },
   { crate = "openssl-sys", use-instead = "rustls" },
   { crate = "ring", use-instead = "aws-lc-rs" },
-  # Adapters stay out of the core crate. Add your broker client and driver.
+  # Adapters stay out of the core crate.
+  { crate = "async-nats", wrappers = ["exampleworker"] },
   { crate = "axum", wrappers = ["exampleworker"] },
+  { crate = "sqlx", wrappers = ["exampleworker"] },
 ]
 
 [sources]

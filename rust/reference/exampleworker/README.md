@@ -1,55 +1,56 @@
 # exampleworker
 
-A complete event worker. It consumes widget events, relays an outbox, and shows what happens when something fails.
+The messaging reference. It consumes `widgets.widget.created.v1` and `widgets.widget.deleted.v1` from NATS JetStream, keeps a catalog in PostgreSQL, and publishes `catalog.entry.added.v1` and `catalog.entry.removed.v1`.
 
 ## Run It
 
 ```bash
+docker run -d --name worker-db -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_USER=app -e POSTGRES_PASSWORD=app -e POSTGRES_DB=app \
+  postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+docker run -d --name worker-nats -p 127.0.0.1:4222:4222 \
+  nats:2.15.4-alpine@sha256:fa092d225d8f01cf6a2e8dd0cb51f2dc9457a4cabc47996c18eb1c0bd79aa523 -js
+export APP_ENV=development LOG_FORMAT=text NATS_URL=nats://localhost:4222
+export DATABASE_URL='postgres://app:app@localhost:5432/app?sslmode=disable'
+cargo run -- migrate     # tables, stream, and durable consumer
 make run
 ```
 
-The broker and the storage live in memory. One demo event passes through the outbox, the broker, and the consumer. Look for `event applied` in the log. Stop the process with Ctrl+C.
+## Send Dead Letters Again
+
+A message is parked after five failed attempts, or at once when it is invalid or a rule rejects it. An outage of the database parks nothing.
+
+1. Read `class` and `reason` in the `dead_letters` table.
+2. Fix the cause.
+3. Run `exampleworker redrive 100`. It publishes up to 100 messages again, oldest first. The worker ignores an event that it already applied.
 
 ## Verify
 
 ```bash
-make verify
+make verify              # needs nothing external
+make test-integration    # needs DATABASE_URL and NATS_URL
 ```
 
 ## Map
 
 | Path | Responsibility | Rules |
 |---|---|---|
-| `crates/core/src/event.rs` | events and their rules | [foundations/data-modeling.md](../../foundations/data-modeling.md) |
-| `crates/core/src/projection.rs` | the storage trait: record the id and apply the change in one step | [services/eventing-and-messaging.md](../../services/eventing-and-messaging.md) |
-| `crates/core/src/backoff.rs` | retry delays as a pure function | [operations/resilience.md](../../operations/resilience.md) |
-| `messaging/broker.rs` | the broker trait and its delivery rules | [services/eventing-and-messaging.md](../../services/eventing-and-messaging.md) |
-| `messaging/consumer.rs` | decode, apply, retry, park, acknowledge | [recipes/add-event-consumer.md](../../recipes/add-event-consumer.md) |
-| `messaging/outbox.rs` | the relay | [recipes/add-event-publisher.md](../../recipes/add-event-publisher.md) |
-| `messaging/memory.rs` | in-memory adapters | [quality/testing.md](../../quality/testing.md) |
-| `lib.rs` | supervision and draining | [foundations/async-and-cancellation.md](../../foundations/async-and-cancellation.md) |
+| `crates/core` | event types, the decision what an event changes, the backoff | [data-modeling.md](../../foundations/data-modeling.md) |
+| `messaging/` | attempts, dead letters, outage, relay, and the traits for broker and storage | [eventing-and-messaging.md](../../services/eventing-and-messaging.md), [event contract](../../../platform/events.md) |
+| `db/`, `migrations/`, `.sqlx/` | inbox, catalog, outbox, dead letters | [database.md](../../services/database.md) |
+| `nats.rs` | the only module that knows the broker | [eventing-and-messaging.md](../../services/eventing-and-messaging.md#choosing-a-client) |
+| `api/events/` | schemas of the published events | [contracts-and-compatibility.md](../../foundations/contracts-and-compatibility.md) |
+| `maintenance.rs` | backlog metrics, and the purge of old inbox rows | [add-background-worker.md](../../recipes/add-background-worker.md) |
+| `lib.rs` | supervision and draining | [async-and-cancellation.md](../../foundations/async-and-cancellation.md) |
 
-## Guarantees And Their Tests
+## Design Notes
 
-| Guarantee | Test |
-|---|---|
-| a redelivered event is applied once | `redelivered_event_is_applied_once` |
-| a storage outage delays events, parks none, and keeps their order | `storage_outage_delays_events_and_keeps_their_order` |
-| an event that breaks a rule is parked, and later events continue | `rejected_event_is_parked_and_later_events_continue` |
-| an event that cannot be decoded is parked at once | `invalid_event_is_parked_without_retries` |
-| an event that cannot be parked is kept | `event_that_cannot_be_parked_is_not_lost` |
-| a panic keeps the event | `panic_ends_the_task_and_keeps_the_event` |
-| stopping during a wait keeps the event | `stopping_during_backoff_returns_the_event_to_the_queue` |
-| a failed publish keeps the record and the order | `failed_publish_keeps_the_record_and_everything_after_it` |
+- **Attempts are counted before the work.** An event that ends the process is parked after five tries, too.
+- **A failed attempt asks storage for an answer.** The error alone does not show an outage.
+- **The version decides, not the order of arrival.** Retries and other replicas can reorder events.
+- **One relay works at a time.** `SKIP LOCKED` would let a second one publish a later event first.
 
-A storage outage is retried without a limit on attempts. Parking those events would hand an operator the whole backlog, out of order. The reasons are in [services/eventing-and-messaging.md](../../services/eventing-and-messaging.md#retries-and-dead-letters).
+## What It Leaves Out
 
-## Connecting A Real Broker And Database
-
-1. Implement `Broker` and `Delivery` for your client. Dropping a delivery must release the message.
-2. Extend the broker's acknowledgement deadline while a delivery is held. An outage can outlast it.
-3. Implement `Projection` with one transaction that inserts the event id and applies the change.
-4. Implement `Outbox` and `DeadLetters` with tables.
-5. Set a time limit inside every adapter call.
-6. Replace the four in-memory values in `lib.rs`.
-7. Run the same tests against the real systems.
+- A schema registry. The schemas are files.
+- Parallel handling inside one process. Add replicas.

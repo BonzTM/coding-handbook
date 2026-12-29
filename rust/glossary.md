@@ -50,7 +50,7 @@ The ordered checks that `make verify` runs. See [operations/ci-and-release.md](o
 A value the client sends so that repeating a request has the effect of sending it once. See [recipes/add-idempotent-write.md](recipes/add-idempotent-write.md).
 
 ## Inbox
-The table of event ids that a consumer has applied. See [services/eventing-and-messaging.md](services/eventing-and-messaging.md#idempotent-processing).
+The table of event ids that a consumer has applied. See [services/eventing-and-messaging.md](services/eventing-and-messaging.md#consume).
 
 ## MSRV (minimum supported Rust version)
 The oldest toolchain that compiles a crate, stated in `rust-version`. See [foundations/project-setup.md](foundations/project-setup.md#toolchain-policy).
@@ -59,7 +59,7 @@ The oldest toolchain that compiles a crate, stated in `rust-version`. See [found
 A struct with one private field that gives a plain value a meaning and a rule. See [foundations/data-modeling.md](foundations/data-modeling.md).
 
 ## Outbox
-A table of events written in the same transaction as the change they describe. A relay publishes them. See [services/eventing-and-messaging.md](services/eventing-and-messaging.md#transactional-outbox).
+A table of events written in the same transaction as the change they describe. A relay publishes them. See [services/eventing-and-messaging.md](services/eventing-and-messaging.md#publish).
 
 ## Principal
 The authenticated caller: subject, tenant, and roles. See [operations/security.md](operations/security.md).

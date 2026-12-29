@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO inbox_events AS seen (consumer, source, id, attempts)\n               VALUES ($1, $2, $3, 1)\n               ON CONFLICT (consumer, source, id) DO UPDATE\n                 SET attempts = seen.attempts + (seen.settled_at IS NULL)::int\n               RETURNING attempts, settled_at IS NOT NULL AS \"settled!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "inbox_events",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "settled!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "69215de41a5b3960f1aa322eead6e9b4ee6a38cac52d11c28eb95600ff800033"
+}

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM inbox_events WHERE (consumer, source, id) IN (\n                 SELECT consumer, source, id FROM inbox_events\n                 WHERE seen_at < now() - make_interval(days => $1)\n                 LIMIT $2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int4",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2ed573aa1db9d15c7690095bc69c7d285a76d1e9618ea7ac3956a843dd74bd73"
+}

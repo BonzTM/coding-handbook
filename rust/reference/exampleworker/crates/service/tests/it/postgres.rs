@@ -1,0 +1,194 @@
+//! Store behavior against a real server.
+//!
+//! Each test gets its own database.
+
+use std::num::NonZeroU32;
+
+use exampleworker::{
+    db::PgStore,
+    messaging::{
+        Applied, ApplyError, Attempt, Broker, DeadLetter, Delivery, EventStore, FailureClass,
+        Message, Outbox, OutboxBatch, decode,
+    },
+};
+use exampleworker_core::WidgetEvent;
+use serde_json::Value;
+use sqlx::PgPool;
+
+use crate::fakes::{FakeBroker, created, deleted};
+
+const TEN: NonZeroU32 = NonZeroU32::new(10).unwrap();
+
+fn event(message: &Message) -> WidgetEvent {
+    decode(&message.body).unwrap().0
+}
+
+/// Counts an attempt and applies the event, as the consumer does.
+async fn process(store: &PgStore, event: &WidgetEvent) -> Result<Applied, ApplyError> {
+    store.begin_attempt(&event.key).await?;
+    store.apply(event).await
+}
+
+async fn announced(store: &PgStore) -> Vec<Value> {
+    let mut batch = store.lock(TEN).await.unwrap().unwrap();
+    let rows = batch.take().into_iter();
+    rows.map(|row| serde_json::from_slice(&row.message.body).unwrap())
+        .collect()
+}
+
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL"]
+async fn an_event_changes_the_catalog_and_the_outbox_once(pool: PgPool) {
+    let store = PgStore::new(pool);
+    let event = event(&created("e1", "w1", 1, "One"));
+    assert_eq!(process(&store, &event).await.unwrap(), Applied::Processed);
+    assert_eq!(store.apply(&event).await.unwrap(), Applied::Duplicate);
+    let again = store.begin_attempt(&event.key).await.unwrap();
+    assert_eq!(again, Attempt::AlreadySettled);
+
+    let [added] = &announced(&store).await[..] else {
+        panic!("one event must be announced");
+    };
+    assert_eq!(added["type"], "catalog.entry.added.v1");
+    assert_eq!(added["subject"], "w1");
+    assert_eq!(added["tenantid"], "t1");
+    assert_eq!(added["data"]["widgetId"], "w1");
+}
+
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL"]
+async fn attempts_are_counted_and_taken_back(pool: PgPool) {
+    let store = PgStore::new(pool);
+    let key = event(&created("e1", "w1", 1, "One")).key;
+    for number in 1..=3 {
+        let attempt = store.begin_attempt(&key).await.unwrap();
+        assert_eq!(attempt, Attempt::Number(number));
+    }
+    store.take_back_attempt(&key).await.unwrap();
+    assert_eq!(store.begin_attempt(&key).await.unwrap(), Attempt::Number(3));
+}
+
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_rejected_event_leaves_no_mark(pool: PgPool) {
+    let store = PgStore::new(pool);
+    let gone = event(&deleted("e1", "w1", 1));
+    process(&store, &gone).await.unwrap();
+    let rejected = event(&created("e2", "w1", 2, "Again"));
+    let failure = process(&store, &rejected).await;
+    assert!(matches!(failure, Err(ApplyError::Rejected(_))));
+    // The mark rolled back with the change.
+    let attempt = store.begin_attempt(&rejected.key).await.unwrap();
+    assert_eq!(attempt, Attempt::Number(2));
+}
+
+/// Two replicas get different events of one new widget at the same time.
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL"]
+async fn concurrent_events_of_one_widget_end_in_the_newest_version(pool: PgPool) {
+    let store = PgStore::new(pool.clone());
+    let attempts: Vec<_> = (1..=8)
+        .map(|version| {
+            let (store, id) = (store.clone(), format!("e{version}"));
+            let event = event(&created(&id, "w1", version, &format!("Name {version}")));
+            tokio::spawn(async move { process(&store, &event).await })
+        })
+        .collect();
+    for attempt in attempts {
+        assert_eq!(attempt.await.unwrap().unwrap(), Applied::Processed);
+    }
+    let entry: (i64, String) = sqlx::query_as("SELECT version, name FROM catalog_entries")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(entry, (8, "Name 8".to_owned()));
+    // The outbox has the same order as the changes.
+    let rows = announced(&store).await;
+    let versions = rows.iter().map(|row| row["data"]["version"].as_i64());
+    assert!(versions.is_sorted());
+}
+
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL"]
+async fn one_relay_works_at_a_time(pool: PgPool) {
+    let store = PgStore::new(pool);
+    let first = store.lock(TEN).await.unwrap().unwrap();
+    assert!(store.lock(TEN).await.unwrap().is_none());
+    first.commit().await.unwrap();
+    assert!(store.lock(TEN).await.unwrap().is_some());
+}
+
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL"]
+async fn the_fifth_refusal_moves_a_row_to_the_dead_letters(pool: PgPool) {
+    let store = PgStore::new(pool);
+    let event = event(&created("e1", "w1", 1, "One"));
+    process(&store, &event).await.unwrap();
+    for refusal in 1..=5 {
+        let mut batch = store.lock(TEN).await.unwrap().unwrap();
+        let id = batch.take()[0].id.clone();
+        let parked = batch.refused(&id, "too large").await.unwrap();
+        assert_eq!(parked, refusal == 5);
+        batch.commit().await.unwrap();
+    }
+    assert_eq!(announced(&store).await.len(), 0);
+    assert_eq!(store.parked().await.unwrap(), 1);
+}
+
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_redrive_publishes_again_and_starts_a_new_count(pool: PgPool) {
+    let (store, broker) = (PgStore::new(pool), FakeBroker::default());
+    let message = created("e1", "w1", 1, "One");
+    let key = event(&message).key;
+    for _ in 1..=5 {
+        store.begin_attempt(&key).await.unwrap();
+    }
+    let letter = DeadLetter {
+        message: message.clone(),
+        key: Some(key.clone()),
+        class: FailureClass::Exhausted,
+        reason: "bad\0text".to_owned(),
+    };
+    store.park(&letter).await.unwrap();
+    let parked = store.begin_attempt(&key).await.unwrap();
+    assert_eq!(parked, Attempt::AlreadySettled);
+
+    broker.set_down(true);
+    store.redrive(TEN, &broker).await.unwrap_err();
+    assert_eq!(store.parked().await.unwrap(), 1, "a failure keeps it");
+
+    broker.set_down(false);
+    assert_eq!(store.redrive(TEN, &broker).await.unwrap(), 1);
+    assert_eq!(store.parked().await.unwrap(), 0);
+    assert_eq!(broker.receive().await.unwrap().message(), &message);
+    assert_eq!(store.begin_attempt(&key).await.unwrap(), Attempt::Number(1));
+}
+
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL"]
+async fn only_old_inbox_rows_are_purged(pool: PgPool) {
+    let store = PgStore::new(pool.clone());
+    for id in ["e0", "e1", "e2"] {
+        let key = event(&created(id, "w1", 1, "One")).key;
+        store.begin_attempt(&key).await.unwrap();
+    }
+    sqlx::query("UPDATE inbox_events SET seen_at = now() - interval '9 days' WHERE id <> 'e0'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (limit, removed) in [(1, 1), (10, 1), (10, 0)] {
+        assert_eq!(store.purge_inbox(8, limit).await.unwrap(), removed);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "needs DATABASE_URL"]
+async fn migrations_apply_revert_and_reapply(pool: PgPool) {
+    let migrator = sqlx::migrate!();
+    migrator.run(&pool).await.unwrap();
+    migrator.undo(&pool, 0).await.unwrap();
+    migrator.run(&pool).await.unwrap();
+    let event = event(&created("e1", "w1", 1, "One"));
+    process(&PgStore::new(pool), &event).await.unwrap();
+}

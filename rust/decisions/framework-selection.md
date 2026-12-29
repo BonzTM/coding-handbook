@@ -45,7 +45,7 @@ Exact versions live in the manifests of the [references](../reference/). They co
 | rate limit | the gateway | `governor` | an unbounded map of keys |
 | retries | a loop with the `Backoff` type from the worker | `backon` when many clients need different policies | a retry around a whole handler |
 | circuit breaker | none | a small one of your own | adding one before a failure shows the need |
-| messaging | the `Broker` trait with one client crate | see [../services/eventing-and-messaging.md](../services/eventing-and-messaging.md#choosing-a-client) | a framework that hides acknowledgment |
+| messaging | the `Broker` trait with `async-nats` | see [../services/eventing-and-messaging.md](../services/eventing-and-messaging.md#choosing-a-client) | a framework that hides acknowledgment |
 | feature flags | a typed setting | an OpenFeature client | flags without an end date |
 
 ### Foundations

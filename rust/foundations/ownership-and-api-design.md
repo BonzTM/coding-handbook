@@ -57,7 +57,7 @@ Cloning an `Arc` in every constructor call is normal. Handlers in the references
 `Drop` runs on every exit path: return, `?`, panic, and cancelled future. Use it to make cleanup impossible to forget.
 
 - A dropped database transaction rolls back. Commit is the only explicit step.
-- A dropped message delivery returns to the queue. `ack` consumes the value, so it cannot run twice. See [`broker.rs`](../reference/exampleworker/crates/service/src/messaging/broker.rs).
+- A dropped message delivery comes back from the broker. `ack` consumes the value, so it cannot run twice. See [`broker.rs`](../reference/exampleworker/crates/service/src/messaging/broker.rs).
 - A dropped request record still writes its log line and metric. See [`observe.rs`](../reference/exampleservice/crates/service/src/http/observe.rs).
 
 `Drop` cannot be async and cannot return an error. If cleanup can fail or must wait, add an explicit `close` or `shutdown` method and call it on the normal path. Use `Drop` as the fallback.

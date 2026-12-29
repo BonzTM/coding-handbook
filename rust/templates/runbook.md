@@ -73,8 +73,7 @@ Each alert is a SYMPTOM tied to an SLO burn rate, not a cause. Diagnose from sig
 
 - **Fires when:** <BACKLOG AGE EXCEEDS THRESHOLD>.
 - **Diagnose:** <QUEUE DEPTH, CONSUMER HEALTH, RETRY COUNTER, STORAGE HEALTH, PARKED EVENTS>.
-- **Remediate:** <RESTORE STORAGE; THE CONSUMER CONTINUES BY ITSELF / SCALE CONSUMERS / FIX AND REPLAY A PARKED EVENT>.
-- **Before a replay:** check whether newer events changed the same key. See `services/eventing-and-messaging.md` in the handbook.
+- **Remediate:** <RESTORE STORAGE; THE CONSUMER CONTINUES BY ITSELF / SCALE CONSUMERS>. For dead letters: fix the cause, then run `<APP> redrive <LIMIT>`.
 
 <!-- Add one block per alert. Every page in the alerting backend MUST have a block here. -->
 

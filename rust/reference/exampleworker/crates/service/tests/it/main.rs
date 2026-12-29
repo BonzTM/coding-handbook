@@ -7,6 +7,8 @@
 )]
 
 mod consumer;
-mod process;
+mod fakes;
+mod outage;
+mod postgres;
 mod relay;
-mod support;
+mod worker;

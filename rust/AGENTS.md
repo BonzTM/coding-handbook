@@ -14,7 +14,7 @@ The fast-path contract for people and agents who work in a Rust repository built
 - Working code is under `reference/`. Each project passes `make verify`. Copy the one that matches your shape:
   - [reference/exampleservice/](reference/exampleservice/): HTTP with PostgreSQL
   - [reference/examplegrpc/](reference/examplegrpc/): gRPC with mutual TLS
-  - [reference/exampleworker/](reference/exampleworker/): event consumer and outbox relay
+  - [reference/exampleworker/](reference/exampleworker/): event consumer and outbox relay with NATS and PostgreSQL
   - [reference/examplecli/](reference/examplecli/): command line tool and library
 - If a document and a reference disagree, the reference is probably right, because it compiles. Fix the document.
 - Crate versions come from the reference manifests, never from memory. Rust crates change quickly, and an API you remember may be gone.
@@ -37,7 +37,7 @@ The fast-path contract for people and agents who work in a Rust repository built
 - **Unsafe**: application crates set `unsafe_code = "forbid"`. Any `unsafe` needs its own crate and a decision record.
 - **Cancellation**: a future can be dropped at any `.await`. That must leave consistent state.
 - **Tasks**: every spawned task has an owner that waits for it. A service loop runs until it is told to stop.
-- **Limits**: every outside call, queue, body, connection count, and retry has a limit. One exception: a consumer retries a storage outage until it ends.
+- **Limits**: every outside call, queue, body, connection count, and retry has a limit. One exception: the check for the end of an outage repeats until it succeeds.
 - **Configuration**: one module reads flags and environment variables. A bad value stops startup. An unsafe mode is explicit.
 - **Authorization**: each use case takes its caller first and checks it. Every query filters by tenant.
 - **Logs**: `tracing` with fields. Each failure is logged once. No secret or personal data.
@@ -70,7 +70,7 @@ Start Here is what you read and change first. Also Update is what usually moves 
 | gRPC method or contract | `api/`, [services/grpc-services.md](services/grpc-services.md), [recipes/add-grpc-method.md](recipes/add-grpc-method.md) | status mapping, health | client tests, TLS test |
 | Query or transaction | `db/`, [services/database.md](services/database.md), [recipes/add-database-feature.md](recipes/add-database-feature.md) | `.sqlx/`, in-memory store | `make sqlx-check`, `make test-db` |
 | Database schema | `migrations/`, [recipes/add-migration.md](recipes/add-migration.md) | `.sqlx/`, changelog, rollout plan | apply, revert, and reapply test |
-| Event consumer | `messaging/`, [services/eventing-and-messaging.md](services/eventing-and-messaging.md), [recipes/add-event-consumer.md](recipes/add-event-consumer.md) | runbook, dead letters | duplicate, retry, and stop tests |
+| Event consumer | `messaging/`, [services/eventing-and-messaging.md](services/eventing-and-messaging.md), [recipes/add-event-consumer.md](recipes/add-event-consumer.md) | runbook, dead letters | duplicate, five-failure, and outage tests |
 | Event publisher | [recipes/add-event-publisher.md](recipes/add-event-publisher.md) | outbox table, schema | rollback test, order test |
 | Outbound HTTP or gRPC client | [recipes/add-external-client.md](recipes/add-external-client.md), [operations/resilience.md](operations/resilience.md) | settings, trait in `core` | tests with a local server: retry, deadline |
 | Timeouts, retries, load shedding | [operations/resilience.md](operations/resilience.md) | settings, metrics, runbook | overload test |

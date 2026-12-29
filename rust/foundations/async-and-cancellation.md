@@ -116,7 +116,7 @@ A second signal must end the process at once. Tokio keeps its signal handler ins
 
 ## Verification And Proof
 
-- A test cancels the token and asserts that the loop returns. See `stopping_during_backoff_returns_the_event_to_the_queue` in [`consumer.rs`](../reference/exampleworker/crates/service/tests/it/consumer.rs).
+- A test cancels the token and asserts that the loop returns. See [`relay.rs`](../reference/exampleworker/crates/service/tests/it/relay.rs).
 - A test drops a request early and checks the result. See `abandoned_requests_are_still_counted` in [`widgets.rs`](../reference/exampleservice/crates/service/tests/it/widgets.rs).
 - A process test sends SIGTERM and checks the exit status.
 - Time-dependent tests run with `#[tokio::test(start_paused = true)]`.

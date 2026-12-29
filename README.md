@@ -48,7 +48,7 @@ Run `./verify all` for the full reference suite, or select one row below. These 
 
 Each language command, except `godot`, then copies `exampleservice` to a temporary folder and installs the templates over it. The result must pass the language gate, and the source templates must compile.
 
-Run `./verify <language> --integration` for the database suites only. They need Docker. The Go suite also needs `TEST_DATABASE_URL`, and the Rust suite needs `DATABASE_URL`. [CI](.github/workflows/verify.yml) shows a working database.
+Run `./verify <language> --integration` for the database suites only. They need Docker. The Go suite also needs `TEST_DATABASE_URL`, and the Rust suite needs `DATABASE_URL` and `NATS_URL`. [CI](.github/workflows/verify.yml) shows a working database.
 
 CI runs the fast gate, each language and each integration suite. It also runs every week to find new advisories. Platform exports, playtests and manual reviews retain their separate evidence requirements.
 

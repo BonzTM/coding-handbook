@@ -1,156 +1,107 @@
-//! Deduplication, retries, dead letters, and stopping.
+//! Attempts, retries, and dead letters.
 //!
-//! Time is paused, so backoff waits finish at once and in order.
+//! Time is paused, so waits finish at once and in order.
 
-use std::{sync::atomic::Ordering, time::Duration};
+use std::{sync::atomic::Ordering::SeqCst, time::Duration};
 
-use exampleworker::messaging::{DeadLetter, DeadLetters, MemoryProjection};
-use exampleworker_core::{
-    Applied, ApplyError, InvalidEvent, Projection, StorageError, WidgetEvent,
-};
-use jiff::Timestamp;
-use tokio::time::timeout;
-use tokio_util::sync::CancellationToken;
+use exampleworker_core::EventKey;
 
-use crate::support::{Fixture, created, widget};
+use crate::fakes::{Fault, Fixture, created, deleted, lock};
 
-const LONG_ENOUGH: Duration = Duration::from_mins(5);
-
-/// Runs the consumer until it is idle, then stops it.
-async fn consume(fixture: &Fixture) {
-    let consumer = fixture.consumer();
-    let running = consumer.run(CancellationToken::new());
-    assert!(
-        timeout(LONG_ENOUGH, running).await.is_err(),
-        "the loop must keep running"
-    );
-}
+/// Longer than the four waits between five attempts.
+const LONG: Duration = Duration::from_mins(10);
+const NONE: [&str; 0] = [];
 
 #[tokio::test(start_paused = true)]
-async fn redelivered_event_is_applied_once() {
-    let event = created("e1", "One");
-    let fixture = Fixture::new(0, [event.clone(), created("e2", "Two"), event]).await;
-    consume(&fixture).await;
+async fn a_redelivered_event_is_applied_once() {
+    let event = created("e1", "w1", 1, "One");
+    let fixture = Fixture::new([event.clone(), event]);
+    fixture.consume_for(LONG).await;
 
-    // Applying e1 again would have restored the old name.
-    assert_eq!(
-        fixture.projection.inner.name(&widget()).as_deref(),
-        Some("Two")
-    );
+    assert_eq!(fixture.store.name("w1").as_deref(), Some("One"));
     assert_eq!(fixture.broker.depth(), 0);
     let metrics = fixture.metrics.encode().unwrap();
-    assert!(
-        metrics.contains(r#"events_consumed_total{outcome="duplicate"} 1"#),
-        "{metrics}"
-    );
+    assert!(metrics.contains(r#"outcome="duplicate""#), "{metrics}");
 }
 
 #[tokio::test(start_paused = true)]
-async fn storage_outage_delays_events_and_keeps_their_order() {
-    let failures = 20;
-    let fixture = Fixture::new(failures, [created("e1", "One"), created("e2", "Two")]).await;
-    consume(&fixture).await;
-
-    let attempts = fixture.projection.attempts.load(Ordering::Relaxed);
-    assert_eq!(attempts, failures + 2);
-    assert_eq!(
-        fixture.projection.inner.name(&widget()).as_deref(),
-        Some("Two")
-    );
-    assert!(fixture.letters.letters().is_empty());
-}
-
-/// Projection whose rules do not allow the event `e1`.
-#[derive(Debug, Default)]
-struct StrictProjection(MemoryProjection);
-
-impl Projection for StrictProjection {
-    async fn apply(&self, event: &WidgetEvent, at: Timestamp) -> Result<Applied, ApplyError> {
-        if event.id.as_str() == "e1" {
-            return Err(InvalidEvent::new("widget is archived").into());
-        }
-        self.0.apply(event, at).await
+async fn a_failed_attempt_is_repeated() {
+    for fault in [Fault::Refuses, Fault::Hangs, Fault::Panics] {
+        let fixture = Fixture::new([created("e1", "w1", 1, "One")]).with_fault("e1", fault, 4);
+        fixture.consume_for(LONG).await;
+        let name = fixture.store.name("w1");
+        assert_eq!(name.as_deref(), Some("One"), "{fault:?}");
+        assert_eq!(fixture.store.classes(), NONE, "{fault:?}");
     }
 }
 
+/// Without a limit, one bad event would stop everything behind it.
 #[tokio::test(start_paused = true)]
-async fn rejected_event_is_parked_and_later_events_continue() {
-    let rejected = created("e1", "One");
-    let fixture = Fixture::new(0, [rejected.clone(), created("e2", "Two")]).await;
-    let projection = StrictProjection::default();
-    let applied = projection.0.clone();
-    let consumer = fixture.consumer_with(projection, fixture.letters.clone());
-    let running = consumer.run(CancellationToken::new());
-    assert!(timeout(LONG_ENOUGH, running).await.is_err());
+async fn an_event_that_always_fails_is_parked_and_later_events_continue() {
+    for fault in [Fault::Refuses, Fault::Hangs, Fault::Panics] {
+        let bad = created("bad", "w1", 1, "One");
+        let fixture = Fixture::new([bad.clone(), created("e2", "w2", 1, "Two")]);
+        let fixture = fixture.with_fault("bad", fault, u32::MAX);
+        fixture.consume_for(LONG).await;
 
-    let [letter] = &fixture.letters.letters()[..] else {
-        panic!("one event must be parked");
-    };
-    assert_eq!(letter.message, rejected);
-    assert!(letter.reason.contains("widget is archived"));
-    assert_eq!(applied.name(&widget()).as_deref(), Some("Two"));
+        assert_eq!(fixture.store.classes(), ["exhausted"], "{fault:?}");
+        assert_eq!(lock(&fixture.store.state).letters[0].message, bad);
+        let key = EventKey::parse("/widgets", "bad").unwrap();
+        assert_eq!(lock(&fixture.store.state).attempts[&key], 5);
+        assert_eq!(fixture.store.name("w2").as_deref(), Some("Two"));
+        assert_eq!(fixture.broker.depth(), 0);
+    }
+}
+
+/// The process died in every attempt, so nobody parked the event.
+#[tokio::test(start_paused = true)]
+async fn an_event_that_ended_the_process_five_times_is_parked() {
+    let fixture = Fixture::new([created("e1", "w1", 1, "One")]);
+    let key = EventKey::parse("/widgets", "e1").unwrap();
+    lock(&fixture.store.state).attempts.insert(key, 5);
+    fixture.consume_for(LONG).await;
+    assert_eq!(fixture.store.classes(), ["exhausted"]);
+    assert_eq!(fixture.store.name("w1"), None);
 }
 
 #[tokio::test(start_paused = true)]
-async fn invalid_event_is_parked_without_retries() {
-    let fixture = Fixture::new(0, [created("e1", "")]).await;
-    consume(&fixture).await;
+async fn invalid_and_rejected_events_are_parked_at_once() {
+    let mut invalid = created("e1", "w1", 1, "One");
+    invalid.body = b"\xff not json".to_vec();
+    let fixture = Fixture::new([
+        invalid.clone(),
+        deleted("e2", "w2", 2),
+        created("e3", "w2", 3, "Again"),
+    ]);
+    fixture.consume_for(Duration::from_millis(1)).await;
 
-    assert_eq!(fixture.letters.letters().len(), 1);
-    assert_eq!(fixture.projection.attempts.load(Ordering::Relaxed), 0);
+    assert_eq!(fixture.store.classes(), ["invalid", "permanent"]);
+    assert_eq!(lock(&fixture.store.state).letters[0].message, invalid);
     assert_eq!(fixture.broker.depth(), 0);
 }
 
 #[tokio::test(start_paused = true)]
-async fn stopping_during_backoff_returns_the_event_to_the_queue() {
-    let fixture = Fixture::new(u32::MAX, [created("e1", "One")]).await;
-    let stop = CancellationToken::new();
-    let consumer = fixture.consumer();
-    let (ended, ()) = tokio::join!(consumer.run(stop.clone()), async {
-        while fixture.projection.attempts.load(Ordering::Relaxed) == 0 {
-            tokio::task::yield_now().await;
-        }
-        stop.cancel();
-    });
-
-    ended.unwrap();
+async fn a_message_that_cannot_be_parked_is_kept_and_parked_later() {
+    let mut invalid = created("e1", "w1", 1, "One");
+    invalid.body.clear();
+    let fixture = Fixture::new([invalid, created("e2", "w2", 1, "Two")]);
+    fixture.store.broken_parks.store(2, SeqCst);
+    fixture.consume_for(Duration::from_secs(30)).await;
+    assert_eq!(fixture.store.classes(), NONE);
     assert_eq!(fixture.broker.depth(), 1);
-    assert!(fixture.letters.letters().is_empty());
+    // Only the message with the problem waits.
+    assert_eq!(fixture.store.name("w2").as_deref(), Some("Two"));
+
+    fixture.consume_for(LONG).await;
+    assert_eq!(fixture.store.classes(), ["invalid"]);
 }
 
-#[derive(Debug)]
-struct BrokenDeadLetters;
-
-impl DeadLetters for BrokenDeadLetters {
-    async fn park(&self, _: DeadLetter) -> Result<(), StorageError> {
-        Err(StorageError("disk full".into()))
-    }
-}
-
+/// The first attempt fails, so the retry arrives after the deletion.
 #[tokio::test(start_paused = true)]
-async fn event_that_cannot_be_parked_is_not_lost() {
-    let fixture = Fixture::new(0, [created("e1", "")]).await;
-    let consumer = fixture.consumer_with(fixture.projection.clone(), BrokenDeadLetters);
-    let running = consumer.run(CancellationToken::new());
-    assert!(timeout(LONG_ENOUGH, running).await.is_err());
-    // The cancelled loop dropped its delivery, which returned it to the queue.
-    assert_eq!(fixture.broker.depth(), 1);
-}
-
-#[derive(Debug)]
-struct PanickingProjection;
-
-impl Projection for PanickingProjection {
-    async fn apply(&self, _: &WidgetEvent, _: Timestamp) -> Result<Applied, ApplyError> {
-        panic!("projection bug");
-    }
-}
-
-#[tokio::test]
-async fn panic_ends_the_task_and_keeps_the_event() {
-    let fixture = Fixture::new(0, [created("e1", "One")]).await;
-    let consumer = fixture.consumer_with(PanickingProjection, fixture.letters.clone());
-    let task = tokio::spawn(async move { consumer.run(CancellationToken::new()).await });
-    assert!(task.await.unwrap_err().is_panic());
-    assert_eq!(fixture.broker.depth(), 1);
+async fn a_late_retry_does_not_undo_a_newer_event() {
+    let fixture = Fixture::new([created("e1", "w1", 1, "One"), deleted("e2", "w1", 2)]);
+    let fixture = fixture.with_fault("e1", Fault::Refuses, 1);
+    fixture.consume_for(LONG).await;
+    assert_eq!(fixture.store.name("w1"), None);
+    assert_eq!(fixture.store.classes(), NONE);
 }

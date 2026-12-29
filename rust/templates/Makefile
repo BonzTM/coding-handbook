@@ -86,6 +86,6 @@ $(CARGO_DENY):
 		--root $(TOOLS_DIR)/cargo-deny-$(CARGO_DENY_VERSION)
 
 $(SQLX):
-	CARGO_BUILD_WARNINGS=warn cargo install sqlx-cli --version $(SQLX_CLI_VERSION) \
+	CARGO_BUILD_WARNINGS=warn cargo install --locked sqlx-cli --version $(SQLX_CLI_VERSION) \
 		--no-default-features --features rustls,postgres \
 		--root $(TOOLS_DIR)/sqlx-cli-$(SQLX_CLI_VERSION)

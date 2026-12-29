@@ -2,6 +2,8 @@
 [registry]
 global-min-publish-age = "7 days"
 
-# Release builds set the real commit in the environment, which wins.
+# Query macros read the committed .sqlx metadata. `cargo sqlx prepare` overrides this.
 [env]
+SQLX_OFFLINE = "true"
+# Release builds set the real commit in the environment, which wins.
 BUILD_COMMIT = "unknown"

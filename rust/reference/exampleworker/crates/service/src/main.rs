@@ -3,11 +3,12 @@
 use std::process::ExitCode;
 
 use clap::Parser;
-use exampleworker::config::Config;
+use exampleworker::config::Cli;
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    match exampleworker::run(Config::parse()).await {
+    // The future of a whole process is too large for the stack.
+    match Box::pin(exampleworker::run(Cli::parse())).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             #[expect(

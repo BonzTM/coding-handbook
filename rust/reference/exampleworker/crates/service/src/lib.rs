@@ -1,111 +1,145 @@
-//! Broker, storage, and process wiring around [`exampleworker_core`].
+//! `PostgreSQL` and NATS adapters around [`exampleworker_core`].
 
 pub mod config;
+pub mod db;
+pub mod environment;
+mod maintenance;
 pub mod messaging;
 mod metrics;
+pub mod nats;
 mod probes;
 mod shutdown;
 mod telemetry;
 
-use std::sync::Arc;
+use std::{num::NonZeroU32, sync::Arc};
 
-use anyhow::Context;
-use exampleworker_core::{Backoff, Clock};
-use jiff::Timestamp;
+use anyhow::{Context, bail};
 use tokio::{net::TcpListener, task::JoinSet};
 use tracing::info;
 
 pub use crate::metrics::Metrics;
 use crate::{
-    config::Config,
-    messaging::{
-        Consumer, MemoryBroker, MemoryDeadLetters, MemoryOutbox, MemoryProjection, OutboxRecord,
-        Relay,
-    },
+    config::{Cli, Command, Config},
+    db::PgStore,
+    messaging::{Broker, Consumer, Health, Relay},
+    nats::Nats,
 };
 
 /// Version from the manifest and the commit the binary was built from.
 pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("BUILD_COMMIT"), ")");
 
-/// Consumes events and relays the outbox until the process is told to stop.
+/// Runs the requested command until it finishes or the process is told to stop.
 ///
 /// # Errors
 ///
-/// Fails when a task ends unexpectedly or running work does not finish within
-/// the shutdown grace period.
-pub async fn run(config: Config) -> anyhow::Result<()> {
+/// Fails when configuration is invalid, a dependency is unavailable at
+/// startup, a task ends early, or running work does not finish within the
+/// shutdown grace period.
+pub async fn run(cli: Cli) -> anyhow::Result<()> {
+    let config = Config::try_from(cli.args)?;
+    let command = cli.command.unwrap_or(Command::Serve);
+    if command == Command::CheckConfig {
+        return Ok(());
+    }
     let telemetry = telemetry::init(&config.telemetry)?;
-    let result = work(&config).await;
+    let result = match command {
+        Command::Migrate => migrate(config).await,
+        Command::Redrive { limit } => redrive(config, limit).await,
+        Command::Serve | Command::CheckConfig => serve(config).await,
+    };
     telemetry.shutdown().await;
     result
 }
 
-async fn work(config: &Config) -> anyhow::Result<()> {
-    let metrics = Metrics::default();
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-    // Replace these with adapters for your broker and database.
-    let broker = MemoryBroker::default();
-    let outbox = MemoryOutbox::new([demo_record()]);
-    let consumer = Consumer {
-        broker: broker.clone(),
-        projection: MemoryProjection::default(),
-        dead_letters: MemoryDeadLetters::default(),
-        clock: Arc::clone(&clock),
-        metrics: metrics.clone(),
-        backoff: Backoff::new(config.base_backoff, config.max_backoff),
-    };
-    let relay = Relay {
-        outbox,
-        broker,
-        clock,
-        metrics: metrics.clone(),
-        interval: config.outbox_interval,
-        batch: config.outbox_batch,
-    };
+async fn migrate(config: Config) -> anyhow::Result<()> {
+    db::migrate(&config.database).await?;
+    Nats::connect(config.nats).await?.provision().await
+}
+
+async fn redrive(config: Config, limit: NonZeroU32) -> anyhow::Result<()> {
+    let store = PgStore::new(db::connect(&config.database).await?);
+    let broker = Nats::connect(config.nats).await?;
+    let published = store.redrive(limit, &broker).await?;
+    info!(published, "dead letters published again");
+    Ok(())
+}
+
+async fn serve(config: Config) -> anyhow::Result<()> {
+    let pool = db::connect(&config.database).await?;
+    let broker = Arc::new(Nats::connect(config.nats.clone()).await?);
     let probes = TcpListener::bind(config.probe_addr)
         .await
         .with_context(|| format!("bind PROBE_ADDR {}", config.probe_addr))?;
     info!(probes = %probes.local_addr()?, version = VERSION, "started");
 
     let stop = shutdown::on_signal();
-    let mut tasks = JoinSet::new();
-    tasks.spawn(probes::serve(probes, metrics, stop.clone()));
-    let (consumer_stop, relay_stop) = (stop.clone(), stop.clone());
-    tasks.spawn(async move { consumer.run(consumer_stop).await });
-    tasks.spawn(async move { relay.run(relay_stop).await });
+    let mut tasks = spawn(&config, PgStore::new(pool.clone()), &broker, probes, &stop);
     // A task that ends early also stops the process.
     let ended = stop.run_until_cancelled(tasks.join_next()).await.flatten();
     stop.cancel();
 
     info!(grace = ?config.shutdown_grace, "draining");
-    let drained = tokio::time::timeout(config.shutdown_grace, finish(tasks)).await;
-    if let Some(ended) = ended {
-        ended??;
+    tokio::time::timeout(config.shutdown_grace, finish(tasks))
+        .await
+        .context("shutdown grace period ended with work in flight")??;
+    pool.close().await;
+    match ended {
+        None => Ok(()),
+        Some(Ok(Ok(()))) => bail!("a task ended before the process was told to stop"),
+        Some(failed) => failed.context("a task panicked")?,
     }
-    drained.context("shutdown grace period ended with work in flight")?
+}
+
+fn spawn(
+    config: &Config,
+    store: PgStore,
+    broker: &Arc<Nats>,
+    probes: TcpListener,
+    stop: &tokio_util::sync::CancellationToken,
+) -> JoinSet<anyhow::Result<()>> {
+    let (metrics, health) = (Metrics::default(), Health::default());
+    let consumer = Consumer {
+        broker: Arc::clone(broker),
+        store: Arc::new(store.clone()),
+        metrics: metrics.clone(),
+        health: health.clone(),
+    };
+    let relay = Relay {
+        outbox: store.clone(),
+        broker: Arc::clone(broker),
+        metrics: metrics.clone(),
+        interval: config.outbox_interval,
+        batch: config.outbox_batch,
+    };
+    let backlog = maintenance::observe_backlog(
+        Arc::clone(broker),
+        store.clone(),
+        metrics.clone(),
+        stop.clone(),
+    );
+    let purge = maintenance::purge_inbox(store, stop.clone());
+    let connection = Arc::clone(broker);
+    let is_ready = move || health.is_ready() && connection.is_connected();
+    let (consumer_stop, relay_stop) = (stop.clone(), stop.clone());
+
+    let mut tasks = JoinSet::new();
+    tasks.spawn(probes::serve(probes, metrics, is_ready, stop.clone()));
+    tasks.spawn(succeed(async move { consumer.run(consumer_stop).await }));
+    tasks.spawn(succeed(async move { relay.run(relay_stop).await }));
+    tasks.spawn(succeed(backlog));
+    tasks.spawn(succeed(purge));
+    tasks
+}
+
+/// Gives a loop that cannot fail the result type of its set.
+async fn succeed(work: impl Future<Output = ()>) -> anyhow::Result<()> {
+    work.await;
+    Ok(())
 }
 
 async fn finish(mut tasks: JoinSet<anyhow::Result<()>>) -> anyhow::Result<()> {
     while let Some(ended) = tasks.join_next().await {
-        ended??;
+        ended.context("a task panicked")??;
     }
     Ok(())
-}
-
-/// Sends one event through the whole path, because this example has no
-/// upstream service to do it.
-fn demo_record() -> OutboxRecord {
-    OutboxRecord::new(
-        "demo-1",
-        r#"{"id":"demo-1","type":"widget.created","tenant_id":"demo","widget_id":"w1","name":"Demo"}"#,
-    )
-}
-
-#[derive(Debug)]
-struct SystemClock;
-
-impl Clock for SystemClock {
-    fn now(&self) -> Timestamp {
-        Timestamp::now()
-    }
 }

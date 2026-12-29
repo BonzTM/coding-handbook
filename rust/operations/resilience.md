@@ -39,7 +39,7 @@ Retry only when both are true: the operation is safe to repeat, and the failure 
 | a read, or a write with an idempotency key | a write without one |
 
 - Use exponential backoff with full jitter.
-- Limit the attempts and the total time. An event consumer is the one exception. It waits for storage as long as the outage lasts. See [../services/eventing-and-messaging.md](../services/eventing-and-messaging.md#retries-and-dead-letters).
+- Limit the attempts and the total time. The check for the end of an outage in an event consumer is the one exception. See [../services/eventing-and-messaging.md](../services/eventing-and-messaging.md#consume).
 - Honor `Retry-After`.
 - Retry in one layer. Three layers with three attempts each make 27 calls.
 - Count retries in a metric. A rising count is an early warning.

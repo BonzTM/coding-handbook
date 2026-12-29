@@ -1,149 +1,98 @@
 # Eventing And Messaging
 
-Rules for publishing and consuming events so that a crash, a retry, or a duplicate never corrupts state. The working example is [../reference/exampleworker/](../reference/exampleworker/).
+How a Rust worker consumes and publishes events. The [event contract](../../platform/events.md) owns the envelope, the retry schedule, the outage rule, and the order rule. This page says how Rust implements them.
 
 ## Default Approach
 
-- Assume at-least-once delivery. Every consumer sees duplicates.
-- Make processing idempotent before you add retries.
-- Expect order only within one key.
-- Publish through an outbox when a database write and an event belong together.
-- Keep broker code behind a small trait. Choose the broker in a decision record.
+Start from [`exampleworker`](../reference/exampleworker/README.md). It has a NATS JetStream adapter and a PostgreSQL inbox, outbox, and dead-letter table.
 
-### The Contract
-
-Give each event one documented schema and these fields:
-
-| Field | Purpose |
+| Part | Module |
 |---|---|
-| `id` | identifies the event; consumers use it to drop duplicates |
-| `type` | what happened, in the past tense: `widget.created` |
-| `source` | the service that published it |
-| `time` | when it happened, in UTC |
-| `subject` | the entity, which is also the ordering key |
-
-[CloudEvents](https://cloudevents.io/) defines a standard form of this envelope. Use it when other teams consume the events.
-
-Ignore unknown fields when you decode. Reject an unknown `type`, because a consumer that skips events silently loses data. Evolve by adding fields.
+| event types, and the decision what an event changes | [`crates/core`](../reference/exampleworker/crates/core/src/catalog.rs) |
+| envelope and payloads | [`messaging/envelope.rs`](../reference/exampleworker/crates/service/src/messaging/envelope.rs), `api/events/` |
+| attempts, dead letters, outage | [`messaging/consumer.rs`](../reference/exampleworker/crates/service/src/messaging/consumer.rs) |
+| relay | [`messaging/relay.rs`](../reference/exampleworker/crates/service/src/messaging/relay.rs) |
+| tables | [`db/`](../reference/exampleworker/crates/service/src/db/store.rs) |
+| broker | [`nats.rs`](../reference/exampleworker/crates/service/src/nats.rs). No other module imports the client. |
 
 ### Settle By Ownership
 
-[`broker.rs`](../reference/exampleworker/crates/service/src/messaging/broker.rs) defines a `Delivery` with two rules:
+[`Delivery`](../reference/exampleworker/crates/service/src/messaging/broker.rs) has two methods that take `self`: `ack` and `give_back`. A message is therefore settled at most once. A dropped delivery comes back when the broker's acknowledgement timeout ends. A panic or an early return can delay a message, but cannot lose it. Keep this property in another adapter.
 
-- `ack(self)` consumes the delivery, so it can happen once at most.
-- Dropping a delivery without `ack` returns the message to the queue.
+### Consume
 
-A panic, an early return, or a cancelled task then leads to a redelivery. No code path can lose a message by forgetting a step. Keep this property when you write an adapter for a real broker.
+1. `begin_attempt` counts the attempt in its own transaction, before the work.
+2. `apply` marks the event and changes the state in one transaction. One method owns both steps. With two methods, a crash between them loses the change or applies it twice.
+3. The attempt runs in its own task with a time limit. A panic is then a failed attempt and not the end of the process.
+4. After a failure, `check` asks storage for an answer. `StoreError` does not say whether storage is down or refuses this one event.
 
-### Consumer Loop
-
-[`consumer.rs`](../reference/exampleworker/crates/service/src/messaging/consumer.rs) does this for each message:
-
-1. Decode and validate. Park an event that can never succeed.
-2. Apply the change and record the event id in one transaction.
-3. If a rule rejects the event, park it.
-4. If storage fails, wait and try again until it works or the process stops.
-5. Acknowledge.
-
-- Acknowledge only after the change is durable.
-- If parking fails, do not acknowledge. The event returns to the queue.
-- If shutdown arrives during a retry wait, stop waiting and release the event.
-- Set a time limit inside each adapter call. A call that never returns stops the stream and holds up the drain.
-
-### Idempotent Processing
-
-The projection takes the event and its id in one call: `apply(&event, at)`. In SQL, insert the id and apply the change in one transaction:
-
-```sql
-INSERT INTO processed_events (id) VALUES ($1) ON CONFLICT DO NOTHING;
--- zero rows inserted: a duplicate, so commit without applying the change
-```
-
-Do not split this into `is_duplicate()` and `mark_processed()`. A crash between the two loses the event or applies it twice.
-
-Delete old ids after the broker's longest redelivery window.
-
-### Retries And Dead Letters
-
-Ask one question about each failure: is the event at fault, or the environment? `ApplyError` makes the projection answer it.
-
-| Failure | Type | Action |
+| `check` | Meaning | Action |
 |---|---|---|
-| malformed event, unknown type, broken rule | `InvalidEvent`, or `ApplyError::Rejected` from the projection | park it at once and continue |
-| storage down, timeout, deadlock | `ApplyError::Storage` | retry without a limit on attempts |
+| fails | outage | return the message, stop receiving, fail `/readyz`, take the attempt back later |
+| succeeds | the event is at fault | `give_back` with a delay, or a dead letter after the last attempt |
 
-Do not park after a number of attempts. During an outage of ten minutes, that rule parks every event that arrives. Someone must then replay all of them, after newer events have already been applied.
+- Never retry inside the loop. The broker holds the message between attempts.
+- Turn off the delivery limit of the broker. It also counts returned messages, and it drops a message without a record.
+- Limit the length and the characters of each value that becomes a key, before the first write. A key that storage refuses cannot be counted.
+- `park` also marks the event as finished. A failed acknowledgement then does not park it twice.
+- Name the rule in the reason of an invalid event, never the value. `serde_json` quotes the wrong value in its error text.
 
-- Use exponential backoff with full jitter and a maximum. [`backoff.rs`](../reference/exampleworker/crates/core/src/backoff.rs) computes it as a pure function.
-- A retry inside the loop blocks later events. That preserves order, and the later events would fail too.
-- If you are unsure about a failure, choose `Storage`. A stuck consumer raises the lag alert and loses nothing while the broker retains the events.
-- Alert on the age of the oldest waiting event, and on every parked event.
+### Keep The Order Of A Widget
 
-WARNING: A replayed event arrives after newer events for the same key. It can restore old state. Before you replay, check what happened to that key since. If replay must be safe without a check, put a version in the event and ignore one that is older than the stored version.
+The loop handles one message at a time. Another replica and a delayed retry can still change the order. `decide` in `core` compares the version of the event with the stored one and ignores an older event. `apply` takes a transaction lock on the widget, because a new widget has no row to lock.
 
-- A parked event keeps the original message and the reason, so an operator can replay it.
-- An event can be parked twice, because the acknowledgement after parking can fail. Replay it once.
+If every event must be applied, such as an amount to add, a version check is not enough. Store the later events of that subject until the failed one is settled, and state this in the event schema.
 
-Brokers also limit how long a consumer can hold a message. In Kafka, [`max.poll.interval.ms`](https://kafka.apache.org/documentation/) sets that limit, and a consumer that exceeds it loses its partitions. The adapter must extend the deadline or keep polling while an event waits. The loop cannot do that for you.
+### Publish
 
-### Ordering And Throughput
+- `apply` inserts the event into the outbox in the transaction of the change. No code publishes from a handler.
+- The relay holds an advisory lock for a batch. It stops at the first message that it cannot settle, and scans again at once after a full batch.
+- Delete rows by id, not by position. A transaction with a lower position can commit later.
+- Send the event id as the message id. The broker then drops most second copies. The inbox of the consumer drops the others.
 
-The reference handles one message at a time. To go faster, add partitions and replicas. Do not process one partition concurrently, unless you route each key to its own ordered queue.
+### Dead Letters And Clean-Up
 
-### Transactional Outbox
+- `exampleworker redrive <limit>` publishes dead letters again, oldest first, and starts a new count. Document it in the [runbook](../templates/runbook.md).
+- Delete inbox rows in batches, and only after the time that the broker keeps a message.
 
-Writing to the database and then publishing can fail between the two steps. Avoid that:
+### Metrics
 
-1. In the business transaction, insert the event into an `outbox` table.
-2. A relay reads unsent rows in order, publishes them, and marks them sent.
+Alert on these. A consumer that waits for storage reports no failure, so the age is the first sign.
 
-[`outbox.rs`](../reference/exampleworker/crates/service/src/messaging/outbox.rs) shows the relay. It stops at the first failure so that later events never overtake earlier ones. A crash after publishing repeats the event, and the consumer drops the duplicate.
-
-With several replicas, claim rows with `SELECT ... FOR UPDATE SKIP LOCKED`. That gives up strict order between replicas. If order matters, let one replica relay at a time, using an advisory lock.
-
-### Tracing
-
-Put the W3C trace context in the message headers when you publish. Set it as the parent of the consumer's span. One trace then covers both services.
+| Question | Metric in the reference |
+|---|---|
+| how far is the consumer behind | age of the oldest waiting message |
+| is there an outage | consumer paused |
+| what waits for a person | number of dead letters |
+| does the relay work | age of the oldest outbox row |
 
 ### Choosing A Client
 
 | Broker | Crate | Note |
 |---|---|---|
-| NATS JetStream | `async-nats` | asynchronous Rust client |
-| Kafka | `rdkafka` | wraps the C library `librdkafka` |
-| RabbitMQ | `lapin` | asynchronous Rust client |
-| PostgreSQL only | the outbox table with `SKIP LOCKED` | enough for modest volume, with nothing new to operate |
+| NATS JetStream | `async-nats` with `aws-lc-rs` | the default when the platform has no broker. Its default features bring in `ring`, which `deny.toml` rejects |
+| Kafka | `rdkafka` | wraps the C library `librdkafka`. It has no delayed redelivery: keep the waiting messages in a table |
+| RabbitMQ | `lapin` | use quorum queues, and turn off `delivery-limit` |
 
-Use the broker your platform already runs.
+Implement `Broker` and `Delivery` for another client. Record the choice in a decision record.
 
 ## Common Mistakes And Forbidden Patterns
 
-- Acknowledging before the work is durable.
-- "Exactly once" as a requirement for the broker. Get the effect with idempotent processing.
-- Publishing from a request handler after the commit.
-- Retrying an invalid event.
-- Parking an event because storage was down.
-- An endless retry of an event that a rule rejects.
-- An event id or tenant id as a metric label.
-- An unbounded in-memory queue between receiving and processing.
-- A panic hidden by `catch_unwind` inside the loop. Let the task fail and the process restart.
+- An acknowledgement before the commit, or after a failed dead-letter write.
+- An unlimited retry of a storage error. One bad event then stops the consumer.
+- A dead letter for a message that failed only because storage was down.
+- `sleep` while the consumer holds a message.
+- `is_duplicate()` and `mark_processed()` as two calls.
+- An event id, subject, or tenant as a metric label.
+- An in-memory inbox or outbox outside a test.
 
 ## Verification And Proof
 
-The tests in [`consumer.rs`](../reference/exampleworker/crates/service/tests/it/consumer.rs) and [`relay.rs`](../reference/exampleworker/crates/service/tests/it/relay.rs) prove each guarantee. Keep the same list for your own adapter:
+- [`consumer.rs`](../reference/exampleworker/crates/service/tests/it/consumer.rs) and [`outage.rs`](../reference/exampleworker/crates/service/tests/it/outage.rs) run on a paused clock with a broker double that redelivers. Keep each case for your own store: duplicate, failed attempt, hang, panic, crash, invalid event, failed dead-letter write, late retry, long outage.
+- [`postgres.rs`](../reference/exampleworker/crates/service/tests/it/postgres.rs) proves the rollback, concurrent events of one widget, one relay at a time, and the redrive on a real database.
+- [`worker.rs`](../reference/exampleworker/crates/service/tests/it/worker.rs) sends an event through a real broker, the built binary, and a real database.
 
-- a redelivered event is applied once
-- a storage outage parks nothing, and events are applied in order afterwards
-- a rejected event is parked and later events still flow
-- an invalid event is parked without a retry
-- a failure to park keeps the event
-- a panic keeps the event
-- stopping during a wait keeps the event
-- a failed publish keeps the record and the order
-
-Run them again against the real broker. The in-memory one cannot prove its settings.
-
-## Where To Go Next
-
-- [../recipes/add-event-consumer.md](../recipes/add-event-consumer.md)
-- [../recipes/add-event-publisher.md](../recipes/add-event-publisher.md)
+```bash
+make test               # needs nothing external
+make test-integration   # needs DATABASE_URL and NATS_URL
+```

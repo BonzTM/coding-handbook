@@ -78,4 +78,10 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           language: ${{ matrix.language }}
+      # A service container cannot pass arguments, and JetStream needs one.
+      - if: matrix.language == 'rust'
+        run: |
+          docker run --detach --name nats --publish 4222:4222 \
+            nats:2.15.4-alpine@sha256:fa092d225d8f01cf6a2e8dd0cb51f2dc9457a4cabc47996c18eb1c0bd79aa523 -js
+          echo "NATS_URL=nats://localhost:4222" >> "$GITHUB_ENV"
       - run: ./verify ${{ matrix.language }} --integration

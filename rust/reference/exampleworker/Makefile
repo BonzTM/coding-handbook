@@ -3,7 +3,8 @@
 # Lint policy:       rust/quality/linting.md
 # CI and releases:   rust/operations/ci-and-release.md
 #
-# `make verify` needs network access for crates and the advisory database.
+# `make verify` needs network access for crates and the advisory database. It
+# never needs a database. `make test-db` runs the PostgreSQL tests.
 
 SHELL := bash
 .SHELLFLAGS := -eu -o pipefail -c
@@ -13,13 +14,17 @@ SHELL := bash
 # global version. Point TOOLS_DIR at a shared folder to reuse a build.
 TOOLS_DIR ?= $(CURDIR)/.tools
 CARGO_DENY_VERSION := 0.22.3
+SQLX_CLI_VERSION := 0.9.1
 CARGO_DENY := $(TOOLS_DIR)/cargo-deny-$(CARGO_DENY_VERSION)/bin/cargo-deny
+SQLX := $(TOOLS_DIR)/sqlx-cli-$(SQLX_CLI_VERSION)/bin/cargo-sqlx
+# `prepare` works only as a cargo subcommand, so put the tool on the path.
+CARGO_SQLX = PATH="$(dir $(SQLX)):$$PATH" cargo sqlx
 
 # Cargo turns every rustc, clippy, and cargo lint warning into an error.
 export CARGO_BUILD_WARNINGS := deny
 export RUSTDOCFLAGS := -D warnings
 
-.PHONY: help lock-check fmt fmt-check lint test doc deny build verify run cover
+.PHONY: help lock-check fmt fmt-check lint test doc deny build verify run test-db test-integration migration sqlx-prepare sqlx-check cover
 
 help: ## Show this help.
 	@grep -hE '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -52,8 +57,26 @@ build: ## Compile the binaries.
 verify: lock-check fmt-check lint test doc deny build ## Full ordered gate. Run before every push.
 	@echo "verify: OK"
 
-run: ## Run locally with the in-memory broker.
-	LOG_FORMAT=text cargo run --locked
+run: ## Run locally. Needs DATABASE_URL, NATS_URL, and one run of `migrate`.
+	APP_ENV=development LOG_FORMAT=text cargo run --locked
+
+test-db: ## Run the PostgreSQL and NATS tests. Needs DATABASE_URL and NATS_URL.
+	@: $${DATABASE_URL:?set DATABASE_URL to a disposable PostgreSQL server}
+	cargo test --locked --workspace --all-features -- --ignored
+
+test-integration: sqlx-check test-db ## Check the queries and the storage behavior. Needs DATABASE_URL and NATS_URL.
+
+migration: $(SQLX) ## Create a migration: make migration NAME=add_colour
+	@: $${NAME:?set NAME, for example NAME=add_colour}
+	$(CARGO_SQLX) migrate add -r "$(NAME)" --source crates/service/migrations
+
+sqlx-prepare: $(SQLX) ## Refresh .sqlx after a query or schema change. Needs DATABASE_URL.
+	cd crates/service && $(CARGO_SQLX) migrate run
+	$(CARGO_SQLX) prepare --workspace -- --all-targets --all-features
+
+sqlx-check: $(SQLX) ## Fail if .sqlx does not match the queries. Needs DATABASE_URL.
+	cd crates/service && $(CARGO_SQLX) migrate run
+	$(CARGO_SQLX) prepare --workspace --check -- --all-targets --all-features
 
 cover: ## Print coverage. Needs cargo-llvm-cov.
 	cargo llvm-cov --locked --workspace --all-features
@@ -61,3 +84,8 @@ cover: ## Print coverage. Needs cargo-llvm-cov.
 $(CARGO_DENY):
 	CARGO_BUILD_WARNINGS=warn cargo install --locked cargo-deny --version $(CARGO_DENY_VERSION) \
 		--root $(TOOLS_DIR)/cargo-deny-$(CARGO_DENY_VERSION)
+
+$(SQLX):
+	CARGO_BUILD_WARNINGS=warn cargo install --locked sqlx-cli --version $(SQLX_CLI_VERSION) \
+		--no-default-features --features rustls,postgres \
+		--root $(TOOLS_DIR)/sqlx-cli-$(SQLX_CLI_VERSION)

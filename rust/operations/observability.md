@@ -28,7 +28,7 @@ Own the registry. Pass a `Metrics` value to the code that records. Do not use a 
 | Shape | Metric |
 |---|---|
 | request | latency histogram by method, route, and status. Its count gives the request rate and errors. |
-| consumer | counter by outcome, retry counter, age of the oldest waiting event. Alert on the age: a consumer that waits for storage reports no failures. |
+| consumer | duration by topic and outcome, failed acknowledgements, age of the oldest waiting message, dead letters, pause. See [../services/eventing-and-messaging.md](../services/eventing-and-messaging.md#metrics). |
 | pool | open, idle, and maximum connections, read at scrape time |
 | background job | last success time, duration, failures |
 

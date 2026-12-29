@@ -1,74 +1,153 @@
-//! Outbox ordering, failure, and the final flush.
+//! Outbox order, refusals, and broker outages.
 
-use std::{num::NonZeroUsize, sync::Arc, time::Duration};
+use std::{
+    num::NonZeroU32,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use exampleworker::{
     Metrics,
-    messaging::{Broker, Delivery, MemoryBroker, MemoryOutbox, Outbox, OutboxRecord, Relay},
+    messaging::{Message, Outbox, OutboxBatch, OutboxMessage, Relay, StoreError},
 };
-use tokio::time::timeout;
+use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 
-use crate::support::{FixedClock, FullBroker};
+use crate::fakes::{FakeBroker, lock};
 
-fn relay(
-    outbox: &MemoryOutbox,
-    broker: &MemoryBroker,
-    capacity: usize,
-) -> Relay<MemoryOutbox, FullBroker> {
-    Relay {
-        outbox: outbox.clone(),
-        broker: FullBroker {
-            inner: broker.clone(),
-            capacity,
+#[derive(Debug, Default)]
+struct Rows {
+    waiting: Vec<(OutboxMessage, u32)>,
+    parked: Vec<String>,
+}
+
+/// Outbox whose batches change it only on commit.
+#[derive(Debug, Clone, Default)]
+struct FakeOutbox(Arc<Mutex<Rows>>);
+
+struct FakeBatch {
+    outbox: FakeOutbox,
+    messages: Vec<OutboxMessage>,
+    sent: Vec<String>,
+    refused: Option<String>,
+}
+
+impl Outbox for FakeOutbox {
+    type Batch = FakeBatch;
+
+    async fn lock(&self, limit: NonZeroU32) -> Result<Option<FakeBatch>, StoreError> {
+        let limit = usize::try_from(limit.get()).unwrap();
+        let rows = lock(&self.0);
+        let first = rows.waiting.iter().take(limit);
+        Ok(Some(FakeBatch {
+            messages: first.map(|(message, _)| message.clone()).collect(),
+            outbox: self.clone(),
+            sent: Vec::new(),
+            refused: None,
+        }))
+    }
+
+    async fn age(&self) -> Result<Duration, StoreError> {
+        Ok(Duration::ZERO)
+    }
+}
+
+impl OutboxBatch for FakeBatch {
+    fn take(&mut self) -> Vec<OutboxMessage> {
+        std::mem::take(&mut self.messages)
+    }
+
+    async fn sent(&mut self, id: &str) -> Result<(), StoreError> {
+        self.sent.push(id.to_owned());
+        Ok(())
+    }
+
+    async fn refused(&mut self, id: &str, _: &str) -> Result<bool, StoreError> {
+        self.refused = Some(id.to_owned());
+        let rows = lock(&self.outbox.0);
+        let row = rows.waiting.iter().find(|(row, _)| row.id == id);
+        Ok(row.unwrap().1 == 4)
+    }
+
+    async fn commit(self) -> Result<(), StoreError> {
+        let mut rows = lock(&self.outbox.0);
+        rows.waiting.retain(|(row, _)| !self.sent.contains(&row.id));
+        let Some(id) = self.refused else {
+            return Ok(());
+        };
+        let row = rows.waiting.iter_mut().find(|(row, _)| row.id == id);
+        let refusals = &mut row.unwrap().1;
+        *refusals += 1;
+        if *refusals == 5 {
+            rows.waiting.retain(|(row, _)| row.id != id);
+            rows.parked.push(id);
+        }
+        Ok(())
+    }
+}
+
+fn outbox(count: usize) -> FakeOutbox {
+    let message = |number: usize| OutboxMessage {
+        id: number.to_string(),
+        message: Message {
+            topic: number.to_string(),
+            body: Vec::new(),
         },
-        clock: Arc::new(FixedClock),
+    };
+    let outbox = FakeOutbox::default();
+    lock(&outbox.0).waiting = (0..count).map(|number| (message(number), 0)).collect();
+    outbox
+}
+
+async fn relay_for(outbox: &FakeOutbox, broker: &FakeBroker, time: Duration) {
+    let relay = Relay {
+        outbox: outbox.clone(),
+        broker: broker.clone(),
         metrics: Metrics::default(),
         interval: Duration::from_secs(1),
-        batch: NonZeroUsize::new(2).unwrap(),
-    }
-}
-
-fn records() -> [OutboxRecord; 3] {
-    ["a", "b", "c"].map(|id| OutboxRecord::new(id, id))
-}
-
-async fn take(broker: &MemoryBroker) -> String {
-    let delivery = broker.receive().await.unwrap();
-    let body = delivery.message().body.clone();
-    delivery.ack().await.unwrap();
-    body
-}
-
-#[tokio::test(start_paused = true)]
-async fn records_are_published_in_order_across_batches() {
-    let (outbox, broker) = (MemoryOutbox::new(records()), MemoryBroker::default());
-    let relay = relay(&outbox, &broker, usize::MAX);
-    let running = relay.run(CancellationToken::new());
-    assert!(timeout(Duration::from_secs(5), running).await.is_err());
-
-    assert_eq!(outbox.pending(10).await.unwrap(), []);
-    for expected in ["a", "b", "c"] {
-        assert_eq!(take(&broker).await, expected);
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn failed_publish_keeps_the_record_and_everything_after_it() {
-    let (outbox, broker) = (MemoryOutbox::new(records()), MemoryBroker::default());
-    let relay = relay(&outbox, &broker, 1);
-    let running = relay.run(CancellationToken::new());
-    assert!(timeout(Duration::from_secs(5), running).await.is_err());
-
-    let [_, second, third] = records();
-    assert_eq!(outbox.pending(10).await.unwrap(), [second, third]);
-}
-
-#[tokio::test]
-async fn stopping_publishes_what_is_pending() {
-    let (outbox, broker) = (MemoryOutbox::new(records()), MemoryBroker::default());
+        batch: NonZeroU32::new(10).unwrap(),
+    };
     let stop = CancellationToken::new();
-    stop.cancel();
-    relay(&outbox, &broker, usize::MAX).run(stop).await.unwrap();
-    assert_eq!(broker.depth(), 2, "one batch is flushed");
+    tokio::join!(relay.run(stop.clone()), async {
+        sleep(time).await;
+        stop.cancel();
+    });
+}
+
+fn numbers(range: std::ops::Range<usize>) -> Vec<String> {
+    range.map(|number| number.to_string()).collect()
+}
+
+/// One batch per interval would publish 10 of them.
+#[tokio::test(start_paused = true)]
+async fn a_full_outbox_is_drained_in_order_without_waiting() {
+    let (outbox, broker) = (outbox(95), FakeBroker::default());
+    relay_for(&outbox, &broker, Duration::from_millis(500)).await;
+    assert_eq!(broker.topics(), numbers(0..95));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_broker_outage_keeps_every_message_and_the_order() {
+    let (outbox, broker) = (outbox(5), FakeBroker::default());
+    broker.set_down(true);
+    relay_for(&outbox, &broker, Duration::from_hours(1)).await;
+    assert_eq!(lock(&outbox.0).waiting.len(), 5);
+    assert_eq!(lock(&outbox.0).parked.len(), 0);
+
+    broker.set_down(false);
+    relay_for(&outbox, &broker, Duration::from_secs(2)).await;
+    assert_eq!(broker.topics(), numbers(0..5));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_message_that_is_refused_five_times_is_parked() {
+    let (outbox, broker) = (outbox(4), FakeBroker::default());
+    broker.refuse("1");
+    relay_for(&outbox, &broker, Duration::from_millis(3500)).await;
+    // The refused message still blocks the ones behind it.
+    assert_eq!(broker.topics(), ["0"]);
+
+    relay_for(&outbox, &broker, Duration::from_secs(5)).await;
+    assert_eq!(lock(&outbox.0).parked, ["1"]);
+    assert_eq!(broker.topics(), ["0", "2", "3"]);
 }
