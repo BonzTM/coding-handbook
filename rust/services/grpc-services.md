@@ -65,7 +65,8 @@ Build the detail with `tonic-types`. Clients can then map violations to form fie
 ### Deadlines
 
 - [`protect.rs`](../reference/examplegrpc/crates/service/src/grpc/protect.rs) ends each call at the deadline of the client or at `GRPC_CALL_TIMEOUT`, whichever is shorter. It answers `DEADLINE_EXCEEDED`.
-- `Server::timeout` stays as the outer limit. `tonic` reports it as `CANCELLED`, which looks like a client that went away. The layer therefore ends slightly earlier.
+- `Server::timeout` stays as the outer limit, one second later. `tonic` reports it as `CANCELLED`, which looks like a client that went away.
+- `tonic` also ends a call at the deadline of the client. The layer ends 20 ms earlier. On a busy machine `tonic` can still win, and such a call then counts as `CANCELLED`.
 - A timeout drops the handler. See [../foundations/async-and-cancellation.md](../foundations/async-and-cancellation.md#cancellation-is-dropping).
 - The outer timeout and a client that disconnects drop your own layers too, so code after `next.run(...)` does not run. [`observe.rs`](../reference/examplegrpc/crates/service/src/grpc/observe.rs) records the call in `Drop` for that reason.
 - `Server::timeout` covers the start of a stream, not each message. Put a limit on idle streams yourself.

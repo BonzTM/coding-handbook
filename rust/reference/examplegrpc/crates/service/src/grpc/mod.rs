@@ -44,6 +44,9 @@ const KEEP_ALIVE: Duration = Duration::from_secs(20);
 // gracefully lets a load balancer spread clients over new replicas.
 const MAX_CONNECTION_AGE: Duration = Duration::from_mins(30);
 const HEALTH_INTERVAL: Duration = Duration::from_secs(1);
+// `tonic` reports its own limit like a client that went away. The deadline layer
+// must end first, also on a busy machine where it starts later.
+const OUTER_MARGIN: Duration = Duration::from_secs(1);
 
 type WidgetServer<S> = WidgetServiceServer<WidgetGrpc<S>>;
 
@@ -136,8 +139,7 @@ impl<S: WidgetStore> Server<S> {
 
         let incoming = admission::admit(listener, self.config.max_connections.get());
         let mut server = tonic::transport::Server::builder()
-            // The deadline layer ends first, with the right status.
-            .timeout(self.config.call_timeout)
+            .timeout(self.config.call_timeout + OUTER_MARGIN)
             .http2_keepalive_interval(Some(KEEP_ALIVE))
             .max_connection_age(MAX_CONNECTION_AGE);
         if let Some(tls) = self.tls {
