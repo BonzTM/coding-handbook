@@ -119,7 +119,7 @@ async def intercept_service[Request, Response](
 Return a handler that aborts with `UNAUTHENTICATED` when the token is invalid. Its kind, unary or streaming, must match the method. Put these interceptors outside it, because FastAPI sees and measures HTTP only:
 
 - `aio_server_interceptor(tracer_provider=...)` of `opentelemetry-instrumentation-grpc` for spans. The package ships no types, so the call needs a narrow suppression.
-- your own interceptor for one histogram, [`rpc.server.call.duration`](../../platform/operations.md#metrics) in seconds, with only `rpc.system.name`, `rpc.method` and `rpc.response.status_code`. gRPC answers HTTP 200 for almost every failure, so an HTTP metric does not show its errors. Wrap `handler.unary_unary`, and read `context.code()` after the call. The stubs type this handler as synchronous, so annotate it as `Any`.
+- your own interceptor for one histogram, [`rpc.server.call.duration`](../../platform/operations.md#metrics) in seconds, with only `rpc.system.name`, `rpc.method` and `rpc.status_code`. gRPC answers HTTP 200 for almost every failure, so an HTTP metric does not show its errors. Wrap `handler.unary_unary`, and read `context.code()` after the call. The stubs type this handler as synchronous, so annotate it as `Any`.
 - the request ID, the access record and unexpected errors.
 
 They do the same work as [the HTTP middleware](http-services.md#middleware). An interceptor does not log a payload or read a request stream, because the servicer then misses the messages.

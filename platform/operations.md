@@ -32,7 +32,7 @@ Write one JSON object per line to standard output.
 
 - Use the OpenTelemetry API and [semantic conventions](https://opentelemetry.io/docs/specs/semconv/). HTTP servers emit `http.server.request.duration` in seconds with `http.request.method`, `http.route` and `http.response.status_code`.
 - Export with OTLP to a collector. The collector forwards to the metrics store. An application does not expose `/metrics`.
-- A gRPC server emits `rpc.server.call.duration` with `rpc.method` and `rpc.response.status_code`. gRPC answers HTTP 200 for almost every failure, so an HTTP metric does not show its errors.
+- A gRPC server emits `rpc.server.call.duration` with `rpc.method` and `rpc.status_code`. Before semantic conventions 1.45, the attribute was `rpc.response.status_code`. If a pinned library still emits the old name, keep it and note it next to the dashboard. gRPC answers HTTP 200 for almost every failure, so an HTTP metric does not show its errors.
 - Count every request, including 401, 404, 429 and 500. Do not count probes.
 - Database pools use `db.client.connection.*` from the same conventions.
 - Name a custom metric `<domain>.<noun>.<measure>`, with a UCUM unit.
