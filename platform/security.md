@@ -76,6 +76,7 @@ Validate all of these. Reject the token if one fails.
 
 - The identity provider records successful logins. A service that creates its own session also records login, logout and session renewal.
 - Record authentication failures, authorization denials and changes to data, permissions or configuration.
+- An event consumer records a change that it decides itself, for example an automatic cancellation. A change that only follows from an event is covered by the record of the producer, and `event_id` in the log connects them.
 - Add the fields `source` (client address, or service name for an event), `actor`, `tenant`, `action`, `resource`, `result` (`success`, `failure`, `denied`, or `unknown` for a write that was cut off before its result was known).
 - Write the records to standard output in the [log format](operations.md#logs) with `"stream": "audit"`. The platform routes them by that field to a store with its own retention and access control. The operators of the application cannot change it.
 - Use a logger that the application log level does not affect.
