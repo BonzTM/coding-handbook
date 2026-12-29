@@ -59,14 +59,15 @@ The subject on `main` follows [Conventional Commits 1.0.0](https://www.conventio
 
 ### Merge
 
-- Squash every pull request. `main` then has one complete change for each commit, and no merge commits.
+- Squash every pull request, and never create a merge commit on `main`. With one commit for each change, the subjects match the changelog, and a revert undoes exactly one change.
 - The title of the pull request becomes the subject. Keep it correct when the scope changes. Set the default squash message to the pull request title in the [repository settings](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/configuring-commit-squashing-for-pull-requests), because GitHub otherwise uses the commit message when there is only one commit.
 - Protect `main` with a [branch rule](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches), not with an agreement: no direct push, no force-push, linear history, the gate and integration jobs as required checks, dismissal of old approvals after a new commit, and no bypass for administrators. A C# gate runs on Linux, Windows and macOS. See [C# CI](../../csharp/operations/ci-and-release.md).
+- GitHub enforces this rule in a private repository only [with a paid plan](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches), GitHub Pro or higher. Without one, record the gap in an ADR. Merge only through pull requests with a green gate, and check `main` with the `git log` command below.
 - An urgent fix follows the same rules, without exception. To restore users faster, [roll back](incident-response.md#stabilize).
 
 ## Verification And Proof
 
-- Read the branch rule in the repository settings. Confirm that it is active.
+- Read the branch rule in the repository settings. Confirm that it is active. For a private repository without a paid plan, confirm that the ADR exists.
 - `git log --first-parent --oneline main` shows one Conventional Commits subject for each pull request.
 - `git diff --check` prints nothing, and the gate passes on the final commit.
 - Before a release, compare the subjects since the last tag with the `Unreleased` section of the changelog. Each change that users notice has an entry, and the version step matches.

@@ -45,8 +45,17 @@ A service level indicator (SLI) is good events divided by valid events. Calculat
 | ticket | slow burn, capacity trend, certificate near its end, deprecated or unreliable dependency |
 | dashboard or log | everything else |
 
-- Alert on the burn rate over a long and a short window together. This finds an outage and a slow decline, and ignores a short spike. Start with the windows and rates that the [SRE Workbook](https://sre.google/workbook/alerting-on-slos/) recommends. At low traffic, one failed request can page. The same chapter gives the options for that case.
-- Never page on CPU, garbage collection, a restart, a queue count, one failed probe or one error. Such an alert fires when users are fine, and stays silent when something new breaks.
+- Alert on the burn rate over a long and a short window together. This finds an outage and a slow decline, and ignores a short spike. Start with the values of the [SRE Workbook](https://sre.google/workbook/alerting-on-slos/). They are for a window of 30 days, so use 30 days for every objective.
+
+  | Burn rate | Long and short window | Channel |
+  |---|---|---|
+  | 14.4 | 1 hour and 5 minutes | page |
+  | 6 | 6 hours and 30 minutes | page |
+  | 1 | 3 days and 6 hours | ticket |
+
+- At low traffic, one failed request can page. Use a longer window or a synthetic request.
+- Never page on CPU, garbage collection, a restart, a queue count, one failed probe or one error. Such an alert fires when users are fine, and stays silent when something new breaks. A page without user impact teaches the responder to ignore the next one.
+- Open a ticket for a state that no request shows: dead letters, an outbox that gets old, a scheduled job that did not finish.
 - Each alert names its severity, objective or risk, user impact, owner, dashboard, runbook section, first safe action and escalation.
 
 ### Dashboards
@@ -63,10 +72,11 @@ A service level indicator (SLI) is good events divided by valid events. Calculat
 
 Copy the template of the language to `docs/runbook.md`: [Go](../../golang/templates/runbook.md), [C#](../../csharp/templates/runbook.md), [Python](../../python/templates/runbook.md) or [TypeScript](../../typescript/templates/runbook.md).
 
-- Cover each alert with impact, diagnosis, mitigation, a check of the result, and escalation.
+- Write the start values of the [rollout](rollout-readiness.md#start-values) and of an [incident](incident-response.md#start-values) into it.
+- Cover each alert with impact, the access that the responder needs, diagnosis, mitigation, a check of the result, and escalation.
 - Cover deploy, rollback, migration, scale limits, drain, replay of dead letters, secret rotation, restore, and communication in an incident.
 - Change the runbook in the same pull request as the behavior. A release with a wrong runbook is not complete.
-- Commands are ready to paste, bounded and read-only first. They never print a secret. A destructive step has a warning and an approval before it.
+- Commands are ready to paste, bounded and read-only first. They never print a secret. A destructive step has a warning before it and follows the [approval rule](incident-response.md#stabilize).
 - Keep the runbook readable when the service or its login is down.
 
 ### Capacity And Failure Modes
@@ -80,7 +90,7 @@ Put these metrics on the dashboard, and use the tools after an alert. Do not pag
 
 | Language | Look at |
 |---|---|
-| C# | `dotnet-counters` first: thread-pool queue, heap size, GC pause and exceptions. Then `dotnet-trace` for CPU and allocation, and `dotnet-dump` or `dotnet-gcdump` for leaks and deadlocks. The image has no shell, so prepare a debug container or a `dotnet monitor` sidecar with an authenticated endpoint before an incident, and test it once. The tools need the [process namespace and the `/tmp` volume](https://learn.microsoft.com/en-us/dotnet/core/diagnostics/diagnostics-in-containers) of the service. See [observability](../../csharp/operations/observability.md) |
+| C# | `dotnet-counters` first: thread-pool queue, heap size, GC pause and exceptions. Then `dotnet-trace` for CPU and allocation, and `dotnet-dump` or `dotnet-gcdump` for leaks and deadlocks. The image has no shell, so prepare a debug container or a `dotnet monitor` sidecar with an authenticated endpoint before an incident, test it once and write it into the runbook. The tools need the [process namespace and the `/tmp` volume](https://learn.microsoft.com/en-us/dotnet/core/diagnostics/diagnostics-in-containers) of the service. See [observability](../../csharp/operations/observability.md) |
 | Python | event-loop lag, owned tasks, work in progress, semaphore use, resident memory, file descriptors and out-of-memory restarts. Constant lag means a blocking call or saturation. A growing task count means lost ownership or missing backpressure. Watch memory in a soak test. Do not hide growth with restarts. Add GC data only when latency or CPU points to it. See [observability](../../python/operations/observability.md) |
 | TypeScript | event-loop delay and memory. See [observability](../../typescript/operations/observability.md) |
 | Rust | open connections and blocked runtime workers |
@@ -89,7 +99,7 @@ Put these metrics on the dashboard, and use the tools after an alert. Do not pag
 
 - Validate the alert rules in CI. Confirm that each page belongs to the burn rate of an objective.
 - Cause a controlled failure. Confirm that the alert reaches the owner and names the correct runbook section.
-- A person who did not write the service resolves that alert with the runbook alone. They find the version, roll back and confirm recovery.
-- Call each contact in the escalation order. Confirm that it works.
+- A person who did not write the service resolves that alert with the runbook alone. They find the version, roll back and confirm recovery. With one maintainer, an independent agent that has only the runbook and read access names the diagnosis and the commands. The maintainer runs them in a test environment.
+- Call each contact in the escalation order. Confirm that it works. With one maintainer, the order can hold one contact.
 - Compare each objective query with the population that the runbook documents.
 - Practice a dependency outage, a bad release, a growing queue or a restore on a schedule.

@@ -15,7 +15,7 @@ Read these in the project repository, not in the handbook.
 | 1 | `README.md` | purpose, shape, owner, entry points, configuration, how to run it |
 | 2 | `AGENTS.md` | invariants, change routing, the gate |
 | 3 | manifest, runtime pin and lockfile | supported versions, dependencies, tools |
-| 4 | `decisions/`, newest and proposed records first | why the main choices were made, what is still open |
+| 4 | `decisions/`. First the newest records, the proposed ones, and the accepted ones that are not implemented yet | why the main choices were made, what is still open |
 | 5 | source layout | which module owns what, forbidden dependencies, where resources start and stop |
 | 6 | the gate and the integration suite, from a clean clone | the environment is reproducible. If this fails, stop: the transfer is not possible yet |
 | 7 | `docs/runbook.md` | deploy, rollback, objectives, alerts, escalation |
@@ -32,7 +32,7 @@ Answer each question without help. "I must ask the previous owner" is an open it
 | Configuration | Where do values come from, which are required, and which reach the browser? Do the documented keys match the keys that the service reads? Where is each secret, who grants access, and how do I rotate or revoke it? |
 | Data | Which migration is current, and who applies it? Which class, tenant, retention, deletion, redaction, audit and restore rules apply? |
 | Dependencies | Which external systems does it call, and what happens when one is down? Which hosts can it reach? For messages, what are the rules for order, repetition and dead letters? |
-| Operation | What are the objectives, and who owns the error budget? What does each alert mean, and what is the first action? Which dependencies affect `/readyz`? What are the known failures and capacity limits? |
+| Operation | Who uses the service, and what happens to them when it is down? What are the objectives, and who owns the error budget? What does each alert mean, and what is the first action? Which dependencies affect `/readyz`? What are the known failures and capacity limits? When was the last restore test? |
 | Decisions | Why were the database, broker, framework and deployment model chosen, and what would change that? Which handbook defaults does the project not follow? Who handles dependency updates and advisories? |
 
 ### Transfer
@@ -43,7 +43,7 @@ Answer each question without help. "I must ask the previous owner" is an open it
 | Review | put the new owner into `CODEOWNERS`, the review rules and the notifications |
 | Access | grant the repository, CI, registry, package index, cloud, deployment, database, broker, secret store, telemetry and audit store. The new owner signs in to each one |
 | Old access | revoke it on an agreed date, after the new access works. Confirm that no personal token of the outgoing owner remains in CI, a registry or a tool |
-| Secrets | list the place, scope, consumer, owner, rotation steps, and last and next rotation of each secret. Never copy a value into a document |
+| Secrets | list the place, scope, consumer, owner, rotation steps, and last and next rotation of each secret. Never copy a value into a document. Rotate each secret that the outgoing owner knew |
 | On-call | add the new owner to the rotation, remove the outgoing owner, and test the escalation path with its backup contact |
 | Signals | move the ownership of objectives, dashboards, alert routes, status page and incident channels |
 | Maintenance | move the ownership of dependency updates, advisories, the runtime pin, releases and publishing |
@@ -60,6 +60,7 @@ The new owner does each of these from a clean clone, while the outgoing owner on
 3. Do a dry run of a deployment, its migration and a rollback.
 4. Receive a test alert and resolve it with the runbook.
 5. Rotate one secret without exposing it.
-6. Answer the questions above.
+6. Restore a backup into a test database.
+7. Answer the questions above.
 
 Then both owners record the open risks, the links to this evidence and the time when ownership changes.

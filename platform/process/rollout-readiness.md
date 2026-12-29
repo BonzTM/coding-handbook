@@ -4,6 +4,18 @@ The gate between a verified artifact and production traffic. Use it for each rol
 
 ## Default Approach
 
+### Start Values
+
+Copy these into the runbook. Tune them for the project.
+
+| Value | Start |
+|---|---|
+| steps of the new version | one instance, then half, then all |
+| steps of a flag | a small share of the calls, then all. A flag without shares goes on in one instance first |
+| observation of each step | 30 minutes |
+| final observation, with all traffic on the new version and the flag on | 24 hours, and one run of each scheduled job |
+| abort | burn rate above 14.4 for 5 minutes, or wrong data |
+
 ### Before
 
 Artifact and compatibility:
@@ -16,8 +28,7 @@ Artifact and compatibility:
 
 Plan:
 
-- [ ] The steps, the share of traffic and the observation time of each step are written.
-- [ ] The abort limits are written before the start, each with a number and a time window. They use the burn rate, errors, latency, saturation or correctness.
+- [ ] The runbook has the steps, the observation times and the abort limits. Add limits for latency or saturation when the change can affect them. Each has a number and a time window.
 - [ ] The rollback plan names the previous digest, the exact command, the flag and configuration changes, and its owner. It says what a rollback cannot undo in data, messages, caches and external systems.
 - [ ] A dry run of the rollback succeeded.
 
@@ -33,19 +44,20 @@ Signals:
 ### During
 
 1. Send traffic to one instance or a small share first. Never change all instances at once.
-2. Confirm the version and digest of the new instance in its logs and its deployment.
+2. Confirm the version of the new instance in its logs, and the digest with `kubectl get pods -l app=<app> -o jsonpath='{.items[*].spec.containers[*].image}'`.
 3. Let `/readyz` decide which instance gets traffic. Remove an instance that fails.
 4. Run the old and new versions together until the step has proved that both work with the same schema and contracts.
 5. Check that the connections of all old and new instances together stay inside the limit of the database and other dependencies.
 6. Read the indicators on the dashboard. Increase the traffic only when they are healthy for the full observation time.
-7. If a limit is reached, stop and roll back. Do not discuss the limit during the rollout.
+7. When all traffic is on the new version, turn the flag on in the steps above. Use the same observation time and abort limits. Without this, the observation tests only the old behavior.
+8. If a limit is reached, stop and roll back, or turn the flag off. Do not discuss the limit during the rollout. Never run a down migration.
 
 ### After
 
-1. Start the final observation time when all traffic is on the new version.
+1. Start the final observation when all traffic is on the new version and the flag is on.
 2. Watch the burn rate, new error classes, latency, saturation, queues, memory and restarts.
 3. Test one critical journey and the background work.
-4. Close the rollout. Finish it: enable the flag, plan its removal, and record the version and the change. Or roll it back. Never leave it half done.
+4. Close the rollout. Record the version and the change, and set the date to remove the flag. Or roll it back. Never leave it half done.
 5. After a rollback, confirm that users and data have recovered. Tell the owner of the objective how much budget was used. File the fix, and [review the incident](incident-response.md#review) if users were affected.
 
 ## Verification And Proof
