@@ -7,7 +7,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI, status
 
@@ -54,8 +54,8 @@ def build_test_app(settings: Settings) -> tuple[FastAPI, Metrics, Readiness]:
 @pytest.mark.asyncio
 async def test_create_matches_golden_and_echoes_request_id(settings: Settings) -> None:
     app, _metrics, _readiness = build_test_app(settings)
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    transport = httpx2.ASGITransport(app=app)
+    async with httpx2.AsyncClient(transport=transport, base_url="http://test") as client:
         response = await client.post(
             "/orders",
             headers={"x-request-id": "request-123"},
@@ -73,8 +73,8 @@ async def test_create_matches_golden_and_echoes_request_id(settings: Settings) -
 @pytest.mark.asyncio
 async def test_unknown_field_returns_stable_problem(settings: Settings) -> None:
     app, _metrics, _readiness = build_test_app(settings)
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    transport = httpx2.ASGITransport(app=app)
+    async with httpx2.AsyncClient(transport=transport, base_url="http://test") as client:
         response = await client.post(
             "/orders",
             headers={"x-request-id": "validation-1"},
@@ -96,8 +96,8 @@ async def test_missing_order_maps_to_problem_and_replaces_bad_request_id(
     settings: Settings,
 ) -> None:
     app, _metrics, _readiness = build_test_app(settings)
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    transport = httpx2.ASGITransport(app=app)
+    async with httpx2.AsyncClient(transport=transport, base_url="http://test") as client:
         response = await client.get("/orders/missing", headers={"x-request-id": "not valid!"})
 
     request_id = response.headers["x-request-id"]
@@ -109,8 +109,8 @@ async def test_missing_order_maps_to_problem_and_replaces_bad_request_id(
 @pytest.mark.asyncio
 async def test_health_and_metrics_are_distinct_operational_surfaces(settings: Settings) -> None:
     app, _metrics, readiness = build_test_app(settings)
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+    transport = httpx2.ASGITransport(app=app)
+    async with httpx2.AsyncClient(transport=transport, base_url="http://test") as client:
         live = await client.get("/livez")
         ready = await client.get("/readyz")
         metrics = await client.get("/metrics")

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-import httpx
+import httpx2
 import pytest
 
 from exampleservice.clients.catalog import CatalogClient, MonotonicClock
@@ -55,7 +55,7 @@ class ExpiringClock:
 
 
 def build_catalog(
-    client: httpx.AsyncClient,
+    client: httpx2.AsyncClient,
     *,
     attempts: int,
     clock: MonotonicClock,
@@ -76,16 +76,16 @@ def build_catalog(
 async def test_retry_uses_bounded_full_jitter_without_real_sleep() -> None:
     responses = iter([503, 200])
 
-    def handler(_request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx2.Request) -> httpx2.Response:
         status = next(responses)
-        return httpx.Response(status, json={"minorUnits": 2500, "currency": "USD"})
+        return httpx2.Response(status, json={"minorUnits": 2500, "currency": "USD"})
 
     clock = FakeClock()
     sleeper = FakeSleeper(clock)
-    async with httpx.AsyncClient(
+    async with httpx2.AsyncClient(
         base_url="https://catalog.example.invalid",
-        transport=httpx.MockTransport(handler),
-        timeout=httpx.Timeout(1.0),
+        transport=httpx2.MockTransport(handler),
+        timeout=httpx2.Timeout(1.0),
     ) as client:
         price = await build_catalog(client, attempts=2, clock=clock, sleeper=sleeper).price_for(
             Sku("sku-1")
@@ -99,17 +99,17 @@ async def test_retry_uses_bounded_full_jitter_without_real_sleep() -> None:
 async def test_permanent_status_is_not_retried() -> None:
     calls = 0
 
-    def handler(_request: httpx.Request) -> httpx.Response:
+    def handler(_request: httpx2.Request) -> httpx2.Response:
         nonlocal calls
         calls += 1
-        return httpx.Response(400)
+        return httpx2.Response(400)
 
     clock = FakeClock()
     sleeper = FakeSleeper(clock)
-    async with httpx.AsyncClient(
+    async with httpx2.AsyncClient(
         base_url="https://catalog.example.invalid",
-        transport=httpx.MockTransport(handler),
-        timeout=httpx.Timeout(1.0),
+        transport=httpx2.MockTransport(handler),
+        timeout=httpx2.Timeout(1.0),
     ) as client:
         with pytest.raises(CatalogUnavailableError):
             await build_catalog(client, attempts=3, clock=clock, sleeper=sleeper).price_for(
@@ -122,15 +122,15 @@ async def test_permanent_status_is_not_retried() -> None:
 
 @pytest.mark.asyncio
 async def test_transport_timeout_exhausts_attempt_bound() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        raise httpx.ReadTimeout("timed out", request=request)
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ReadTimeout("timed out", request=request)
 
     clock = FakeClock()
     sleeper = FakeSleeper(clock)
-    async with httpx.AsyncClient(
+    async with httpx2.AsyncClient(
         base_url="https://catalog.example.invalid",
-        transport=httpx.MockTransport(handler),
-        timeout=httpx.Timeout(1.0),
+        transport=httpx2.MockTransport(handler),
+        timeout=httpx2.Timeout(1.0),
     ) as client:
         with pytest.raises(CatalogUnavailableError):
             await build_catalog(client, attempts=2, clock=clock, sleeper=sleeper).price_for(
@@ -142,14 +142,14 @@ async def test_transport_timeout_exhausts_attempt_bound() -> None:
 
 @pytest.mark.asyncio
 async def test_retry_stops_when_fake_clock_exhausts_total_timeout() -> None:
-    def handler(_request: httpx.Request) -> httpx.Response:
-        return httpx.Response(503)
+    def handler(_request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(503)
 
     sleeper = FakeSleeper(FakeClock())
-    async with httpx.AsyncClient(
+    async with httpx2.AsyncClient(
         base_url="https://catalog.example.invalid",
-        transport=httpx.MockTransport(handler),
-        timeout=httpx.Timeout(1.0),
+        transport=httpx2.MockTransport(handler),
+        timeout=httpx2.Timeout(1.0),
     ) as client:
         catalog = build_catalog(client, attempts=3, clock=ExpiringClock(), sleeper=sleeper)
         with pytest.raises(CatalogUnavailableError):

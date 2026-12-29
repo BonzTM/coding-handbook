@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import UTC, datetime
 
-import httpx
+import httpx2
 from fastapi import FastAPI
 
 from exampleservice.api.http.errors import install_exception_handlers
@@ -38,11 +38,11 @@ class SystemClock:
         return datetime.now(UTC)
 
 
-def _http_client(settings: Settings) -> httpx.AsyncClient:
-    timeout = httpx.Timeout(settings.outbound_timeout_seconds)
-    limits = httpx.Limits(max_connections=settings.outbound_concurrency)
+def _http_client(settings: Settings) -> httpx2.AsyncClient:
+    timeout = httpx2.Timeout(settings.outbound_timeout_seconds)
+    limits = httpx2.Limits(max_connections=settings.outbound_concurrency)
     token = settings.outbound_api_token.get_secret_value()
-    return httpx.AsyncClient(
+    return httpx2.AsyncClient(
         base_url=str(settings.outbound_base_url),
         headers={"Authorization": f"Bearer {token}"},
         timeout=timeout,
@@ -50,7 +50,7 @@ def _http_client(settings: Settings) -> httpx.AsyncClient:
     )
 
 
-def _order_service(settings: Settings, client: httpx.AsyncClient) -> OrderService:
+def _order_service(settings: Settings, client: httpx2.AsyncClient) -> OrderService:
     catalog = CatalogClient(
         client,
         max_attempts=settings.outbound_max_attempts,

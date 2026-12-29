@@ -2,7 +2,7 @@
 # Replace every <placeholder>, then generate and commit uv.lock.
 
 [build-system]
-requires = ["uv_build==0.12.3"]
+requires = ["uv_build>=0.14.0,<0.15"]
 build-backend = "uv_build"
 
 [project]
@@ -10,24 +10,24 @@ name = "<distribution-name>"
 version = "0.1.0"
 description = "<one-line project purpose>"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.15"
 license = "<SPDX-license-expression>"
 authors = [{ name = "<team-or-author>" }]
 dependencies = [
-    "alembic==1.19.1",
-    "asyncpg==0.31.0",
-    "fastapi==0.141.1",
-    "httpx==0.28.1",
-    "opentelemetry-api==1.45.2",
-    "opentelemetry-exporter-otlp-proto-grpc==1.45.2",
-    "opentelemetry-instrumentation-fastapi==0.66b2",
-    "opentelemetry-instrumentation-httpx==0.66b2",
-    "opentelemetry-sdk==1.45.2",
-    "prometheus-client==0.26.0",
-    "pydantic==2.13.4",
-    "pydantic-settings==2.15.0",
-    "sqlalchemy==2.0.51",
-    "uvicorn[standard]==0.52.1",
+    "alembic==1.20.1",
+    "asyncpg==0.32.0",
+    "fastapi==0.170.3",
+    "httpx2==2.18.4",
+    "opentelemetry-api==1.46.2",
+    "opentelemetry-exporter-otlp-proto-grpc==1.46.2",
+    "opentelemetry-instrumentation-fastapi==0.67b2",
+    "opentelemetry-instrumentation-httpx==0.67b2",
+    "opentelemetry-sdk==1.46.2",
+    "prometheus-client==0.27.0",
+    "pydantic==2.14.4",
+    "pydantic-settings==2.16.4",
+    "sqlalchemy[asyncio]==2.1.10",
+    "uvicorn[standard]==0.58.0",
 ]
 
 [project.scripts]
@@ -35,22 +35,22 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "import-linter==2.13",
-    "mypy==2.3.0",
-    "pytest==9.1.1",
-    "pytest-asyncio==1.4.0",
+    "import-linter==2.18",
+    "mypy==2.5.0",
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
     "pytest-cov==7.1.0",
-    "ruff==0.16.2",
+    "ruff==0.17.8",
 ]
 
 [tool.uv]
-required-version = "==0.12.3"
+required-version = ">=0.14.0,<0.15"
 
 [tool.uv.build-backend]
 module-name = "<app>"
 
 [tool.ruff]
-target-version = "py311"
+target-version = "py315"
 line-length = 100
 src = ["src", "tests"]
 
@@ -108,7 +108,7 @@ known-first-party = ["<app>"]
 ban-relative-imports = "parents"
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.15"
 strict = true
 warn_unreachable = true
 disallow_any_unimported = true

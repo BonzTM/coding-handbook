@@ -7,7 +7,7 @@ import secrets
 import time
 from typing import Protocol
 
-import httpx
+import httpx2
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from exampleservice.core.models import Money, Sku
@@ -77,7 +77,7 @@ class CatalogClient:
 
     def __init__(
         self,
-        client: httpx.AsyncClient,
+        client: httpx2.AsyncClient,
         *,
         max_attempts: int,
         total_timeout_seconds: float,
@@ -112,18 +112,18 @@ class CatalogClient:
                 response = await self._client.get(f"/v1/catalog/{sku}")
                 if response.status_code not in _RETRYABLE_STATUS:
                     return self._parse(response)
-            except httpx.TransportError as error:
+            except httpx2.TransportError as error:
                 if attempt + 1 == self._max_attempts:
                     raise CatalogUnavailableError from error
             if attempt + 1 < self._max_attempts:
                 await self._backoff(attempt, deadline)
         raise CatalogUnavailableError
 
-    def _parse(self, response: httpx.Response) -> Money:
+    def _parse(self, response: httpx2.Response) -> Money:
         try:
             response.raise_for_status()
             price = CatalogPrice.model_validate_json(response.content)
-        except (httpx.HTTPStatusError, ValidationError) as error:
+        except (httpx2.HTTPStatusError, ValidationError) as error:
             raise CatalogUnavailableError from error
         return Money(minor_units=price.minor_units, currency=price.currency)
 

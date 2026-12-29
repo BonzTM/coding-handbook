@@ -1,7 +1,7 @@
 # Local app + real PostgreSQL. Destination: docker-compose.yml.
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:19-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     environment:
       POSTGRES_USER: app
       POSTGRES_PASSWORD: app
@@ -9,7 +9,7 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U app -d <app>"]
       interval: 5s

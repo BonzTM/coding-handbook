@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import httpx
+import httpx2
 from fastapi import FastAPI
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
-from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+from opentelemetry.instrumentation.httpx import HTTPX2ClientInstrumentor
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.sampling import ALWAYS_OFF
@@ -24,9 +24,9 @@ class Tracing:
         """Attach server spans to one application instance."""
         FastAPIInstrumentor.instrument_app(app, tracer_provider=self._provider)
 
-    def instrument_client(self, client: httpx.AsyncClient) -> None:
+    def instrument_client(self, client: httpx2.AsyncClient) -> None:
         """Attach client spans to one lifespan-owned client."""
-        HTTPXClientInstrumentor.instrument_client(client, tracer_provider=self._provider)
+        HTTPX2ClientInstrumentor.instrument_client(client, tracer_provider=self._provider)
 
     def shutdown(self) -> None:
         """Flush and stop telemetry after resource users exit."""
