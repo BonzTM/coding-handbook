@@ -87,7 +87,7 @@ private static readonly Func<OrdersDbContext, OrderId, CancellationToken, Task<O
 
 ```csharp
 db.Orders.Add(order);
-db.Outbox.Add(OutboxMessage.From(orderPlaced));
+db.Outbox.Add(outgoing);
 await db.SaveChangesAsync(ct);
 ```
 
@@ -143,6 +143,12 @@ if (args.Contains("--migrate", StringComparer.Ordinal))
 - **Migration order is immutable once shipped.** Append a new migration; never edit, renumber, or reorder history — `__EFMigrationsHistory` is append-only. A contracted `DROP` is forward-only; recovery is restore-from-backup, not a down-migration.
 - Keep model and migrations in lockstep: `dotnet ef migrations has-pending-model-changes` fails when the model drifted without a migration — run it in the verify gate.
 
+### Naming
+
+- Tables and columns use [snake_case](../../platform/operations.md#data). `UseSnakeCaseNamingConvention()` sets it for the complete model.
+- Map money as a complex property. It becomes `total_amount_minor` and `total_currency`.
+- Put the provider settings in one extension method. The host, the design-time tools and the tests use it, so a test cannot prove another configuration.
+
 ### Typed IDs
 
 Raw `Guid`/`long` keys let an `OrderId` silently accept a `CustomerId`. Wrap keys in domain-typed IDs in Core and convert once, by convention:
@@ -175,7 +181,16 @@ Lost updates are silent without a concurrency token. Default: map PostgreSQL's `
 builder.Property(o => o.Version).IsRowVersion();   // maps to xmin on Npgsql
 ```
 
-(On SQL Server the same pattern maps a `rowversion` column.) A conflicting write throws `DbUpdateConcurrencyException`; map it to the typed conflict error Core defines, and let the transport render it (HTTP 409 / gRPC `Aborted`). Retrying blindly is not handling — reload, re-decide, or surface to the caller.
+WARNING: The provider also reports a deadlock (40P01) and a serialization failure (40001) as `DbUpdateConcurrencyException`. A client must not get a "stale version" for them. Filter on the inner exception:
+
+```csharp
+catch (DbUpdateConcurrencyException ex) when (ex.InnerException is not PostgresException)
+{
+    throw new OrderVersionConflictException(order.Id);
+}
+```
+
+The execution strategy then retries the transient error. A stale version is a domain conflict (409).
 
 ### Unique Violations To Typed Conflicts
 
@@ -208,9 +223,7 @@ EF Core is the default; Dapper enters only via ADR for a *measured* hot path ([.
 
 ### Outbox And Inbox
 
-- If business logic must commit DB state and emit an event together, default to a transactional outbox: write domain state and an `OutboxMessage` row in one transaction, then relay asynchronously.
-- Use an inbox or durable dedupe table on the consumer side when duplicate processing would be harmful.
-- Keep relay workers and dedupe storage explicit; do not hide them behind a repository abstraction that erases failure semantics. Full pattern: [eventing-and-messaging.md](eventing-and-messaging.md).
+Follow [eventing-and-messaging.md](eventing-and-messaging.md). Both tables are ordinary migrations of the service.
 
 ### Integration Tests
 
@@ -219,7 +232,7 @@ Mocked `DbSet`s prove nothing about SQL, translation, or constraints. Integratio
 ```csharp
 public sealed class PostgresFixture : IAsyncLifetime
 {
-    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder().Build();
+    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder("postgres:19.0-alpine").Build();
 
     public string ConnectionString => _container.GetConnectionString();
 
@@ -257,6 +270,8 @@ Integration tests run behind the explicit `-Integration` switch of the verify ga
 
 ## Verification And Proof
 
+- `HasPendingModelChanges()` is false in a unit test. It needs no database, so a missing migration fails the offline gate.
+- A test reads `information_schema.columns` and finds only snake_case names.
 - run `pwsh ./verify.ps1` (restore (locked), format-check, build (warnings-as-errors), test, audit); integration tests behind the `-Integration` switch
 - `dotnet ef migrations has-pending-model-changes` proves model and migrations have not drifted
 - migration apply-then-rollback-then-reapply test against real PostgreSQL (`MigrateAsync()` → `dotnet ef database update <previous>` → `MigrateAsync()`), proving forward, reverse, and re-apply all succeed

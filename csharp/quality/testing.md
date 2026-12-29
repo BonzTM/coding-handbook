@@ -20,7 +20,7 @@ Use xUnit v3 running on Microsoft.Testing.Platform, with plain xUnit `Assert`. T
 | Test Type | Use for | Default tools |
 |---|---|---|
 | unit | pure domain logic in `<App>.Core`, edge cases, small adapters | xUnit `[Fact]`/`[Theory]`, plain `Assert` |
-| transport | endpoint routing, request decoding, status mapping, endpoint filters, `ProblemDetails` shape | `WebApplicationFactory`, hand-rolled fakes behind Core ports |
+| transport | endpoint routing, request decoding, status mapping, the error format, the drain | `WebApplicationFactory`, hand-rolled fakes behind Core ports |
 | integration | database, EF Core migrations, broker, external clients | Testcontainers, behind the explicit `-Integration` switch |
 | contract | wire payload compatibility, golden JSON shapes, event examples | golden files, `JsonSerializerContext` round-trips ([../foundations/serialization.md](../foundations/serialization.md)) |
 | property | parsers, encoders, invariants over large input spaces | FsCheck via ADR |
@@ -55,7 +55,7 @@ public sealed class OrderNumberTests
 ```csharp
 public sealed class PostgresFixture : IAsyncLifetime
 {
-    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder().Build();
+    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder("postgres:19.0-alpine").Build();
 
     public string ConnectionString => _container.GetConnectionString();
 
@@ -217,37 +217,20 @@ A stance, not a mandate.
 
 ### Transport Tests With WebApplicationFactory
 
-In-proc HTTP tests via `Microsoft.AspNetCore.Mvc.Testing` prove routing, binding, validation, endpoint filters, status mapping, and the `ProblemDetails` envelope — with fakes substituted at the Core ports so no real infrastructure runs. `Program.cs` exposes itself to the factory with `public partial class Program;` (see the [program-main template](../templates/program-main.cs.txt)).
+In-proc HTTP tests via `Microsoft.AspNetCore.Mvc.Testing` prove routing, binding, validation, authorization, status mapping and the error format — with fakes substituted at the Core ports so no real infrastructure runs. `Program.cs` exposes itself to the factory with `public partial class Program;` (see the [program-main template](../templates/program-main.cs.txt)).
 
 ```csharp
-public sealed class OrdersApiFactory : WebApplicationFactory<Program>
+builder.ConfigureTestServices(services =>
 {
-    protected override void ConfigureWebHost(IWebHostBuilder builder)
-    {
-        builder.ConfigureServices(services =>
-        {
-            services.RemoveAll<IOrderStore>();
-            services.AddSingleton<IOrderStore, FakeOrderStore>();
-            services.AddSingleton<TimeProvider>(new FakeTimeProvider());
-        });
-    }
-}
-
-public sealed class GetOrderEndpointTests(OrdersApiFactory factory) : IClassFixture<OrdersApiFactory>
-{
-    [Fact]
-    public async Task GetOrder_UnknownId_Returns404ProblemDetails()
-    {
-        using var client = factory.CreateClient();
-
-        using var response = await client.GetAsync(
-            $"/orders/{Guid.Empty}", TestContext.Current.CancellationToken);
-
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-        Assert.Equal("application/problem+json", response.Content.Headers.ContentType?.MediaType);
-    }
-}
+    services.Replace(ServiceDescriptor.Singleton<IOrderRepository>(Repository));
+    services.Replace(ServiceDescriptor.Singleton<TimeProvider>(Time));
+});
 ```
+
+- `ConfigureTestServices` runs after `Program.cs`. `ConfigureServices` runs before it, and the registration of the program would win.
+- Send raw JSON. A serialized DTO hides a change of the contract.
+- Call `UseKestrel(0)` for the body limit and the drain. The test server has neither.
+- `TestIssuer` in the [reference](../reference/exampleservice/README.md) mints tokens for the real JwtBearer handler, without a network.
 
 These are unit-speed tests and belong in `<App>.UnitTests` (or a `Transport/` folder within it) — the factory hosts the app in-process with `TestServer`, no sockets, no Docker. Every error branch of an endpoint gets one: validation failure (400 with `errors` map), not-found (404), conflict (409), each asserting the ProblemDetails contract from [../services/http-services.md](../services/http-services.md).
 

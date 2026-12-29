@@ -89,7 +89,7 @@ WARNING: The base `Interceptor` passes a call through when you do not override i
 - Override all four server handlers in every interceptor. [InterceptorCoverageTests](../reference/examplegrpc/tests/Orders.Grpc.UnitTests/Grpc/InterceptorCoverageTests.cs) lists the call types by reflection and fails when one is missing.
 - Mark health and reflection `AllowAnonymous`. The kubelet and `grpcurl` send no token.
 - Tracing is not an interceptor. The ASP.NET Core instrumentation covers gRPC calls ([../operations/observability.md](../operations/observability.md)).
-- Deadlines: clients set them, servers respect them. `context.CancellationToken` fires on client cancellation *and* deadline expiry — pass it through every Core and I/O call ([../foundations/cancellation-and-async.md](../foundations/cancellation-and-async.md)). For service-to-service fan-out, register clients through the gRPC client factory with `EnableCallContextPropagation()` so the inbound deadline and cancellation flow to outbound calls automatically. Servers still protect themselves from unbounded work; a missing client deadline is not permission to run forever.
+- Deadlines: the client sets one, and the framework enforces it. Add the [server limit](../../platform/operations.md#deadlines) to every call too, because a client can send none or a very long one. `RpcDeadlineGuard` in the [reference](../reference/examplegrpc/README.md) combines both. Pass its token to Core and to every I/O call. For a call to another service, register the client with `AddGrpcClient` and `EnableCallContextPropagation()`, so that the deadline continues.
 - Expose the gRPC health service for deployability, and reflection so `grpcurl` works without local protos:
 
 ```csharp
@@ -98,10 +98,13 @@ builder.Services.AddGrpcReflection();
 
 app.MapGrpcService<OrdersGrpcService>();
 app.MapGrpcHealthChecksService().AllowAnonymous();
-app.MapGrpcReflectionService().AllowAnonymous(); // internal services; config-gate off at public edges
+if (server.EnableReflection) // only in Development: it publishes the complete schema
+{
+    app.MapGrpcReflectionService().AllowAnonymous();
+}
 ```
 
-  `AddGrpcHealthChecks` reuses the same `Microsoft.Extensions.Diagnostics.HealthChecks` registrations as `/livez` and `/readyz` — one set of checks, two transports. Register at least one check (a trivial `"self"` check for a dependency-free service): with zero registrations the HTTP endpoints return `200` but the gRPC health service answers `UNKNOWN`, not `SERVING`.
+  `AddGrpcHealthChecks` uses the same checks as `/readyz`. Without any registered check, the gRPC health service answers `UNKNOWN`. The drain gate is such a check, so both endpoints fail during the drain.
 
 ### Error Details
 
@@ -133,29 +136,15 @@ private static RpcException ToRpcException(OrderValidationException ex)
 
 - Carry the violations *structurally* out of Core (a typed `FieldViolation` list on the validation exception), and build the proto detail once, in the exception-mapping interceptor. Core must not reference `Google.Rpc` — the proto detail type is a transport concern, exactly as `ProblemDetails` is for HTTP ([../foundations/errors-and-logging.md](../foundations/errors-and-logging.md)).
 - Use the standard `google.rpc.*` detail types (`BadRequest`, `ErrorInfo`, `RetryInfo`, `QuotaFailure`) so any gRPC client can decode them (`GetRpcStatus()` / `GetDetail<BadRequest>()`), rather than inventing a bespoke detail message.
-- Never return raw internal errors. An unmapped exception surfaces as `Unknown` with an opaque message — that is the signal the mapping interceptor has a gap.
+- Never return a raw internal error. The interceptor logs an unknown exception once and answers `INTERNAL` with a fixed text.
 
 ### Transport Security
 
 gRPC over HTTP/2 must run on TLS in production; plaintext (h2c) is for local development only.
 
-- **TLS by default in production.** Configure the Kestrel endpoint from config so the same binary serves both modes:
-
-```json
-{
-  "Kestrel": {
-    "Endpoints": {
-      "Grpc": {
-        "Url": "https://0.0.0.0:5001",
-        "Protocols": "Http2",
-        "Certificate": { "Path": "/certs/tls.crt", "KeyPath": "/certs/tls.key" }
-      }
-    }
-  }
-}
-```
-
-  Kestrel refuses to start when a configured certificate fails to load — that fail-fast is the contract. Never catch it and fall back to plaintext. Enforce a TLS minimum via `HttpsConnectionAdapterOptions.SslProtocols` (TLS 1.2 or later) — and note CA5398 flags any hardcoded `SslProtocols` value, so this floor needs a narrow justified `#pragma warning disable CA5398` per the suppression policy in [../quality/linting.md](../quality/linting.md).
+- Read the certificate paths from configuration, and configure the listener in code. Stop the start when the pair does not load. The [reference](../reference/examplegrpc/README.md#transport-security) shows it.
+- Set TLS 1.2 as the minimum with `HttpsConnectionAdapterOptions.SslProtocols`. CA5398 needs a suppression with a reason on that line ([linting.md](../quality/linting.md)).
+- gRPC uses port 9090. The probes use 8080, because HTTP/1.1 and HTTP/2 cannot share a listener without TLS.
 - **mTLS for internal service-to-service traffic** unless a service mesh terminates TLS for you. When a client-CA bundle is configured, require and verify the client certificate:
 
 ```csharp
@@ -196,10 +185,10 @@ builder.WebHost.ConfigureKestrel(kestrel =>
 - `grpcurl` smoke test against a local server:
 
 ```bash
-grpcurl -plaintext localhost:5001 list
-grpcurl -plaintext localhost:5001 grpc.health.v1.Health/Check
-grpcurl -plaintext -d '{"order_id":"0197b7e2-..."}' \
-  localhost:5001 orders.v1.OrdersService/GetOrder
+grpcurl -plaintext localhost:9090 list
+grpcurl -plaintext localhost:9090 grpc.health.v1.Health/Check
+grpcurl -plaintext -d '{"id":"0197b7e2-..."}' \
+  localhost:9090 orders.v1.OrdersService/GetOrder
 ```
 
 - backward-compatibility review before breaking a public proto contract ([../checklists/pr-review.md](../checklists/pr-review.md))

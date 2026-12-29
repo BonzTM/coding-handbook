@@ -63,7 +63,7 @@ finally
 - Every long-lived loop needs a stop condition: the stopping token, a completed channel reader, or a finite bound.
 - Fire-and-forget (`_ = DoWorkAsync()`) is forbidden: exceptions vanish, cancellation never reaches it, and shutdown cannot drain it. When work must outlive the request, enqueue it to a bounded `Channel<T>` consumed by a `BackgroundService` — the supervisor. See [../recipes/add-background-worker.md](../recipes/add-background-worker.md).
 - A `BackgroundService` whose `ExecuteAsync` throws stops the host by default (`BackgroundServiceExceptionBehavior.StopHost`) — a crashed worker must be loud, not silently absent. Keep it that way.
-- `ExecuteAsync` must reach its first `await` quickly; a long synchronous prologue delays host startup because hosted services start sequentially. `await Task.Yield()` first if setup is heavy.
+- Since .NET 10, the host runs the complete `ExecuteAsync` on a background task ([breaking change](https://learn.microsoft.com/dotnet/core/compatibility/extensions/10.0/backgroundservice-executeasync-task)). Remove an `await Task.Yield()` at its start. Work that must finish before the host is ready belongs in `StartAsync`.
 
 ### Channels For Producer/Consumer
 
@@ -149,18 +149,16 @@ The failure mode that replaces Go's "goroutine leak" headline: a blocked thread-
 
 ### Graceful Shutdown And Draining
 
-SIGTERM (or Ctrl+C) triggers `IHostApplicationLifetime.ApplicationStopping`, and the host runs an ordered, bounded drain. The canonical wiring is [templates/program-main.cs.txt](../templates/program-main.cs.txt); the sequence is:
+The [platform](../../platform/operations.md#deadlines) sets the order and the budgets. .NET runs it like this:
 
-1. **Readiness flips to unhealthy.** Register a readiness check that fails once `ApplicationStopping` has fired, so the orchestrator stops routing new traffic while in-flight requests keep flowing. Liveness must keep passing or the platform kills the pod mid-drain. See [../operations/observability.md](../operations/observability.md) for the `/livez` vs `/readyz` split.
-2. **Hosted services stop** in reverse registration order: `stoppingToken` is cancelled, loops observe it, finish the current item, and exit. Channel producers stop first, then consumers drain what remains or persist it via the outbox.
-3. **Kestrel stops accepting new connections and drains in-flight requests**, bounded by `HostOptions.ShutdownTimeout` (default 30 s). Set it explicitly to your drain budget.
-4. **DI disposes singletons in reverse creation order** — DbContext pools, `IHttpClientFactory` handlers, and the OpenTelemetry providers. Telemetry flushes last, on provider disposal, so the shutdown itself is recorded.
+1. `IHostedLifecycleService.StoppingAsync` runs first, while everything still works. `DrainGate` fails readiness there and waits for the drain delay.
+2. The hosted services stop in reverse order of registration. Kestrel stops first: it closes the listener and waits for accepted requests. Each `BackgroundService` gets its `stoppingToken`.
+3. `HostOptions.ShutdownTimeout` ends the wait. It counts from step 1, so it is the drain delay plus the in-flight budget. Kestrel then aborts what remains.
+4. The container disposes the singletons. The telemetry providers flush there.
 
-```csharp
-builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(25));
-```
-
-The budget must exceed in-flight work's worst-case duration AND stay under the platform's termination grace (e.g. Kubernetes `terminationGracePeriodSeconds`, default 30 s) so the bounded drain finishes before SIGKILL. The platform's SIGKILL is the hard backstop for a hung drain. The budget is configuration, loaded per [configuration.md](configuration.md).
+- Do not register the drain on `ApplicationStopping`. The callback cannot delay the listener.
+- Do not pass `stoppingToken` to work that is already accepted. Give that work its own timeout inside the budget. The token ends only the wait for the next item.
+- [deployment.md](../operations/deployment.md#graceful-shutdown-and-termination) has the settings.
 
 ## Common Mistakes And Forbidden Patterns
 

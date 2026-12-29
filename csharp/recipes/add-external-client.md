@@ -30,17 +30,18 @@ builder.Services
     {
         var opts = sp.GetRequiredService<IOptions<PaymentGatewayOptions>>().Value;
         client.BaseAddress = opts.BaseAddress;
-        client.Timeout = TimeSpan.FromSeconds(60); // outermost backstop, above the pipeline's total timeout
+        client.Timeout = Timeout.InfiniteTimeSpan; // the pipeline below owns every timeout
     })
     .AddStandardResilienceHandler(o =>
     {
-        o.AttemptTimeout.Timeout = TimeSpan.FromSeconds(5);       // cap a single try
-        o.TotalRequestTimeout.Timeout = TimeSpan.FromSeconds(30); // cap the whole operation, retries included
-        o.Retry.MaxRetryAttempts = 3;
+        o.AttemptTimeout.Timeout = TimeSpan.FromSeconds(3);
+        o.TotalRequestTimeout.Timeout = TimeSpan.FromSeconds(9); // inside the deadline of the inbound request
+        o.Retry.MaxRetryAttempts = 2; // retries after the first attempt, so three attempts in total
+        o.Retry.DisableForUnsafeHttpMethods();
     });
 ```
 
-Set both layers of deadline. `AddStandardResilienceHandler` (Microsoft.Extensions.Http.Resilience) supplies the per-attempt timeout, total-request timeout, bounded retry with backoff, circuit breaker, and rate limiter in the documented composition order — tune it per upstream instead of hand-rolling policy. `HttpClient.Timeout` stays as the outermost backstop above the pipeline's total timeout. Every call also passes the caller's `CancellationToken` so cancellation propagates end to end.
+Set both layers of deadline. `AddStandardResilienceHandler` (Microsoft.Extensions.Http.Resilience) supplies the per-attempt timeout, total-request timeout, bounded retry with backoff, circuit breaker, and rate limiter in the documented composition order — tune it per upstream instead of hand-rolling policy. The [platform](../../platform/operations.md#deadlines) sets the budgets. `HttpClient.Timeout` is off, because it would end the pipeline from outside. Every call also passes the caller's `CancellationToken` so cancellation propagates end to end.
 
 Dispose every `HttpResponseMessage` (`using var response = ...`) on success and failure paths so the connection returns to the pool. For large bodies, pass `HttpCompletionOption.ResponseHeadersRead` and stream, rather than buffering. Never capture the injected `HttpClient` in a singleton field outside the factory's management — the typed client itself is registered transient and receives a fresh, correctly-rotated client. The transport handles connection hygiene; the resilience pipeline handles policy — keep the two concerns separate per [../operations/resilience.md](../operations/resilience.md).
 

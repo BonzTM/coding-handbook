@@ -8,7 +8,7 @@ Trunk-based development. `main` is always releasable, always green, and always p
 
 ### Branching
 
-- Branch off `main`, name it for the work (`feat/order-export`, `fix/readyz-race`), and delete it after merge.
+- Branch off `main`, name it for the work (`feature/order-export`, `fix/readyz-race`, `chore/...`, `bug/...`), and delete it after merge.
 - Keep branches short-lived: hours to a couple of days, not weeks. A branch that lives a week is a branch that drifts from `main` and accretes merge pain.
 - Rebase onto `main` to stay current; do not back-merge `main` into the branch. The branch history is throwaway because the merge squashes it (see below), so optimize it for your own review, not for posterity.
 - No long-running feature branches. Hide incomplete work behind a [feature flag](configuration.md) and ship it dark instead of holding a branch open.
@@ -53,7 +53,7 @@ Squash-merge every PR into `main`. The result is one commit per PR with a clean 
 `main` is protected by branch-protection rules, not by convention:
 
 - Direct pushes to `main` are blocked. Every change arrives through a PR.
-- A PR cannot merge until **the CI run of `pwsh ./verify.ps1` is green on the full OS matrix (ubuntu/windows/macos)** and it has **at least one approving review** from someone other than the author.
+- A PR cannot merge until **the CI run of `pwsh ./verify.ps1` is green on the full OS matrix (ubuntu/windows/macos)** . When the project has a second maintainer, it also needs an approval from someone other than the author.
 - Stale approvals are dismissed when new commits land, so the approval matches the merged code.
 
 ## Common Mistakes And Forbidden Patterns
@@ -69,7 +69,7 @@ Squash-merge every PR into `main`. The result is one commit per PR with a clean 
 
 ## Verification And Proof
 
-- Branch protection on `main` requires a green `pwsh ./verify.ps1` CI run (the ubuntu/windows/macos matrix) and at least one non-author approval before merge — verify the rule is enabled, not just documented.
+- Branch protection on `main` requires a green `pwsh ./verify.ps1` CI run (the ubuntu/windows/macos matrix) and, with a second maintainer, an approval of someone other than the author — verify the rule is enabled, not just documented.
 - `git log --first-parent --oneline main` reads as a linear list of Conventional Commits subjects, one per landed PR, with no merge-commit noise.
 - Each architectural PR links an issue or ADR in its body or commit footer.
 - Spot-check that subjects parse as `type(scope): description`; a release dry-run (the [../recipes/release-library-version.md](../recipes/release-library-version.md) flow) derives the next version and Keep a Changelog section from them without manual editing.

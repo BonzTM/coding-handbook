@@ -14,6 +14,7 @@ This directory holds the decision process, the defaults, and the ADRs for change
 | Record | Decision |
 |---|---|
 | [0001-current-stable-dotnet.md](0001-current-stable-dotnet.md) | use the current stable .NET release, not only LTS |
+| [0002-release-tag-is-the-version.md](0002-release-tag-is-the-version.md) | the release tag is the only version, without MinVer |
 
 ## Recording A Decision
 

@@ -67,45 +67,48 @@ The wire convention is **camelCase**, set once via `PropertyNamingPolicy = JsonK
 - Never rely on "no policy" so keys mirror C# names verbatim — that leaks C# naming into the contract and makes every rename a silent wire change.
 - One case convention per surface, uniformly. A mixed-case payload is a bug.
 
+### The Framework Uses Its Own Options
+
+WARNING: The options of a source-generated context do not apply when the framework uses the context only as a resolver. The web defaults accept unknown members and quoted numbers.
+
+Copy the rules to the framework options once at startup. `OrdersJsonContext.Apply` in [exampleservice](../reference/exampleservice/README.md) does it:
+
+```csharp
+builder.Services.ConfigureHttpJsonOptions(options => OrdersJsonContext.Apply(options.SerializerOptions));
+```
+
 ### Unknown-Member Policy Is Explicit
 
-`System.Text.Json` **ignores** unknown JSON members by default. That is the right default for public surfaces — it is what lets a new optional field ship without coordinating every caller, per [contracts-and-compatibility.md](contracts-and-compatibility.md) — but it must be a decision, not an accident.
+`System.Text.Json` ignores unknown members by default. The [HTTP contract](../../platform/http-contract.md#unknown-properties) decides for each side:
 
-- Public / additive surfaces: keep the default (skip unknown members) and document it.
-- Strict internal or versioned surfaces, where a typo or stale client should fail loudly: annotate the DTO with `[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]` so an unrecognized member fails deserialization.
-- Document which mode each surface uses, and prove both with decode tests (below).
+- A server rejects them in a request: `UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow`.
+- A client and an event consumer keep the default and ignore them.
 
 ### Enums As Strings On The Wire
 
-Numbers are the `System.Text.Json` default for enums, and numbers are the trap: `2` in a payload is undebuggable, and renumbering corrupts consumers. `UseStringEnumConverter = true` on the context makes names the wire form (`"shipped"`, not `2`).
+- Publish the lowercase names of the [HTTP contract](../../platform/http-contract.md#json). Write them in one table beside the enum (`OrderStatusNames`), and use that table for JSON and for the database.
+- Read and write them with a small converter for that table. `JsonStringEnumConverter` also accepts numbers and any letter case, and its names follow the C# members.
+- An unknown name is an error. Never map it to a live value.
+- The enum still pins its values and reserves `Unknown = 0` ([data-modeling.md](data-modeling.md)).
 
-- The enum itself still owes explicit pinned values and a reserved `Unknown = 0`, per [data-modeling.md](data-modeling.md) — a missing member still materializes as the default value.
-- `JsonStringEnumConverter` also *reads* integers by default. On strict surfaces, register `new JsonStringEnumConverter(allowIntegerValues: false)` so numeric payloads are rejected instead of quietly accepted.
-- An unknown enum *name* fails deserialization — that is the correct behavior; do not "fix" it by mapping unknowns to a live value.
+### Numbers And Money
 
-### Numbers Are Numbers; Money Is decimal
+- Keep number handling strict. A quoted number is an error.
+- Send money as `{"amountMinor": 1999, "currency": "USD"}`. The type is a `long` with a currency code. A decimal number loses precision in clients that read a double.
+- `double` is for measurements only.
+- Send an integer above 2^53 - 1 as a string. Identifiers are strings already.
 
-`JsonNumberHandling` stays **strict** (the default): numbers serialize as JSON numbers and quoted numbers are rejected on read. Never enable `AllowReadingFromString` on a contract surface — it lets two client populations diverge on the same field.
+### Timestamps
 
-- **Money is `decimal`, never `double`/`float`.** Binary floating point cannot hold `0.10` exactly; sums drift. `decimal` is exact for decimal quantities and serializes as a JSON number. Carry an explicit currency code beside it ([data-modeling.md](data-modeling.md)); column precision lives in [../services/database.md](../services/database.md).
-- `double` is acceptable only for genuinely approximate quantities (ratios, scores, measurements) where lost precision is harmless and documented.
-- The 2^53 caveat: JavaScript clients decode every JSON number as an IEEE-754 double, so a `long` above 2^53 silently corrupts. The default identifier sidesteps this — UUIDv7 IDs are strings on the wire. If a surface must carry a large `long` to JS-adjacent consumers, serialize that field as a string via a dedicated converter and document it in the contract; do not weaken number handling globally.
-
-### Timestamps: DateTimeOffset, ISO 8601
-
-Instants cross the wire as `DateTimeOffset`, which `System.Text.Json` writes in the ISO 8601 extended profile (`2026-07-10T14:30:00+00:00`) — offset always present, round-trippable, sortable as text.
-
-- Never put `DateTime` on a DTO: its `Kind` ambiguity means the same value can serialize with or without a trustworthy offset depending on how it was produced. The full instant/zone discipline lives in [time.md](time.md).
-- Dates without a time of day are `DateOnly` (`"2026-07-10"`); times without a date are `TimeOnly`. Do not smuggle them in a midnight `DateTimeOffset`.
-- Custom timestamp formats require a documented external contract and a dedicated converter — never a repo-wide format override.
+- Use `DateTimeOffset` for an instant. The built-in converter writes `+00:00`, and the contract needs `Z`. Register `UtcTimestampConverter`.
+- Never put `DateTime` on a wire type. Its `Kind` can be unknown. See [time.md](time.md).
+- Use `DateOnly` for a date and `TimeOnly` for a time of day.
 
 ### Required Properties
 
-Mark contract-mandatory DTO members `required`. The serializer enforces it: a payload missing a `required` member fails deserialization instead of materializing a silently defaulted object. This is the missing-field guard that Go teams write by hand — here the type system and codec do it.
-
-- `required` answers *presence*. Value validation (ranges, formats, cross-field rules) is a separate boundary step — DataAnnotations on request DTOs via the built-in minimal-API validation, per [../services/http-services.md](../services/http-services.md).
-- On responses, do not use nullability or omission to fake optional-ness on a field the contract requires; emit it, even when zero-valued, so consumers see the contract is intact.
-- Absent vs `null` vs value is a real tri-state: a `required string?` member must be *present* but may be `null`; a non-required `string?` may be absent. Choose per field what the contract means and prove it with decode tests.
+- Request: make a mandatory property nullable with `[Required]`, so that the response can name each missing field ([http-services.md](../services/http-services.md#request-validation)).
+- Response: use the C# `required` modifier. The compiler then finds a forgotten value. Send every documented property, also when it is null.
+- Event payload: use `required` and `RespectNullableAnnotations`. A consumer reports only "invalid", so it needs no list of fields.
 
 ### Polymorphism Via Declared Discriminators
 
@@ -117,8 +120,7 @@ When one wire field carries several shapes, declare the closed set with `[JsonPo
 [JsonDerivedType(typeof(BankTransferPayment), "bank_transfer")]
 public abstract record Payment
 {
-    public required decimal Amount { get; init; }
-    public required string Currency { get; init; }
+    public required MoneyResponse Amount { get; init; }
 }
 
 public sealed record CardPayment : Payment
@@ -146,36 +148,7 @@ Untrusted input is bounded, parsed strictly per policy, then validated — in th
 
 ### Error Responses
 
-A failure is a wire shape too. Every endpoint returns the **same** error contract: RFC 9457 `ProblemDetails` (`application/problem+json`) — ASP.NET Core's native shape, produced by `AddProblemDetails` and the `IProblemDetailsService`, extended with `requestId` and, for validation failures, the `errors` field→messages map. A bare `{"error":"..."}` string is not a contract — it gives the client one human sentence and nothing to branch on.
-
-```csharp
-builder.Services.AddProblemDetails(options =>
-    options.CustomizeProblemDetails = context =>
-        context.ProblemDetails.Extensions["requestId"] =
-            context.HttpContext.TraceIdentifier);
-```
-
-```json
-{
-  "type": "https://api.orders.example/problems/validation-failed",
-  "title": "The request has invalid fields.",
-  "status": 400,
-  "errors": {
-    "items[0].qty": ["Must be greater than or equal to 1."]
-  },
-  "requestId": "0HNC7B2V4KDPM:00000003"
-}
-```
-
-- **`type` is the machine-readable signal a client branches on** — a stable URI per failure kind — and it is **not** the HTTP status. The status is the coarse channel (`4xx` vs `5xx`); `type` is the precise one. Two `404`s with different `type`s are different failures; a client that switches on the status alone cannot tell them apart, so never make the status the only error signal.
-- The set of `type` URIs is a documented part of the wire contract and evolves under the same rules as any other field — add types additively, never repurpose or silently drop one — per [contracts-and-compatibility.md](contracts-and-compatibility.md).
-- Validation failures return `TypedResults.ValidationProblem(errors)`: one `errors` entry per offending input, keyed by the field path, so a client can attach messages to form fields without parsing prose.
-- **5xx is opaque.** Never put exception messages, stack traces, or connection strings in `detail`. Server faults return a generic problem plus the `requestId`; the detail goes to the logs keyed by that id (see [errors-and-logging.md](errors-and-logging.md)), where an operator can find it. The client gets a correlation handle, not your internals.
-- The mapping from a domain error to `(status, type)` happens once, at the boundary — an exception handler plus one result-mapping helper, not hand-built problem objects inline in every endpoint. Where that helper sits in the pipeline lives in [../services/http-services.md](../services/http-services.md).
-
-### Codec Choice: System.Text.Json Is The Mandate
-
-`System.Text.Json` with source generation is the codec. **`Newtonsoft.Json` is forbidden in new code without an ADR** ([../decisions/architecture-decision-records.md](../decisions/architecture-decision-records.md)) — it drags in a second options universe (contract resolvers, its own attribute set, its own null semantics), and two codecs on one service means two subtly different contracts. The only defensible reasons are a dependency that demands it or a legacy contract that relies on Newtonsoft-specific behavior; both are ADR material, and the blast radius is contained to the boundary that needs it.
+The error body is a wire type like any other: `ProblemResponse`. The [HTTP contract](../../platform/http-contract.md#errors) defines it, and [http-services.md](../services/http-services.md#error-responses) shows how to write it for every failure.
 
 ## Common Mistakes And Forbidden Patterns
 

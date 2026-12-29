@@ -15,7 +15,7 @@ Microsoft ends support for .NET 10 (LTS) and .NET 11 (STS) on the same day, 2028
 
 We use the current stable .NET release and the C# version that its SDK selects. We move to a new major within one quarter of its release. We never use a preview or a release candidate.
 
-PostgreSQL follows the same rule for development, tests and CI. The image tag lives in `docker-compose.yml`, the CI workflow and the test fixture.
+PostgreSQL follows the same rule for development, tests and CI. The image tag lives in `docker-compose.yml` and in the test fixture.
 
 ## Consequences
 

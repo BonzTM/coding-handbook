@@ -36,7 +36,7 @@ Project references are the boundary mechanism, not folder conventions: `Orders.C
 
 The API verification build uses [ApiBoundary.targets](templates/ApiBoundary.targets) to remove Program.cs and sibling Infrastructure references. An endpoint that starts relying on the concrete adapter must fail this build.
 
-Three compiling, `verify.ps1`-green reference modules embody this architecture end to end: [reference/exampleservice/](reference/exampleservice/) (HTTP+Postgres, the keystone), [reference/examplegrpc/](reference/examplegrpc/) (gRPC), and [reference/exampleworker/](reference/exampleworker/) (event-driven worker). Their committed scaffolding is the proven form of [templates/](templates/); exact version pins live in both, nowhere else.
+Three compiled references show this architecture: [exampleservice](reference/exampleservice/README.md), [examplegrpc](reference/examplegrpc/README.md) and [exampleworker](reference/exampleworker/README.md).
 
 ## Two-Speed Documentation Model
 
@@ -50,7 +50,7 @@ Use the fast path for most tasks. Use this file when a change crosses projects, 
 | Project Area | Owns | Must Not Own |
 |---|---|---|
 | `src/<App>.Api/Program.cs` | config composition, DI registration, host lifetime, endpoint mapping, the explicit `--migrate` step | business rules, SQL, request-validation details |
-| `src/<App>.Api/Endpoints/` | minimal-API endpoint groups: route registration, request/response DTO mapping, status mapping, endpoint filters | business rules hiding in handlers — a second Core |
+| `src/<App>.Api/Endpoints/` | minimal-API endpoint groups: route registration, request/response DTO mapping, status mapping | business rules hiding in handlers — a second Core |
 | `src/<App>.Api/Telemetry/` | logging, OpenTelemetry, and health wiring behind `AddServiceTelemetry()` | business middleware, auth policy, anything beyond logging/OTel/health |
 | `src/<App>.Core/` | domain types, ports (interfaces), business rules, orchestration | ASP.NET Core types, EF Core, broker SDKs, any other project in the solution |
 | `src/<App>.Infrastructure/Data/` | `DbContext`, entity configuration, migrations, repositories implementing Core ports | transport concerns; leaking `IQueryable` or entities to callers |
@@ -71,7 +71,7 @@ For services and workers, the normal process lifecycle is:
 3. DI registration runs through per-project extension methods (`AddServiceTelemetry()`, `AddOrdersCore()`, `AddOrdersInfrastructure()`).
 4. `app.Build()` then endpoint mapping wire the transport; the explicit `--migrate` argument runs migrations and exits instead of serving.
 5. `app.Run()` owns the lifetime: SIGTERM and Ctrl+C flow through `IHostApplicationLifetime`, on all OSes, with no hand-rolled signal handling.
-6. On shutdown, Kestrel drains in-flight requests and `BackgroundService.ExecuteAsync` loops observe `stoppingToken`, all bounded by `HostOptions.ShutdownTimeout`; DI disposes registered resources deterministically.
+6. On shutdown, readiness fails first and the listener still accepts. Then accepted work finishes inside `HostOptions.ShutdownTimeout`. The container disposes the resources, and telemetry flushes last.
 
 If a repository shape does not fit this lifecycle, it should document the exception explicitly. The full rules live in [foundations/cancellation-and-async.md](foundations/cancellation-and-async.md) and [foundations/shared-constructs.md](foundations/shared-constructs.md).
 
@@ -80,7 +80,7 @@ If a repository shape does not fit this lifecycle, it should document the except
 | Test Type | Default Location | What It Proves |
 |---|---|---|
 | unit tests | `tests/<App>.UnitTests`, mirroring the source project structure | Core business rules and edge cases, in-memory and offline |
-| transport tests | `tests/<App>.UnitTests` using `WebApplicationFactory` with fakes behind Core ports | routing, request decoding, status mapping, endpoint filters, `ProblemDetails` shape |
+| transport tests | `tests/<App>.UnitTests` using `WebApplicationFactory` with fakes behind Core ports | routing, request decoding, status mapping, the error format, the drain |
 | repository integration tests | `tests/<App>.IntegrationTests` with Testcontainers | real SQL, transactions, and committed EF Core migrations against the real provider |
 | external client tests | unit project with a stub server or hand-rolled `HttpMessageHandler` fake | request construction, timeout handling, response mapping |
 | contract tests | golden files plus `JsonSerializerContext` round-trips | wire payload compatibility and unknown-field policy |
@@ -121,7 +121,7 @@ Event delivery rules are operational contracts too: whether delivery is at-least
 | endpoints know too much about storage | business rules leaked out of `<App>.Core` | move orchestration into Core service methods behind ports |
 | `Program.cs` grows with every feature | composition and domain logic are mixed | extract per-project `Add*` extension methods |
 | tests pass but deploys fail | no real integration coverage for DB or external boundaries | add Testcontainers tests and a startup smoke check |
-| workers die mid-write or hang on shutdown | `stoppingToken` ignored or tasks without owners | honor cancellation in `ExecuteAsync`; bound the drain with `HostOptions.ShutdownTimeout` |
+| workers die mid-write or hang on shutdown | `stoppingToken` cancels accepted work, or a loop ignores it | end only the wait with the token; give the item its own timeout |
 | requests stall under load | thread-pool starvation from sync-over-async | remove `.Result`/`.Wait()`; make the path async end to end |
 | metrics backend churns or explodes | high-cardinality tags | collapse tags to stable, finite values |
 | config bugs show up in production only | options bound without `ValidateOnStart` or lazy `IConfiguration` reads | validate every required field at startup through typed options |

@@ -15,7 +15,7 @@ Governing doc: [`csharp/operations/observability.md`](../operations/observabilit
 ## Steps
 
 1. Choose the instrument: `Counter<long>` for monotonic events (attempts, failures, items processed), `Histogram<double>` for distributions (latency, payload size), an observable gauge (`CreateObservableGauge`) for a point-in-time level (queue depth, ready replicas). Default to counter + histogram; reach for a gauge only when a snapshot is the correct model.
-2. Choose a stable, namespaced name following OpenTelemetry conventions: dot-separated lowercase with the unit passed separately (`orders.created` with `unit: "{order}"`, `orders.fulfillment.duration` with `unit: "s"`). The name is a contract; downstream dashboards and alerts depend on it.
+2. Name it `<domain>.<noun>.<measure>`, and pass the unit separately: `orders.order.created` with `{order}`, `orders.payment.duration` with `s` ([metrics rules](../../platform/operations.md#metrics)). The name is a contract; downstream dashboards and alerts depend on it.
 3. Choose FINITE, low-cardinality tags. Every tag value must come from a bounded set known at code-review time (route pattern, status class, outcome enum). If you cannot enumerate the values, it is not a tag.
 4. Create the instrument in `OrdersMetrics`, whose constructor takes the injected `IMeterFactory` and calls `meterFactory.Create(OrdersMetrics.MeterName)` — never `new Meter(...)` in a static field and never a static instrument. Add a small, named emitting method (`OrderCreated(string outcome)`) that owns the `TagList`; document the metric name and every tag on that method.
 5. Inject `OrdersMetrics` (registered once as a singleton) into the emitting class through the constructor; do not let the class reach for a static.

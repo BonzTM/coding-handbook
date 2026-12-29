@@ -7,7 +7,7 @@ For routing a change to its recipe and related obligations, start at the Change 
 ## HTTP And gRPC Transport
 
 - [add-http-endpoint.md](add-http-endpoint.md) - add or change one minimal-API endpoint, with request/response DTOs, ProblemDetails mapping, and route-group wiring. Governed by [../services/http-services.md](../services/http-services.md).
-- [add-http-middleware.md](add-http-middleware.md) - add cross-cutting middleware or an endpoint filter without leaking transport concerns into Core. Governed by [../services/http-services.md](../services/http-services.md).
+- [add-http-middleware.md](add-http-middleware.md) - add cross-cutting middleware without leaking transport concerns into Core. Governed by [../services/http-services.md](../services/http-services.md).
 - [add-grpc-method.md](add-grpc-method.md) - add a gRPC method or proto change, with Grpc.Tools generation, interceptors, and error mapping. Governed by [../services/grpc-services.md](../services/grpc-services.md).
 - [add-idempotent-write.md](add-idempotent-write.md) - make a non-GET endpoint safe to retry via an `Idempotency-Key` header, with a key store, atomic commit, and byte-identical replay. Governed by [../services/http-services.md](../services/http-services.md) and [../services/database.md](../services/database.md).
 

@@ -26,7 +26,7 @@ This handbook is the default engineering contract for new C#/.NET repositories. 
 | CLI tool | [foundations/project-setup.md](foundations/project-setup.md) -> [foundations/style-and-review.md](foundations/style-and-review.md) -> [foundations/configuration.md](foundations/configuration.md) -> [decisions/framework-selection.md](decisions/framework-selection.md) -> [recipes/add-cli-command.md](recipes/add-cli-command.md) |
 | Library | [foundations/project-setup.md](foundations/project-setup.md) -> [foundations/solution-and-project-design.md](foundations/solution-and-project-design.md) -> [foundations/contracts-and-compatibility.md](foundations/contracts-and-compatibility.md) -> [foundations/style-and-review.md](foundations/style-and-review.md) -> [quality/testing.md](quality/testing.md) -> [foundations/errors-and-logging.md](foundations/errors-and-logging.md) -> [checklists/release.md](checklists/release.md) -> [recipes/release-library-version.md](recipes/release-library-version.md) |
 
-Three complete, compiling, `pwsh ./verify.ps1`-green reference modules live under `reference/`: [exampleservice](reference/exampleservice/) (HTTP+Postgres, full enterprise stack), [examplegrpc](reference/examplegrpc/) (gRPC), and [exampleworker](reference/exampleworker/) (event-driven worker). Copy the one matching your shape to bootstrap a new repo; [templates/](templates/) holds the same scaffolding piecemeal.
+To start a project, run [new-project.ps1](templates/README.md#create-a-project). It copies the matching reference, renames it and runs the gate.
 
 Every shape also adopts [quality/linting.md](quality/linting.md), [foundations/cross-platform.md](foundations/cross-platform.md), and the committed [templates/](templates/) scaffolding, runs `pwsh ./verify.ps1` as its proof gate, and follows [foundations/data-modeling.md](foundations/data-modeling.md), [foundations/serialization.md](foundations/serialization.md), and [foundations/time.md](foundations/time.md) for type, wire-shape, and clock decisions. Networked services additionally follow [operations/resilience.md](operations/resilience.md), [operations/deployment.md](operations/deployment.md), and [operations/operability.md](operations/operability.md).
 
@@ -38,8 +38,8 @@ Cross-cutting concerns apply across shapes: [services/caching.md](services/cachi
 - Pass `CancellationToken` explicitly through every async and I/O path. No sync-over-async: `.Result`, `.Wait()`, and `GetAwaiter().GetResult()` on incomplete tasks are forbidden.
 - `<Nullable>enable</Nullable>` everywhere, set once in `Directory.Build.props`; never disabled in new code.
 - Project references define the boundaries: `<App>.Core` references nothing app-level; `<App>.Api` reaches `<App>.Infrastructure` only from the `Program.cs` composition root.
-- Use `ILogger<T>` with structured message templates and source-generated `[LoggerMessage]`. Log once at the boundary that can act.
-- Errors on the wire are RFC 9457 `ProblemDetails`; never a bare error string.
+- Use `ILogger<T>` and `[LoggerMessage]` with a fixed message and typed parameters. Log once at the boundary that can act.
+- Every failure has the error format of the [HTTP contract](../platform/http-contract.md#errors).
 - Inject `TimeProvider`; never read `DateTime.Now` or `DateTime.UtcNow` in logic.
 - Use real integration tests (Testcontainers) for database and external-service boundaries; do not mock everything by default.
 - Keep metric tags low-cardinality; request IDs and user IDs never belong in metrics.
@@ -49,18 +49,18 @@ Cross-cutting concerns apply across shapes: [services/caching.md](services/cachi
 
 | Concern | Default | Reach for something else when |
 |---|---|---|
-| Web framework | ASP.NET Core Minimal APIs with `TypedResults`, route groups, endpoint filters | filter pipelines or model-binding volume justify MVC controllers, via ADR |
+| Web framework | ASP.NET Core Minimal APIs with `TypedResults`, route groups | filter pipelines or model-binding volume justify MVC controllers, via ADR |
 | Server-rendered web | Razor Pages on the same host | interactivity genuinely outgrows pages plus progressive enhancement — Blazor via ADR |
 | Data access | EF Core, one `DbContext` per service, Npgsql/PostgreSQL provider | measured hot paths justify Dapper via ADR; SQL Server when the org mandates it |
 | Migrations | EF Core migrations behind an explicit `--migrate` step, never on normal startup | almost never |
 | Configuration | `appsettings.json` (committed, secret-free) plus env-var overrides; options pattern with `ValidateDataAnnotations` + `ValidateOnStart` | an operator workflow requires extra config files, via ADR |
 | Dependency injection | built-in `Microsoft.Extensions.DependencyInjection`, constructor injection | almost never; a third-party container requires an ADR |
 | Logging | `ILogger<T>` + source-generated `[LoggerMessage]` | Serilog via ADR only when its sinks are required — still consumed as `ILogger<T>` |
-| Metrics and tracing | OpenTelemetry over `Meter`/`ActivitySource`, OTLP exporter | the org scrapes Prometheus — use the OTel Prometheus exporter |
+| Metrics and tracing | OpenTelemetry over `Meter` and `ActivitySource`, OTLP to a collector | almost never |
 | Serialization | `System.Text.Json` with source-generated `JsonSerializerContext` at trust boundaries | never Newtonsoft.Json in new code without an ADR |
 | Validation | built-in minimal-API validation (`AddValidation` + DataAnnotations on request DTOs) | rule complexity outgrows attributes — FluentValidation via ADR |
 | Testing | xUnit v3 on Microsoft.Testing.Platform, plain `Assert`, hand-rolled fakes, `WebApplicationFactory`, Testcontainers | a fake is too costly — NSubstitute; Moq and FluentAssertions are forbidden |
-| Messaging | repo-owned publisher/consumer seam with outbox/inbox; broker client confined behind it | documented delivery semantics justify MassTransit/Wolverine via ADR |
+| Messaging | two small ports in Core, inbox and outbox tables, NATS JetStream | the specification names another broker; a framework needs an ADR |
 | Caching | `HybridCache` in-process with bounded size and TTL | the working set or cross-instance sharing demands Redis/Valkey as the backend |
 | CLI parsing | `System.CommandLine` (GA `SetAction` API) | almost never |
 | Time | injected `TimeProvider`; `DateTimeOffset`/`DateOnly`/`TimeOnly` on storage and wire | never |
@@ -77,8 +77,9 @@ The full table, escalation rules, and forbidden packages live in [decisions/fram
 - `operations/` - telemetry, security, audit logging, resilience, deployment, operability/SLOs, data handling/PII, CI, releases, and runtime expectations
 - `decisions/` ([README.md](decisions/README.md)) - architecture decision records (ADRs) plus dependency and framework selection rules
 - `checklists/` ([README.md](checklists/README.md)) and `recipes/` ([README.md](recipes/README.md)) - executable startup, review, release, handoff, and implementation guidance
-- `templates/` ([README.md](templates/README.md)) - committed copy-paste scaffolding (`global.json`, `Directory.Build.props`, `Directory.Packages.props`, `verify.ps1`, `Program.cs`, CI workflows, Dockerfile, project README/AGENTS/CODEOWNERS, ADR template) — exact version pins live here and in the reference modules, nowhere else
-- `reference/` - three complete, compiling, `verify.ps1`-green services that compose the handbook patterns end to end: [exampleservice](reference/exampleservice/) (HTTP+Postgres, full enterprise stack), [examplegrpc](reference/examplegrpc/) (gRPC), and [exampleworker](reference/exampleworker/) (event-driven worker); copy the one matching your shape to bootstrap a new repo
+- `templates/` ([README.md](templates/README.md)) - the files of a new project and the command that installs them; exact versions live here and in the references
+- `reference/` - three compiled services: [exampleservice](reference/exampleservice/README.md), [examplegrpc](reference/examplegrpc/README.md) and [exampleworker](reference/exampleworker/README.md)
+- [platform/](../platform/README.md) - the contracts that all languages share
 - Team process (human-facing; not read during app builds): [onboarding-and-handoff.md](onboarding-and-handoff.md) for ownership transfer, [checklists/incident-response.md](checklists/incident-response.md) for on-call, [glossary.md](glossary.md) as a term lookup, and [CONTRIBUTING.md](CONTRIBUTING.md) for changing the handbook itself
 
 ## What This Handbook Optimizes For
@@ -97,11 +98,11 @@ The full table, escalation rules, and forbidden packages live in [decisions/fram
 - Routing a change quickly: [AGENTS.md](AGENTS.md) (## Change Routing)
 - Choosing third-party libraries: [decisions/framework-selection.md](decisions/framework-selection.md)
 - Recording an architecture decision: [decisions/architecture-decision-records.md](decisions/architecture-decision-records.md)
-- Copy-paste scaffolding for a new repo: [templates/README.md](templates/README.md)
+- The files of a new project: [templates/README.md](templates/README.md)
 - Taking over or handing off a project: [onboarding-and-handoff.md](onboarding-and-handoff.md)
 - Analyzer and format policy: [quality/linting.md](quality/linting.md)
 - Making a networked service production-ready: [operations/resilience.md](operations/resilience.md), [operations/deployment.md](operations/deployment.md), [operations/operability.md](operations/operability.md)
 - Implementing a specific change step by step: [recipes/README.md](recipes/README.md)
 - Looking up a handbook term: [glossary.md](glossary.md)
 - Changing the handbook itself, commits, or the changelog: [CONTRIBUTING.md](CONTRIBUTING.md), [foundations/git-workflow.md](foundations/git-workflow.md)
-- A complete worked example to copy: [reference/exampleservice/](reference/exampleservice/) (HTTP+Postgres), [reference/examplegrpc/](reference/examplegrpc/) (gRPC), or [reference/exampleworker/](reference/exampleworker/) (event-driven) — all `pwsh ./verify.ps1`-green
+- Building several services as one product: [platform/suite.md](../platform/suite.md)

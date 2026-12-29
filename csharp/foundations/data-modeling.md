@@ -94,7 +94,7 @@ public static class OrderStatusExtensions
 
 - **Pin every value explicitly.** Positional enums renumber when a member is inserted, corrupting every previously persisted row. The explicit number is the storage contract.
 - **Reserve `0` for `Unknown`.** `default(OrderStatus)` is always reachable — a missing JSON member, an unassigned field, a zeroed struct. If `0` were `Pending`, a truncated or version-skewed payload would silently become a valid-looking first state instead of an error. `Unknown` is never valid input and never persisted.
-- **Names cross the wire, not numbers.** `2` in a log or payload is undebuggable without the source; `"shipped"` is self-documenting. Serialize enums as strings with `JsonStringEnumConverter` — the wire mechanics live in [serialization.md](serialization.md).
+- **Names cross the wire, not numbers.** `2` in a log or payload is undebuggable without the source; `"shipped"` is self-documenting. The same lowercase names go to JSON and to the database ([serialization.md](serialization.md)).
 - **Guard the boundary explicitly.** `Enum.TryParse` happily accepts numeric strings (`"2"`) and undefined values (`"99"` parses, then `Enum.IsDefined` is your only defense), so boundary parsing matches on names, as above. Never trust a cast integer without an `IsValid` check.
 - Additive enum evolution is a compatibility concern; see [contracts-and-compatibility.md](contracts-and-compatibility.md).
 

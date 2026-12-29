@@ -28,7 +28,7 @@ The MSBuild feature that puts every package version in one `Directory.Packages.p
 A wire record defined next to the endpoint group and mapped explicitly to and from domain types at the boundary; it is never the domain or `<App>.Core` type. The DTO decouples the public wire contract from internal refactors. Owned by [foundations/serialization.md](foundations/serialization.md).
 
 ## Endpoint filter
-The minimal-API counterpart of middleware scoped to a route group or endpoint — validation, idempotency, and cross-cutting request logic run here instead of inside handler bodies. Owned by [services/http-services.md](services/http-services.md).
+Middleware for the bound arguments of one route or group. Use it for argument checks only. Authorization is a policy. Idempotency is a call from the handler, so that metrics and audit records follow the commit. Owned by [services/http-services.md](services/http-services.md).
 
 ## Endpoint group
 A route group (`MapGroup`) plus its handlers and request/response DTOs, registered as one unit in `src/<App>.Api/Endpoints/` — the handbook's unit of HTTP transport organization. Owned by [services/http-services.md](services/http-services.md) and [foundations/shared-constructs.md](foundations/shared-constructs.md).

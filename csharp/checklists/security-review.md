@@ -5,7 +5,10 @@ Review checklist for any security-sensitive change: a new boundary, auth or cryp
 ## Input And Boundaries
 
 - [ ] Every new or changed boundary (HTTP, gRPC, CLI, file, external callback) validates shape, size, and authorization before any core logic runs.
-- [ ] Authorization is checked at the boundary — `RequireAuthorization` on the route group or an endpoint filter — not buried in shared helpers where it can be silently skipped.
+- [ ] The fallback policy covers every endpoint. Only probes and the public endpoints of the specification use `AllowAnonymous`.
+- [ ] The use case checks the role and takes the tenant from `CallerPrincipal`. A test proves 403 and, for another tenant, 404.
+- [ ] Production without authentication does not start. A test proves it.
+- [ ] No error response names an internal type.
 - [ ] Request and payload size limits are bounded (Kestrel `MaxRequestBodySize`, explicit limits on file and stream reads); unbounded reads, deserialization, or allocations from untrusted input are rejected.
 - [ ] File and path operations constrain an allowed root and reject traversal; `Path.GetFullPath` alone is not treated as sufficient — the resolved path is verified to stay under the root with an ordinal comparison.
 - [ ] Outbound clients constrain allowed destinations and set explicit timeouts to limit SSRF-style abuse (see [../recipes/add-external-client.md](../recipes/add-external-client.md) and [../operations/resilience.md](../operations/resilience.md)).
@@ -20,7 +23,8 @@ Review checklist for any security-sensitive change: a new boundary, auth or cryp
 ## Crypto And Auth
 
 - [ ] Crypto uses `System.Security.Cryptography`, ASP.NET Core Data Protection, or the JwtBearer handler; no homegrown crypto, token signing, or session code.
-- [ ] Authorization logic stays at the boundary and is not mixed into unrelated helper classes.
+- [ ] A test exists for each rejected token of the [security contract](../../platform/security.md#verification-and-proof).
+- [ ] A failed authentication, a denial and a change each write one audit record.
 - [ ] Comparison of secrets, tokens, or MACs uses `CryptographicOperations.FixedTimeEquals` where timing matters.
 - [ ] Any `unsafe` block (or `AllowUnsafeBlocks` in a project file) has a documented, measured justification and review.
 

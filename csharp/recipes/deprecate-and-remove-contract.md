@@ -6,7 +6,7 @@ This is a multi-release procedure, not a single PR. Removal is gated on observed
 
 ## Files To Touch
 
-- the contract source: `api/orders/v<N>/orders.proto`, the OpenAPI description, the event schema in `api/events/`, the `[Obsolete]`-annotated public member, or a new EF Core migration
+- the contract source: `api/orders/v<N>/orders.proto`, the OpenAPI description, the event schema in `contracts/events/`, the `[Obsolete]`-annotated public member, or a new EF Core migration
 - the transport or handler that serves it: `src/Orders.Api/Endpoints/...`, `src/Orders.Api/Grpc/...`, or the producer/consumer under `src/Orders.Infrastructure/Messaging/`
 - telemetry: the deprecation-usage counter on the service's `Meter` (in `src/Orders.Api/Telemetry/`) plus the call site that increments it
 - `CHANGELOG.md` / release notes (announce deprecation, then announce removal with the target version)
@@ -17,7 +17,7 @@ This is a multi-release procedure, not a single PR. Removal is gated on observed
 1. Mark deprecated in the contract source, following the governing [../foundations/contracts-and-compatibility.md](../foundations/contracts-and-compatibility.md) (for transport specifics: DB columns [../services/database.md](../services/database.md), proto [../services/grpc-services.md](../services/grpc-services.md), events [../services/eventing-and-messaging.md](../services/eventing-and-messaging.md)). This release stays fully backward compatible: nothing is removed yet, only annotated.
    - proto field or RPC: add `[deprecated = true]` (or `option deprecated = true;` for an RPC) and rebuild. Do NOT renumber or delete yet.
    - HTTP route or field: emit a `Sunset: <HTTP-date>` response header (RFC 8594) plus a `Deprecation` header (RFC 9745) on the deprecated route — an endpoint filter on the route group is the natural seam — and document the notice in the OpenAPI description. For a deprecated field, keep serving it unchanged.
-   - event field: mark it deprecated in the `api/events/` schema and the envelope type's doc comment; keep populating the field so existing consumers do not break.
+   - event field: mark it deprecated in the `contracts/events/` schema and the envelope type's doc comment; keep populating the field so existing consumers do not break.
    - public C# API (library surface): add `[Obsolete("Use CreateOrderV2 instead. Removed in v3.0.0.", DiagnosticId = "ORD0001", UrlFormat = "https://example.com/deprecations/{0}")]`. The message names the replacement and the removal version; the `DiagnosticId` lets consumers suppress or escalate this one deprecation precisely. Internal callers break immediately under `TreatWarningsAsErrors` — migrate them in the same PR.
    - DB column: begin expand/contract. The deprecation release is the "expand-done, stop-writing" phase — code stops writing the column but the column still exists and old rows keep their values. Do not drop in this release.
 2. Add deprecation telemetry so you can PROVE traffic reached zero before removal. Add a counter to the service's `Meter`, keep tags low-cardinality — tag by the deprecated contract element, never by request/user/tenant ID — and increment it at the exact point the deprecated field/route/column is read or served. Follow [add-metric.md](add-metric.md) for the seam mechanics.

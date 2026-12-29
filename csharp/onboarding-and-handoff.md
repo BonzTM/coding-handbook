@@ -37,7 +37,7 @@ You do not own the repo until you can answer every one of these unaided. Treat a
 
 - How do I build and run this locally? (Answer comes from the README plus `pwsh ./verify.ps1` — the `Makefile` is only a shim.)
 - What is the full proof gate, and can I run it — including `-Integration`? (See [operations/ci-and-release.md](operations/ci-and-release.md).)
-- How does a change reach production: what triggers a deploy, how is a release tagged (`v1.2.3`, MinVer stamping the version), and how do I roll back?
+- How does a change reach production: what triggers a deploy, how is a release tagged (`v1.2.3`, and the workflow stamps it), and how do I roll back?
 - Can I perform a deploy dry-run without the previous owner present?
 
 ### Configuration And Secrets

@@ -8,11 +8,11 @@ Every boundary should have a clear owner and a clear contract.
 
 | Boundary | Contract form | Primary owner |
 |---|---|---|
-| HTTP API | request and response DTOs, documented status codes, RFC 9457 ProblemDetails error model, optional OpenAPI if the repo publishes one | `Orders.Api/Endpoints/` plus the owning Core service |
+| HTTP API | request and response DTOs, the committed `api/openapi.json`, and the [platform rules](../../platform/http-contract.md) | `Orders.Api/Endpoints/` plus the owning Core service |
 | gRPC API | `.proto` files in `api/` and the stubs generated from them | `api/<service>/v1` plus the gRPC endpoint project |
 | database | EF Core migrations, query shape, transaction rules | `Orders.Infrastructure/Data/` |
 | event or queue payload | explicit envelope record or schema, versioning and idempotency rules | owning publisher and consumer |
-| public NuGet API | the library's `public` surface, tracked in `PublicAPI.Shipped.txt`/`PublicAPI.Unshipped.txt` | the library project |
+| public NuGet API | the library's `public` surface, compared with the last release by package validation | the library project |
 
 ## Wire Contracts
 
@@ -64,9 +64,9 @@ A compiled .NET library has two compatibility surfaces, and a change can break o
 
 Consequences: prefer overloads over optional parameters on published APIs, prefer `static readonly` over `const` for anything that might ever change, and treat "it still compiles" as insufficient evidence of compatibility. When in doubt, it is breaking.
 
-### Track The Public Surface In The Repo
+### Check The Public Surface Of A Library
 
-Libraries adopt `Microsoft.CodeAnalysis.PublicApiAnalyzers`: every public symbol is listed in `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` committed next to the project. Any change to the public surface fails the build (`RS0016`/`RS0017`) until the text files are updated — which turns every API change into a reviewable diff in the PR instead of an accident discovered by a consumer. At release, unshipped entries move to shipped as part of the release recipe ([../recipes/release-library-version.md](../recipes/release-library-version.md)). Editing the files to silence the analyzer without reviewing the surface change defeats the point.
+Set `EnablePackageValidation` and `PackageValidationBaselineVersion`. `dotnet pack` then compares the public API with the last release and fails on a breaking change ([overview](https://learn.microsoft.com/dotnet/fundamentals/apicompat/package-validation/overview)). The [release recipe](../recipes/release-library-version.md) uses it to choose the version.
 
 ## Versioning And Deprecation Policy
 
@@ -114,7 +114,7 @@ The full mechanics — choosing the target release, instrumenting the deprecated
 - Relying on tribal knowledge instead of one obvious source of truth for the boundary.
 - Shipping a binary-breaking change as MINOR because consumer source "still compiles" — adding an optional parameter and converting a field to a property are the classic offenders.
 - Changing a public `const` value and expecting consumers to see it without recompiling; the old value is inlined into their assemblies.
-- Updating `PublicAPI.Shipped.txt` mechanically to make `RS0016`/`RS0017` go away instead of reviewing whether the surface change is intentional and correctly versioned.
+- A generated suppression file for package validation that nobody reviewed.
 - A bare `[Obsolete]` with no replacement and no removal target, which flags the symbol but gives callers nowhere to go.
 - Jumping straight to `[Obsolete(..., error: true)]` or deleting the symbol without the window — removal on the next release because it "felt long enough" instead of waiting for the stated release and observed-zero usage.
 
@@ -126,6 +126,6 @@ The full mechanics — choosing the target release, instrumenting the deprecated
 - migration apply tests and compatibility review for schema changes
 - consumer-focused tests for event or external payload changes
 - release notes when contracts, env vars, migrations, or compatibility expectations change
-- for libraries: the `PublicAPI.*.txt` diff in the PR matches the intended surface change, and the version bump matches its nature (any binary or source break ⇒ MAJOR)
+- for libraries: `dotnet pack` passes package validation against the last release, or the version is a new major
 - a canonical `v1.2.3` tag whose major component matches the nature of the change
 - for any removal of a published contract: the deprecation marker in a prior release, the CHANGELOG and release-note entry that announced it, and the usage measurement showing zero before removal

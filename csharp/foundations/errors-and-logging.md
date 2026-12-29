@@ -68,17 +68,12 @@ public abstract record PlaceOrderResult
 
 ### Exception Middleware And ProblemDetails
 
-Exactly one boundary owns exception-to-wire mapping. The wire error contract is RFC 9457 `ProblemDetails` (`application/problem+json`) via ASP.NET Core's native support — `AddProblemDetails` + `UseExceptionHandler` + `IExceptionHandler` implementations for domain mappings. Every response carries a `requestId` extension; validation failures carry an `errors` extension (field → messages map).
+One boundary maps exceptions to the wire: `ProblemExceptionHandler`. The body follows the [HTTP contract](../../platform/http-contract.md#errors), and [http-services.md](../services/http-services.md#error-responses) shows the wiring.
 
-```csharp
-builder.Services.AddProblemDetails(options =>
-    options.CustomizeProblemDetails = ctx =>
-        ctx.ProblemDetails.Extensions["requestId"] = ctx.HttpContext.TraceIdentifier);
-builder.Services.AddExceptionHandler<DomainExceptionHandler>();
-```
-
-- Unhandled exceptions map to an opaque 500: the body never contains the exception message, type, or stack trace — those leak internals. The middleware logs the exception once at `Error` with request context; that log is the diagnostic, the ProblemDetails `requestId` is the correlation key.
-- Domain exceptions map to their status in one `IExceptionHandler`, not in scattered try/catch per endpoint. Full endpoint wiring: [../services/http-services.md](../services/http-services.md).
+- An unknown exception becomes an opaque 500. The framework logs it once at `Error`. The client gets the request ID.
+- A domain exception maps to a problem kind in one switch. An endpoint has no `try`.
+- A handled exception with a 5xx status needs its own log record, because the framework skips it.
+- `DbUpdateConcurrencyException` can hide a deadlock. Check the inner exception before you map it to a conflict ([database.md](../services/database.md#concurrency-tokens)).
 
 ### Structured Logging
 
@@ -88,17 +83,16 @@ builder.Services.AddExceptionHandler<DomainExceptionHandler>();
 ```csharp
 internal static partial class OrderLog
 {
-    [LoggerMessage(Level = LogLevel.Information, Message = "Order {OrderId} placed for customer {CustomerId} with {LineCount} lines")]
+    [LoggerMessage(Level = LogLevel.Information, Message = "order placed")]
     public static partial void OrderPlaced(ILogger logger, OrderId orderId, CustomerId customerId, int lineCount);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Persisting order {OrderId} failed")]
+    [LoggerMessage(Level = LogLevel.Error, Message = "order not stored")]
     public static partial void OrderPersistFailed(ILogger logger, OrderId orderId, Exception exception);
 }
 ```
 
-- Message templates use named placeholders. String interpolation or concatenation in a log call is forbidden — it destroys the structured fields and CA2254 rejects non-constant templates.
-- JSON console logs in production, human-readable locally; formatter selection is configuration ([configuration.md](configuration.md)).
-- Correlation fields (`RequestId`, `TraceId`, `SpanId`) come from ASP.NET Core and OpenTelemetry — do not hand-roll them. See [../operations/observability.md](../operations/observability.md).
+- The message is fixed text. Each parameter becomes a field, without a placeholder in the text. The [.editorconfig](../templates/.editorconfig) allows that (SYSLIB1015).
+- Every environment writes the same JSON format. The formatter adds the request ID, the trace and the service ([observability.md](../operations/observability.md)).
 - `Orders.Core` does not log. Domain code throws or returns; the hosts (Api, workers) decide what is log-worthy. This keeps Core free of infrastructure concerns and keeps log placement deliberate.
 
 ### Log Levels Contract
@@ -123,8 +117,7 @@ using (logger.BeginScope(new Dictionary<string, object> { ["OrderId"] = order.Id
 }
 ```
 
-- Enable `IncludeScopes` in the JSON formatter or scope fields silently vanish.
-- HTTP requests already carry `RequestId`/`RequestPath` scope from the framework; do not duplicate them.
+- `PlatformLogFormatter` reads only the `request_id` of a scope. Add a key there before you depend on another one.
 
 ## Log Placement Rules
 
@@ -140,11 +133,11 @@ using (logger.BeginScope(new Dictionary<string, object> { ["OrderId"] = order.Id
 - `throw ex;` instead of `throw;` (CA2200).
 - Control flow by exception on hot paths — catching `FormatException` in a parse loop instead of `TryParse`.
 - Logging the same failure at every layer on its way up.
-- `logger.LogInformation($"order {id} placed")` — interpolation in log calls (CA2254); templates are constants with named placeholders.
+- `logger.LogInformation($"order {id} placed")` — interpolation in log calls (CA2254); the message is a constant, and the values are parameters.
 - Logging secrets, tokens, auth headers, connection strings, or PII; logging raw request/response bodies by default. See [../operations/data-handling.md](../operations/data-handling.md).
 - Returning `exception.Message` or stack traces to clients in ProblemDetails `detail`.
 - Catching `OperationCanceledException` during shutdown and logging it as an error.
-- Inventing string error codes matched with `==` instead of exception types or result shapes.
+- String error codes inside the code. Use exception types and result types. The published codes exist only in `ProblemKinds`.
 - Deriving from `ApplicationException`, or one giant `OrdersException` for every failure kind.
 
 ## Verification And Proof

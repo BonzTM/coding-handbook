@@ -28,7 +28,11 @@ builder.Services.AddHttpClient<PaymentsClient>(c => c.BaseAddress = paymentsOpti
 | 4 | circuit breaker | stops sending to a dependency that is already failing |
 | 5 | attempt timeout | per-attempt deadline inside the retry loop |
 
-- Accept the shipped defaults first; tune per dependency only from measured latency, and read the current defaults off `HttpStandardResilienceOptions` rather than a blog post.
+- Set the [platform budgets](../../platform/operations.md#deadlines). The defaults of the package are longer than the deadline of an inbound request.
+
+WARNING: `MaxRetryAttempts` counts the retries after the first attempt. Three attempts in total need the value 2.
+
+- [add-external-client.md](../recipes/add-external-client.md) has the complete configuration. Change a value only after a measurement.
 - Customize via the options lambda (per-client) or named options (fleet-wide) — never by stacking a second retry layer on top, which multiplies attempts.
 - For latency-critical idempotent reads, the standard hedging handler is the sanctioned alternative; adopting it is a per-client decision recorded like any policy change.
 - Non-HTTP dependencies (database, broker) do not get this handler but must satisfy the same layers: EF Core/Npgsql command timeouts and cancellation tokens per [../services/database.md](../services/database.md); consumer retry and dead-letter policy per [../services/eventing-and-messaging.md](../services/eventing-and-messaging.md).

@@ -10,7 +10,7 @@ Gate for shipping a release safely: [release.md](release.md) produces a deployab
 - [ ] Contracts (HTTP, gRPC, events) are backward-compatible, or the break is documented with a migration window and consumers are notified.
 - [ ] New behavior ships behind a feature flag that defaults **off**; the rollout enables it separately from deploying the code, so code and behavior roll back independently.
 - [ ] A rollback plan is written and concrete: the prior known-good version/tag, the exact command, and what (if anything) must be reverted in data or flags.
-- [ ] The artifact's readiness and graceful-shutdown behavior were smoke-tested (`/readyz` gates traffic, `SIGTERM` drains in-flight work within `HostOptions.ShutdownTimeout`) — see [../operations/deployment.md](../operations/deployment.md).
+- [ ] The artifact's readiness and graceful-shutdown behavior were smoke-tested (a SIGTERM during a slow request loses nothing) — see [../operations/deployment.md](../operations/deployment.md).
 
 ## SLO & Observability Readiness
 
@@ -25,7 +25,7 @@ Gate for shipping a release safely: [release.md](release.md) produces a deployab
 - [ ] Rollout is progressive: canary / single-instance-first or a percentage ramp, never all instances at once.
 - [ ] Explicit ABORT criteria are written **before** starting and tied to SLO burn (e.g. "abort if availability burn rate exceeds X over Y minutes on the canary"), not to a vibe check.
 - [ ] Readiness gates traffic at every step: a new instance receives traffic only after `/readyz` passes, and a failing instance is pulled from rotation — see [../operations/deployment.md](../operations/deployment.md).
-- [ ] The shutdown-grace ordering holds: `terminationGracePeriodSeconds` > `HostOptions.ShutdownTimeout` > the longest request or message-handling time. The platform's grace exceeds the app's drain window, and the drain window exceeds the longest in-flight work, so draining instances finish and exit instead of being `SIGKILL`ed mid-request — see [../foundations/cancellation-and-async.md](../foundations/cancellation-and-async.md) and [../operations/deployment.md](../operations/deployment.md). Never invert this ordering.
+- [ ] The drain delay, the in-flight budget and the telemetry flush together stay below `terminationGracePeriodSeconds` ([deadlines](../../platform/operations.md#deadlines)).
 - [ ] During the canary stage, old and new versions run concurrently and both are healthy — the proof that the expand/contract migration and contract compatibility actually hold in production.
 
 ## Post-Rollout

@@ -35,15 +35,14 @@ Never invent an answer that is neither in the spec, nor from the requester, nor 
 
 ## Identity & Access
 
-- [ ] Authentication scheme is named: OIDC, bearer JWT, mTLS, API key, or none-by-design (e.g. an internal-only worker). This is an ADR-worthy auth model ([../decisions/architecture-decision-records.md](../decisions/architecture-decision-records.md)) and shapes the request boundary ([../operations/security.md](../operations/security.md)).
-- [ ] Authorization model is named: RBAC, ABAC, resource ownership, or a combination — including where the decision is enforced (authorization policy on the route group vs endpoint filter vs query).
-- [ ] Token/credential issuer and validator are identified: who mints credentials, who validates them, and where the keys/JWKS come from. Records to the auth ADR.
+- [ ] The issuer, the audience and the roles are named. The [security contract](../../platform/security.md) sets the token format. Another scheme needs an ADR.
+- [ ] Each role and what it may do is named. Rules that depend on the resource, for example ownership, are listed.
 - [ ] Sensitive auth events that must be auditable are listed for the audit-logging path ([../operations/security.md](../operations/security.md)).
 
 ## Tenancy
 
 - [ ] Single-tenant or multi-tenant is decided — this is irreversible-grade and an ADR ([../decisions/architecture-decision-records.md](../decisions/architecture-decision-records.md)); ask when you can, and flag the default loudly when you cannot.
-- [ ] If multi-tenant, the isolation model is chosen: Postgres row-level security (RLS) vs application-scoped `tenant_id` filtering (an EF Core global query filter) vs database/schema-per-tenant — with the tradeoff recorded.
+- [ ] If multi-tenant, `tenant_id` in every table and query is the default. Row-level security or a database for each tenant needs an ADR.
 - [ ] Tenant resolution is defined: how the tenant is derived from the authenticated principal (claim, header, subdomain) and threaded through to every query.
 
 ## Data
@@ -63,7 +62,7 @@ Never invent an answer that is neither in the spec, nor from the requester, nor 
 - [ ] Target platform is named (Kubernetes, a specific PaaS, bare VM, serverless) — it drives health/readiness and shutdown wiring ([../operations/deployment.md](../operations/deployment.md)).
 - [ ] Secrets manager / source of injected secrets is named (e.g. cloud secrets manager, mounted files, env from orchestrator) — never committed ([../operations/security.md](../operations/security.md)).
 - [ ] Container registry / image-publish target is named (e.g. `ghcr.io`, ECR, Artifact Registry, an internal registry) — the release pipeline pushes there on a `v*` tag ([../operations/ci-and-release.md](../operations/ci-and-release.md)).
-- [ ] Observability backend is named: OTLP collector vs Prometheus scrape for metrics/traces, and the log sink ([../operations/observability.md](../operations/observability.md)).
+- [ ] The address of the OTLP collector and the log sink are named ([../operations/observability.md](../operations/observability.md)).
 - [ ] The multi-environment config source is decided (env vars, mounted config, parameter store) and how dev/staging/prod differ ([../foundations/configuration.md](../foundations/configuration.md), [new-project.md](new-project.md)).
 
 ## Compliance & SLOs
@@ -90,7 +89,7 @@ The fallbacks for step 3 above. "Record as" says where the assumption must be di
 | Target platform | containerized and Kubernetes-shaped — chiseled non-root image, `/livez` + `/readyz` probes, graceful shutdown, [../templates/k8s-deployment.yaml](../templates/k8s-deployment.yaml); runs locally under [../templates/docker-compose.yml](../templates/docker-compose.yml) | note |
 | Secrets | env vars injected by the orchestrator/platform; no secrets-manager SDK in application code; `dotnet user-secrets` for local dev only | note |
 | Container registry | `ghcr.io`, per [../templates/github-workflows-release.yml](../templates/github-workflows-release.yml) | note |
-| Observability backend | OpenTelemetry with OTLP export for metrics and traces (Prometheus scrape via the OTel Prometheus exporter only when the org scrapes), structured `ILogger` JSON to stdout | note |
+| Observability backend | OpenTelemetry with OTLP export for metrics and traces, structured `ILogger` JSON to stdout | note |
 | Config source | committed `appsettings.json` (no secrets) with env-var overrides, options validated fail-fast at startup (`ValidateOnStart`), documented in the README config table | note (handbook default) |
 | Compliance posture | none assumed; the PII and audit-logging rules above still apply | note, flagged at the top of the delivery notes |
 | SLO starting targets | 99.9% availability, p99 latency 300ms — written into the runbook as *starting* targets to tune with real traffic, not promises | note + runbook per [../operations/operability.md](../operations/operability.md) |

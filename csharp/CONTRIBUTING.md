@@ -45,12 +45,12 @@ Beyond routing, three sets of files are load-bearing and drift silently. When yo
 
 ### Templates Carry The Pins; Prose Does Not
 
-Exact versions — SDK line, package versions, action majors, base image tags — live ONLY in `templates/` files. Prose docs say "copy from the template" and never state a version. When a template pin changes, nothing in prose should need editing; if it does, the prose was wrong. Verify any new pin against the upstream source before committing it.
+Exact versions live in `templates/`, and `reference/` repeats them. `./verify` compares both. Prose links the file and states no version, except to say when a feature appeared. A value that all languages share lives in [platform/](../platform/README.md). Link it, and do not repeat it.
 
 ### Link Hygiene
 
 - Relative markdown links only, from the file's own directory, to files that exist in this tree.
-- Never link `reference/` — compiling reference modules are phase 2 and the directory does not exist. Saying they are planned is fine; a link is a broken promise.
+- Link the code of `reference/` instead of copying a long sample. The gate compiles the reference, and nothing compiles a sample.
 - Cite section anchors in the form `(### Section Name)` next to the file link, and only for headings that actually exist — grep before citing.
 - A vendor or library pick belongs in [decisions/framework-selection.md](decisions/framework-selection.md); do not hard-code one into a topic doc.
 
@@ -64,7 +64,7 @@ The repo-wide invariants in [AGENTS.md](AGENTS.md) and the Non-Negotiables in [R
 - Adding a new doc without touching the routing surfaces: README reading paths or map, the AGENTS Change Routing table, and the owning directory's README index.
 - Weakening a fast-path invariant in passing instead of through an ADR.
 - Inventing a new document shape instead of using the house template for that doc type.
-- Cross-linking a file that does not exist yet, linking `reference/` before phase 2 lands, or citing a `###` anchor the target file does not contain.
+- Cross-linking a file that does not exist yet, or citing a `###` anchor the target file does not contain.
 - Writing a version pin into prose, or restating the verify-gate stages in new words instead of the canonical wording.
 - Turning a contract doc into a C# tutorial — explaining the language instead of stating the standardized decision.
 - Changing a default that `templates/` embodies without updating the template in the same PR.
@@ -77,6 +77,6 @@ The repo-wide invariants in [AGENTS.md](AGENTS.md) and the Non-Negotiables in [R
 - AGENTS.md, maintainer-reference.md, and the affected recipe(s) tell one consistent story; no rule contradicts another.
 - No version pin appears outside `templates/`; any changed pin was verified upstream.
 - Any change to a repo-wide invariant references an ADR in the PR.
-- The PR itself follows [foundations/git-workflow.md](foundations/git-workflow.md): small, Conventional Commits subject, one logical change, green CI, one review.
+- The PR itself follows [foundations/git-workflow.md](foundations/git-workflow.md): small, Conventional Commits subject, one logical change and green CI. With a second maintainer, it also needs a review.
 
 Related: [foundations/git-workflow.md](foundations/git-workflow.md) for branch/commit/PR mechanics, [templates/project-contributing.md](templates/project-contributing.md) for the downstream-repo CONTRIBUTING template, and [onboarding-and-handoff.md](onboarding-and-handoff.md) for ownership changes.
