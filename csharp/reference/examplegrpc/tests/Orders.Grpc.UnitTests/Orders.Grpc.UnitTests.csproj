@@ -28,6 +28,8 @@
 
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
+    <!-- Code coverage on demand (csharp/quality/testing.md). -->
+    <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
     <PackageReference Include="Grpc.AspNetCore" />
     <!-- In-proc host via WebApplicationFactory<Program>. -->
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />

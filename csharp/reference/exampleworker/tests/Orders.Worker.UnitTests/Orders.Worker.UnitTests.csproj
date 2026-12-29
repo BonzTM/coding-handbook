@@ -17,6 +17,8 @@
 
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
+    <!-- Code coverage on demand (csharp/quality/testing.md). -->
+    <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="Microsoft.Extensions.Diagnostics.Testing" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />

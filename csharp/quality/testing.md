@@ -140,7 +140,7 @@ dotnet test --project tests/Orders.UnitTests --coverage --coverage-output-format
 - These paths must have tests: Core, every error mapping, and every parser of untrusted input.
 - Do not write tests for wiring, migrations, generated code or simple properties.
 - Coverage of a change does not go down. The reviewer checks it.
-- The project needs `Microsoft.Testing.Extensions.CodeCoverage`. It works with the runner. Coverlet is not the default.
+- `Microsoft.Testing.Extensions.CodeCoverage` works with the runner, and every unit-test project has it. Coverlet is not the default.
 
 ### Property And Mutation Tests
 

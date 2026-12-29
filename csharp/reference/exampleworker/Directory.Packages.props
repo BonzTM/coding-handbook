@@ -63,6 +63,7 @@
        ====================================================================== -->
   <ItemGroup>
     <PackageVersion Include="xunit.v3" Version="4.0.4" />
+    <PackageVersion Include="Microsoft.Testing.Extensions.CodeCoverage" Version="18.12.0" />
     <!-- In-proc probe-endpoint tests via WebApplicationFactory<TProgram>. -->
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.1" />
     <!-- FakeTimeProvider - deterministic time in tests (../foundations/time.md). -->
