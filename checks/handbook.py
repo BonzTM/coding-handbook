@@ -9,6 +9,7 @@ from pathlib import Path
 
 from checks.budget import SHOWN, check_budget, measure
 from checks.gates import check_copies, check_gate, check_mirrors, check_pins, check_repeats
+from checks.identity import check_identity
 from checks.languages import LANGUAGES, Language
 from checks.links import check_links, prose
 from checks.versions import check_versions
@@ -200,6 +201,7 @@ def find_problems(root: Path) -> list[str]:
     problems = [
         *check_links(root, files),
         *check_fixtures(root, files),
+        *check_identity(root, files),
         *check_domains(root, files),
         *check_budgets(root),
         *check_workflows(root, files),

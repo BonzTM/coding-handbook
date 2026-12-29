@@ -106,7 +106,9 @@ class CopyTests(Scratch):
         self.assertEqual(
             found, [f"{self.root}/bank/internal/log/log.go differs from the copy in shop"]
         )
-        absent = Repeats(("internal/auth/*.go",), "")
+        only_shop = Repeats(repeats.globs, repeats.own_name, references=("shop",))
+        self.assertEqual(check_repeats(folders, only_shop), [])
+        absent = Repeats(("internal/auth/*.go",))
         self.assertIn("has no file for", check_repeats(folders, absent)[0])
 
     def test_a_filled_template_must_match_the_service(self) -> None:
