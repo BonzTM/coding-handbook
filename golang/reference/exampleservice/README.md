@@ -52,7 +52,7 @@ TEST_DATABASE_URL='postgres://app:app@localhost:5432/app?sslmode=disable' make i
 - `db.Postgres.Execute` takes an advisory lock, writes the widget and stores the response in one transaction. A crash, a timeout or a disconnect leaves the key free for a retry.
 - `api/http.Server.handler` lists the middleware from outside to inside. Every failure has a request ID, an access record and a metric.
 - The HTTP tests check each response against `api/openapi.yaml` and the shared fixtures.
-- `runtime.Service.Run` keeps accepting requests while `/readyz` returns 503. The tests run this in fake time.
+- `runtime.Process.Run` keeps accepting requests while `/readyz` returns 503. The tests run this in fake time.
 
 ## Not Included
 

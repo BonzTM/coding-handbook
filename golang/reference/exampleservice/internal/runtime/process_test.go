@@ -58,7 +58,7 @@ func (l *pipeListener) dial(context.Context, string, string) (net.Conn, error) {
 }
 
 type fixture struct {
-	service *runtime.Service
+	process *runtime.Process
 	client  *http.Client
 	signal  context.CancelFunc
 	done    chan error
@@ -93,9 +93,9 @@ func start(t *testing.T, work time.Duration, change func(*fixture)) *fixture {
 	})
 	listener := newPipeListener()
 	f.client = &http.Client{Transport: &http.Transport{DialContext: listener.dial, DisableKeepAlives: true}}
-	f.service = &runtime.Service{
-		Server: &http.Server{Handler: mux, ReadHeaderTimeout: time.Second}, Listener: listener, Readiness: readiness,
-		Budget: budget, Logger: slog.New(slog.DiscardHandler),
+	f.process = &runtime.Process{
+		Servers:   []runtime.Server{runtime.HTTP(&http.Server{Handler: mux, ReadHeaderTimeout: time.Second}, listener)},
+		Readiness: readiness, Budget: budget, Logger: slog.New(slog.DiscardHandler),
 		Tasks: []runtime.Task{func(ctx context.Context) error {
 			<-ctx.Done()
 			f.record("task stopped")
@@ -111,7 +111,7 @@ func start(t *testing.T, work time.Duration, change func(*fixture)) *fixture {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	f.signal = cancel
-	go func() { f.done <- f.service.Run(ctx) }()
+	go func() { f.done <- f.process.Run(ctx) }()
 	synctest.Wait()
 	return f
 }
@@ -188,8 +188,8 @@ func TestShutdownDoesNotWaitForAStuckPart(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		f := start(t, 0, func(f *fixture) {
-			f.service.Tasks = []runtime.Task{func(context.Context) error { <-release; return nil }}
-			f.service.Closers = []runtime.Closer{{Name: "slow", Close: func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }}}
+			f.process.Tasks = []runtime.Task{func(context.Context) error { <-release; return nil }}
+			f.process.Closers = []runtime.Closer{{Name: "slow", Close: func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }}}
 		})
 		signalled := time.Now()
 		f.signal()
@@ -203,11 +203,11 @@ func TestShutdownDoesNotWaitForAStuckPart(t *testing.T) {
 	})
 }
 
-func TestAFailedTaskStopsTheService(t *testing.T) {
+func TestAFailedTaskStopsTheProcess(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		boom := errors.New("boom")
 		f := start(t, 0, func(f *fixture) {
-			f.service.Tasks = append(f.service.Tasks, func(context.Context) error { time.Sleep(time.Minute); return boom })
+			f.process.Tasks = append(f.process.Tasks, func(context.Context) error { time.Sleep(time.Minute); return boom })
 		})
 		if err := <-f.done; !errors.Is(err, boom) {
 			t.Errorf("Run() = %v, want the failure of the task", err)

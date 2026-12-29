@@ -123,7 +123,7 @@ type app struct {
 	cfg     config.Config
 	logger  *slog.Logger
 	signals *telemetry.Providers
-	service runtime.Service
+	process runtime.Process
 	deps    httpapi.Deps
 	checks  []telemetry.Check
 }
@@ -139,7 +139,7 @@ func serve(ctx context.Context, stdout io.Writer, id telemetry.Identity) error {
 		return err
 	}
 	a := &app{cfg: cfg, logger: logger, signals: signals}
-	a.service = runtime.Service{Budget: cfg.Shutdown, Logger: logger}
+	a.process = runtime.Process{Budget: cfg.Shutdown, Logger: logger}
 	a.deps = httpapi.Deps{
 		Logger: logger, Audit: telemetry.NewAuditLogger(stdout, id), Tracer: signals.Tracer, Meter: signals.Meter,
 	}
@@ -147,11 +147,11 @@ func serve(ctx context.Context, stdout io.Writer, id telemetry.Identity) error {
 		return err
 	}
 	a.addAuth(ctx)
-	a.service.Closers = append(a.service.Closers, runtime.Closer{Name: "telemetry", Close: signals.Shutdown})
+	a.process.Closers = append(a.process.Closers, runtime.Closer{Name: "telemetry", Close: signals.Shutdown})
 	if err := a.listen(ctx); err != nil {
 		return err
 	}
-	return a.service.Run(ctx)
+	return a.process.Run(ctx)
 }
 
 // addStore connects PostgreSQL. Without DATABASE_URL, which config allows only
@@ -173,9 +173,9 @@ func (a *app) addStore(ctx context.Context) error {
 	postgres := db.NewPostgres(pool)
 	a.useStore(postgres, postgres)
 	a.checks = append(a.checks, postgres.Ping)
-	a.service.Tasks = append(a.service.Tasks,
+	a.process.Tasks = append(a.process.Tasks,
 		runtime.Every(purgeInterval, "purge idempotency records", postgres.PurgeExpired, a.logger))
-	a.service.Closers = append(a.service.Closers,
+	a.process.Closers = append(a.process.Closers,
 		runtime.Closer{Name: "database", Close: func(context.Context) error { return pool.Close() }})
 	return nil
 }
@@ -193,12 +193,12 @@ func (a *app) addAuth(ctx context.Context) {
 	verifier := auth.NewVerifier(a.cfg.Auth, &http.Client{}, time.Now, a.logger)
 	a.deps.Verifier = verifier
 	a.checks = append(a.checks, verifier.Ready)
-	a.service.Tasks = append(a.service.Tasks, verifier.Run)
+	a.process.Tasks = append(a.process.Tasks, verifier.Run)
 }
 
 func (a *app) listen(ctx context.Context) error {
 	readiness := telemetry.NewReadiness(a.checks...)
-	a.deps.Readiness, a.service.Readiness = readiness, readiness
+	a.deps.Readiness, a.process.Readiness = readiness, readiness
 	server, err := httpapi.New(a.cfg.HTTP, a.deps)
 	if err != nil {
 		return err
@@ -208,6 +208,6 @@ func (a *app) listen(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	a.service.Server, a.service.Listener = server, listener
+	a.process.Servers = []runtime.Server{runtime.HTTP(server, listener)}
 	return nil
 }
