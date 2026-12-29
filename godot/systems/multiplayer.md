@@ -10,6 +10,7 @@ Godot 4.x. Use the engine's high-level multiplayer API: a `MultiplayerAPI` manag
 - **One system owns the network lifecycle.** A single session manager creates the peer, connects the lifecycle signals, and exposes typed signals (`player_joined(id: int)`, not raw peer events) to the rest of the game. If it is an autoload, it goes through [../recipes/add-an-autoload.md](../recipes/add-an-autoload.md) — a session system that owns its data is the legitimate autoload case.
 - **Handle every lifecycle signal.** `peer_connected` / `peer_disconnected` on all peers; `connected_to_server`, `connection_failed`, and `server_disconnected` on clients (`docs.godotengine.org/en/stable/tutorials/networking/high_level_multiplayer.html`). An unhandled `server_disconnected` is a client that silently plays against nobody. Check the `Error` return of `create_server()` / `create_client()` and surface the failure; never assume the port bound.
 - **Gate connections.** Set `auth_callback` on `SceneMultiplayer` so peers are verified before they join — with an empty callback "peers will be automatically accepted as soon as they connect" — and set `auth_timeout` above `0.0` so authentication cannot hang forever (`docs.godotengine.org/en/stable/classes/class_scenemultiplayer.html`). Flip `refuse_new_connections` once a session is full or in progress.
+- **Encrypt the transport.** ENet and `ws://` send data in clear text, including the login token that `auth_callback` receives. A server that is reachable from the internet uses DTLS or WSS. See [Encryption](#encryption).
 
 ## Peer And Transport Selection
 
@@ -24,6 +25,14 @@ Source: `docs.godotengine.org/en/stable/tutorials/networking/high_level_multipla
 - Pick the transport per export target, not per preference: shipping to web forces WebSocket or WebRTC.
 - A web-multiplayer target also constrains language choice — C# projects cannot export to the web platform; see [../foundations/gdscript-vs-csharp.md](../foundations/gdscript-vs-csharp.md).
 - Keep the transport behind the session manager so gameplay code never touches a `MultiplayerPeer` type directly; swapping ENet for WebSocket must not touch game logic.
+
+### Encryption
+
+- **ENet:** configure `peer.host` before you assign the peer to `multiplayer`. The server calls `dtls_server_setup(TLSOptions.server(key, certificate))` directly after `create_server()`. The client calls `dtls_client_setup(hostname, TLSOptions.client())` directly after `create_client()` (`docs.godotengine.org/en/stable/classes/class_enetconnection.html`).
+- **WebSocket:** use a `wss://` URL. End TLS at the reverse proxy, or pass `TLSOptions.server()` to `create_server()`.
+- Never ship `TLSOptions.client_unsafe()`. It accepts any certificate.
+- Load the private key from a file outside the project. A file in `res://` ships to every player.
+- Send a short-lived token for one session. Never send an account password.
 
 ## RPC Contracts
 
@@ -67,12 +76,14 @@ Use the built-in replication nodes instead of hand-rolled sync RPCs; hand-rolled
 - `spawn_limit` left at `0` on a spawner that client actions can trigger.
 - Replicating hidden state to all peers and masking it in UI instead of using synchronizer visibility.
 - Empty `auth_callback` plus no `auth_timeout` on a public server — every socket that connects becomes a peer.
+- A public server on plain ENet or `ws://`.
 - Gameplay code constructing or holding `MultiplayerPeer` objects outside the session manager.
 
 ## Verification And Proof
 
 - two-instance smoke test: one `--headless` dedicated-server instance plus one client from the CLI; join, play, disconnect, and confirm the client handles `server_disconnected`
 - a negative test per `"any_peer"` RPC: a forged sender ID, an out-of-range argument, and an action on an entity the sender does not own each leave server state unchanged — framework wiring in [../quality/testing.md](../quality/testing.md)
+- a transport test: a client without TLS, and a client that expects a different hostname, both fail to connect
 - a rate-limit test: an RPC spammed past its cooldown is throttled, not applied N times
 - `grep -rn "@rpc" --include="*.gd"` — every `"any_peer"` site shows sender validation before mutation, and no site passes object-typed parameters
 - `grep -rn "allow_object_decoding" --include="*.gd" --include="*.tscn"` returns nothing

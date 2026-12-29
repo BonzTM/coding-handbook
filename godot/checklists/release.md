@@ -11,17 +11,17 @@ Release-cut checklist for a Godot 4.x project: run it on the release commit befo
 
 ## Source And CI Gate
 
-- [ ] Is the full baseline gate green on the release commit — format, lint, headless tests, import, and per-preset export ([../AGENTS.md](../AGENTS.md) ## Baseline Verification)?
+- [ ] Is `./verify.sh` green in CI on the release commit?
 - [ ] Was every shipped artifact produced by a CI `godot --headless --export-release` job triggered by the tag — none hand-clicked from a dev machine's editor, so the shipped build cannot drift from what CI proves?
-- [ ] Do the CI editor install, export templates, and local tooling all still derive from the single pinned engine version — an editor/template version mismatch is the first suspect when export fails only in CI ([../operations/ci-and-release.md](../operations/ci-and-release.md))?
-- [ ] Does every preset name referenced in the workflow appear in the committed `export_presets.cfg`, with signing material injected only as CI secrets and no keystore or credential file tracked?
-- [ ] Did each export job assert its artifact exists and has plausible size, rather than trusting job status alone?
+- [ ] Is no keystore or credential file tracked?
 
 ## Artifact Smoke Test
 
 - [ ] Does each exported binary launch on its target platform — not merely export green — and show the expected version string?
 - [ ] Are all shipped artifacts `--export-release` builds, with `--export-debug` reserved for internal QA and crash triage?
-- [ ] Are artifacts named `<game>-<version>-<platform>.<ext>` with checksums published alongside, so a storefront upload traces back to an exact commit?
+- [ ] Does the draft release hold an archive for each platform, `sbom.cdx.json`, `SHA256SUMS` and, where available, the attestations?
+- [ ] Is each platform build signed as [Signing](../operations/ci-and-release.md#signing) requires, or does an ADR accept the unsigned build?
+- [ ] Does the credits screen show the Godot license and the asset notices?
 - [ ] If the game ships text needing ICU data (emoji, CJK, Thai, and similar scripts), does the exported build render it — not just the editor ([../systems/localization.md](../systems/localization.md))?
 
 ## Save Compatibility
@@ -31,13 +31,14 @@ Release-cut checklist for a Godot 4.x project: run it on the release commit befo
 
 ## Store And Platform Metadata
 
-- [ ] Are store listings, icons, screenshots, and content ratings current for anything player-visible this release changed?
+- [ ] Are store listings, icons, screenshots, accessibility tags and content ratings current for anything player-visible this release changed ([ratings-and-compliance.md](../../game-design/disciplines/ratings-and-compliance.md))?
+- [ ] Is it recorded how to stop the rollout and publish the previous version again, and does the previous version refuse a newer save without damage?
 - [ ] Are per-platform release requirements met — mobile signing material valid and the platform's monotonically increasing build identifier bumped in the export preset — with platform review lead time in the release plan?
 - [ ] Are published release notes consistent with the changelog, mentioning anything an operator or player must act on (save migrations, changed defaults, dropped platforms)?
 
 ## Proof
 
-- [ ] `godot --headless --import && godot --headless --export-release "<Preset>" build/<artifact>` reproduces each artifact from a clean checkout of the tagged commit using the pinned engine version.
+- [ ] `sha256sum --check SHA256SUMS` passes on the downloaded files.
 - [ ] Each uploaded artifact was launched on its target platform and the displayed version matches the tag.
 - [ ] The committed previous-version fixture save loads in the release build with no migration or validation error.
 - [ ] `git tag --points-at <release-commit>` prints exactly one `v`-prefixed tag, and every published artifact name embeds the same version.
