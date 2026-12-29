@@ -96,6 +96,7 @@ builder.ConfigureTestServices(services =>
 - Call `UseKestrel(0)` for the body limit and the drain. The test server has neither.
 - `TestIssuer` in the [reference](../reference/exampleservice/README.md) mints tokens for the real JwtBearer handler, without a network.
 - `Program.cs` ends with `public partial class Program;`, because the factory needs a public type.
+- Stop the host before you dispose a fake that it uses: call `base.Dispose` first. A background service can still use the fake, and the test then fails only sometimes.
 - Do not test a refused start with the factory. The program can dispose its host before the factory reads it, and the test then sometimes gets `ObjectDisposedException`. Run the entry point itself, as `RefusedStart` in the [reference](../reference/exampleservice/tests/Orders.UnitTests/Fakes/RefusedStart.cs) does.
 
 ### Integration Defaults

@@ -204,12 +204,11 @@ public sealed class AuthTests : IDisposable
 
         protected override void Dispose(bool disposing)
         {
+            base.Dispose(disposing); // It stops the host, which uses the issuer.
             if (disposing)
             {
                 Issuer.Dispose();
             }
-
-            base.Dispose(disposing);
         }
     }
 }

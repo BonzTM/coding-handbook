@@ -22,7 +22,13 @@ public sealed class TestIssuer : IDisposable
 
     private RSA _rsa = RSA.Create(2048);
     private string _keyId = "test-key-1";
+    private string _jwks;
     private int _rotations;
+
+    public TestIssuer()
+    {
+        _jwks = Jwks();
+    }
 
     /// <summary>False simulates an outage of the identity provider.</summary>
     public bool IsAvailable { get; set; } = true;
@@ -53,6 +59,7 @@ public sealed class TestIssuer : IDisposable
         _rsa.Dispose();
         _rsa = RSA.Create(2048);
         _keyId = $"test-key-{++_rotations + 1}";
+        _jwks = Jwks();
     }
 
     public string CreateToken(TokenSpec? spec = null)
@@ -103,10 +110,11 @@ public sealed class TestIssuer : IDisposable
     {
         $"{Authority}/.well-known/openid-configuration" =>
             $$"""{"issuer":"{{Authority}}","jwks_uri":"{{Authority}}/jwks"}""",
-        $"{Authority}/jwks" => Jwks(),
+        $"{Authority}/jwks" => _jwks,
         _ => null,
     };
 
+    // Made with the key, not on request: a host that still fetches must not read a disposed key.
     private string Jwks()
     {
         var key = _rsa.ExportParameters(includePrivateParameters: false);
