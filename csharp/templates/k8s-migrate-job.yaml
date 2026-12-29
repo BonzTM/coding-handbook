@@ -1,0 +1,53 @@
+# Database migration of one release. Run it to completion before you apply
+# deployment.yaml:
+#
+#   job="$(kubectl create -f k8s/migrate-job.yaml -o name)"
+#   kubectl wait --for=condition=complete --timeout=10m "$job"
+#
+# A Job is immutable, so each release needs a new name. `kubectl create` makes
+# one from generateName. `kubectl apply` cannot use this file.
+# Contract: <HANDBOOK_URL>/operations/deployment.md
+# When you copy this file by hand, delete the regions that the project does not
+# need, and the region comments.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: <app>-migrate-
+  labels: { app.kubernetes.io/name: <app>, app.kubernetes.io/component: migrate }
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: <app>, app.kubernetes.io/component: migrate }
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1654
+        runAsGroup: 1654
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: migrate
+          # The same digest as in deployment.yaml.
+          image: ghcr.io/<org>/<repo>@sha256:<digest>
+          args: ["--migrate"]
+          env:
+            - { name: ASPNETCORE_ENVIRONMENT, value: Production }
+            - name: ConnectionStrings__Default
+              valueFrom:
+                # This user may change the schema. The user of the Deployment may not.
+                secretKeyRef: { name: <app>-migrate, key: connection-string }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: { sizeLimit: 64Mi } }

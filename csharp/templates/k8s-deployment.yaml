@@ -1,196 +1,183 @@
-# Kubernetes manifests for a handbook HTTP+Postgres service. Contract:
-# ../operations/deployment.md — this file is the concrete rollout the
-# "Container Runtime Limits", "Health Probes", and "Graceful Shutdown And
-# Termination" sections describe. Where the prose and this file disagree, the
-# prose wins; keep them in sync.
-#
-# Destination: k8s/ (one file per logical object is also fine; kept together
-# here so the deploy unit reads top to bottom).
-#
-# Replace: ghcr.io/<org>/<repo> image + tag, the "orders" names, the Secret
-# name, and the resource numbers (sized from your load tests, not copied
-# blindly).
----
-# Pre-rollout database migration Job. The deploy pipeline runs this Job to
-# completion BEFORE rolling the Deployment below, so the schema is current when
-# the first new pod takes traffic — the handbook forbids auto-migrating on
-# normal startup (../services/database.md). Same image as the app; the args
-# append to the image ENTRYPOINT, so the container runs
-# `dotnet Orders.Api.dll --migrate` — a run-and-exit path over the same EF Core
-# migrations the app ships. DELETE this Job for shapes without a database.
-apiVersion: batch/v1
-kind: Job
-metadata:
-  name: orders-migrate
-  labels:
-    app.kubernetes.io/name: orders
-spec:
-  # Fail fast: a migration that errors twice needs a human, not more retries.
-  backoffLimit: 2
-  template:
-    metadata:
-      labels:
-        app.kubernetes.io/name: orders
-    spec:
-      # Never restart in place; a failed attempt surfaces as a failed Job the
-      # pipeline stops on, instead of a silent crash loop.
-      restartPolicy: Never
-      containers:
-        - name: migrate
-          # SAME image + tag as the Deployment below; bump both together so the
-          # schema this Job applies is the one the rolled-out code expects.
-          image: ghcr.io/<org>/<repo>:v1.2.3
-          args: ["--migrate"]
-          env:
-            # Same runtime secret injection as the app container: the
-            # connection string comes from the platform secret store, never the
-            # image. ":" in config paths becomes "__" in env-var names.
-            - name: ConnectionStrings__Default
-              valueFrom:
-                secretKeyRef:
-                  name: orders-db
-                  key: connectionString
----
+# Rollout. Run migrate-job.yaml first when the project has a database.
+# Contract: <HANDBOOK_URL>/operations/deployment.md
+# When you copy this file by hand, delete the regions that the project does not
+# need, and the region comments.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: orders
-  labels:
-    app.kubernetes.io/name: orders
+  name: <app>
+  labels: { app.kubernetes.io/name: <app> }
 spec:
-  replicas: 3
+  # region service
+  # No `replicas`: the HorizontalPodAutoscaler owns the count.
+  # endregion
+  # region worker
+  replicas: 2
+  # endregion
   selector:
-    matchLabels:
-      app.kubernetes.io/name: orders
+    matchLabels: { app.kubernetes.io/name: <app>, app.kubernetes.io/component: app }
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
   template:
     metadata:
-      labels:
-        app.kubernetes.io/name: orders
+      labels: { app.kubernetes.io/name: <app>, app.kubernetes.io/component: app }
     spec:
-      # The host's HostOptions.ShutdownTimeout (set in Program.cs; see the
-      # program-main template) must stay UNDER this platform grace, or the
-      # kubelet sends SIGKILL mid-drain. Budget: readiness flips not-ready, the
-      # LB stops routing, Kestrel drains in-flight requests, THEN the process
-      # exits — all inside these 30s. See deployment.md (Graceful Shutdown And
-      # Termination).
+      automountServiceAccountToken: false
+      # Longer than the drain delay, the in-flight work and the telemetry flush.
       terminationGracePeriodSeconds: 30
       securityContext:
-        # Pod-level nonroot stance. The chiseled image already runs as the
-        # non-root `app` user (UID 1654); these make the platform enforce it
-        # regardless of the image.
         runAsNonRoot: true
         runAsUser: 1654
         runAsGroup: 1654
         fsGroup: 1654
-        seccompProfile:
-          type: RuntimeDefault
+        seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app.kubernetes.io/name: <app>, app.kubernetes.io/component: app }
       containers:
-        - name: orders
-          # Pin to an immutable tag (release tag + SHA), never :latest, so a
-          # rollback is reproducible (deployment.md, Image Identity).
-          image: ghcr.io/<org>/<repo>:v1.2.3
-          imagePullPolicy: IfNotPresent
+        - name: app
+          image: ghcr.io/<org>/<repo>@sha256:<digest>
           ports:
-            - name: http
-              containerPort: 8080 # the aspnet image default (ASPNETCORE_HTTP_PORTS=8080)
-          securityContext:
-            allowPrivilegeEscalation: false
-            # The app writes nothing to its own filesystem. If a feature needs
-            # scratch space (request buffering, temp files), mount an emptyDir
-            # at /tmp instead of loosening this.
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
-          # No GOMEMLIMIT/GOMAXPROCS-style pair to keep in sync: the .NET
-          # runtime is container-aware — the GC sizes its heap from the cgroup
-          # memory limit and Environment.ProcessorCount follows the CPU limit.
-          # Tune only when measurements demand it (e.g.
-          # DOTNET_GCHeapHardLimitPercent), and record why.
+            - { name: http, containerPort: 8080 }
+            # region grpc
+            - { name: grpc, containerPort: 9090 }
+            # endregion
           env:
-            # The connection string is injected from the platform secret store
-            # at RUNTIME, never baked into the image (deployment.md, Secrets
-            # And Config Injection).
+            - { name: ASPNETCORE_ENVIRONMENT, value: Production }
+            # region http
+            - { name: ASPNETCORE_URLS, value: "http://0.0.0.0:8080" }
+            # endregion
+            # region worker
+            - { name: ASPNETCORE_URLS, value: "http://0.0.0.0:8080" }
+            # endregion
+            # region database
             - name: ConnectionStrings__Default
               valueFrom:
-                secretKeyRef:
-                  name: orders-db
-                  key: connectionString
-            # Production environment: JSON console logs, no developer
-            # exception page. (Production is also the default when unset;
-            # explicit beats implicit in a manifest.)
-            - name: ASPNETCORE_ENVIRONMENT
-              value: "Production"
-            # Startup fails without an issuer and an audience. Authentication is
-            # on by default and cannot be switched off in Production.
-            - name: Auth__Authority
-              value: "<OIDC_ISSUER_URL>"
-            - name: Auth__Audience
-              value: "orders"
-            # Where telemetry goes; see ../operations/observability.md.
-            - name: OTEL_EXPORTER_OTLP_ENDPOINT
-              value: "http://otel-collector.observability:4317"
+                secretKeyRef: { name: <app>, key: connection-string }
+            # endregion
+            # region broker
+            - { name: Broker__Servers, value: "tls://nats.messaging:4222" }
+            - { name: Broker__CredentialsFile, value: /var/run/secrets/nats/user.creds }
+            # endregion
+            # region grpc
+            # A mesh encrypts the traffic. Without one, set Tls__CertPath and Tls__KeyPath.
+            - { name: Tls__AllowPlaintext, value: "true" }
+            # endregion
+            # region auth
+            - { name: Auth__Authority, value: "https://identity.example.com" }
+            - { name: Auth__Audience, value: <app> }
+            # endregion
+            - { name: OTEL_SERVICE_NAME, value: <app> }
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector.observability:4317" }
+            - { name: OTEL_TRACES_SAMPLER, value: parentbased_traceidratio }
+            - { name: OTEL_TRACES_SAMPLER_ARG, value: "0.1" }
           resources:
-            # Requests = steady-state; limits = ceiling. The runtime derives
-            # its GC heap budget and processor count from these limits.
-            requests:
-              cpu: "500m"
-              memory: "256Mi"
-            limits:
-              cpu: "1"
-              memory: "512Mi"
-          # Liveness: process-up ONLY. Must not check downstreams, or a
-          # database blip becomes a restart loop (deployment.md, Health
-          # Probes). Maps to the health-checks pipeline's /livez endpoint.
+            # Size these from a load test. The runtime reads the memory limit. A
+            # CPU limit throttles, so there is none.
+            requests: { cpu: 250m, memory: 256Mi }
+            limits: { memory: 512Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            # The runtime writes its diagnostic socket here.
+            - { name: tmp, mountPath: /tmp }
+            # region broker
+            - { name: nats, mountPath: /var/run/secrets/nats, readOnly: true }
+            # endregion
+          startupProbe:
+            httpGet: { path: /livez, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          # Without dependencies, or a database outage restarts every pod.
           livenessProbe:
-            httpGet:
-              path: /livez
-              port: http
-            initialDelaySeconds: 5
+            httpGet: { path: /livez, port: http }
             periodSeconds: 10
             timeoutSeconds: 2
-            failureThreshold: 3
-          # Readiness: dependency-aware. A pod whose database is unreachable is
-          # pulled from rotation instead of serving errors.
           readinessProbe:
-            httpGet:
-              path: /readyz
-              port: http
-            initialDelaySeconds: 5
+            httpGet: { path: /readyz, port: http }
             periodSeconds: 5
             timeoutSeconds: 2
-            failureThreshold: 3
+      volumes:
+        - { name: tmp, emptyDir: { sizeLimit: 64Mi } }
+        # region broker
+        - { name: nats, secret: { secretName: <app>-nats } }
+        # endregion
+# region service
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: orders
-  labels:
-    app.kubernetes.io/name: orders
+  name: <app>
+  labels: { app.kubernetes.io/name: <app> }
 spec:
-  selector:
-    app.kubernetes.io/name: orders
+  selector: { app.kubernetes.io/name: <app>, app.kubernetes.io/component: app }
   ports:
-    - name: http
-      port: 80
-      targetPort: http
+    - { name: http, port: 80, targetPort: http }
+    # region grpc
+    - { name: grpc, port: 9090, targetPort: grpc }
+    # endregion
 ---
-# Horizontal scaling on CPU. Tune the target and bounds from load/soak numbers
-# (../quality/testing.md), not by reflex.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
-  name: orders
+  name: <app>
 spec:
-  scaleTargetRef:
-    apiVersion: apps/v1
-    kind: Deployment
-    name: orders
-  minReplicas: 3
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: <app> }
+  minReplicas: 2
   maxReplicas: 10
   metrics:
     - type: Resource
       resource:
         name: cpu
-        target:
-          type: Utilization
-          averageUtilization: 70
+        target: { type: Utilization, averageUtilization: 70 }
+# endregion
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: <app>
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: <app>, app.kubernetes.io/component: app }
+---
+# Denies all other traffic. Change the peers to the ones of your cluster.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: <app>
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: <app> }
+  policyTypes: [Ingress, Egress]
+  # region service
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: ingress }
+      ports:
+        - { port: http }
+        # region grpc
+        - { port: grpc }
+        # endregion
+  # endregion
+  egress:
+    - ports: # DNS
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    - ports:
+        - { port: 4317 } # collector
+        # region auth
+        - { port: 443 } # identity provider
+        # endregion
+        # region database
+        - { port: 5432 }
+        # endregion
+        # region broker
+        - { port: 4222 }
+        # endregion

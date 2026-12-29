@@ -67,6 +67,13 @@ function Assert-LastExitCode {
 
 function Invoke-RestoreStage {
     Write-Stage 'restore (locked mode)'
+    # Locked mode accepts a project without a lock file, and then resolves freely.
+    $unlocked = @(Get-ChildItem -Path 'src', 'tests' -Recurse -Filter '*.csproj' |
+        Where-Object { -not (Test-Path -LiteralPath (Join-Path $_.DirectoryName 'packages.lock.json')) })
+    if ($unlocked.Count -gt 0) {
+        Write-Host "FAIL: no packages.lock.json for $($unlocked.BaseName -join ', ') (restore once without locked mode, and commit the file)" -ForegroundColor Red
+        exit 1
+    }
     # --locked-mode fails if packages.lock.json disagrees with the project
     # graph, instead of silently rewriting it. Drift is a finding, not a fix.
     dotnet restore --locked-mode
