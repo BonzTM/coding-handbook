@@ -10,7 +10,10 @@ use examplegrpc_core::{
 use jiff::Timestamp;
 use tonic::{Extensions, Request, Response, Status};
 
-use super::error::{from_cursor, from_validation, from_widget};
+use super::{
+    audit::Changed,
+    error::{from_cursor, from_validation, from_widget},
+};
 
 #[derive(Debug)]
 pub(super) struct WidgetGrpc<S> {
@@ -38,9 +41,12 @@ impl<S: WidgetStore> WidgetServiceApi for WidgetGrpc<S> {
             .create(caller, command)
             .await
             .map_err(|error| from_widget(&error))?;
-        Ok(Response::new(v1::CreateWidgetResponse {
+        let mut response = Response::new(v1::CreateWidgetResponse {
             widget: Some(to_wire(&widget)),
-        }))
+        });
+        let changed = Changed(widget.id.as_str().to_owned());
+        response.extensions_mut().insert(changed);
+        Ok(response)
     }
 
     async fn get_widget(

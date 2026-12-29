@@ -16,7 +16,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error};
 
-use super::{head_timer::HeadTimer, source::Peer};
+use super::{head_timer::HeadTimer, observe::Peer};
 use crate::config::HttpConfig;
 
 // Accept fails when the process runs out of file descriptors. Wait for

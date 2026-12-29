@@ -6,6 +6,8 @@ pub mod grpc;
 mod metrics;
 mod probes;
 mod shutdown;
+mod source;
+mod tasks;
 mod telemetry;
 
 use std::sync::Arc;
@@ -13,13 +15,17 @@ use std::sync::Arc;
 use anyhow::Context;
 use examplegrpc_core::{Clock, MemoryStore, WidgetService};
 use jiff::Timestamp;
-use tokio::{net::TcpListener, task::JoinSet};
+use tokio::net::TcpListener;
+use tokio_util::task::AbortOnDropHandle;
 use tracing::info;
 
 pub use crate::metrics::Metrics;
 use crate::{
     auth::Authenticator,
     config::{Cli, Config},
+    shutdown::Shutdown,
+    tasks::Tasks,
+    telemetry::Telemetry,
 };
 
 /// Version from the manifest and the commit the binary was built from.
@@ -33,52 +39,39 @@ pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("BUILD_C
 /// calls do not finish within the shutdown grace period.
 pub async fn run(cli: Cli) -> anyhow::Result<()> {
     let config = Config::try_from(cli)?;
-    let telemetry = telemetry::init(&config.telemetry)?;
-    let result = serve(&config).await;
+    let shutdown = Shutdown::on_signal(config.shutdown.drain_delay)?;
+    let telemetry = telemetry::init(&config.telemetry, &config.environment)?;
+    let result = serve(&config, &telemetry, &shutdown).await;
     telemetry.shutdown().await;
     result
 }
 
-async fn serve(config: &Config) -> anyhow::Result<()> {
-    let metrics = Metrics::default();
+async fn serve(config: &Config, telemetry: &Telemetry, shutdown: &Shutdown) -> anyhow::Result<()> {
+    let metrics = Metrics::new(&telemetry.meter());
     let widgets = WidgetService::new(MemoryStore::default(), Arc::new(SystemClock));
     let (authenticator, refresher) = Authenticator::new(&config.auth)?;
     let authenticator = Arc::new(authenticator);
     let caller = Arc::clone(&authenticator);
-    let server = grpc::Server::new(&config.grpc, widgets, caller, metrics.clone()).await?;
+    let server = grpc::Server::new(&config.grpc, widgets, caller, metrics).await?;
     let calls = bind("GRPC_PORT", config.grpc.addr).await?;
     let probes = bind("HTTP_PORT", config.probe_addr).await?;
-    info!(grpc = %calls.local_addr()?, probes = %probes.local_addr()?, version = VERSION, "listening");
+    info!(grpc = %calls.local_addr()?, probes = %probes.local_addr()?, "listening");
 
-    let stop = shutdown::on_signal();
-    let mut tasks = JoinSet::new();
-    let is_ready = move || authenticator.is_ready();
-    tasks.spawn(probes::serve(probes, metrics, is_ready, stop.clone()));
+    let draining = shutdown.draining.clone();
+    let is_ready = move || !draining.is_cancelled() && authenticator.is_ready();
+    let _probes = AbortOnDropHandle::new(tokio::spawn(probes::serve(probes, is_ready)));
+
+    let mut tasks = Tasks::default();
     if let Some(refresher) = refresher {
-        let stop = stop.clone();
+        let stop = shutdown.stop.clone();
         tasks.spawn(async move {
             refresher.run(stop).await;
             Ok(())
         });
     }
-    tasks.spawn(server.serve(calls, stop.clone()));
-    // A listener that fails also stops the process.
-    let ended = stop.run_until_cancelled(tasks.join_next()).await.flatten();
-    stop.cancel();
-
-    info!(grace = ?config.shutdown_grace, "draining");
-    let drained = tokio::time::timeout(config.shutdown_grace, finish(tasks)).await;
-    if let Some(ended) = ended {
-        ended??;
-    }
-    drained.context("shutdown grace period ended with calls in flight")?
-}
-
-async fn finish(mut tasks: JoinSet<anyhow::Result<()>>) -> anyhow::Result<()> {
-    while let Some(ended) = tasks.join_next().await {
-        ended??;
-    }
-    Ok(())
+    let (draining, stop) = (shutdown.draining.clone(), shutdown.stop.clone());
+    tasks.spawn(server.serve(calls, draining, stop));
+    tasks.run(shutdown, config.shutdown.grace).await
 }
 
 async fn bind(key: &str, addr: std::net::SocketAddr) -> anyhow::Result<TcpListener> {

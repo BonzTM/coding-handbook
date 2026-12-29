@@ -10,7 +10,6 @@ mod openapi;
 mod probes;
 mod protect;
 mod server;
-mod source;
 mod widgets;
 
 use std::sync::Arc;

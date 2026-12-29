@@ -16,13 +16,16 @@ use ipnet::IpNet;
 use tracing::{Instrument, Span, field, info, info_span};
 use uuid::Uuid;
 
-use super::source::{Peer, client_address};
-use crate::{metrics::Metrics, telemetry};
+use crate::{metrics::Metrics, source::client_address, telemetry};
 
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 const MAX_REQUEST_ID_BYTES: usize = 64;
 // No response was sent. nginx logs the same status for this case.
 const CLIENT_CLOSED_REQUEST: u16 = 499;
+
+/// Address of the peer of a connection.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Peer(pub(crate) IpAddr);
 
 /// Address of the client, for audit records.
 #[derive(Debug, Clone, Copy)]

@@ -7,6 +7,7 @@
 mod auth;
 mod environment;
 mod parse;
+mod shutdown;
 mod telemetry;
 mod tls;
 
@@ -19,15 +20,18 @@ use std::{
 
 use anyhow::ensure;
 use clap::{CommandFactory, FromArgMatches, Parser};
+use ipnet::IpNet;
 
 pub(crate) use self::auth::trusted;
 use self::{auth::AuthArgs, parse::duration, tls::TlsArgs};
 pub use self::{
     auth::{AuthConfig, KeySource, TokenConfig},
     environment::Environment,
+    shutdown::ShutdownConfig,
     telemetry::{LogFormat, TelemetryConfig},
     tls::TlsConfig,
 };
+use crate::source::network;
 
 /// Command line of the service.
 #[derive(Debug, Parser)]
@@ -57,15 +61,18 @@ pub struct Cli {
     /// Serve the reflection API, which publishes the contract to any client.
     #[arg(long, env = "GRPC_REFLECTION", default_value_t = false)]
     grpc_reflection: bool,
+    /// Networks of the proxies in front, such as `10.0.0.0/8`. Audit records take
+    /// the client address from `X-Forwarded-For` only when one of them sent it.
+    #[arg(long, env = "HTTP_TRUSTED_PROXIES", value_delimiter = ',', value_parser = network)]
+    http_trusted_proxies: Vec<IpNet>,
     #[command(flatten)]
     tls: TlsArgs,
     #[command(flatten)]
     auth: AuthArgs,
     #[command(flatten)]
     telemetry: TelemetryConfig,
-    /// Time allowed for in-flight calls after the listener closes.
-    #[arg(long, env = "SHUTDOWN_GRACE", default_value = "15s", value_parser = duration)]
-    shutdown_grace: Duration,
+    #[command(flatten)]
+    shutdown: ShutdownConfig,
 }
 
 impl Cli {
@@ -95,8 +102,8 @@ pub struct Config {
     pub probe_addr: SocketAddr,
     /// Log and trace settings.
     pub telemetry: TelemetryConfig,
-    /// Time allowed for in-flight calls after the listener closes.
-    pub shutdown_grace: Duration,
+    /// Time budgets of a stop.
+    pub shutdown: ShutdownConfig,
 }
 
 /// gRPC server settings.
@@ -110,6 +117,8 @@ pub struct GrpcConfig {
     pub max_message_bytes: NonZeroUsize,
     /// Largest number of open connections.
     pub max_connections: NonZeroUsize,
+    /// Networks of the proxies in front.
+    pub trusted_proxies: Vec<IpNet>,
     /// Whether to serve the reflection API.
     pub reflection: bool,
     /// Transport security. `None` serves plaintext.
@@ -121,7 +130,7 @@ impl TryFrom<Cli> for Config {
 
     fn try_from(cli: Cli) -> anyhow::Result<Self> {
         ensure!(
-            cli.grpc_call_timeout < cli.shutdown_grace,
+            cli.grpc_call_timeout < cli.shutdown.grace,
             "GRPC_CALL_TIMEOUT must be shorter than SHUTDOWN_GRACE"
         );
         Ok(Self {
@@ -132,12 +141,13 @@ impl TryFrom<Cli> for Config {
                 call_timeout: cli.grpc_call_timeout,
                 max_message_bytes: cli.grpc_max_message_bytes,
                 max_connections: cli.grpc_max_connections,
+                trusted_proxies: cli.http_trusted_proxies,
                 reflection: cli.grpc_reflection,
                 tls: cli.tls.validate()?,
             },
             probe_addr: SocketAddr::new(cli.http_host, cli.http_port),
             telemetry: cli.telemetry,
-            shutdown_grace: cli.shutdown_grace,
+            shutdown: cli.shutdown,
         })
     }
 }

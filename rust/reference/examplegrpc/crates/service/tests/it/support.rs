@@ -17,7 +17,10 @@ use tokio::{net::TcpListener, sync::Notify, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
 
-use crate::issuer::{Issuer, refresh};
+use crate::{
+    issuer::{Issuer, refresh},
+    meters::Meters,
+};
 
 const LOCAL: [&str; 3] = [
     "--app-env=test",
@@ -37,7 +40,8 @@ impl Clock for FixedClock {
 /// Server listening on a loopback port.
 pub(crate) struct Running {
     pub(crate) addr: SocketAddr,
-    pub(crate) metrics: Metrics,
+    pub(crate) meters: Meters,
+    pub(crate) draining: CancellationToken,
     pub(crate) stop: CancellationToken,
     pub(crate) serving: JoinHandle<anyhow::Result<()>>,
 }
@@ -62,11 +66,12 @@ pub(crate) async fn start_with<S: WidgetStore>(
     if let Some(issuer) = issuer {
         config.auth = AuthConfig::Tokens(issuer.config.clone());
     }
-    let metrics = Metrics::default();
+    let meters = Meters::default();
+    let metrics = Metrics::new(&meters.meter());
     let widgets = WidgetService::new(store, Arc::new(FixedClock));
     let (authenticator, refresher) = Authenticator::new(&config.auth)?;
     let caller = Arc::new(authenticator);
-    let server = Server::new(&config.grpc, widgets, Arc::clone(&caller), metrics.clone()).await?;
+    let server = Server::new(&config.grpc, widgets, Arc::clone(&caller), metrics).await?;
     if refresher.is_some() {
         refresh(refresher);
         while !caller.is_ready() {
@@ -75,11 +80,12 @@ pub(crate) async fn start_with<S: WidgetStore>(
     }
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;
-    let stop = CancellationToken::new();
+    let (draining, stop) = (CancellationToken::new(), CancellationToken::new());
     Ok(Running {
         addr,
-        metrics,
-        serving: tokio::spawn(server.serve(listener, stop.clone())),
+        meters,
+        serving: tokio::spawn(server.serve(listener, draining.clone(), stop.clone())),
+        draining,
         stop,
     })
 }
@@ -90,6 +96,18 @@ pub(crate) async fn start_local<S: WidgetStore>(store: S, flags: &[&str]) -> Run
 }
 
 impl Running {
+    /// Returns one line for each series, such as `Service/Method NOT_FOUND: 1`.
+    pub(crate) fn call_counts(&self) -> Vec<String> {
+        let attributes = ["rpc.method", "rpc.status_code"];
+        self.meters.read("rpc.server.call.duration", &attributes)
+    }
+
+    /// Stops without a drain delay.
+    pub(crate) fn stop(&self) {
+        self.draining.cancel();
+        self.stop.cancel();
+    }
+
     pub(crate) async fn client(&self) -> WidgetServiceClient<Channel> {
         let url = format!("http://{}", self.addr);
         WidgetServiceClient::connect(url).await.unwrap()

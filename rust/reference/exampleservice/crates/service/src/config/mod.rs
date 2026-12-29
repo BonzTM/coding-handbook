@@ -33,6 +33,7 @@ pub use self::{
     shutdown::ShutdownConfig,
     telemetry::{LogFormat, TelemetryConfig},
 };
+use crate::source::network;
 
 /// Command line of the service.
 #[derive(Debug, Parser)]
@@ -199,15 +200,6 @@ pub struct HttpConfig {
         value_parser = network
     )]
     pub trusted_proxies: Vec<IpNet>,
-}
-
-/// Refuses a network of all addresses. Each caller could then choose its own.
-fn network(raw: &str) -> Result<IpNet, String> {
-    let network: IpNet = raw.trim().parse().map_err(|error| format!("{error}"))?;
-    if network.prefix_len() == 0 {
-        return Err("must not contain every address".to_owned());
-    }
-    Ok(network)
 }
 
 impl HttpConfig {

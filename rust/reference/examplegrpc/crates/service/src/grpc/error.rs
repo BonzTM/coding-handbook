@@ -19,7 +19,7 @@ pub(super) fn from_widget(failure: &WidgetError) -> Status {
 
 fn fault(failure: &WidgetError, code: Code, message: &str) -> Status {
     let source: &dyn std::error::Error = failure;
-    error!(error = source, "call failed");
+    error!(error_type = "storage", error = source, "call failed");
     Status::new(code, message)
 }
 

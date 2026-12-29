@@ -16,9 +16,13 @@ service WidgetService {
   // InvalidArgument on validation failure.
   rpc CreateWidget(CreateWidgetRequest) returns (CreateWidgetResponse);
   // GetWidget returns a widget by id, or NotFound.
-  rpc GetWidget(GetWidgetRequest) returns (GetWidgetResponse);
+  rpc GetWidget(GetWidgetRequest) returns (GetWidgetResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
   // ListWidgets returns a keyset-paginated page of widgets.
-  rpc ListWidgets(ListWidgetsRequest) returns (ListWidgetsResponse);
+  rpc ListWidgets(ListWidgetsRequest) returns (ListWidgetsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 }
 
 // Widget is the wire representation of a widget.

@@ -14,13 +14,12 @@ axum.workspace = true
 clap.workspace = true
 examplegrpc-api.workspace = true
 examplegrpc-core.workspace = true
+ipnet.workspace = true
 jiff.workspace = true
 jsonwebtoken.workspace = true
 opentelemetry.workspace = true
-opentelemetry-http.workspace = true
 opentelemetry-otlp.workspace = true
 opentelemetry_sdk.workspace = true
-prometheus-client.workspace = true
 prost.workspace = true
 prost-types.workspace = true
 reqwest.workspace = true
@@ -43,6 +42,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 axum = { workspace = true, features = ["json"] }
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
 rcgen.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util", "test-util"] }

@@ -2,12 +2,20 @@
 
 use std::net::IpAddr;
 
+use anyhow::ensure;
 use axum::http::HeaderMap;
 use ipnet::IpNet;
 
-/// Address of the peer of a connection.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Peer(pub(crate) IpAddr);
+/// Reads a network of trusted proxies.
+///
+/// # Errors
+///
+/// Refuses a network of all addresses. Each caller could then choose its own.
+pub(crate) fn network(raw: &str) -> anyhow::Result<IpNet> {
+    let network: IpNet = raw.trim().parse()?;
+    ensure!(network.prefix_len() > 0, "must not contain every address");
+    Ok(network)
+}
 
 /// Returns the address of the client.
 ///

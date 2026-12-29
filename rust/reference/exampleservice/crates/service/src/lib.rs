@@ -7,6 +7,7 @@ pub mod http;
 mod maintenance;
 pub mod metrics;
 mod shutdown;
+mod source;
 mod tasks;
 mod telemetry;
 

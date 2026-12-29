@@ -120,7 +120,7 @@ where
         event.record(&mut record);
         let level = event.metadata().level().as_str().to_ascii_lowercase();
         record.set("level", json!(level));
-        record.set("timestamp", json!(Timestamp::now()));
+        record.set("timestamp", json!(Timestamp::now().to_string()));
         if event.metadata().target() == AUDIT_TARGET {
             record.set("stream", json!("audit"));
         }

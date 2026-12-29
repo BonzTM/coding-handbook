@@ -177,10 +177,8 @@ async fn calls_that_time_out_are_still_counted() {
     // tonic reports its own timeout as CANCELLED, not DEADLINE_EXCEEDED.
     assert_eq!(status.code(), Code::Cancelled);
 
-    let labels = r#"{method="widget.v1.WidgetService/GetWidget",code="Cancelled"}"#;
-    let count = format!("rpc_server_call_duration_seconds_count{labels} 1");
-    let metrics = server.metrics.encode().unwrap();
-    assert!(metrics.contains(&count), "{metrics}");
+    let expected = "widget.v1.WidgetService/GetWidget CANCELLED: 1";
+    assert_eq!(server.call_counts(), [expected]);
 }
 
 #[tokio::test]
@@ -192,7 +190,7 @@ async fn stopping_waits_for_running_calls() {
     let call = tokio::spawn(async move { client.get_widget(get("w1")).await });
     timeout(PATIENCE, started.notified()).await.unwrap();
 
-    server.stop.cancel();
+    server.stop();
     tokio::task::yield_now().await;
     assert!(!server.serving.is_finished());
     release.notify_one();
@@ -219,7 +217,13 @@ async fn stopping_ends_open_health_watches() {
     let serving = updates.message().await.unwrap().unwrap();
     assert_eq!(serving.status, 1);
 
-    server.stop.cancel();
+    // During the drain delay, the server still answers calls.
+    server.draining.cancel();
+    let draining = updates.message().await.unwrap().unwrap();
+    assert_eq!(draining.status, 2);
+    let answer = server.client().await.get_widget(get("w1")).await;
+    assert_eq!(answer.unwrap_err().code(), Code::NotFound);
+    server.stop();
     timeout(PATIENCE, server.serving)
         .await
         .unwrap()
@@ -248,9 +252,7 @@ async fn undeclared_methods_share_one_label() {
         let call = client.unary(Request::new(get("w1")), path.parse().unwrap(), codec);
         assert_eq!(call.await.unwrap_err().code(), Code::Unauthenticated);
     }
-    let metrics = server.metrics.encode().unwrap();
-    assert!(!metrics.contains("Junk"), "{metrics}");
-    assert!(metrics.contains(r#"method="unknown""#), "{metrics}");
+    assert_eq!(server.call_counts(), ["unknown UNAUTHENTICATED: 2"]);
 }
 
 #[tokio::test]

@@ -1,7 +1,9 @@
 //! gRPC transport: decode, call the service, encode.
 
 mod admission;
+mod audit;
 mod authenticate;
+mod contract;
 mod error;
 mod observe;
 mod widgets;
@@ -9,7 +11,11 @@ mod widgets;
 use std::{any::Any, sync::Arc, time::Duration};
 
 use anyhow::Context;
-use axum::{body::Body, http::Response, middleware::from_fn_with_state};
+use axum::{
+    body::Body,
+    http::Response,
+    middleware::{from_fn, from_fn_with_state},
+};
 use examplegrpc_api::{DESCRIPTORS, widget_v1::widget_service_server::WidgetServiceServer};
 use examplegrpc_core::{WidgetService, WidgetStore};
 use tokio::{fs, net::TcpListener};
@@ -20,10 +26,11 @@ use tonic::{
     service::Routes,
     transport::{Certificate, Identity, ServerTlsConfig},
 };
+use tonic_health::ServingStatus;
 use tower_http::catch_panic::CatchPanicLayer;
 use tracing::warn;
 
-use self::{observe::Observer, widgets::WidgetGrpc};
+use self::{contract::Contract, observe::Observer, widgets::WidgetGrpc};
 use crate::{
     auth::Authenticator,
     config::{GrpcConfig, TlsConfig},
@@ -75,12 +82,23 @@ impl<S: WidgetStore> Server<S> {
         })
     }
 
-    /// Serves calls until `stop` is cancelled and running calls finish.
+    /// Serves calls until `stop` is cancelled and running calls finish. From
+    /// `draining` on, the health service reports `NOT_SERVING`.
     ///
     /// # Errors
     ///
     /// Fails when the TLS material is unusable or the listener breaks.
-    pub async fn serve(self, listener: TcpListener, stop: CancellationToken) -> anyhow::Result<()> {
+    pub async fn serve(
+        self,
+        listener: TcpListener,
+        draining: CancellationToken,
+        stop: CancellationToken,
+    ) -> anyhow::Result<()> {
+        let observer = Observer {
+            metrics: self.metrics,
+            contract: Arc::new(Contract::load()?),
+            trusted_proxies: self.config.trusted_proxies.clone().into(),
+        };
         let (mut health, health_service) = tonic_health::server::health_reporter();
         health.set_serving::<WidgetServer<S>>().await;
         let widgets = WidgetServer::new(WidgetGrpc::new(self.widgets))
@@ -94,15 +112,13 @@ impl<S: WidgetStore> Server<S> {
         }
         let routes = routes
             .into_axum_router()
+            .layer(from_fn(audit::record))
             .layer(from_fn_with_state(
                 self.authenticator,
                 authenticate::require_principal,
             ))
             .layer(CatchPanicLayer::custom(from_panic))
-            .layer(from_fn_with_state(
-                Observer::new(self.metrics)?,
-                observe::call,
-            ));
+            .layer(from_fn_with_state(observer, observe::call));
 
         let incoming = admission::admit(listener, self.config.max_connections.get());
         let mut server = tonic::transport::Server::builder()
@@ -115,8 +131,12 @@ impl<S: WidgetStore> Server<S> {
         server
             .add_routes(Routes::from(routes))
             .serve_with_incoming_shutdown(incoming, async move {
-                stop.cancelled().await;
+                draining.cancelled().await;
                 health.set_not_serving::<WidgetServer<S>>().await;
+                health
+                    .set_service_status("", ServingStatus::NotServing)
+                    .await;
+                stop.cancelled().await;
                 // Removing the entries ends every `Watch` stream. An open
                 // stream would hold its connection until the grace period ends.
                 for service in [<WidgetServer<S> as NamedService>::NAME, ""] {

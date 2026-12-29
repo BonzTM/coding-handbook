@@ -11,6 +11,7 @@ use axum::{
 use tonic::Status;
 use tracing::info;
 
+use super::audit;
 use crate::auth::Authenticator;
 
 /// Services that a load balancer or a developer calls without a token.
@@ -42,6 +43,7 @@ pub(super) async fn require_principal(
             next.run(request).await
         }
         Err(error) => {
+            audit::unauthenticated(&request);
             info!(error = &error as &dyn std::error::Error, "call rejected");
             Status::unauthenticated("a valid bearer token is required").into_http()
         }

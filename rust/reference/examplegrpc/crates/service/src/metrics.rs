@@ -1,66 +1,45 @@
-//! Prometheus metrics. The registry is owned by this value, never global.
+//! OpenTelemetry metrics. The names follow the semantic conventions.
 
-use std::{fmt, sync::Arc, time::Duration};
+use std::time::Duration;
 
-pub(crate) use prometheus_client::encoding::prometheus_text::CONTENT_TYPE;
-use prometheus_client::{
-    encoding::{EncodeLabelSet, prometheus_text},
-    metrics::{family::Family, histogram::Histogram},
-    registry::{Registry, Unit},
+use opentelemetry::{
+    KeyValue,
+    metrics::{Histogram, Meter},
 };
 
-// Spans 1 ms to 10 s, the default call timeout.
-const LATENCY_BUCKETS: [f64; 11] = [
-    0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 5.0, 10.0,
+// The SDK defaults suit milliseconds.
+const SECONDS: [f64; 14] = [
+    0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0,
 ];
-
-/// Labels of one call. Every value comes from a fixed set.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, EncodeLabelSet)]
-pub(crate) struct CallLabels {
-    pub(crate) method: String,
-    pub(crate) code: String,
-}
 
 /// Metrics recorded by the service.
 #[derive(Debug, Clone)]
 pub struct Metrics {
-    registry: Arc<Registry>,
-    calls: Family<CallLabels, Histogram, fn() -> Histogram>,
-}
-
-impl Default for Metrics {
-    fn default() -> Self {
-        let latency: fn() -> Histogram = || Histogram::new(LATENCY_BUCKETS);
-        let calls = Family::new_with_constructor(latency);
-        let mut registry = Registry::default();
-        registry.register_with_unit(
-            "rpc_server_call_duration",
-            "Time to complete a call",
-            Unit::Seconds,
-            calls.clone(),
-        );
-        Self {
-            registry: Arc::new(registry),
-            calls,
-        }
-    }
+    calls: Histogram<f64>,
 }
 
 impl Metrics {
-    pub(crate) fn record_call(&self, labels: &CallLabels, elapsed: Duration) {
-        self.calls
-            .get_or_create(labels)
-            .observe(elapsed.as_secs_f64());
+    /// Creates the instruments.
+    #[must_use]
+    pub fn new(meter: &Meter) -> Self {
+        Self {
+            calls: meter
+                .f64_histogram("rpc.server.call.duration")
+                .with_description("Duration of incoming calls")
+                .with_unit("s")
+                .with_boundaries(SECONDS.to_vec())
+                .build(),
+        }
     }
 
-    /// Renders the metrics in the Prometheus text format.
-    ///
-    /// # Errors
-    ///
-    /// Fails when a metric cannot be formatted.
-    pub fn encode(&self) -> Result<String, fmt::Error> {
-        let mut text = String::new();
-        prometheus_text::encode(&mut text, &self.registry)?;
-        Ok(text)
+    /// Records one call. The method comes from the contract, never from the
+    /// path of a request.
+    pub(crate) fn record_call(&self, method: &str, status: &'static str, elapsed: Duration) {
+        let attributes = [
+            KeyValue::new("rpc.system.name", "grpc"),
+            KeyValue::new("rpc.method", method.to_owned()),
+            KeyValue::new("rpc.status_code", status),
+        ];
+        self.calls.record(elapsed.as_secs_f64(), &attributes);
     }
 }
