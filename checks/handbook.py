@@ -4,19 +4,20 @@ import json
 import logging
 import re
 import subprocess
-import tomllib
+from collections.abc import Iterable
 from pathlib import Path
-from urllib.parse import unquote
 
-GATES = {
-    "golang": "make verify",
-    "python": "make verify",
-    "csharp": "pwsh ./verify.ps1",
-    "typescript": "npm run verify",
-}
+from checks.gates import check_copies, check_gate, check_pins
+from checks.languages import LANGUAGES, Language
+from checks.links import check_links, prose
+from checks.versions import check_versions
+from checks.workflows import check_ci_gate, check_matrix, check_workflow, workflows
 
+DOMAINS = {*LANGUAGES, "game-design", "godot", "platform"}
+SUPPORT_FOLDERS = {"checks"}
 PLATFORM_INDEXES = ("decisions", "fixtures")
 FIXTURE_COPIES = "platform-fixtures"
+ROUTES = "| Change Type | Start Here | Also Update | Verify Or Confirm |"
 
 
 def projects(domain: Path) -> list[Path]:
@@ -28,70 +29,52 @@ def projects(domain: Path) -> list[Path]:
     return folders
 
 
+def suite_packages(domain: Path, language: Language) -> list[Path]:
+    """Find the reference packages that contain integration tests."""
+    suite = language.suite
+    if suite is None:
+        return []
+    return [
+        folder
+        for folder in projects(domain)
+        if any(suite.text in file.read_text(encoding="utf-8") for file in folder.glob(suite.glob))
+    ]
+
+
 def inventory(root: Path) -> set[Path]:
     output = subprocess.check_output(
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],  # noqa: S607 -- use the workstation Git installation
         cwd=root,
         timeout=20,
     )
-    return {root / entry for entry in output.decode().split("\0") if entry}
+    files = {root / entry for entry in output.decode().split("\0") if entry}
+    if missing := sorted(p for p in files if not p.is_file()):
+        raise ValueError(f"missing files: {missing}")
+    return files
 
 
-def prose(page: Path) -> str:
-    return re.sub(r"(?ms)^[ ]{0,3}```.*?^[ ]{0,3}```[^\n]*", "", page.read_text(encoding="utf-8"))
+def unknown_documents(row: str, domain: Path) -> list[str]:
+    """Find handbook documents that a row names in code style but that do not exist."""
+    named = re.findall(r"`([\w-]+)/([\w./-]+\.md)`", row)
+    return [
+        f"{folder}/{name}"
+        for folder, name in named
+        if (domain / folder).is_dir() and not (domain / folder / name).is_file()
+    ]
 
 
-def anchors(page: Path) -> set[str]:
-    titles = re.findall(r"(?m)^#{1,6} +(.+)$", prose(page))
-    return {re.sub(r"[^\w -]", "", title.lower()).strip().replace(" ", "-") for title in titles}
-
-
-def destination(page: Path, path: str) -> Path:
-    if page.parent.name == "templates" and path.startswith(("<HANDBOOK_URL>", "<handbook-url>")):
-        return page.parent.parent / path.partition("/")[2]
-    if not path:
-        return page
-    if page.parent.name == "templates" and page.name.startswith("project-"):
-        if path in {"AGENTS.md", ".github/CODEOWNERS"}:
-            return (
-                page.parent
-                / {"AGENTS.md": "project-agents.md", ".github/CODEOWNERS": "codeowners.md"}[path]
-            )
-        if path == "decisions/":
-            return page.parent.parent / "decisions"
-    return (page.parent / path).resolve()
-
-
-def check_links(root: Path, files: set[Path]) -> list[str]:
-    errors: list[str] = []
-    directories = {parent for file in files for parent in file.parents}
-    targets = files | directories
-    for page in sorted(p for p in files if p.suffix == ".md"):
-        for link in re.findall(r"\]\(([^\s)]+)\)", prose(page)):
-            if re.match(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|//)", link):
-                continue
-            path, _, anchor = unquote(link).partition("#")
-            target = destination(page, path)
-            if target not in targets or not target.is_relative_to(root):
-                errors.append(f"{page.relative_to(root)} missing target {link}")
-            elif anchor and target.suffix == ".md" and anchor not in anchors(target):
-                errors.append(f"{page.relative_to(root)} missing heading {link}")
-    return errors
-
-
-def check_routes(text: str) -> list[str]:
+def check_routes(text: str, domain: Path | None = None) -> list[str]:
     section = text.partition("## Change Routing\n")[2].split("\n## ", 1)[0]
     rows = [line for line in section.splitlines() if line.startswith("|")]
-    header = "| Change Type | Start Here | Also Update | Verify Or Confirm |"
-    if not rows[2:] or rows[0] != header:
+    if not rows[2:] or rows[0] != ROUTES:
         return ["missing change routing table"]
     errors: list[str] = []
     for row in rows[2:]:
         cells = re.split(r"(?<!\\)\|", row.strip("|"))
-        if len(cells) != len(header.strip("|").split("|")) or not all(
-            cell.strip() for cell in cells
-        ):
+        if len(cells) != len(ROUTES.strip("|").split("|")) or not all(map(str.strip, cells)):
             errors.append(f"invalid routing row {row}")
+        if domain:
+            errors.extend(f"route names missing {name}" for name in unknown_documents(row, domain))
     return errors
 
 
@@ -109,62 +92,6 @@ def check_indexes(domain: Path, files: set[Path]) -> list[str]:
     return errors
 
 
-def verify_makefile(source: Path, language: str) -> None:
-    makefile = (source / "Makefile").read_text()
-    target = re.search(r"^verify: ([^#\n]+)", makefile, re.MULTILINE)
-    stages = target[1].split() if target else []
-    required = {
-        "python": "lock-check sync format-check lint imports types test audit",
-        "golang": "tidy-check fmt-check lint vet test race vuln build",
-    }[language].split()
-    if [stage for stage in stages if stage in required] != required:
-        raise ValueError(f"{source} missing or reordered verify stages")
-    if language == "python":
-        tool = tomllib.loads((source / "pyproject.toml").read_text())["tool"]
-        if not tool["importlinter"]["contracts"] or "\tuv run lint-imports" not in makefile:
-            raise ValueError(f"{source} missing import contracts")
-
-
-def verify_typescript(templates: Path, folder: Path) -> None:
-    starter = json.loads((templates / "package.json.txt").read_text())
-    actual = json.loads((folder / "package.json").read_text())
-    for key in ("verify", "lint"):
-        if actual["scripts"][key] != starter["scripts"][key]:
-            raise ValueError(f"{folder} {key} differs from template")
-    if "node check-imports.mjs" not in actual["scripts"]["lint"]:
-        raise ValueError(f"{folder} import check missing")
-    for key in ("typescript", "typescript-eslint"):
-        if starter["devDependencies"][key] != actual["devDependencies"][key]:
-            raise ValueError(f"{folder} {key} differs from template")
-    for key in ("zod", "fastify"):
-        if (
-            key in actual["dependencies"]
-            and starter["dependencies"][key] != actual["dependencies"][key]
-        ):
-            raise ValueError(f"{folder} {key} differs from template")
-    same_file(folder, templates, "check-imports.mjs")
-    same_file(folder, templates, ".nvmrc")
-
-
-def verify_project(domain: Path, folder: Path) -> None:
-    name = domain.name
-    templates = domain / "templates"
-    if name in ("golang", "python"):
-        for source in (templates, folder):
-            verify_makefile(source, name)
-    if name == "typescript":
-        verify_typescript(templates, folder)
-    if name == "csharp":
-        same_file(folder, templates, "verify.ps1")
-        if list(folder.glob("src/*/*.Api.csproj")):
-            same_file(folder, templates, "ApiBoundary.targets")
-
-
-def same_file(folder: Path, templates: Path, name: str) -> None:
-    if (folder / name).read_bytes() != (templates / name).read_bytes():
-        raise ValueError(f"{folder / name} differs from the template")
-
-
 def check_fixtures(root: Path, files: set[Path]) -> list[str]:
     originals = root / "platform/fixtures"
     errors: list[str] = []
@@ -177,34 +104,90 @@ def check_fixtures(root: Path, files: set[Path]) -> list[str]:
     return errors
 
 
+def check_domain(root: Path, domain: Path, files: set[Path]) -> list[str]:
+    if domain / "AGENTS.md" not in files:
+        return ["has no AGENTS.md"]
+    errors = [
+        f"{page} does not list it"
+        for page, entry in (("AGENTS.md", f"{domain.name}/AGENTS.md"), ("README.md", domain.name))
+        if f"`{entry}" not in prose(root / page)
+    ]
+    errors.extend(check_routes(prose(domain / "AGENTS.md"), domain))
+    return [*errors, *check_indexes(domain, files)]
+
+
+def check_domains(root: Path, files: set[Path]) -> list[str]:
+    folders = {
+        p.parent for p in files if p.parent.parent == root and p.name in {"README.md", "AGENTS.md"}
+    }
+    folders |= {root / name for name in DOMAINS}
+    return [
+        f"{domain.name}: {error}"
+        for domain in sorted(folders)
+        if domain.name not in SUPPORT_FOLDERS
+        for error in check_domain(root, domain, files)
+    ]
+
+
+def check_language(domain: Path, language: Language) -> list[str]:
+    templates = domain / "templates"
+    ci = (templates / "github-workflows-ci.yml").read_text(encoding="utf-8")
+    errors = [
+        f"{domain.name} CI template {error}"
+        for error in check_ci_gate(ci, language.ci_gate or language.gate)
+    ]
+    if language.gate not in prose(domain / "AGENTS.md"):
+        errors.append(f"{domain.name}/AGENTS.md does not document {language.gate}")
+    errors.extend(check_gate(templates, language))
+    for folder in projects(domain):
+        errors.extend(check_gate(folder, language))
+        errors.extend(check_copies(templates, folder, language.copies))
+        if language.manifest:
+            errors.extend(check_pins(templates, folder, language.manifest))
+    return errors
+
+
+def check_workflows(root: Path, files: set[Path]) -> list[str]:
+    errors = [
+        f"{file.relative_to(root)} {error}"
+        for file in workflows(root, files)
+        for error in check_workflow(file.read_text(encoding="utf-8"))
+    ]
+    text = (root / ".github/workflows/verify.yml").read_text(encoding="utf-8")
+    suites = [name for name, language in LANGUAGES.items() if suite_packages(root / name, language)]
+    gate = "./verify ${{ matrix.language }}"
+    problems = [
+        *check_matrix(text, "references", gate, list(LANGUAGES)),
+        *check_matrix(text, "integration", f"{gate} --integration", suites),
+    ]
+    return [*errors, *(f"verify.yml {problem}" for problem in problems)]
+
+
+def check_renovate(root: Path, languages: Iterable[str]) -> list[str]:
+    """Each language needs a group, or its template and reference pins move separately."""
+    rules = json.loads((root / "renovate.json").read_text(encoding="utf-8"))["packageRules"]
+    grouped = {name for rule in rules for name in rule.get("matchFileNames", [])}
+    return [
+        f"renovate.json has no group for {name}/**"
+        for name in languages
+        if f"{name}/**" not in grouped
+    ]
+
+
 def verify_docs(root: Path) -> None:
     files = inventory(root)
-    missing = sorted(p for p in files if not p.is_file())
-    if missing:
-        raise ValueError(f"missing files: {missing}")
-    errors = [*check_links(root, files), *check_fixtures(root, files)]
-    domains = {p.parent for p in files if p.name == "AGENTS.md" and p.parent.parent == root}
-    required = {*GATES, "game-design", "godot", "platform"}
-    if missing_domains := required.difference(folder.name for folder in domains):
-        raise ValueError(f"Missing domain instructions {sorted(missing_domains)}")
-    for domain in sorted(domains):
-        if f"{domain.name}/AGENTS.md" not in prose(root / "AGENTS.md"):
-            errors.append(f"Missing root routing for {domain.name}")
-        instructions = prose(domain / "AGENTS.md")
-        errors.extend(f"{domain.name}: {error}" for error in check_routes(instructions))
-        errors.extend(check_indexes(domain, files))
-    for name, gate in GATES.items():
-        domain = root / name
-        workflow = prose(domain / "templates/github-workflows-ci.yml")
-        command = "./verify.ps1" if name == "csharp" else gate
-        if gate not in prose(domain / "AGENTS.md") or not re.search(
-            rf"^ +[- ]*run: {re.escape(command)} *(?:#.*)?$", workflow, re.MULTILINE
-        ):
-            errors.append(f"{name} must document and run {gate}")
-        for folder in projects(domain):
-            verify_project(domain, folder)
+    errors = [
+        *check_links(root, files),
+        *check_fixtures(root, files),
+        *check_domains(root, files),
+        *check_workflows(root, files),
+        *check_renovate(root, LANGUAGES),
+        *check_versions(root, files),
+    ]
+    for name, language in LANGUAGES.items():
+        errors.extend(check_language(root / name, language))
     if errors:
-        raise ValueError("\n".join(errors))
+        raise ValueError(f"{len(errors)} problems\n" + "\n".join(errors).replace(f"{root}/", ""))
     logging.info(
         "Verified %d Markdown files and reference contracts", sum(p.suffix == ".md" for p in files)
     )
