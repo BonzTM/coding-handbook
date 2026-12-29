@@ -80,6 +80,30 @@
       "matchStrings": ["required-version = \"(?<currentValue>[^\"]+)\""],
       "depNameTemplate": "uv",
       "datasourceTemplate": "pypi"
+    },
+    {
+      "customType": "regex",
+      "description": "uv_build range in the starter manifest. The pep621 manager finds only the one in the reference.",
+      "managerFilePatterns": ["/(^|/)templates/pyproject\\.toml$/"],
+      "matchStrings": ["\"uv_build(?<currentValue>[^\"]+)\""],
+      "depNameTemplate": "uv_build",
+      "packageNameTemplate": "uv-build",
+      "datasourceTemplate": "pypi"
+    },
+    {
+      "customType": "regex",
+      "description": "pip-audit version that the Python Makefile runs",
+      "managerFilePatterns": ["/^python/.+/Makefile$/"],
+      "matchStrings": ["PIP_AUDIT_VERSION := (?<currentValue>[\\d.]+)"],
+      "depNameTemplate": "pip-audit",
+      "datasourceTemplate": "pypi"
+    },
+    {
+      "customType": "regex",
+      "description": "Image that a workflow names in an environment variable",
+      "managerFilePatterns": ["/(^|/)templates/github-workflows-.+\\.ya?ml$/"],
+      "matchStrings": ["\\n +[A-Z_]+: (?<depName>[a-z][\\w./-]*):(?<currentValue>v?\\d[\\w.-]*)@(?<currentDigest>sha256:[a-f0-9]+)"],
+      "datasourceTemplate": "docker"
     }
   ]
 }

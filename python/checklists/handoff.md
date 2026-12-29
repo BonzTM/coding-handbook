@@ -45,8 +45,8 @@ The handoff is complete only when the incoming owner performs these unaided from
 uv lock --check
 uv sync --frozen
 make verify
-uv run --with pip-audit pip-audit
-uv run pytest -m integration
+make audit
+make test-integration
 # Run the project's staging deploy and rollback dry-run commands.
 ```
 

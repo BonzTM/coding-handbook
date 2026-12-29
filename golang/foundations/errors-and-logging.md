@@ -1,56 +1,52 @@
-# Errors and Logging
+# Errors And Logging
 
-Error semantics and structured logging rules that keep failures actionable instead of noisy.
+How an error travels from its cause to the client and to the log. Log field names are in the [operations contract](../../platform/operations.md#logs). Client error codes are in the [HTTP contract](../../platform/http-contract.md#errors).
 
 ## Default Approach
 
-### Error Semantics
+### Return Errors
 
-- Wrap with `fmt.Errorf("...: %w", err)` when callers should still be able to inspect the underlying failure.
-- Use `errors.Is` for sentinel matching and `errors.As` for typed errors.
-- Preserve opaque boundaries where implementation details should stay private.
-- Add context at package or subsystem boundaries, not mechanically at every stack frame.
+- Add context where it helps: `fmt.Errorf("create widget: %w", err)`. Do not wrap at every return.
+- `%w` makes the inner error part of your API. In a public library, use `%v` when callers must not depend on it.
+- Compare with `errors.Is`. Get a typed error with `errors.AsType[*T](err)`. Never compare text.
+- An adapter translates the errors of its library into errors of `internal/core`. No other package sees a driver error.
 
-### Panic And Recover
+| Kind | Use |
+|---|---|
+| sentinel, such as `core.ErrNotFound` | the caller decides on one condition |
+| type, such as `*core.ValidationError` | the caller needs data |
+| wrapped error without a kind | the caller only needs to know that it failed |
 
-- Libraries and internal packages never panic on expected failures — bad input, missing rows, dependency errors are all returned errors.
-- `panic` is reserved for programmer error and provably impossible states: a violated invariant a constructor already guaranteed, an unreachable branch. Init-time invariant violations (`regexp.MustCompile` on a constant pattern, malformed embedded assets) may also panic — the process should not start wrong.
-- `recover` belongs only at process or request boundaries. The sanctioned place is the recovery middleware, which logs the panic and maps it to an opaque 500 (see [../reference/exampleservice/](../reference/exampleservice/) `internal/api/http/middleware.go`).
-- Never use `panic`/`recover` as control flow — not for early exit from deep recursion, not as a substitute for returning an error.
+### Map Errors Once
 
-### Error Categories
+The transport has one function that turns an error into a status and a code: [problem.go](../reference/exampleservice/internal/api/http/problem.go) for HTTP and [errors.go](../reference/examplegrpc/internal/api/grpc/errors.go) for gRPC.
 
-| Kind | Use for | Example handling |
-|---|---|---|
-| opaque internal error | callers only need success or failure | log and map to generic transport error |
-| sentinel error | caller branches on a stable condition | `errors.Is(err, ErrNotFound)` |
-| typed error | caller needs structured data | validation or policy errors with fields |
-| transport mapping error | HTTP/gRPC status mapping | convert from domain error to `404`, `409`, `codes.InvalidArgument`, etc. |
+- An unknown error is a 500 with fixed text. The detail goes to the log.
+- A deadline of the server is a 504. A client that left is not an error of the server.
+- An unavailable dependency is a 503.
 
-### Structured Logging
+### Log Errors Once
 
-- Use `log/slog` as the default logger.
-- Prefer JSON logs in production and text logs locally.
-- Inject a logger into services and adapters; do not hide it behind global state in reusable packages.
-- Standard fields should usually include `service`, `operation`, and correlation data such as `request_id` or `trace_id` when available.
+- Log an error where it is handled: the transport for a request, the consumer for a message, `run` for the process.
+- A function that returns an error does not log it.
+- Use `telemetry.ErrorAttrs(err)`. It gives the innermost type, so an operator can group records by cause.
+- Use the levels in this way: `error` for a failure that needs a person, `warn` for a failure that the process handled, `info` for an event of the lifecycle or an access record.
 
-## Log Placement Rules
+### Panic
 
-- Handlers and RPC methods log request lifecycle, status, and latency.
-- Background workers log lifecycle and actionable failures.
-- Repositories and external clients log retries, dependency failures, and unusual latency when that information helps operators.
-- Libraries should not spam logs; they return errors and let the application decide.
+- Panic only for a defect of the program, such as an impossible branch or an invalid constant pattern.
+- Recover at the boundary of a unit of work, log the stack, and fail that unit only.
+- In HTTP, panic again with `http.ErrAbortHandler` after the headers went out. The client then sees a broken response and not a complete one.
 
 ## Common Mistakes And Forbidden Patterns
 
-- Comparing error strings.
-- Logging the same error at every layer.
-- Logging secrets, tokens, full auth headers, or raw user payloads by default.
-- Replacing structured attributes with preformatted strings everywhere.
-- Using `panic` for expected runtime failures.
+- An error in the log of three layers.
+- A secret, a token, a query string or a body in a log or in an error.
+- `_ = f()` without a reason.
+- `fmt.Print` or the `log` package.
+- A message with values in the text. Search and grouping then fail.
 
 ## Verification And Proof
 
-- Unit or integration tests should prove that important errors remain matchable with `errors.Is` or `errors.As`.
-- Review one successful and one failing request path to ensure logs contain stable fields and no sensitive data.
-- Search the repo for `fmt.Print`, `log.Print`, and ad hoc logging paths before calling the logging shape consistent.
+- A table test covers each domain error: status, code and exactly one log record.
+- A test with an internal error searches the response for its text and does not find it.

@@ -1,49 +1,47 @@
 # Configuration
 
-Configuration loading and validation rules for repos that should fail early instead of drifting into bad runtime state.
+Typed settings that stop the start when they are wrong.
 
 ## Default Approach
 
-Construct one `pydantic_settings.BaseSettings` graph in the composition root. Environment variables are the service contract; validated settings are passed explicitly. Pydantic Settings defines the supported source model and precedence in its [official documentation](https://docs.pydantic.dev/latest/concepts/pydantic_settings/).
+[Platform operations](../../platform/operations.md#configuration-names) owns the names and the production defaults. `src/<app>/config.py` owns one `pydantic_settings.BaseSettings` class. `main()` loads it once and passes values explicitly.
 
-### Config Shape
+### Shape
 
-- Group related settings in nested models or focused settings classes.
-- Use typed URLs, durations, enums, and bounded numeric fields rather than raw strings.
-- Use `SecretStr` for secrets so normal display and representation do not reveal the value; unwrap only at the client-construction boundary.
-- Give environment keys one documented naming convention and explicit nested delimiter when nested models are used.
-- Load once before listeners, workers, engines, or clients start. Catch the single Pydantic validation failure only to render an actionable startup error; preserve all field errors rather than reporting the first.
+- Use bounded numbers, typed URLs and literals. Put the unit in the name: `request_timeout_seconds`.
+- Use `SecretStr` for a secret. Reveal it only where the client is built.
+- Group settings in a nested model when they belong to one component and the flat list is hard to read. Set one `env_nested_delimiter` and document it.
+- Check rules between fields in a validator, for example "authentication off needs a development environment" and "the database URL needs `sslmode=verify-full` outside development".
+- Give a migration its own small class. `DatabaseSettings` needs only `DATABASE_URL`, so the Job needs no other secret.
 
-`.env` loading is local-development convenience only. Production receives environment variables or mounted secret files from the platform. Real `.env` files never enter source control.
+### Sources
 
-### Source And Precedence Policy
+- The process environment is the only source. The platform injects it.
+- The code never reads a `.env` file. `make run` passes one with `uv run --env-file`. Tests therefore cannot pick up local values, and `OTEL_*` variables reach the SDK.
+- Tests construct `Settings(...)` directly.
+- Another source, such as a mounted file or a remote store, needs an ADR that states the precedence and what happens when it is unavailable.
 
-Constructor overrides are for tests, environment variables are the deployment source, `.env` is local-only, and code defaults are safe non-secret defaults. Do not add another source without an ADR defining precedence and failure behavior. Never read `os.environ` outside settings construction.
+### Failure
+
+Catch `ValidationError` in `main()` and print every failed key with its reason, but no value. Pydantic's own text contains the input values, which include secrets. See `describe_errors()` in [the reference](../reference/exampleservice/src/exampleservice/config.py).
 
 ### Feature Flags
 
-The default flag is a static typed boolean or enum on settings, validated at startup and changed by redeploy. Every flag has an owner, safe default, rollout purpose, and tracked removal date; delete the flag and dead branch after rollout.
-
-A dynamic flag service is an external dependency. Adopt one only for targeting, percentage rollout, or a kill switch that cannot tolerate restart, through [framework selection](../decisions/framework-selection.md). Callers still use a typed accessor with a last-known-safe fallback; vendor values do not flow through core as untyped lookups.
-
-### Documentation Expectations
-
-Every supported key, purpose, required/default status, secret classification, and example value appears in `.env.example` and operator documentation. Adding a key follows [the config recipe](../recipes/add-config-key.md); documentation and deployment manifests change in the same PR.
+A flag is a typed setting with an owner, a safe default and a removal date. Change it with a deploy. Delete the flag and the unused branch after the rollout. A flag service is worth its cost only for targeting, a percentage rollout or a switch that cannot wait for a restart. It needs an ADR and a typed accessor with a last-known-safe value.
 
 ## Common Mistakes And Forbidden Patterns
 
-- Scattered `os.getenv` or `os.environ` reads in handlers, repositories, clients, or workers.
-- Lazy validation at first use, partial settings construction, or fallback after malformed required input.
-- Secrets in source, `.env.example`, defaults, exception text, logs, or model dumps.
-- Treating `.env` as a production secret store.
-- Raw string feature-flag lookups or flags with no removal owner.
-- Multiple configuration sources with undocumented precedence.
+- `os.environ` in any other module.
+- A default for a required secret, or a fallback after a malformed value.
+- A setting that is missing from `.env.example`, the README table or the manifest.
+- A flag with no removal date.
 
 ## Verification And Proof
 
 ```bash
-uv run pytest tests/test_config.py
-make verify
+uv run pytest tests/unit/test_config.py
 ```
 
-Tests cover valid loading, every required-key omission, malformed values, nested environment mapping, precedence, secret redaction, and aggregated startup diagnostics. Review `.env.example`, deployment configuration, and operator docs with every settings change.
+Test each missing key, a bad value, the rules between fields, and that no message contains a secret.
+
+Related: [add config key](../recipes/add-config-key.md).

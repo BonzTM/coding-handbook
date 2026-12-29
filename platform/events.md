@@ -30,14 +30,17 @@ Use [CloudEvents 1.0](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevent
 ### Publish
 
 - Write the event to an outbox table in the same transaction as the state change.
-- A relay publishes the outbox rows. Two relays must not claim the same row.
+- Lock the row of the entity before you insert the event. The outbox order then matches the order of the changes.
+- One relay publishes at a time. It takes an advisory lock and reads the rows in order. Two relays with `SKIP LOCKED` can publish a later event of a `subject` first.
+- The relay may publish inside its transaction. This is the only exception to "no network call in a transaction": no request waits for its lock, and each batch has a time limit.
+- If the broker answers but refuses one row five times, move the row to the dead letters and alert. Otherwise it blocks every row behind it.
 - Delivery is at least once. A relay can publish a row twice after a crash.
 
 ### Consume
 
 1. Parse the envelope.
 2. Start a transaction.
-3. Insert `source` and `id` into the inbox. If the row exists, commit and acknowledge.
+3. Insert the consumer name, `source` and `id` into the inbox. If the row exists, commit and acknowledge. Without the consumer name, the second consumer in one database loses the event.
 4. Apply the change in the same transaction.
 5. Commit.
 6. Acknowledge.
@@ -78,6 +81,7 @@ Take the broker from the specification. If the specification is silent, use NATS
 
 - A strict parser that rejects an added property.
 - An inbox insert in a different transaction from the change.
+- An inbox key without the consumer name.
 - An acknowledgement after a failed dead-letter write.
 - A storage error that is retried forever because every storage error counts as an outage. One bad event then stops the consumer.
 - A per-attempt timeout that requeues without a limit.
@@ -88,6 +92,8 @@ Take the broker from the specification. If the specification is silent, use NATS
 
 - Parse [the event fixture](fixtures/README.md), then parse it again with one unknown property.
 - Deliver the same event twice. Confirm one effect.
+- Deliver one event to two consumers that share a database. Confirm that both apply it.
+- Let the broker refuse one outbox row. Confirm that later rows are published.
 - Fail the first attempt. Confirm that the second attempt applies the change.
 - Fail the dead-letter write. Confirm that the message is delivered again.
 - Stop the database for longer than the retry schedule while messages arrive. Confirm no dead letters, and that every message is processed after the restart.

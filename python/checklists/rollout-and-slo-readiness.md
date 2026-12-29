@@ -17,17 +17,17 @@ Gate for putting a verified artifact in front of traffic without breaching its s
 - [ ] Versioned dashboards show SLI burn, traffic, latency, error classes, loop lag, task/queue/pool saturation, dependencies, memory, and deploy markers as relevant.
 - [ ] Multi-window symptom burn alerts cover new behavior; fast burn pages and slow burn tickets.
 - [ ] Error budget has room, or its owner explicitly approves the risk and recovery action.
-- [ ] New metric labels have a finite inventory and contain no request/user/tenant/message/raw-path/PII values.
+- [ ] New metric attributes have a small fixed set of values.
 - [ ] Runbook covers deploy, rollback, scale, drain, migrations, dependency failure, and the new alerts.
 
 ## Rollout
 
 - [ ] Shift progressively—canary or single replica, then bounded percentage/instance stages; never all replicas at once.
 - [ ] Abort criteria are written before traffic moves and use SLO burn, error/latency, saturation, or correctness thresholds with exact windows.
-- [ ] `/readyz` gates each stage and turns false before termination; `/livez` remains local.
-- [ ] App/Uvicorn graceful timeout plus propagation/preStop/headroom remains below platform termination grace.
+- [ ] `/readyz` gates each stage.
+- [ ] The three shutdown settings add up to less than the termination grace.
 - [ ] Old and new versions run concurrently long enough to prove contract/schema compatibility.
-- [ ] Migration, HTTPX/SQLAlchemy pool, semaphore/queue, and replica scaling remain within downstream capacity.
+- [ ] Migration, httpx2/SQLAlchemy pool, semaphore/queue, and replica scaling remain within downstream capacity.
 
 ## Post-Rollout
 
@@ -40,7 +40,7 @@ Gate for putting a verified artifact in front of traffic without breaching its s
 
 ```bash
 make verify
-uv run pytest -m integration
+make test-integration
 # Run the project's immutable-image inspect, canary smoke, and rollback dry-run commands.
 ```
 

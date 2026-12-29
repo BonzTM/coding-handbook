@@ -1,74 +1,63 @@
-<!-- Copy to README.md. Replace every <placeholder>; delete non-applicable shape rows. -->
+<!-- Copy to README.md. Replace every <placeholder>. Delete rows that do not apply. -->
 
 # <project-name>
 
 <one-line statement of purpose and consumers.>
 
-## Project Shape
-
 - **Shape:** <service | worker | CLI | library>
-- **Entrypoint:** `src/<app>/__main__.py`
-- **Distribution/import package:** `<distribution-name>` / `<app>`
-- **Python:** `>=3.11`; development pin in `.python-version`
+- **Distribution and import package:** `<distribution-name>` / `<app>`
 - **Runtime surface:** <HTTP :8080 | queue consumer | CLI | importable library>
 
 ## Quickstart
 
 ```bash
-git clone https://github.com/<org>/<repo>.git
-cd <repo>
-cp .env.example .env
-uv sync --frozen
-make verify
-uv run <app>
+docker compose up --wait
+curl --fail http://127.0.0.1:8080/readyz
 ```
 
-`make verify` is the single gate. See [AGENTS.md](AGENTS.md) for routing and invariants.
+To run from source:
+
+```bash
+cp .env.example .env
+docker compose up --wait postgres
+uv run --env-file .env alembic upgrade head
+make run
+```
+
+`make verify` is the gate. `make test-integration` needs Docker. See [AGENTS.md](AGENTS.md) for routing.
 
 ## Configuration
 
-Settings are loaded once with pydantic-settings and validated before resources/listeners open. Update this table, `.env.example`, and deployment configuration together.
+Settings come from the process environment and stop the start when they are invalid. Change this table, `.env.example` and `k8s/` together.
 
-| Key | Type | Required | Default | Secret | Description |
-|---|---|---|---|---|---|
-| `APP_ENV` | enum | no | `local` | no | Runtime environment name. |
-| `LOG_LEVEL` | enum | no | `INFO` | no | Process log threshold. |
-| `LOG_JSON` | bool | no | `false` | no | JSON service logs when true. |
-| `HTTP_HOST` | string | no | `127.0.0.1` | no | Bind host; deployments use `0.0.0.0`. |
-| `HTTP_PORT` | int | no | `8080` | no | HTTP port. |
-| `DATABASE_URL` | URL | yes | — | yes | SQLAlchemy async PostgreSQL URL. |
-| `<KEY>` | `<type>` | `<yes/no>` | `<default>` | `<yes/no>` | `<purpose and failure mode>` |
+| Key | Required | Default | Secret | Description |
+|---|---|---|---|---|
+| `APP_ENV` | no | `production` | no | only `development` and `test` relax a security rule |
+| `LOG_LEVEL` | no | `info` | no | `debug`, `info`, `warn` or `error` |
+| `HTTP_HOST`, `HTTP_PORT` | no | `127.0.0.1`, `8080` | no | containers set the host to `0.0.0.0` |
+| `HTTP_TRUSTED_PROXIES` | behind a gateway | `127.0.0.1` | no | addresses or networks whose `X-Forwarded-For` names the client |
+| `DATABASE_URL` | yes | none | yes | `postgresql://` URL. `?sslmode=verify-full` is mandatory outside `development` and `test`. Add `sslrootcert=<file>` for a private authority. |
+| `AUTH_ENABLED` | no | `true` | no | `false` is refused outside `development` and `test` |
+| `AUTH_ISSUER`, `AUTH_AUDIENCE` | with authentication | none | no | OpenID Connect issuer and this service's audience |
+| `AUTH_JWKS_URL` | no | from the issuer | no | key address of a provider without a discovery document |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | no | none | no | without it, the service exports nothing |
+| `<KEY>` | `<yes/no>` | `<default>` | `<yes/no>` | `<purpose>` |
 
 ## Architecture
 
-<two or three sentences describing the main flow and boundaries.>
+<two or three sentences on the main flow and boundaries.>
 
-- `src/<app>/core/` — domain values, use cases, and consumer-owned Protocol ports.
-- `src/<app>/api/` — HTTP/gRPC transport adapters and boundary DTOs.
-- `src/<app>/db/` — SQLAlchemy mappings, repositories, sessions, and Alembic integration.
-- `src/<app>/clients/`, `workers/`, `telemetry/` — outward adapters with explicit ownership.
-- `tests/` — unit tests plus marked real-boundary integration tests.
-
-## Testing
-
-```bash
-make test
-make test-integration
-make verify
-```
-
-Integration prerequisites: <Docker/PostgreSQL/broker setup and required environment keys>.
+Decisions are in [decisions/](decisions/).
 
 ## Deploy
 
-- **Artifact:** <digest-addressed container | Python distribution>.
-- **Migrations:** `uv run alembic upgrade head` in an explicit pre-rollout job, never normal startup.
-- **Rollout/rollback:** <pipeline and rollback procedure>.
-- **Health:** </livez, /readyz, /metrics | N/A>.
+1. Apply `k8s/migrate-job.yaml` with the new release name and digest. Wait for it.
+2. Apply `k8s/deployment.yaml` with the same digest.
+3. To roll back, apply the previous digest. The schema stays compatible with it.
 
-## Ownership And Support
+Operation and alerts: `docs/runbook.md`.
+
+## Ownership
 
 - **Owners:** [CODEOWNERS](.github/CODEOWNERS)
-- **Team/contact:** <team and channel>
-- **On-call:** <runbook/pager or support policy>
-- **Issues:** <issue tracker URL>
+- **Contact and on-call:** <channel and policy>

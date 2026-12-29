@@ -1,0 +1,136 @@
+package messaging
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+
+	"github.com/example/exampleworker/internal/telemetry"
+)
+
+// Message is an encoded event with its destination.
+type Message struct {
+	// ID lets the broker drop a second publish of the same message.
+	ID    string
+	Topic string
+	Body  []byte
+}
+
+// Publisher sends messages to the broker.
+type Publisher interface {
+	// Publish returns after the broker stored the message.
+	Publish(ctx context.Context, m Message) error
+	// Answers returns an error while the broker cannot store any message.
+	Answers(ctx context.Context) error
+}
+
+// ErrRefused means that the broker answers and does not take this message.
+var ErrRefused = errors.New("the broker refuses the message")
+
+// MaxRefusals is how often the broker may refuse a message. Without a limit, one
+// message that can never go out would block every message behind it.
+const MaxRefusals = 5
+
+// Outbox holds the messages that a transaction announced.
+type Outbox interface {
+	// Drain sends up to limit messages in order with publish and removes the sent
+	// ones in the same transaction. It stops at the first failure and keeps the
+	// rest. It counts each ErrRefused of a message. The last one moves the message
+	// to the dead letters, and Drain continues behind it. Only one Drain runs at a
+	// time. A crash between a publish and the commit sends the message again.
+	Drain(ctx context.Context, limit int, publish func(context.Context, Message) error) (Drained, error)
+}
+
+// Drained counts the messages that left the outbox.
+type Drained struct {
+	Sent         int
+	DeadLettered int
+}
+
+const (
+	relayBatch   = 100
+	relayTimeout = 10 * time.Second
+	// publishTimeout leaves time in the batch to ask the broker after a failure.
+	publishTimeout = 3 * time.Second
+)
+
+// Relay publishes the outbox. Run is a runtime.Task.
+type Relay struct {
+	outbox    Outbox
+	publisher Publisher
+	interval  time.Duration
+	logger    *slog.Logger
+	published metric.Int64Counter
+}
+
+// NewRelay returns a Relay that looks for messages at each interval.
+func NewRelay(outbox Outbox, publisher Publisher, interval time.Duration, logger *slog.Logger, meters metric.MeterProvider) (*Relay, error) {
+	published, err := meters.Meter(instrumentation).Int64Counter("catalog.event.published", metric.WithUnit("{event}"))
+	if err != nil {
+		return nil, fmt.Errorf("register the relay metric: %w", err)
+	}
+	return &Relay{outbox: outbox, publisher: publisher, interval: interval, logger: logger, published: published}, nil
+}
+
+// Run publishes until ctx ends. Messages that remain then go out after the next
+// start or from another instance.
+func (r *Relay) Run(ctx context.Context) error {
+	ticker := time.NewTicker(r.interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			if err := r.drain(ctx); err != nil && ctx.Err() == nil {
+				r.logger.LogAttrs(ctx, slog.LevelWarn, "outbox relay failed", telemetry.ErrorAttrs(err)...)
+			}
+		}
+	}
+}
+
+// drain sends full batches until the outbox is empty.
+func (r *Relay) drain(ctx context.Context) error {
+	for {
+		batch, cancel := context.WithTimeout(ctx, relayTimeout)
+		done, err := r.outbox.Drain(batch, relayBatch, r.publish)
+		cancel()
+		if done.DeadLettered > 0 {
+			r.logger.LogAttrs(ctx, slog.LevelError, "outbox events dead-lettered", slog.Int("count", done.DeadLettered))
+		}
+		if err != nil {
+			return fmt.Errorf("drain the outbox: %w", err)
+		}
+		if done.Sent+done.DeadLettered < relayBatch {
+			return nil
+		}
+	}
+}
+
+// publish sends one message. After a failure it asks the broker, because the
+// error alone does not show whether the broker is down or refuses the message.
+func (r *Relay) publish(ctx context.Context, m Message) error {
+	outcome := "sent"
+	err := within(ctx, func(ctx context.Context) error { return r.publisher.Publish(ctx, m) })
+	if err != nil {
+		outcome = "failed"
+		if within(ctx, r.publisher.Answers) == nil {
+			outcome = "refused"
+			err = fmt.Errorf("%w: %w", ErrRefused, err)
+		}
+	}
+	r.published.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("messaging.destination.name", m.Topic), attribute.String("outcome", outcome)))
+	return err
+}
+
+func within(ctx context.Context, call func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(ctx, publishTimeout)
+	defer cancel()
+	return call(ctx)
+}

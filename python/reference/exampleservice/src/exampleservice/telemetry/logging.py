@@ -1,49 +1,122 @@
-"""One-owner service logging configuration."""
+"""One JSON log format for our code, the web server and libraries.
 
-from __future__ import annotations
+Field names: platform/operations.md, "Logs".
+"""
 
 import json
 import logging
 import logging.config
+import traceback
 from datetime import UTC, datetime
+from typing import override
 
+from opentelemetry import trace
+
+from exampleservice import __version__
 from exampleservice.config import Settings
+from exampleservice.context import request_id
+
+AUDIT_LOGGER = "audit"
+_LEVELS = {"WARNING": "warn", "CRITICAL": "error"}
+_STANDARD_ATTRIBUTES = frozenset(vars(logging.makeLogRecord({}))) | {
+    "message",
+    "asctime",
+    "color_message",  # uvicorn adds a second copy of the text for terminals
+}
+type Scalar = str | int | float | bool | None
 
 
 class JsonFormatter(logging.Formatter):
-    """Serialize a stable, redacted service log envelope."""
+    """Serialize one record. Extra fields must be scalars, so no object leaks its repr."""
 
-    def format(self, record: logging.LogRecord) -> str:
-        """Render one JSON object per line."""
-        payload: dict[str, object] = {
-            "timestamp": datetime.now(UTC).isoformat(),
-            "level": record.levelname.lower(),
-            "service": "exampleservice",
-            "logger": record.name,
-            "message": record.getMessage(),
+    def __init__(self, service: str, environment: str) -> None:
+        super().__init__()
+        self._static = {
+            "service": service,
+            "version": __version__,
+            "environment": environment,
         }
-        if record.exc_info is not None:
-            payload["exception"] = self.formatException(record.exc_info)
+
+    @override
+    def format(self, record: logging.LogRecord) -> str:
+        """Render one JSON object on one line."""
+        payload: dict[str, Scalar] = {
+            "timestamp": _timestamp(record.created),
+            "level": _LEVELS.get(record.levelname, record.levelname.lower()),
+            "message": record.getMessage(),
+            **self._static,
+            "logger": record.name,
+            **_correlation(),
+            **_extra(record),
+            **_error(record),
+        }
         return json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
 
 
 def configure_logging(settings: Settings) -> None:
     """Configure the process logging graph once at composition."""
-    formatter = "json" if settings.log_json else "text"
+    level = "WARNING" if settings.log_level == "warn" else settings.log_level.upper()
     logging.config.dictConfig(
         {
             "version": 1,
             "disable_existing_loggers": False,
-            "handlers": {
-                "console": {
-                    "class": "logging.StreamHandler",
-                    "formatter": formatter,
+            "formatters": {
+                "json": {
+                    "()": JsonFormatter,
+                    "service": settings.otel_service_name,
+                    "environment": settings.app_env,
                 }
             },
-            "formatters": {
-                "json": {"()": "exampleservice.telemetry.logging.JsonFormatter"},
-                "text": {"format": "%(levelname)s %(name)s %(message)s"},
+            "handlers": {
+                "stdout": {
+                    "class": "logging.StreamHandler",
+                    "stream": "ext://sys.stdout",
+                    "formatter": "json",
+                }
             },
-            "root": {"handlers": ["console"], "level": settings.log_level},
+            "root": {"handlers": ["stdout"], "level": level},
+            "loggers": {
+                # At INFO the client logs each full URL, with its query string.
+                "httpx2": {"level": "WARNING"},
+                # LOG_LEVEL must not silence audit records.
+                AUDIT_LOGGER: {"handlers": ["stdout"], "level": "INFO", "propagate": False},
+            },
         }
     )
+    logging.captureWarnings(capture=True)
+
+
+def _timestamp(created: float) -> str:
+    instant = datetime.fromtimestamp(created, UTC)
+    return instant.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _correlation() -> dict[str, Scalar]:
+    fields: dict[str, Scalar] = {}
+    current = request_id.get()
+    if current is not None:
+        fields["request_id"] = current
+    span = trace.get_current_span().get_span_context()
+    if span.is_valid:
+        fields["trace_id"] = trace.format_trace_id(span.trace_id)
+        fields["span_id"] = trace.format_span_id(span.span_id)
+    return fields
+
+
+def _extra(record: logging.LogRecord) -> dict[str, Scalar]:
+    return {
+        name: value if isinstance(value, str | int | float | bool | None) else type(value).__name__
+        for name, value in vars(record).items()
+        if name not in _STANDARD_ATTRIBUTES
+    }
+
+
+def _error(record: logging.LogRecord) -> dict[str, Scalar]:
+    if not record.exc_info or record.exc_info[1] is None:
+        return {}
+    error = record.exc_info[1]
+    return {
+        "error_type": type(error).__name__,
+        "error_message": str(error),
+        "error_stack": "".join(traceback.format_exception(error)),
+    }

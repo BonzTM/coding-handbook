@@ -1,13 +1,12 @@
 # Makefile - single canonical verification entrypoint.
-#
-# Humans and CI run the SAME targets here; do not restate raw command lists.
-# `make verify` is the ordered safety gate defined by the Python handbook.
 
 SHELL := bash
 .SHELLFLAGS := -eu -o pipefail -c
 .DEFAULT_GOAL := help
 
-.PHONY: help lock-check sync format format-check fmt fmt-check lint imports types test test-integration audit verify
+PIP_AUDIT_VERSION := 2.10.1
+
+.PHONY: help lock-check sync format format-check fmt fmt-check lint imports types test test-integration audit openapi verify run
 
 help: ## Show this help.
 	@grep -hE '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -39,14 +38,21 @@ imports: ## Enforce architectural import contracts.
 types: ## Run strict mypy.
 	uv run mypy .
 
-test: ## Run the configured ordinary pytest suite.
-	uv run pytest
+test: ## Run the offline suite and enforce the coverage floor.
+	uv run pytest --cov --cov-report=term-missing --cov-report=xml
 
-test-integration: ## Run tests that require real external dependencies.
+test-integration: ## Run tests against real dependencies in Docker.
 	uv run pytest -m integration
 
-audit: ## Audit the resolved environment without adding a persistent dependency.
-	uv run --with pip-audit pip-audit
+audit: ## Audit every locked package, without the audit tool's own dependencies.
+	uv export --frozen --no-emit-project --quiet --output-file .audit-requirements.txt
+	uvx pip-audit==$(PIP_AUDIT_VERSION) --disable-pip --require-hashes --requirement .audit-requirements.txt
+
+openapi: ## Write api/openapi.json from the code.
+	uv run python -m tests.openapi
 
 verify: lock-check sync format-check lint imports types test audit ## Full ordered safety gate.
 	@echo "verify: OK"
+
+run: ## Run the service with the variables from .env.
+	uv run --env-file .env <app>

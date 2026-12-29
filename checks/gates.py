@@ -4,7 +4,7 @@ import json
 import re
 from pathlib import Path
 
-from checks.languages import Language, Manifest
+from checks.languages import Language, Manifest, Repeats
 
 Gate = tuple[list[str], dict[str, str]]
 
@@ -110,3 +110,23 @@ def check_mirrors(templates: Path, service: Path, language: Language) -> list[st
         if language.fill((templates / name).read_text(encoding="utf-8"))
         != (service / name).read_text(encoding="utf-8")
     ]
+
+
+def check_repeats(folders: list[Path], repeats: Repeats) -> list[str]:
+    """Compare each repeated file with the first reference that holds it."""
+    first: dict[str, tuple[Path, str]] = {}
+    errors: list[str] = []
+    for folder in folders:
+        own_name = repeats.own_name.replace("{reference}", folder.name)
+        for file in sorted(file for glob in repeats.globs for file in folder.glob(glob)):
+            name = file.relative_to(folder).as_posix()
+            text = file.read_text(encoding="utf-8").replace(own_name, "{name}")
+            owner, expected = first.setdefault(name, (folder, text))
+            if text != expected:
+                errors.append(f"{file} differs from the copy in {owner.name}")
+    unused = [
+        glob
+        for glob in repeats.globs
+        if not any(True for folder in folders for _ in folder.glob(glob))
+    ]
+    return [*errors, *(f"{folders[0].parent} has no file for {glob}" for glob in unused)]

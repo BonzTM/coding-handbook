@@ -1,226 +1,210 @@
-// Command exampleworker is the event-worker entrypoint. It mirrors the canonical
-// thin-main template at golang/templates/cmd-app-main.go.txt.
+// Command exampleworker consumes widget events and keeps a catalog. It has four
+// modes:
 //
-// Contract: main does nothing but wire process lifecycle. All fallible work
-// lives in run so it can return an error and so tests can exercise startup. The
-// root context is cancelled on SIGINT/SIGTERM; everything downstream stops by
-// observing that single cancellation. Shutdown is an ordered, bounded GRACEFUL
-// DRAIN: stop pulling new messages, finish/ack in-flight work within the grace,
-// flush the outbox, close the store/broker, then flush telemetry.
+//	exampleworker               consume
+//	exampleworker -migrate      apply the migrations, create the stream and exit
+//	exampleworker -redrive N    publish up to N dead letters again and exit
+//	exampleworker -healthcheck  exit 0 if the local worker is alive
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
-	"golang.org/x/sync/errgroup"
-
-	"github.com/example/exampleworker/internal/buildinfo"
+	"github.com/example/exampleworker/internal/broker"
 	"github.com/example/exampleworker/internal/config"
-	"github.com/example/exampleworker/internal/core"
-	"github.com/example/exampleworker/internal/health"
+	"github.com/example/exampleworker/internal/db"
 	"github.com/example/exampleworker/internal/messaging"
+	"github.com/example/exampleworker/internal/runtime"
 	"github.com/example/exampleworker/internal/telemetry"
 )
 
+const (
+	name               = "exampleworker"
+	purgeInterval      = time.Hour
+	healthcheckTimeout = 2 * time.Second
+	readHeaderTimeout  = 5 * time.Second
+	usageError         = 2
+)
+
+// The release build sets both: -ldflags "-X main.version=v1.2.3 -X main.commit=...".
+var (
+	version = "dev"
+	commit  = "unknown"
+)
+
 func main() {
-	// One root context for the whole process. Cancelled on the first signal;
-	// stop() restores default signal handling so a second signal kills hard.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-
-	err := run(ctx)
-	// Restore default signal handling before any os.Exit so the deferred-cleanup
-	// trap (gocritic exitAfterDefer) does not apply: stop() always runs here.
-	stop()
-	if err != nil {
-		// Boundary log: errors are wrapped with %w on the way up and logged
-		// exactly once, here, before the process exits non-zero.
-		slog.Error("startup failed", "error", err)
-		os.Exit(1)
-	}
+	// After the first signal, restore the default, so a second signal kills the
+	// process while it drains.
+	context.AfterFunc(ctx, stop)
+	os.Exit(run(ctx, os.Args[1:], os.Stdout))
 }
 
-// systemClock is the production core.Clock, wired here in main. No core or
-// messaging package reads the wall clock directly.
-type systemClock struct{}
-
-func (systemClock) Now() time.Time { return time.Now() }
-
-func run(ctx context.Context) error {
-	// Fail fast: a malformed or incomplete config must abort before we connect to
-	// the broker or open the probe listener. config.Load validates fully.
-	cfg, err := config.Load(os.Args[1:])
+// run selects the mode and returns the exit code. It logs the final error once.
+func run(ctx context.Context, args []string, stdout io.Writer) int {
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
+	migrateMode := flags.Bool("migrate", false, "apply the migrations, create the stream and exit")
+	redrive := flags.Int("redrive", 0, "publish up to `N` dead letters again and exit")
+	healthMode := flags.Bool("healthcheck", false, "check the local worker and exit")
+	if err := flags.Parse(args); err != nil {
+		return usageError
+	}
+	id := telemetry.Identity{
+		Service:     cmp.Or(os.Getenv("OTEL_SERVICE_NAME"), name),
+		Version:     version,
+		Environment: config.Environment(),
+	}
+	var err error
+	switch {
+	case *healthMode:
+		err = healthcheck(ctx)
+	case *migrateMode:
+		err = migrate(ctx, stdout, id)
+	case *redrive > 0:
+		err = redriveDeadLetters(ctx, stdout, id, *redrive)
+	default:
+		err = consume(ctx, stdout, id)
+	}
 	if err != nil {
-		return fmt.Errorf("load config: %w", err)
+		telemetry.NewLogger(stdout, id, slog.LevelInfo).
+			LogAttrs(ctx, slog.LevelError, "process failed", telemetry.ErrorAttrs(err)...)
+		return 1
 	}
+	return 0
+}
 
-	// Logger is built once and threaded explicitly; no global logger in reusable
-	// packages.
-	logger := telemetry.NewLogger(os.Stdout, cfg.Telemetry)
-	logger.Info("starting",
-		"service", buildinfo.Name,
-		"version", buildinfo.Version,
-		"commit", buildinfo.Commit,
-	)
-
-	// Metrics seam: a Prometheus-backed adapter behind telemetry.Metrics. It owns
-	// a private registry and publishes GET /metrics on the sidecar. Swapping
-	// NopMetrics in here is a one-line wiring change.
-	metrics := telemetry.NewPromMetrics(buildinfo.Name)
-
-	// Tracing: a config-gated OpenTelemetry pipeline. With no OTLP endpoint it
-	// installs a never-export provider so the worker runs offline; with one it
-	// batches spans to the collector. Flushed last in the ordered shutdown.
-	tracerProvider, err := telemetry.NewTracerProvider(ctx, cfg.Telemetry, buildinfo.Name, buildinfo.Version)
+func migrate(ctx context.Context, stdout io.Writer, id telemetry.Identity) error {
+	cfg, err := config.Load(messaging.AttemptTimeout)
 	if err != nil {
-		return fmt.Errorf("init tracing: %w", err)
+		return err
 	}
-
-	// Broker selection is an ADR decision; the reference wires the in-memory
-	// broker so the worker boots and is testable offline. A real client
-	// (Kafka/NATS/...) satisfies the same messaging.Broker interface and is the
-	// only line that changes here.
-	broker := messaging.NewMemoryBroker()
-	clock := systemClock{}
-
-	// Domain processor, dedupe inbox, dead-letter store, and outbox store. All
-	// are in-memory in the reference build; the SQL implementations plug into the
-	// same interfaces.
-	processor := core.NewWidgetProjector(clock)
-	inbox := messaging.NewMemoryInbox()
-	dlq := messaging.NewMemoryDLQ()
-	outbox := messaging.NewMemoryOutbox()
-
-	// Readiness starts false and flips true once the consumer is subscribed; the
-	// sidecar's /readyz additionally gates on broker connectivity.
-	readiness := telemetry.NewReadiness(false)
-
-	consumer := messaging.NewConsumer(messaging.ConsumerConfig{
-		Topic:       cfg.Topic,
-		MaxAttempts: cfg.Consumer.MaxAttempts,
-		BaseBackoff: cfg.Consumer.BaseBackoff,
-		MaxBackoff:  cfg.Consumer.MaxBackoff,
-	}, messaging.ConsumerDeps{
-		Broker:    broker,
-		Processor: processor,
-		Inbox:     inbox,
-		DLQ:       dlq,
-		Clock:     clock,
-		Waiter:    messaging.SleepWaiter{},
-		Metrics:   metrics,
-		Logger:    logger,
-	})
-
-	relay := messaging.NewRelay(cfg.Outbox.PollInterval, cfg.Outbox.BatchSize, messaging.RelayDeps{
-		Store:   outbox,
-		Broker:  broker,
-		Clock:   clock,
-		Metrics: metrics,
-		Logger:  logger,
-	})
-
-	sidecar := health.New(cfg.HTTP, logger, health.Deps{
-		Readiness: readiness,
-		Broker:    broker,
-		Metrics:   metrics,
-	})
-
-	// errgroup bound to the root context: if any member returns, gctx is
-	// cancelled and siblings observe it. g.Wait reports the first error.
-	g, gctx := errgroup.WithContext(ctx)
-
-	g.Go(func() error {
-		readiness.Set(true)
-		logger.Info("consuming", "topic", cfg.Topic)
-		if cerr := consumer.Run(gctx); cerr != nil {
-			return fmt.Errorf("consumer: %w", cerr)
-		}
-		return nil
-	})
-
-	g.Go(func() error {
-		if rerr := relay.Run(gctx); rerr != nil {
-			return fmt.Errorf("outbox relay: %w", rerr)
-		}
-		return nil
-	})
-
-	g.Go(func() error {
-		logger.Info("sidecar listening", "addr", sidecar.Addr())
-		if serr := sidecar.ListenAndServe(); serr != nil && !errors.Is(serr, http.ErrServerClosed) {
-			return fmt.Errorf("sidecar serve: %w", serr)
-		}
-		return nil
-	})
-
-	g.Go(func() error {
-		// Shutdown supervisor. Blocks until the root context (signal) or a sibling
-		// failure cancels gctx, then drives the ordered drain.
-		<-gctx.Done()
-		return shutdown(sidecar, broker, tracerProvider, readiness, logger, cfg.ShutdownGrace)
-	})
-
-	if err := g.Wait(); err != nil {
-		return fmt.Errorf("run: %w", err)
+	logger := telemetry.NewLogger(stdout, id, cfg.LogLevel)
+	pool, err := db.OpenForMigration(ctx, cfg.Database)
+	if err != nil {
+		return err
 	}
-	logger.Info("stopped")
+	if err = errors.Join(db.Migrate(ctx, pool), pool.Close()); err != nil {
+		return err
+	}
+	queue, err := broker.Connect(cfg.Broker, id.Service, logger)
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(queue.Provision(ctx), queue.Close(ctx)); err != nil {
+		return err
+	}
+	logger.LogAttrs(ctx, slog.LevelInfo, "database and stream are ready")
 	return nil
 }
 
-// shutdown drives the ordered, bounded graceful drain. Cancelling gctx already
-// signalled the consumer to stop pulling new messages and finish in-flight work
-// (its Run returns when the subscription channel closes). Here we: flip
-// readiness, drain the sidecar, then close the broker so no more deliveries
-// arrive, then flush telemetry last. The outbox relay performs its own final
-// flush when gctx is cancelled; the broker is closed only after that window so
-// late publishes are not dropped.
-func shutdown(
-	sidecar *health.Server,
-	broker *messaging.MemoryBroker,
-	tracerProvider *telemetry.TracerProvider,
-	readiness *telemetry.Readiness,
-	logger *slog.Logger,
-	grace time.Duration,
-) error {
-	logger.Info("shutting down", "grace", grace)
+func redriveDeadLetters(ctx context.Context, stdout io.Writer, id telemetry.Identity, limit int) error {
+	cfg, err := config.Load(messaging.AttemptTimeout)
+	if err != nil {
+		return err
+	}
+	logger := telemetry.NewLogger(stdout, id, cfg.LogLevel)
+	pool, err := db.Open(ctx, cfg.Database, messaging.AttemptTimeout)
+	if err != nil {
+		return err
+	}
+	queue, err := broker.Connect(cfg.Broker, id.Service, logger)
+	if err != nil {
+		return errors.Join(err, pool.Close())
+	}
+	sent, err := db.NewPostgres(pool, cfg.Broker.Consumer, time.Now).Redrive(ctx, limit, queue.Publish)
+	logger.LogAttrs(ctx, slog.LevelInfo, "dead letters published again", slog.Int("count", sent))
+	return errors.Join(err, queue.Close(ctx), pool.Close())
+}
 
-	// Detach from the cancelled root context: shutdown gets its own deadline.
-	ctx, cancel := context.WithTimeout(context.Background(), grace)
+// healthcheck lets a container without a shell check itself.
+func healthcheck(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, healthcheckTimeout)
 	defer cancel()
-
-	// 1. Flip readiness to unready so the platform stops routing readiness-gated
-	//    traffic while in-flight work drains. Liveness stays green.
-	readiness.Set(false)
-
-	// 2. Give the consumer and relay a moment to finish in-flight work and the
-	//    relay's final flush, bounded by the grace deadline. The consumer's Run
-	//    has already stopped pulling new messages because gctx is cancelled.
-	//    (errgroup's g.Wait, called by the caller, joins them; this step bounds
-	//    the wait so a stuck handler cannot block shutdown past the grace.)
-
-	// 3. Drain the probe/metrics sidecar.
-	if err := sidecar.Shutdown(ctx); err != nil {
-		return fmt.Errorf("sidecar shutdown: %w", err)
+	port, err := config.Port()
+	if err != nil {
+		return err
 	}
-
-	// 4. Close the broker so no further deliveries arrive. The in-memory broker
-	//    closes its topic channels here; a real client closes its connection.
-	if err := broker.Close(); err != nil {
-		return fmt.Errorf("broker close: %w", err)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/livez", port), http.NoBody)
+	if err != nil {
+		return fmt.Errorf("build the health request: %w", err)
 	}
-
-	// 5. Flush telemetry last so the steps above are recorded. The Prometheus
-	//    registry is pull-based and needs no flush; the tracer provider drains
-	//    its batch span processor here so buffered spans reach the collector.
-	if err := tracerProvider.Shutdown(ctx); err != nil {
-		return fmt.Errorf("telemetry flush: %w", err)
+	resp, err := (&http.Client{}).Do(req)
+	if err != nil {
+		return fmt.Errorf("call the worker: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("the worker answered %d", resp.StatusCode)
 	}
 	return nil
+}
+
+func consume(ctx context.Context, stdout io.Writer, id telemetry.Identity) error {
+	cfg, err := config.Load(messaging.AttemptTimeout)
+	if err != nil {
+		return err
+	}
+	logger := telemetry.NewLogger(stdout, id, cfg.LogLevel)
+	logger.LogAttrs(ctx, slog.LevelInfo, "process starts", slog.String("commit", commit))
+	signals, err := telemetry.Start(ctx, id, logger)
+	if err != nil {
+		return err
+	}
+	pool, err := db.Open(ctx, cfg.Database, messaging.AttemptTimeout)
+	if err != nil {
+		return err
+	}
+	store := db.NewPostgres(pool, cfg.Broker.Consumer, time.Now)
+	queue, err := broker.Connect(cfg.Broker, id.Service, logger)
+	if err != nil {
+		return err
+	}
+	if err = errors.Join(queue.Subscribe(ctx), db.ObservePool(signals.Meter, pool), store.ObserveBacklog(signals.Meter), queue.ObserveAge(signals.Meter)); err != nil {
+		return err
+	}
+	relay, err := messaging.NewRelay(store, queue, cfg.RelayInterval, logger, signals.Meter)
+	if err != nil {
+		return err
+	}
+	consumer, err := messaging.NewConsumer(messaging.ConsumerDeps{
+		Receiver: queue, Inbox: store, DeadLetters: store, Workers: cfg.Workers, Logger: logger, Tracer: signals.Tracer, Meter: signals.Meter,
+	})
+	if err != nil {
+		return err
+	}
+	readiness := telemetry.NewReadiness(store.Ping, queue.Ready)
+	var sockets net.ListenConfig
+	probes, err := sockets.Listen(ctx, "tcp", cfg.ProbeAddr)
+	if err != nil {
+		return fmt.Errorf("listen for probes: %w", err)
+	}
+	process := &runtime.Process{
+		Budget: cfg.Shutdown, Logger: logger, Readiness: readiness,
+		Servers: []runtime.Server{
+			consumer,
+			runtime.HTTP(&http.Server{Handler: runtime.Probes(readiness), ReadHeaderTimeout: readHeaderTimeout}, probes),
+		},
+		Tasks: []runtime.Task{
+			relay.Run,
+			runtime.Every(purgeInterval, "purge the inbox", store.PurgeInbox, logger),
+		},
+		Closers: []runtime.Closer{
+			{Name: "broker", Close: queue.Close},
+			{Name: "database", Close: func(context.Context) error { return pool.Close() }},
+			{Name: "telemetry", Close: signals.Shutdown},
+		},
+	}
+	return process.Run(ctx)
 }

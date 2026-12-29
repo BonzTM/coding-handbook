@@ -1,81 +1,77 @@
 # Security
 
-Practical hardening rules for Python boundaries, dependencies, secrets, and security evidence.
+Python rules for trust boundaries, secrets and dependencies.
 
 ## Default Approach
 
-Validate and normalize untrusted data once at each boundary, authorize before effects, use safe library APIs, and fail closed. Pydantic v2 owns HTTP/config/message parsing; core receives plain typed values. Apply the [OWASP Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html) allowlist posture and keep limits explicit.
+[Platform security](../../platform/security.md) owns authentication, claims, roles, tenancy, service identity, secrets and audit. This page owns what is specific to Python.
 
-### Boundary Validation And Authorization
+### Authentication And Authorization
 
-Bound body, collection, string, upload, decompression, pagination, and fan-out sizes before allocation or work. Validate syntax and semantics, normalize once, then map to domain types. A schema-valid value is not automatically authorized.
+- `AuthenticationMiddleware` checks every request except the probes. `TokenAuthenticator` uses `PyJWT`. See [add authentication](../recipes/add-authentication.md).
+- A use case calls `_authorize()` first. The route does not decide.
+- `main()` refuses to start with authentication off, unless `APP_ENV` is `development` or `test`.
 
-Authentication produces a typed principal at the adapter. Authorization is deny-by-default and checked for the operation, tenant, and resource before core effects. Core may enforce domain ownership rules through explicit principal/scope values; it never reads FastAPI request state. Authentication and authorization providers remain replaceable seams selected through [framework selection](../decisions/framework-selection.md).
+### Input
 
-### Injection And Process Execution
+- Bound the body before you read it, its size after decompression, and every string, number and list in the model.
+- Validate at the adapter. Core receives typed values. A valid value is not an authorized one.
+- Prefer an allowlist, as the [OWASP input validation guidance](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html) recommends.
 
-SQL uses SQLAlchemy expressions or `text()` with bound parameters. Dynamic identifiers map through an allowlist; values never enter SQL through f-strings, `%`, `.format()`, or concatenation.
+### Injection
 
-Subprocesses receive an argv list, bounded input/output, timeout, checked return code, and a minimal environment. Async paths use `asyncio.create_subprocess_exec`; synchronous paths use `subprocess.run(..., check=True, timeout=...)`. `shell=True` with external data is forbidden. `shlex.quote()` formats a shell token; it is never the primary defense when an argument-list API exists. The OWASP [OS Command Injection Defense Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html) prefers avoiding shell command construction.
+- SQL: SQLAlchemy expressions or bound values. Never an f-string.
+- Processes: an argument list, a timeout, `check=True` and bounded output. Never `shell=True` with a value from outside. `shlex.quote()` is not a substitute for an argument list ([OWASP](https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html)).
+- Paths in outbound URLs: quote each segment, and reject `.` and `..`.
 
-### Deserialization
+### Deserialization And Files
 
-Treat serialized input as hostile. JSON is decoded within byte/depth/collection limits and parsed into an explicit boundary model. `pickle` and equivalent object reconstruction formats never cross a trust boundary. YAML uses `yaml.safe_load` only when YAML is required; unsafe `yaml.load` is forbidden. Untrusted XML uses `defusedxml`, with DTDs/external entities disabled according to OWASP [XXE prevention guidance](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html).
+- Never load `pickle`, `marshal` or `yaml.load` data from outside. Use `defusedxml` for XML ([OWASP](https://cheatsheetseries.owasp.org/cheatsheets/XML_External_Entity_Prevention_Cheat_Sheet.html)).
+- Never choose a class, a module or a decoder from a name in the input. Use a fixed table.
+- Create the file name for an upload yourself. Limit its size, allow a short list of types, and check the content, not only the extension.
+- Resolve a path and check `is_relative_to()` against the allowed root before you open it. An attacker who can change the directory can still win the race. For a high-risk write, use a private directory.
+- Limit the number of members and the total extracted size of every archive. Extract a tar archive with `filter="data"`. Keep the interpreter patched, because this filter had several bypasses.
 
-Never choose a decoder from an untrusted type name, import path, or class discriminator. Versioned payloads map through an allowlisted contract registry.
+### Outbound Destinations
 
-### Files And Paths
-
-Resolve the configured allowed root and candidate path with `Path.resolve()`, then require the candidate to be inside the root with `Path.is_relative_to()` before opening it. Reject absolute user paths, NULs, unexpected encodings, and symlink escapes. Recheck policy at the final operation; validation before an attacker-controlled filesystem change is not sufficient for a high-risk write.
-
-Generate server-owned filenames, allowlist extensions/content types where relevant, bound size, and open with the narrowest permissions. Archive extraction validates every member path and total expanded size before writing.
-
-### SSRF And Outbound Destinations
-
-Outbound fetches use a destination allowlist derived from configuration, not an arbitrary caller URL. Parse with a URL library; require approved schemes, hosts, ports, and path policy. Resolve DNS and reject loopback, link-local, private, multicast, unspecified, and platform metadata destinations unless explicitly required. Revalidate every redirect and pin the client to a bounded redirect count; do not forward caller credentials to a new origin.
-
-Network egress policy is the second boundary. Application checks do not replace firewall/service-mesh controls, and DNS rebinding requires connection-time enforcement by the platform or a reviewed resolver/transport design. OWASP's [SSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html) is the governing threat model.
+- The host comes from settings. A user never supplies it.
+- If a feature must fetch a user URL, allow only `https` and the expected ports, resolve the name, reject private, loopback and link-local addresses, connect to the checked address, and check each redirect again. Never send credentials to a new host. The NetworkPolicy is the second barrier. The [OWASP SSRF guidance](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html) has the threat model.
 
 ### Secrets
 
-Production secrets arrive at runtime as environment variables or mounted files from the platform. They are never committed, baked into images/build args, embedded in `uv.lock`, or fetched into an unmanaged process-global cache. `pydantic.SecretStr`/`SecretBytes` prevent casual representation, but code must call their reveal methods deliberately and must still avoid logs, errors, telemetry, debug endpoints, and reprs.
+- Hold a secret in `SecretStr`. Reveal it where the client is built.
+- Print configuration errors with `describe_errors()`. Pydantic's text contains input values.
+- `hide_parameters=True` keeps values out of database errors.
+- Rotate a secret with a rolling restart. A process that reads a changed secret again needs a limit, a failure rule and a runbook entry.
+- Use `secrets` for tokens and `hmac.compare_digest()` for comparison. Never use `random`, and never write your own cryptography.
 
-Validate required secret presence at startup while naming only the missing setting. Prefer short-lived credentials. Rotation defaults to a rolling restart; file re-read or a manager client requires an explicit lifecycle, bounded refresh failure behavior, and runbook. Generate tokens, nonces, and reset links with the stdlib `secrets` module, never `random`.
+### Audit
 
-### Audit Logging
+`AuditSink` is a port in `core`. The adapter writes to the `audit` logger, which has its own level, and adds the [`source`](observability.md#correlation). A write that is cut off is `unknown`, because it may have happened. Audit a read only when a rule requires it. A record of every read hides the important ones. If a regulation needs guaranteed delivery, write the event in the transaction of the change.
 
-Audit records answer who did what, to which resource, when, from where, and with what result. Emit them at the action boundary for authentication success/failure, authorization denial, privileged/data-mutating operations, and permission/configuration/secret changes. Audit regulated reads only when policy requires them; indiscriminate read auditing buries the signal.
+### Supply Chain
 
-Use a dedicated structured logger and sink, separate from operational/access logs. Every record carries an aware UTC timestamp, principal and tenant, stable action, resource type/ID, allowed/denied and success/failure result, request/correlation ID, and safe source identity. Store facts and identifiers, never payloads, credentials, or PII. Retention, access control, integrity/tamper evidence, export, and failure behavior are explicit. If audit durability is required, a failed audit write must fail the protected action or enter a documented durable fallback; silently dropping it is forbidden.
-
-### Supply Chain And Disclosure
-
-Applications commit and review `uv.lock`; `make verify` runs `uv lock --check` and `uv run --with pip-audit pip-audit`. Every new package receives maintenance, license, typing, vulnerability, and transitive-impact review. Vulnerability exceptions name an owner, expiry, exposure analysis, and compensating control.
-
-Externally facing services and published libraries ship `SECURITY.md` from [the template](../templates/security-policy.md), naming a private reporting path, supported versions, acknowledgement/triage expectations, and coordinated-disclosure posture. Never direct an unpatched report to a public issue.
+- `make audit` checks every locked package. It knows only advisories that name the package. See [ADR 0002](../decisions/0002-httpx2.md) for a case that it missed.
+- It does not check the interpreter or the base image. The release scan and the Docker updates cover those.
+- An exception names the advisory, the reason, an owner and an end date.
+- Enable secret scanning and push protection in the repository settings.
+- A public service or package has a `SECURITY.md` from [the template](../templates/security-policy.md), with a private way to report.
 
 ## Common Mistakes And Forbidden Patterns
 
-- Raw dictionaries, coerced strings, or unbounded collections passed beyond a trust boundary.
-- Authorization that defaults allow, runs after effects, or trusts a caller-supplied tenant/resource owner.
-- SQL interpolation, `shell=True`, command strings assembled from external data, or `shlex.quote()` treated as sufficient isolation.
-- `pickle`, unsafe YAML, stdlib XML parsers on hostile data, or decoder/class selection from input.
-- `Path.resolve()` without containment proof, archive extraction without member checks, or filename extension treated as content validation.
-- Caller-controlled outbound URLs, redirect destinations, DNS results, or credential forwarding without SSRF controls.
-- Secrets in source, `.env`, images, build args, logs, exceptions, reprs, traces, or audit payloads.
-- Security tokens generated with `random`, homegrown cryptography, or comparison code where standard primitives exist.
-- Audit events mixed with short-retention application logs, recording only successes, or silently dropped.
-- An ignored `pip-audit` finding or dependency bot PR merged without lockfile review.
+- A route that is public because someone forgot a dependency.
+- A tenant that comes from a path, query or header.
+- `verify=False` on a client, or `sslmode=require` on a database. Both accept any server.
+- A secret in a URL, an argument, an image layer or a log.
+- An error body that says why a token failed.
 
 ## Verification And Proof
 
 ```bash
-uv lock --check
-uv run --with pip-audit pip-audit
-uv run pytest -k "auth or security or traversal or ssrf or audit"
-make verify
+uv run pytest tests/unit/clients/test_identity.py tests/unit/api/http/test_access.py tests/unit/test_config.py
+make audit
 ```
 
-Negative tests reject malformed/oversized input, unauthorized tenant/resource access, SQL/shell metacharacters, unsafe serialized input, traversal/symlink/archive escape, and disallowed/redirected/rebound outbound destinations. Scan artifacts, image history, logs, traces, and audit records for seeded secret/PII values. Rotate a credential end to end. Prove each protected action emits the complete audit schema to the dedicated sink and exercises the documented sink-failure policy.
+For each new boundary, test malformed and oversized input, a caller without permission, another tenant, and the attack that fits it: injection, traversal, a private address, a redirect. Plant a secret, and search the logs, traces, audit records and image history for it.
 
-Related: [configuration](../foundations/configuration.md), [database](../services/database.md), [data handling](data-handling.md), and [security review](../checklists/security-review.md).
+Related: [security review](../checklists/security-review.md), [data handling](data-handling.md).

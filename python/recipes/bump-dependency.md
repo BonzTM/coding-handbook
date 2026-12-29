@@ -1,37 +1,33 @@
 # Recipe: Bump A Dependency
 
-Use this to update a direct dependency or review an automated uv update.
+Use this for a direct update, or to review an update pull request.
 
 ## Files To Touch
 
 - `pyproject.toml` and `uv.lock`
-- consuming adapter and tests when API/behavior changes
-- ADR/changelog for major, floor, operational, or security-visible changes
+- the adapter that uses the package, and its tests
+- an ADR for a new major version that changes a default
 
 ## Steps
 
-1. Classify routine versus security-driven and patch/minor versus major. Re-answer framework approval questions for a major or new transitive capability.
-2. Read official release notes, Python-floor changes, advisories, typing changes, and license/maintenance status.
-3. Update deliberately: `uv lock --upgrade-package <distribution>` or edit the direct constraint then run the same command.
-4. Inspect `git diff -- pyproject.toml uv.lock`; account for every direct/transitive movement and source/build change.
-5. Update callers/tests, run the targeted surface, then the complete gate and audit.
+1. Read the release notes and advisories. Look for a new Python floor and removed names. For a new major version, answer [the approval questions](../decisions/framework-selection.md#approval-questions) again: maintenance, license, types and transitive packages.
+2. Run `uv add --bounds exact '<package>'` for a direct package, or `uv lock --upgrade-package <package>` for a transitive one.
+3. Read `git diff pyproject.toml uv.lock`. Explain every direct change and each new transitive package.
+4. Move packages of one family together: the OpenTelemetry API, SDK and exporter, or `grpcio` with its tools and stubs.
+5. For the interpreter, change `.python-version`, both `Dockerfile` tags and their digest. Check that the compiled packages have wheels.
+6. For PostgreSQL, change `docker-compose.yml`. A new major cannot read the old volume.
+7. Run the gate and the integration suite.
 
 ## Invariants To Preserve
 
-- No unrelated bulk upgrade, surprise Python-floor move, unreviewed source index, or weakened type/security policy.
-- Applications remain fully locked; bot PRs clear the same gate as human PRs.
-- Major behavior/contract changes carry rationale, migration, and rollback.
-- Removed dependencies leave no imports, config, extras, or lock residue.
+- Each version has [one home](../templates/README.md#version-homes).
+- A gate is never relaxed to accept an update.
+- `httpx` does not enter the lock without a recorded reason. See [ADR 0002](../decisions/0002-httpx2.md).
 
 ## Proof
 
 ```bash
-uv lock --check
-uv sync --frozen
-uv run --with pip-audit pip-audit
-uv tree
-git diff -- pyproject.toml uv.lock
 make verify
+make test-integration
+docker compose up --build --wait
 ```
-
-Run targeted tests for the consuming boundary. Governing docs: [framework selection](../decisions/framework-selection.md) and [CI and release](../operations/ci-and-release.md).

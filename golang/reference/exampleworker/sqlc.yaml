@@ -1,0 +1,13 @@
+# Generates internal/db/sqlcgen from the queries and the goose migrations.
+# Run `make gen`. `make verify` fails when the generated code is stale.
+# Every query on tenant data filters by tenant_id.
+version: "2"
+sql:
+  - engine: postgresql
+    schema: internal/db/migrations
+    queries: internal/db/queries.sql
+    gen:
+      go:
+        package: sqlcgen
+        out: internal/db/sqlcgen
+        sql_package: database/sql

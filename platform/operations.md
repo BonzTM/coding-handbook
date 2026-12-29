@@ -35,7 +35,7 @@ Write one JSON object per line to standard output.
 - Never use an identifier, email address or raw path as an attribute.
 - Set histogram boundaries for every duration in seconds. The SDK defaults suit milliseconds and put almost every request into one bucket. Start with the boundaries that the semantic conventions give for HTTP. Add the threshold of each latency objective as a boundary, or the objective cannot be measured.
 - A metric name and its attributes are a contract with dashboards and alerts. To rename one, publish both for one release.
-- An event consumer emits processed messages by outcome, processing duration, retries, dead letters, and the age of the oldest waiting message. An outbound client emits calls, duration and retries for each dependency.
+- An event consumer emits processed messages by outcome, processing duration, retries, dead letters, duplicates, failed acknowledgements, and the age of the oldest waiting message. A redelivery loop shows only in the last three. An outbound client emits calls, duration and retries for each dependency.
 
 ### Traces
 
@@ -67,7 +67,7 @@ HTTP uses 8080. gRPC uses 9090. A container binds to `0.0.0.0`, and the manifest
 
 ### Probes
 
-- `/livez` shows that the process can answer. It checks no dependency.
+- `/livez` shows that the process can answer. It checks no dependency, and it stays 200 during the drain. Otherwise the platform kills the process before its work is finished.
 - `/readyz` returns 503 during startup, during drain, and while a dependency that every request needs is unavailable. Bound the check to one second and cache it briefly.
 - The status code is the contract. The body is not.
 - Probes skip authentication, rate limits, the access log and request metrics.

@@ -7,8 +7,9 @@ This root file is routing-only. It is not a second source of truth for any langu
 1. Identify the language or domain: Go tasks read `golang/AGENTS.md`; C#/.NET tasks read `csharp/AGENTS.md`; Python tasks read `python/AGENTS.md`; TypeScript tasks read `typescript/AGENTS.md`; engine-agnostic game design tasks read `game-design/AGENTS.md`; Godot tasks read `godot/AGENTS.md`. If the task names no language or domain, ask or infer from the target repo before proceeding.
 2. Use the Change Routing table in that handbook's `AGENTS.md` to route the change.
 3. If the change crosses a process boundary (HTTP body, token, event, log, metric, port, deadline) or adds a second service, also route it through `platform/AGENTS.md`. That section owns every value that must be the same in all languages.
-4. Read only the documents that your routing row names. Follow a further link only when you need it.
-5. For handbook maintenance, follow the domain contribution guide. Run [the repository checks](README.md#verify-the-handbook) and the affected reference gates. Keep negative fixtures with the check they exercise.
+4. For a specification, branch, ADR, rollout, incident or handoff, use the pages in `platform/process/`. `platform/AGENTS.md` routes to them.
+5. Read only the documents that your routing row names. Follow a further link only when you need it.
+6. To write or change a handbook page, follow [CONTRIBUTING.md](CONTRIBUTING.md) and the contribution guide of that handbook. Run [the repository checks](README.md#verify-the-handbook) and the affected reference gates. Keep negative fixtures with the check they exercise.
 
 ## Current Handbooks
 

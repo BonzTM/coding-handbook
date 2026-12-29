@@ -29,6 +29,26 @@ class Manifest:
 
 
 @dataclass(frozen=True)
+class Repeats:
+    """Code that several references repeat. It must differ only in the name of the project."""
+
+    globs: tuple[str, ...]
+    own_name: str
+    """The name, in which `{reference}` stands for the folder of the reference."""
+
+
+@dataclass(frozen=True)
+class Generator:
+    """The program that creates a project. Each shape that it offers must pass the gate."""
+
+    source: str
+    shape: str
+    """Pattern that finds the shapes in the source."""
+    command: str
+    """The call. It names `{source}`, `{shape}` and the new folder `{project}`."""
+
+
+@dataclass(frozen=True)
 class Language:
     """The parts of a language handbook that the checks need."""
 
@@ -46,12 +66,14 @@ class Language:
 
     Without them, the probe must create and verify a new project.
     """
+    generator: Generator | None = None
     starter: str = "templates"
     """Folder that holds the gate file which a new project copies."""
     ci_gate: str = ""
     """The gate as the CI template writes it, when it differs from `gate`."""
     copies: tuple[str, ...] = ()
     """Template files that every reference holding them must keep identical."""
+    repeats: Repeats | None = None
     mirrors: tuple[str, ...] = ()
     """Template files that match the reference service after their placeholders are filled."""
     manifest: Manifest | None = None
@@ -70,7 +92,9 @@ GO = Language(
     stages={
         "tidy-check": r"go mod tidy -diff",
         "fmt-check": r"golangci-lint fmt --diff",
-        "lint": r"golangci-lint run",
+        "gen-check": r"generated code was stale.*exit 1",
+        "lint": r"golangci-lint run$",
+        "boundary-check": r"--build-tags boundaryprobe --enable-only depguard",
         "vet": r"go vet \./\.\.\.",
         "test": r"go test \./\.\.\.",
         "race": r"go test -race \./\.\.\.",
@@ -83,14 +107,28 @@ GO = Language(
         "<org>": "example",
         "<repo>": "exampleservice",
     },
-    relock=("go mod tidy",),
-    compile=("go build ./...",),
-    mirrors=(".golangci.yml", ".dockerignore"),
+    generator=Generator(
+        "templates/new-project.go",
+        r'(?m)^\t\t"(\w+)": +\{',
+        "go run {source} -shape {shape} -module github.com/acme/orders-{shape} -dest {project}",
+    ),
+    copies=("Makefile", "Dockerfile", ".dockerignore"),
+    repeats=Repeats(
+        (
+            ".golangci.yml",
+            "internal/auth/*.go",
+            "internal/runtime/*.go",
+            "internal/telemetry/*.go",
+            "internal/testutil/*.go",
+        ),
+        "github.com/example/{reference}",
+    ),
+    mirrors=(".golangci.yml",),
     suite=Suite(
         "go test -count=1 -tags=integration ./...",
         "**/*_test.go",
         "//go:build integration",
-        "TEST_DATABASE_DSN",
+        "TEST_DATABASE_URL",
     ),
 )
 

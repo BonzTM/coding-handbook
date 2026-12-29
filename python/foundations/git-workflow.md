@@ -8,7 +8,7 @@ Use trunk-based development. `main` stays releasable, protected, and green; shor
 
 ### Branching
 
-- Branch from `main`, name the work (`feat/order-export`, `fix/readyz-race`), and delete after merge.
+- Branch from `main`, name it `feature/`, `fix/`, `chore/` or `bug/` plus the work (`feature/order-export`), and delete it after merge.
 - Rebase a private branch onto current `main`; do not back-merge `main` into it.
 - Hide incomplete behavior behind a short-lived typed [feature flag](configuration.md#feature-flags), not a long-running branch.
 - Never rewrite or force-push `main`.
@@ -30,7 +30,7 @@ The squash subject follows [Conventional Commits 1.0.0](https://www.conventional
 [footer, including BREAKING CHANGE when applicable]
 ```
 
-Use the standard types (`feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`). `feat` implies MINOR, `fix` PATCH, and `!` or `BREAKING CHANGE:` MAJOR for published SemVer surfaces. Keep the subject lower-case, imperative, and without a period. Link the issue or ADR for non-obvious decisions.
+Do not add co-author trailers or text about the tool that wrote a change. Use the standard types (`feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `revert`). `feat` implies MINOR, `fix` PATCH, and `!` or `BREAKING CHANGE:` MAJOR for published SemVer surfaces. Keep the subject lower-case, imperative, and without a period. Link the issue or ADR for non-obvious decisions.
 
 ### Squash To Main
 
@@ -42,7 +42,7 @@ Human-facing releases maintain [Keep a Changelog](https://keepachangelog.com/en/
 
 ### Protected Main
 
-Branch protection blocks direct pushes and requires `make verify` from CI plus at least one non-author approval. Dismiss stale approvals after new commits. Required checks, ownership rules, and emergency procedure are configured, not merely described.
+Branch protection blocks direct pushes and requires the CI jobs. If the project has a second maintainer, it also requires one approval from a person who is not the author, and dismisses stale approvals. A solo maintainer reviews the diff against [the PR checklist](../checklists/pr-review.md) before the merge.
 
 ## Common Mistakes And Forbidden Patterns
 
@@ -62,6 +62,6 @@ git diff --check
 git log --first-parent --oneline main
 ```
 
-Branch protection proves the green gate and independent review. The first-parent log is linear Conventional Commits, one per PR. Review the `uv.lock` diff explicitly. A release dry-run derives the intended version and CHANGELOG section without discovering an unmarked breaking change.
+Branch protection proves the green gate. The first-parent log is linear Conventional Commits, one per PR. Review the `uv.lock` diff explicitly. A release dry-run derives the intended version and CHANGELOG section without discovering an unmarked breaking change.
 
 Related: [CI and release](../operations/ci-and-release.md), [changelog template](../templates/changelog.md), and [definition of done](../checklists/feature-definition-of-done.md).
