@@ -15,7 +15,6 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/reflection"
@@ -33,6 +32,9 @@ const (
 	maxConnectionAge      = 5 * time.Minute
 	maxConnectionAgeGrace = 30 * time.Second
 	connectionTimeout     = 10 * time.Second
+	// streamsAboveLimit is the room for health calls and for refusals. Without it, a
+	// client with one connection waits in silence instead of a refusal.
+	streamsAboveLimit = 100
 )
 
 type widgetService interface {
@@ -46,10 +48,12 @@ type Deps struct {
 	Widgets widgetService
 	// Verifier is nil only when authentication is off.
 	Verifier tokenVerifier
-	Logger   *slog.Logger
-	Audit    *telemetry.AuditLogger
-	Tracer   trace.TracerProvider
-	Meter    metric.MeterProvider
+	// Readiness is the state behind /readyz.
+	Readiness *telemetry.Readiness
+	Logger    *slog.Logger
+	Audit     *telemetry.AuditLogger
+	Tracer    trace.TracerProvider
+	Meter     metric.MeterProvider
 }
 
 type server struct {
@@ -60,11 +64,12 @@ type server struct {
 	logger   *slog.Logger
 	audit    *telemetry.AuditLogger
 	trusted  []netip.Prefix
+	slots    chan struct{}
 }
 
-// New returns the gRPC server and its health service. Set the health service to
-// NOT_SERVING when the drain starts.
-func New(cfg config.GRPCConfig, d Deps) (*grpc.Server, *health.Server, error) {
+// New returns the gRPC server and its health service. Run the health service, shut it
+// down when the drain starts, and end its watches before the graceful stop.
+func New(cfg config.GRPCConfig, d Deps) (*grpc.Server, *Health, error) {
 	creds := insecure.NewCredentials()
 	if cfg.TLS.Enabled() {
 		var err error
@@ -72,10 +77,16 @@ func New(cfg config.GRPCConfig, d Deps) (*grpc.Server, *health.Server, error) {
 			return nil, nil, fmt.Errorf("load the TLS files: %w", err)
 		}
 	}
-	s := &server{widgets: d.Widgets, verifier: d.Verifier, logger: d.Logger, audit: d.Audit, trusted: cfg.TrustedProxies}
+	s := &server{
+		widgets: d.Widgets, verifier: d.Verifier, logger: d.Logger, audit: d.Audit, trusted: cfg.TrustedProxies,
+		slots: make(chan struct{}, cfg.MaxConcurrentCalls),
+	}
 
 	// From outside to inside.
-	layers := []layer{requestID, s.source, exceptHealth(accessLog(d.Logger)), recovery(d.Logger), deadline(cfg.CallTimeout), exceptHealth(s.authenticate)}
+	layers := []layer{
+		requestID, s.source, exceptHealth(accessLog(d.Logger)), recovery(d.Logger), exceptHealth(s.concurrency),
+		exceptHealth(deadline(cfg.CallTimeout)), exceptHealth(s.authenticate),
+	}
 	options := []grpc.ServerOption{
 		grpc.Creds(creds),
 		grpc.StatsHandler(otelgrpc.NewServerHandler(
@@ -83,15 +94,17 @@ func New(cfg config.GRPCConfig, d Deps) (*grpc.Server, *health.Server, error) {
 			otelgrpc.WithFilter(filters.Not(filters.HealthCheck())),
 		)),
 		grpc.MaxRecvMsgSize(cfg.MaxMessageBytes),
+		grpc.MaxConcurrentStreams(uint32(cfg.MaxConcurrentCalls) + streamsAboveLimit), //nolint:gosec // config limits the number
 		grpc.ConnectionTimeout(connectionTimeout),
 		grpc.KeepaliveParams(keepalive.ServerParameters{MaxConnectionAge: maxConnectionAge, MaxConnectionAgeGrace: maxConnectionAgeGrace}),
 	}
 	for _, l := range layers {
 		options = append(options, grpc.ChainUnaryInterceptor(unary(l)), grpc.ChainStreamInterceptor(stream(l)))
 	}
+	options = append(options, grpc.ChainStreamInterceptor(interruptible))
 	srv := grpc.NewServer(options...)
 	widgetv1.RegisterWidgetServiceServer(srv, s)
-	healthServer := health.NewServer()
+	healthServer := newHealth(d.Readiness.Ready)
 	healthpb.RegisterHealthServer(srv, healthServer)
 	if cfg.Reflection {
 		reflection.Register(srv)
