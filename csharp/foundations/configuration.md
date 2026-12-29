@@ -95,7 +95,7 @@ public bool NewCheckoutFlow => Volatile.Read(ref _current).NewCheckoutFlow;
 ## Verification And Proof
 
 - Start the host with a required value removed. It throws an `OptionsValidationException` that names the key.
-- Start it with `UseEnvironment("Production")` and the committed files, once with authentication off and once without an issuer. Both fail.
+- Start it in `Production` with the committed files, once with authentication off and once without an issuer. Both fail.
 - Test each range and format of an options class, and that an environment variable wins over the file.
 - For a dynamic flag: a bad reload keeps the last snapshot, and parallel readers never see a mixture.
 - The table in the README and `appsettings.json` list the same keys.

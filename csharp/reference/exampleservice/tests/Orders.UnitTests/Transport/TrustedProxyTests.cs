@@ -1,6 +1,6 @@
 using System.Net;
 
-using Microsoft.Extensions.Options;
+using Orders.UnitTests.Fakes;
 
 using Xunit;
 
@@ -38,13 +38,11 @@ public sealed class TrustedProxyTests
     [InlineData("TrustedProxies:Networks:0", "0.0.0.0/0")]
     [InlineData("TrustedProxies:Networks:0", "::/0")]
     [InlineData("ForwardedHeaders_Enabled", "true")]
-    public void ListThatTrustsEveryone_FailsStartup(string key, string value)
+    public async Task ListThatTrustsEveryone_FailsStartup(string key, string value)
     {
-        using var factory = new ProxyFactory((key, value));
+        string message = await RefusedStart.MessageAsync("Development", (key, value));
 
-        var error = Assert.Throws<OptionsValidationException>(factory.CreateClient);
-
-        Assert.Contains("TrustedProxies:Networks", error.Message, StringComparison.Ordinal);
+        Assert.Contains("TrustedProxies:Networks", message, StringComparison.Ordinal);
     }
 
     private sealed class ProxyFactory(params (string Key, string? Value)[] settings) : JwtApiFactory

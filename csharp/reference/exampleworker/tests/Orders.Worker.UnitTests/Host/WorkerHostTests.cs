@@ -7,9 +7,9 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Orders.Worker.Infrastructure;
 using Orders.Worker.Infrastructure.Telemetry;
+using Orders.Worker.UnitTests.Fakes;
 using Xunit;
 
 namespace Orders.Worker.UnitTests.Host;
@@ -17,39 +17,43 @@ namespace Orders.Worker.UnitTests.Host;
 /// <summary>The real host without its dependencies: what refuses to start, and what the probes say.</summary>
 public sealed class WorkerHostTests
 {
+    /// <summary>Enough to start in Production. A test replaces one of them.</summary>
+    private static readonly (string Key, string Value)[] _completeSettings =
+    [
+        ("ConnectionStrings:Default", "Host=127.0.0.1;Port=1;Database=worker;SSL Mode=VerifyFull"),
+        ("Broker:Servers", "nats://127.0.0.1:1"),
+        ("Broker:CredentialsFile", "/var/run/secrets/nats/worker.creds"),
+    ];
+
     [Theory]
     [InlineData("Production")]
     [InlineData("Staging")]
-    public void AnonymousBroker_OutsideDevelopment_FailsStartup(string environment)
+    public async Task AnonymousBroker_OutsideDevelopment_FailsStartup(string environment)
     {
-        using var factory = new WorkerFactory(environment, ("Broker:CredentialsFile", ""));
+        string message = await RefuseAsync(environment, ("Broker:CredentialsFile", ""));
 
-        var error = Assert.Throws<OptionsValidationException>(factory.CreateClient);
-
-        Assert.Contains("Broker:CredentialsFile is required", error.Message, StringComparison.Ordinal);
+        Assert.Contains("Broker:CredentialsFile is required", message, StringComparison.Ordinal);
     }
 
     [Theory]
     [InlineData("ConnectionStrings:Default")]
     [InlineData("Broker:Servers")]
-    public void MissingSetting_FailsStartup(string key)
+    public async Task MissingSetting_FailsStartup(string key)
     {
-        using var factory = new WorkerFactory("Production", (key, ""));
+        string message = await RefuseAsync("Production", (key, ""));
 
-        Assert.Contains(key, Assert.Throws<OptionsValidationException>(factory.CreateClient).Message, StringComparison.Ordinal);
+        Assert.Contains(key, message, StringComparison.Ordinal);
     }
 
     [Theory]
     [InlineData("Host=db;Database=worker")]
     [InlineData("Host=db;Database=worker;SSL Mode=Require")]
     [InlineData("Host=db;Database=worker;SSL Mode=VerifyCA")]
-    public void DatabaseWithoutServerVerification_FailsStartup(string connectionString)
+    public async Task DatabaseWithoutServerVerification_FailsStartup(string connectionString)
     {
-        using var factory = new WorkerFactory("Production", ("ConnectionStrings:Default", connectionString));
+        string message = await RefuseAsync("Production", ("ConnectionStrings:Default", connectionString));
 
-        var error = Assert.Throws<OptionsValidationException>(factory.CreateClient);
-
-        Assert.Contains("SSL Mode=VerifyFull", error.Message, StringComparison.Ordinal);
+        Assert.Contains("SSL Mode=VerifyFull", message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -71,6 +75,9 @@ public sealed class WorkerHostTests
         Assert.Equal(HttpStatusCode.OK, await ProbeAsync(client, "/livez"));
         Assert.Equal(HttpStatusCode.ServiceUnavailable, await ProbeAsync(client, "/readyz"));
     }
+
+    private static Task<string> RefuseAsync(string environment, params (string Key, string Value)[] settings)
+        => RefusedStart.MessageAsync(environment, [.. _completeSettings, .. settings]);
 
     private static async Task<HttpStatusCode> ProbeAsync(HttpClient client, string path)
     {
@@ -104,10 +111,7 @@ public sealed class WorkerHostTests
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment(environment);
-            builder.UseSetting("ConnectionStrings:Default", "Host=127.0.0.1;Port=1;Database=worker;SSL Mode=VerifyFull");
-            builder.UseSetting("Broker:Servers", "nats://127.0.0.1:1");
-            builder.UseSetting("Broker:CredentialsFile", "/var/run/secrets/nats/worker.creds");
-            foreach (var (key, value) in settings)
+            foreach (var (key, value) in _completeSettings.Concat(settings))
             {
                 builder.UseSetting(key, value);
             }
