@@ -2,6 +2,8 @@ package telemetry_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -67,12 +69,21 @@ func TestNewTracerProviderSetsW3CPropagator(t *testing.T) {
 }
 
 func TestNewTracerProviderBatchedWithEndpoint(t *testing.T) {
-	// A configured endpoint builds the batched/exporting pipeline. The exporter
-	// connects lazily (BatchSpanProcessor), so construction succeeds without a
-	// live collector; this proves the config-gated branch is wired.
+	// A configured endpoint builds the batched/exporting pipeline. The stub
+	// collector accepts the flush: since otlptracehttp v1.48.0 an unreachable
+	// collector is retried until the shutdown deadline and reported as an error.
 	ctx := context.Background()
+	exported := make(chan struct{}, 1)
+	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		select {
+		case exported <- struct{}{}:
+		default:
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer collector.Close()
 	cfg := config.TelemetryConfig{
-		OTLPEndpoint:     "127.0.0.1:4318",
+		OTLPEndpoint:     collector.Listener.Addr().String(),
 		OTLPInsecure:     true,
 		TraceSampleRatio: 1.0,
 	}

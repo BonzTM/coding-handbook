@@ -2,8 +2,8 @@
 # Destination: Dockerfile (repo root).
 
 # ---- build stage ----------------------------------------------------------
-# Pin the builder to a specific patch release (latest stable). go.mod baseline stays go 1.24.
-FROM golang:1.26.4 AS build
+# Keep the tag equal to the `go` line in go.mod. Dependabot moves the tag and digest.
+FROM golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a AS build
 
 WORKDIR /src
 
@@ -33,7 +33,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
 # ---- runtime stage --------------------------------------------------------
 # Distroless static + nonroot: CA certs, tzdata, and a nonroot user; no shell, no libc.
 # Alternative is scratch (see deployment.md) — distroless is the default.
-FROM gcr.io/distroless/static-debian13:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 
 # OCI labels tie the image back to source and the release tag. Override via --build-arg.
 #   --build-arg CREATED=$(date -u +%Y-%m-%dT%H:%M:%SZ)

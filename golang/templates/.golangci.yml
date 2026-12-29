@@ -1,6 +1,6 @@
-# golangci-lint configuration. Targets golangci-lint v2.12.x (schema version "2").
+# golangci-lint configuration. Targets golangci-lint v2.16.x (schema version "2").
 # Pinned as a module tool: see go.mod tool directives and the Makefile `lint` target.
-#   go get -tool github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.12.2
+#   go get -tool github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
 # Run with: make lint   (which calls `go tool golangci-lint run`)
 #
 # Policy and the rationale for every enabled linter live in golang/quality/linting.md.
@@ -112,7 +112,9 @@ formatters:
   settings:
     gofumpt:
       module-path: github.com/org/project
-      extra-rules: true
+      extra:
+        group-params: true
+        clothe-returns: true
     gci:
       sections:
         - standard

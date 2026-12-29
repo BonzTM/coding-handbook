@@ -37,14 +37,12 @@ func (s *tokenSigner) verifier() auth.Verifier {
 func (s *tokenSigner) token(t *testing.T, tenant string, roles []string) string {
 	t.Helper()
 	claims := auth.Claims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    "https://idp.test",
-			Subject:   "user-1",
-			Audience:  jwt.ClaimStrings{"exampleservice"},
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
-		},
-		TenantID: tenant,
-		Roles:    roles,
+		Issuer:    "https://idp.test",
+		Subject:   "user-1",
+		Audience:  jwt.ClaimStrings{"exampleservice"},
+		ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+		TenantID:  tenant,
+		Roles:     roles,
 	}
 	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
 	raw, err := tok.SignedString(s.key)

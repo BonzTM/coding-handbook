@@ -14,7 +14,7 @@
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     environment:
       # These three seed the database on first boot; the service reads the
       # composed DSN below, not these, so keep them in sync by hand.
@@ -25,7 +25,7 @@ services:
       # Exposed for local psql / the integration suite's TEST_DATABASE_DSN.
       - "5432:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata:/var/lib/postgresql
     healthcheck:
       # depends_on: service_healthy below blocks the service until this passes,
       # so the app never races a database that is still initializing.

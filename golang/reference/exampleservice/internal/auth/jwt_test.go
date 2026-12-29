@@ -55,15 +55,13 @@ func (s *signer) sign(t *testing.T, claims auth.Claims) string {
 func validClaims() auth.Claims {
 	now := time.Now()
 	return auth.Claims{
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:    testIssuer,
-			Subject:   "user-1",
-			Audience:  jwt.ClaimStrings{testAudience},
-			ExpiresAt: jwt.NewNumericDate(now.Add(time.Hour)),
-			IssuedAt:  jwt.NewNumericDate(now),
-		},
-		TenantID: "tenant-1",
-		Roles:    []string{"widgets.reader", "widgets.writer"},
+		Issuer:    testIssuer,
+		Subject:   "user-1",
+		Audience:  jwt.ClaimStrings{testAudience},
+		ExpiresAt: jwt.NewNumericDate(now.Add(time.Hour)),
+		IssuedAt:  jwt.NewNumericDate(now),
+		TenantID:  "tenant-1",
+		Roles:     []string{"widgets.reader", "widgets.writer"},
 	}
 }
 

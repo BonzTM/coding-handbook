@@ -1,9 +1,8 @@
 # Multi-stage build for the examplegrpc handbook service. Contract: golang/operations/deployment.md
 
 # ---- build stage ----------------------------------------------------------
-# Pin the builder to a specific patch release. The go.mod `go` directive is
-# raised by pinning golangci-lint as a `go tool` dependency (see README/Makefile).
-FROM golang:1.26.4 AS build
+# Keep the tag equal to the `go` line in go.mod. Dependabot moves the tag and digest.
+FROM golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a AS build
 
 WORKDIR /src
 
@@ -32,7 +31,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
 
 # ---- runtime stage --------------------------------------------------------
 # Distroless static + nonroot: CA certs, tzdata, and a nonroot user; no shell, no libc.
-FROM gcr.io/distroless/static-debian13:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 
 ARG VERSION=dev
 ARG COMMIT=unknown
