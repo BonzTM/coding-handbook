@@ -1,6 +1,6 @@
 # New Project Checklist
 
-Bootstrap a new Godot repository from [examplegame](../reference/examplegame/README.md).
+From an empty directory to a game that builds, tests and starts. The project is a copy of [examplegame](../reference/examplegame/README.md).
 
 ## Create The Repository
 
@@ -13,32 +13,33 @@ python3 -m venv .venv
 PATH="$PWD/.venv/bin:$PATH" ./verify.sh
 ```
 
-The name uses lowercase letters, digits and underscores. `tools/pins.env` names the engine version. On Linux x86_64, `tools/install_godot.sh <directory>` installs it with the export templates. On other systems, install both from `godotengine.org/download/archive/`.
+The name uses lowercase letters, digits and underscores. `tools/pins.env` names the engine version. On Linux x86_64, `tools/install_godot.sh <directory>` installs it with the export templates. On other systems, install both from the [archive](https://godotengine.org/download/archive/).
 
-- [ ] Does the last command print `verify: passed` before you change any code?
-- [ ] Is each `<PLACEHOLDER>` in `AGENTS.md` and `docs/project-settings.md` filled, or its row deleted?
+- [ ] The last command prints `verify: passed`. Then `git add --all && git commit` before you change it. The first import updates files of the addon.
+- [ ] Each `<PLACEHOLDER>` in `README.md`, `AGENTS.md`, `docs/project-settings.md` and `decisions/0001-project-baseline.md` is filled, or its row is deleted.
 
 ## Decide
 
-- [ ] Is the design intake complete ([concept-intake.md](../../game-design/checklists/concept-intake.md)), with the design documents in `design/`?
-- [ ] Does ADR 0001 record the engine version, renderer, scripting language, platforms and test framework ([architecture-decision-records.md](../decisions/architecture-decision-records.md))?
-- [ ] Is C# ruled out or justified ([gdscript-vs-csharp.md](../foundations/gdscript-vs-csharp.md))? It rules out web export.
-- [ ] Does each value in `docs/project-settings.md` match `project.godot`, including the base window size and the renderer?
-- [ ] Is a `LICENSE` chosen on purpose?
+- [ ] The [concept intake](../../game-design/checklists/concept-intake.md) is complete, and the design documents are in `design/`.
+- [ ] Questions that are not about design have a default from [spec-intake.md](../../platform/process/spec-intake.md). The `README.md` lists the assumptions, non-goals and acceptance criteria.
+- [ ] ADR `0001` records the [baseline](../decisions/README.md#when-a-game-needs-a-record).
+- [ ] C# is ruled out or [justified](../foundations/gdscript-vs-csharp.md). It excludes the web.
+- [ ] Each value in `docs/project-settings.md` equals `project.godot`, also the renderer and the base window size.
+- [ ] The `LICENSE` was chosen on purpose.
 
 ## Replace The Example
 
-- [ ] Is the first real scene in place ([add-a-scene.md](../recipes/add-a-scene.md)), and are the goblin files, their test and their workbook row deleted?
-- [ ] Does `main.gd` still print `<name> <version> ready` at start? The gate reads this line.
-- [ ] Do `game_state.gd` and `player_settings.gd` hold your fields? In a game that never shipped, set `VERSION` to 1 and delete the example migration with its fixture.
-- [ ] If the game has no balance workbook, are `tools/generate_balance.gd` and `design/balance/` deleted?
-- [ ] Are the accessibility settings and hooks in place before content ([accessibility.md](../systems/accessibility.md))?
+- [ ] The [first real scene](../recipes/add-a-scene.md) is in place. The goblin and harvest files, their tests, fixtures and workbook row are deleted.
+- [ ] `main.gd` still prints `<name> <version> ready` at start. The gate reads this line.
+- [ ] `game_state.gd` and `player_settings.gd` have your fields. In a game that never shipped, set `VERSION` to 1, and delete the example migration with its fixture.
+- [ ] Without a balance workbook, delete `tools/generate_balance.gd`, `design/balance/` and `balance` from `STAGES` in `verify.sh`.
+- [ ] The [accessibility settings](../systems/accessibility.md) are in place before content.
 
 ## Export And CI
 
-- [ ] Is there one export preset for each shipping platform ([set-up-ci-export.md](../recipes/set-up-ci-export.md))?
-- [ ] Is no key, password or certificate in the repository?
-- [ ] Is CI green on the first pull request, with the build uploaded?
+- [ ] There is one [export preset](../recipes/set-up-ci-export.md) for each shipped platform.
+- [ ] No key, password or certificate is in the repository.
+- [ ] CI is green on the first pull request, and the build is uploaded. The [branch rule](../../platform/process/git-workflow.md#merge) requires the `verify` check.
 
 ## Proof
 
