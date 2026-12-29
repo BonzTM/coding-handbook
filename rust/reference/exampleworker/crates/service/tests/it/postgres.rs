@@ -95,8 +95,7 @@ async fn concurrent_events_of_one_widget_end_in_the_newest_version(pool: PgPool)
         })
         .collect();
     for attempt in attempts {
-        // The older one changes nothing when it comes last.
-        assert_ne!(attempt.await.unwrap().unwrap(), Applied::Duplicate);
+        assert_eq!(attempt.await.unwrap().unwrap(), Applied::Processed);
     }
     let entry: (i64, String) = sqlx::query_as("SELECT version, name FROM catalog_entries")
         .fetch_one(&pool)

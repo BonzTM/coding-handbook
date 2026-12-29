@@ -228,7 +228,9 @@ async fn an_event_passes_through_the_worker_and_sigterm_drains(pool: PgPool) {
         .iter()
         .map(|line| -> Value { serde_json::from_str(line).unwrap() });
     let records: Vec<_> = records.collect();
-    assert_audited(&records, widget);
+    // The catalog follows from events. The producer has audited each change.
+    let audited = records.iter().filter(|record| record["stream"] == "audit");
+    assert_eq!(audited.count(), 0);
     let errors: Vec<_> = records
         .iter()
         .filter(|record| record["level"] == "error")
@@ -282,24 +284,6 @@ async fn the_redrive_command_names_what_the_broker_refused(pool: PgPool) {
             .unwrap()
             .success()
     );
-}
-
-/// A rejected or invalid event changes nothing, so it has no audit record.
-fn assert_audited(records: &[Value], widget: &str) {
-    let audited = |record: &&Value| record["stream"] == "audit";
-    let audited: Vec<_> = records.iter().filter(audited).collect();
-    let resource = format!("catalog/{widget}");
-    let record = audited
-        .iter()
-        .find(|record| record["resource"] == *resource);
-    let record = record.unwrap();
-    assert_eq!(record["source"], "/widgets");
-    assert_eq!(record["actor"], "/widgets");
-    assert_eq!(record["tenant"], "t1");
-    assert_eq!(record["action"], "catalog.update");
-    assert_eq!(record["result"], "success");
-    assert_eq!(record["event_id"], widget);
-    assert_eq!(audited.len(), 2, "{audited:#?}");
 }
 
 /// A new developer copies the file. It must start a program.
