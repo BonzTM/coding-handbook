@@ -23,6 +23,7 @@ Use [CloudEvents 1.0](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevent
 
 ### Evolution
 
+- A new enum value follows the [same rule](http-contract.md#versions-and-compatibility) as in a response.
 - Adding a property to `data` is compatible. Consumers ignore unknown attributes and properties.
 - For a breaking change, publish a new `type` with the next major number. Publish both until no consumer reads the old one.
 - Store each payload schema at `contracts/events/<type>.schema.json`. See [suite.md](suite.md).

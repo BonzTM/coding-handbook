@@ -69,6 +69,7 @@ If the client disconnects, no response can reach it. Write status 499 and `clien
 
 - Do not put a version in a new URL.
 - Adding a property, endpoint or optional parameter is compatible.
+- A new enum value in a response breaks each client that rejects unknown values. A client maps an unknown value to a safe default. Add the value only when all clients do that.
 - For a breaking change, add the resource under `/v2/`, keep the old one, and remove it only after its use reaches zero.
 - Publish an OpenAPI 3.1 document for every HTTP API. CI fails on an unreviewed breaking change.
 
@@ -78,6 +79,7 @@ A `POST` that creates something or starts work requires `Idempotency-Key`. The s
 
 - The key matches `^[A-Za-z0-9._:-]{1,128}$`. The draft defines a quoted string. This suite sends the value without quotes.
 - Scope the record to tenant, `sub`, operation and key. Another user must not receive the stored response.
+- Compare a hash of the values in the path and the query together with the body. With the body alone, the same key on `/orders/2/copies` returns the stored answer of `/orders/1/copies`.
 - Apply the body limit before you read the body to hash it.
 - Use **one database transaction** for the claim, the change and the stored response. If it rolls back, the claim disappears and a retry can succeed.
 - At the start of the transaction, take `pg_try_advisory_xact_lock` on a hash of the scope. If it returns false, return 409. Without the lock, a duplicate `INSERT` waits for the first transaction and never reports "in progress".
