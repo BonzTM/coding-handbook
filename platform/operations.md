@@ -35,7 +35,7 @@ Write one JSON object per line to standard output.
 - Never use an identifier, email address or raw path as an attribute.
 - Set histogram boundaries for every duration in seconds. The SDK defaults suit milliseconds and put almost every request into one bucket. Start with the boundaries that the semantic conventions give for HTTP. Add the threshold of each latency objective as a boundary, or the objective cannot be measured.
 - A metric name and its attributes are a contract with dashboards and alerts. To rename one, publish both for one release.
-- An event consumer emits processed messages by outcome, processing duration, retries, dead letters, and the age of the oldest waiting message. An outbound client emits calls, duration and retries for each dependency.
+- An event consumer emits processed messages by outcome, processing duration, retries, dead letters, duplicates, failed acknowledgements, and the age of the oldest waiting message. A redelivery loop shows only in the last three. An outbound client emits calls, duration and retries for each dependency.
 
 ### Traces
 
