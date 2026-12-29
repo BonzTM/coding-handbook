@@ -41,6 +41,9 @@ jobs:
         with:
           language: ${{ matrix.language }}
       - run: ./verify ${{ matrix.language }}
+      # Finds tests that fail only sometimes. A pull request does not wait for it.
+      - if: github.event_name == 'schedule'
+        run: ./verify ${{ matrix.language }} --repeat 10
 
   integration:
     runs-on: ubuntu-latest
