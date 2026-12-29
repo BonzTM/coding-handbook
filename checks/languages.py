@@ -316,10 +316,13 @@ RUST = Language(
     copies=("clippy.toml", "rust-toolchain.toml", ".editorconfig"),
     repeats=Repeats(
         (
+            "crates/service/build.rs",
             "crates/service/src/auth/*.rs",
+            "crates/service/src/cached_check.rs",
             "crates/service/src/config/[!m]*.rs",
             "crates/service/src/db/fault.rs",
             "crates/service/src/db/pool_metrics.rs",
+            "crates/service/src/healthcheck.rs",
             "crates/service/src/main.rs",
             "crates/service/src/probes.rs",
             "crates/service/src/shutdown.rs",

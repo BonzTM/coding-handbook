@@ -1,6 +1,6 @@
 //! The one mapping from domain failures to gRPC status.
 
-use examplegrpc_core::{InvalidCursor, ValidationError, WidgetError};
+use examplegrpc_core::{InvalidCursor, StoreError, ValidationError, WidgetError};
 use tonic::{Code, Status};
 use tonic_types::{ErrorDetails, FieldViolation, StatusExt};
 use tracing::error;
@@ -11,7 +11,9 @@ pub(super) fn from_widget(failure: &WidgetError) -> Status {
         WidgetError::Forbidden { .. } => Code::PermissionDenied,
         WidgetError::NotFound => Code::NotFound,
         WidgetError::AlreadyExists => Code::AlreadyExists,
-        WidgetError::Storage(_) => return fault(failure, Code::Unavailable, "try again later"),
+        WidgetError::Storage(StoreError::Unavailable(_)) => {
+            return fault(failure, Code::Unavailable, "try again later");
+        }
         _ => return fault(failure, Code::Internal, "internal error"),
     };
     Status::new(code, failure.to_string())

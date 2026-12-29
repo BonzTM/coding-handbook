@@ -77,25 +77,30 @@ Use this when the service calls another system over HTTP. The [security contract
 7. Repeat only what can succeed later:
 
    ```rust
-   async fn retry(&self, item: &str) -> Result<Quote, QuoteError> {
+   async fn retry(&self, item: &str, deadline: Instant) -> Result<Quote, QuoteError> {
        let mut attempt = 1;
        loop {
-           match self.attempt(item).await {
-               Err(QuoteError::Unavailable { retry_after }) if attempt < MAX_ATTEMPTS => {
-                   let ceiling = Duration::from_millis(100 << attempt);
-                   let jittered = ceiling.mul_f64(rand::random());
-                   sleep(retry_after.unwrap_or(jittered)).await;
-                   attempt += 1;
-               }
-               outcome => return outcome,
+           let outcome = self.attempt(item).await;
+           let Err(QuoteError::Unavailable { retry_after }) = &outcome else {
+               return outcome;
+           };
+           let ceiling = Duration::from_millis(100 << attempt);
+           let wait = retry_after.unwrap_or_else(|| ceiling.mul_f64(rand::random()));
+           // A wait that does not fit only delays the answer to the caller.
+           let left = deadline.saturating_duration_since(Instant::now());
+           if attempt == MAX_ATTEMPTS || wait >= left {
+               return outcome;
            }
+           sleep(wait).await;
+           attempt += 1;
        }
    }
    ```
 
 8. Put one deadline around the loop with `tokio::time::timeout_at`.
-9. Drop the text of a `reqwest` error, or call `without_url()`. The URL can hold an identifier or a token.
-10. Send the trace context. Record calls, retries, and duration, with the name of the dependency and the outcome as attributes.
+9. Authenticate as this service. Get a token with the client credentials grant and the audience of the other service. Keep one for each tenant, as [security.md](../../platform/security.md#service-to-service) requires. Let one task renew it before it ends, as [`auth/keys.rs`](../reference/exampleservice/crates/service/src/auth/keys.rs) does with the signing keys. A request must not wait for the provider while the token is valid.
+10. Drop the text of a `reqwest` error, or call `without_url()`. The URL can hold an identifier or a token.
+11. Send the trace context. Record calls, retries, and duration, with the name of the dependency and the outcome as attributes.
 
 For a write, send an `Idempotency-Key`, and use the same key for every attempt.
 

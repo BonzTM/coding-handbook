@@ -23,7 +23,8 @@ Use the function form, `sqlx::query(...)`, only when the statement is built at r
 - Select the columns you need. Never write `SELECT *`.
 - Read a row into a private struct, then convert it through the checked constructors of `core`. A corrupt row fails there and nowhere else.
 - Map a violation by the name of its constraint: `refused.constraint() == Some("widgets_tenant_name_key")`. Never compare messages.
-- Wrap every other failure in one `Unavailable` variant with a [`DbFault`](../reference/exampleservice/crates/service/src/db/fault.rs). It keeps the SQLSTATE and the constraint. The text of the server quotes the refused value.
+- Wrap every other failure in a [`DbFault`](../reference/exampleservice/crates/service/src/db/fault.rs). It keeps the SQLSTATE and the constraint. The text of the server quotes the refused value.
+- Tell an outage from a bug. `Unavailable` is for a lost connection, a full pool, and the SQLSTATE classes 08, 40, 53, and 57. It gives 503, and clients repeat the call. Everything else is a `Fault` and gives 500, because a repeat does not help.
 
 ### Connection Pool
 
@@ -83,6 +84,8 @@ Locks cause most migration outages:
 - Add a constraint as `NOT VALID`, then validate it in a later migration.
 - Start a transactional migration with `SET LOCAL lock_timeout = '2s';`. A blocked `ALTER TABLE` blocks every query behind it. Do not set the limit for a concurrent index build, which waits for older transactions by design.
 - `migrate` opens its own connection without the service's statement and lock limits. A long index build would otherwise be cancelled.
+- `migrate` finishes after a stop signal. PostgreSQL can complete a concurrent index that SQLx has not recorded, and the next run then fails with SQLSTATE 42P07. After a hard stop, check for that index, drop it, and run the job again.
+- `sqlx::migrate!` reads the files at compile time. Keep [`build.rs`](../reference/exampleservice/crates/service/build.rs), or Cargo does not notice a new file, and `migrate` reports success without it.
 
 ### Tenancy
 

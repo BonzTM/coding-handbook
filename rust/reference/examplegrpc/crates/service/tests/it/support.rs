@@ -74,7 +74,9 @@ pub(crate) async fn start_with<S: WidgetStore>(
     let server = Server::new(&config.grpc, widgets, Arc::clone(&caller), metrics).await?;
     if refresher.is_some() {
         refresh(refresher);
-        while !caller.is_ready() {
+        // A test that holds the keys back wants a server that is not ready.
+        let held = issuer.is_some_and(|issuer| issuer.published.keys.try_lock().is_err());
+        while !held && !caller.is_ready() {
             tokio::task::yield_now().await;
         }
     }
@@ -125,6 +127,8 @@ pub(crate) fn create(id: &str, name: &str) -> CreateWidgetRequest {
 #[derive(Debug, Clone)]
 pub(crate) enum FaultyStore {
     Unavailable,
+    /// A statement has a bug.
+    Faulty,
     Hangs,
     Panics,
     /// Signals the first, then fails once the second is signalled.
@@ -135,6 +139,7 @@ impl FaultyStore {
     async fn fail<T>(&self) -> Result<T, StoreError> {
         match self {
             Self::Unavailable => Err(StoreError::Unavailable("password=hunter2 refused".into())),
+            Self::Faulty => Err(StoreError::Fault("password=hunter2 refused".into())),
             Self::Hangs => std::future::pending().await,
             Self::Panics => panic!("store bug"),
             Self::Held(started, release) => {

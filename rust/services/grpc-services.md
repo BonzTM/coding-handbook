@@ -55,17 +55,19 @@ One module maps errors: [`error.rs`](../reference/examplegrpc/crates/service/src
 | missing role | `PERMISSION_DENIED` |
 | absent | `NOT_FOUND` |
 | duplicate | `ALREADY_EXISTS` |
-| storage failure | `UNAVAILABLE` |
-| bug | `INTERNAL` |
+| storage does not answer | `UNAVAILABLE` |
+| too many calls in progress | `RESOURCE_EXHAUSTED`, with a retry delay |
+| time limit | `DEADLINE_EXCEEDED` |
+| bug, or a statement that storage refuses | `INTERNAL` |
 
 Build the detail with `tonic-types`. Clients can then map violations to form fields without parsing text.
 
 ### Deadlines
 
-- `Server::timeout` limits every call. When the client also sends a deadline, the shorter one wins.
-- `tonic` reports its own timeout as `CANCELLED`, not `DEADLINE_EXCEEDED`. Its documentation says so. Treat both as a timeout in clients and dashboards.
+- [`protect.rs`](../reference/examplegrpc/crates/service/src/grpc/protect.rs) ends each call at the deadline of the client or at `GRPC_CALL_TIMEOUT`, whichever is shorter. It answers `DEADLINE_EXCEEDED`.
+- `Server::timeout` stays as the outer limit. `tonic` reports it as `CANCELLED`, which looks like a client that went away. The layer therefore ends slightly earlier.
 - A timeout drops the handler. See [../foundations/async-and-cancellation.md](../foundations/async-and-cancellation.md#cancellation-is-dropping).
-- The timeout wraps your own layers, so code after `next.run(...)` does not run. [`observe.rs`](../reference/examplegrpc/crates/service/src/grpc/observe.rs) records the call in `Drop` for that reason.
+- The outer timeout and a client that disconnects drop your own layers too, so code after `next.run(...)` does not run. [`observe.rs`](../reference/examplegrpc/crates/service/src/grpc/observe.rs) records the call in `Drop` for that reason.
 - `Server::timeout` covers the start of a stream, not each message. Put a limit on idle streams yourself.
 - Every client call sets a deadline.
 
@@ -84,7 +86,7 @@ Use a `tower` or `axum` layer. An `Interceptor` is synchronous, so it cannot wai
 
 ### Health, Reflection, And Metrics
 
-- Register `tonic-health` for clients and load balancers. Set the service to not serving when draining starts. The server still answers calls during the drain delay.
+- Register `tonic-health` for clients and load balancers. It gives the same answer as `/readyz`: not serving before the signing keys are loaded, and not serving from the start of the drain. The server still answers calls during the drain delay.
 - After that delay, clear the health entries. That ends open `Watch` streams. One watcher would otherwise hold up the drain until the grace period ends.
 - Do not log or count health checks.
 - Point Kubernetes probes at the HTTP port. Its native gRPC probe cannot present a client certificate, so it fails with mutual TLS.
@@ -93,7 +95,9 @@ Use a `tower` or `axum` layer. An `Interceptor` is synchronous, so it cannot wai
 
 ### Connections And Load Balancing
 
-`tonic` has no limit on the number of connections. [`admission.rs`](../reference/examplegrpc/crates/service/src/grpc/admission.rs) takes a permit for each accepted connection and gives it back when the connection closes. Set `GRPC_MAX_CONNECTIONS` below the file descriptor limit.
+`tonic` has no limit on the number of connections. [`admission.rs`](../reference/examplegrpc/crates/service/src/grpc/admission.rs) takes a permit for each accepted connection and gives it back when the connection closes. Set `GRPC_MAX_CONNECTIONS` below the file descriptor limit. It also waits after a failed accept. `tonic` tries again at once, and uses a whole core when no file descriptor is left.
+
+A limit on connections does not limit the work, because one connection carries many calls. `GRPC_MAX_CONCURRENT_CALLS` limits the calls in progress. Health checks do not count.
 
 One HTTP/2 connection carries many calls, so a connection-level load balancer sends one client to one replica. Set `max_connection_age` so that clients reconnect and spread out. For even balance, use a balancer that understands HTTP/2.
 

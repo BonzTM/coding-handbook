@@ -4,7 +4,10 @@ use std::{sync::Arc, time::Duration};
 
 use examplegrpc_api::widget_v1::{GetWidgetRequest, ListWidgetsRequest};
 use examplegrpc_core::MemoryStore;
-use tokio::{sync::Notify, time::timeout};
+use tokio::{
+    sync::Notify,
+    time::{sleep, timeout},
+};
 use tonic::{Code, Request, transport::Endpoint};
 use tonic_health::pb::{HealthCheckRequest, health_client::HealthClient};
 use tonic_types::StatusExt;
@@ -170,6 +173,7 @@ async fn calls_need_an_access_token_with_the_right_role() {
 async fn server_faults_stay_opaque() {
     for (store, code) in [
         (FaultyStore::Unavailable, Code::Unavailable),
+        (FaultyStore::Faulty, Code::Internal),
         (FaultyStore::Panics, Code::Internal),
     ] {
         let mut client = start_local(store.clone(), &[]).await.client().await;
@@ -188,11 +192,76 @@ async fn calls_that_time_out_are_still_counted() {
         .get_widget(get("w1"))
         .await
         .unwrap_err();
-    // tonic reports its own timeout as CANCELLED, not DEADLINE_EXCEEDED.
-    assert_eq!(status.code(), Code::Cancelled);
-
-    let expected = "widget.v1.WidgetService/GetWidget CANCELLED: 1";
+    // An alert must be able to tell this from a client that went away.
+    assert_eq!(status.code(), Code::DeadlineExceeded);
+    let expected = "widget.v1.WidgetService/GetWidget DEADLINE_EXCEEDED: 1";
     assert_eq!(server.call_counts(), [expected]);
+}
+
+#[tokio::test]
+async fn the_deadline_of_the_client_ends_the_work() {
+    let server = start_local(FaultyStore::Hangs, &[]).await;
+    let mut request = Request::new(get("w1"));
+    request.set_timeout(Duration::from_millis(300));
+    let answer = server.client().await.get_widget(request).await;
+    assert_eq!(answer.unwrap_err().code(), Code::DeadlineExceeded);
+    let expected = "widget.v1.WidgetService/GetWidget DEADLINE_EXCEEDED: 1";
+    let counted = async {
+        while server.call_counts() != [expected] {
+            sleep(Duration::from_millis(10)).await;
+        }
+    };
+    timeout(PATIENCE, counted).await.unwrap();
+}
+
+#[tokio::test]
+async fn calls_over_the_limit_are_refused_at_once() {
+    let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let store = FaultyStore::Held(Arc::clone(&started), Arc::clone(&release));
+    let server = start_local(store, &["--grpc-max-concurrent-calls=1"]).await;
+    let mut client = server.client().await;
+    let mut other = client.clone();
+    let running = tokio::spawn(async move { client.get_widget(get("w1")).await });
+    timeout(PATIENCE, started.notified()).await.unwrap();
+
+    let refused = other.get_widget(get("w2")).await.unwrap_err();
+    assert_eq!(refused.code(), Code::ResourceExhausted);
+    assert!(refused.get_details_retry_info().is_some());
+    // A load balancer must still see that this replica works.
+    let endpoint = Endpoint::from_shared(format!("http://{}", server.addr)).unwrap();
+    let mut health = HealthClient::new(endpoint.connect().await.unwrap());
+    let service = String::new();
+    health.check(HealthCheckRequest { service }).await.unwrap();
+    release.notify_one();
+    running.await.unwrap().unwrap_err();
+}
+
+/// Clients that balance the load ask only the health service.
+#[tokio::test]
+async fn health_answers_like_the_readiness_probe() {
+    let issuer = Issuer::start().await;
+    let held = issuer.published.keys.lock().await;
+    let flags = ["--app-env=test", "--tls-mode=plaintext"];
+    let server = start_with(MemoryStore::default(), &flags, Some(&issuer));
+    let server = server.await.unwrap();
+    let endpoint = Endpoint::from_shared(format!("http://{}", server.addr)).unwrap();
+    let mut health = HealthClient::new(endpoint.connect().await.unwrap());
+    let mut status = async |service: &str| {
+        let service = service.to_owned();
+        let answer = health.check(HealthCheckRequest { service }).await;
+        answer.unwrap().into_inner().status
+    };
+    // No token can be checked yet.
+    for service in ["", "widget.v1.WidgetService"] {
+        assert_eq!(status(service).await, 2, "{service:?}");
+    }
+    drop(held);
+    let serving = async {
+        while status("widget.v1.WidgetService").await != 1 {
+            sleep(Duration::from_millis(20)).await;
+        }
+    };
+    timeout(PATIENCE, serving).await.unwrap();
 }
 
 #[tokio::test]
@@ -228,8 +297,7 @@ async fn stopping_ends_open_health_watches() {
         service: "widget.v1.WidgetService".to_owned(),
     };
     let mut updates = health.watch(request).await.unwrap().into_inner();
-    let serving = updates.message().await.unwrap().unwrap();
-    assert_eq!(serving.status, 1);
+    while updates.message().await.unwrap().unwrap().status != 1 {}
 
     // During the drain delay, the server still answers calls.
     server.draining.cancel();

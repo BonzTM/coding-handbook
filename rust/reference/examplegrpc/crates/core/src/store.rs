@@ -9,9 +9,13 @@ pub enum StoreError {
     /// The tenant already has a widget with this id.
     #[error("widget id is taken")]
     AlreadyExists,
-    /// The storage engine failed.
-    #[error("storage engine failed")]
+    /// The storage engine does not answer. Trying again later can succeed.
+    #[error("storage is unavailable")]
     Unavailable(#[source] Box<dyn Error + Send + Sync>),
+    /// Storage refused a statement, or holds a value that this version cannot
+    /// read. This is a bug, so trying again does not help.
+    #[error("storage refused the work")]
+    Fault(#[source] Box<dyn Error + Send + Sync>),
 }
 
 /// Storage the widget service needs.

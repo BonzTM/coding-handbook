@@ -18,7 +18,7 @@ Use this when work runs at set times instead of in response to a request or even
    | a time of day or a calendar rule | the platform's scheduler, which starts a subcommand of the same image |
    | every few seconds or minutes | a loop in the process; see [add-background-worker.md](add-background-worker.md) |
 
-   Prefer the first. It runs one instance, keeps a history, and needs no lock.
+   Prefer the first. It keeps a history. A Kubernetes CronJob can [start a job twice or not at all](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/), so step 3 is not optional.
 
 2. Write the job as a use case that takes the current instant. Compute the period from that value, so a late run processes the right data.
 3. Make it safe to run twice. Store a key such as the report date, and write with `ON CONFLICT DO NOTHING`.

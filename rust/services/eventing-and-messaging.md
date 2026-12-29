@@ -36,6 +36,7 @@ Start from [`exampleworker`](../reference/exampleworker/README.md). It has a NAT
 - Turn off the delivery limit of the broker. It also counts returned messages, and it drops a message without a record.
 - Limit the length and the characters of each value that becomes a key, before the first write. A key that storage refuses cannot be counted.
 - `park` also marks the event as finished. A failed acknowledgement then does not park it twice.
+- An event whose type the consumer does not know is `invalid`. A consumer that skips it loses data without a trace.
 - Name the rule in the reason of an invalid event, never the value. `serde_json` quotes the wrong value in its error text.
 
 ### Keep The Order Of A Widget
@@ -50,7 +51,7 @@ If every event must be applied, such as an amount to add, a version check is not
 
 - `apply` inserts the event into the outbox in the transaction of the change. No code publishes from a handler.
 - The relay holds an advisory lock for a batch. It stops at the first message that it cannot settle, and scans again at once after a full batch.
-- Do not put `timeout` around a whole batch. It drops the transaction with the marks of the sent messages, and the next scan sends them again. Limit each call to the broker, and check the elapsed time between two messages.
+- End a slow batch between two messages, by the elapsed time, and commit. A `timeout` around the batch drops the marks of the sent messages, and the next scan sends them again. An outer `timeout` is only for storage that hangs. It must be much longer than that time plus one call and the commit.
 - The batch sets `idle_in_transaction_session_timeout` for its own transaction. The shorter limit of a role would end the session while the broker is slow.
 - After a failed publish, the relay asks the broker for an answer. NATS does not answer a publish to a denied subject, so a timeout alone does not show an outage.
 - Delete rows by id, not by position. A transaction with a lower position can commit later.
@@ -59,6 +60,8 @@ If every event must be applied, such as an amount to add, a version check is not
 ### Dead Letters And Clean-Up
 
 - `exampleworker redrive <limit>` publishes dead letters again, oldest first, and starts a new count. Document it in the [runbook](../templates/runbook.md).
+- It uses one transaction and a new message id for each letter. With one transaction for all, a failure restores the inbox records of messages that the broker already has, and the consumer ignores them. With the old id, the broker drops the message as a duplicate.
+- It resets only the inbox record of its own consumer. Another consumer would apply the event twice.
 - Delete inbox rows in batches, and only after the time that the broker keeps a message.
 
 ### Metrics
@@ -98,8 +101,8 @@ Implement `Broker` and `Delivery` for another client. Record the choice in a dec
 
 ## Verification And Proof
 
-- [`consumer.rs`](../reference/exampleworker/crates/service/tests/it/consumer.rs) and [`outage.rs`](../reference/exampleworker/crates/service/tests/it/outage.rs) run on a paused clock with a broker double that redelivers. Keep each case for your own store: duplicate, failed attempt, hang, panic, crash, invalid event, failed dead-letter write, late retry, long outage.
-- [`postgres.rs`](../reference/exampleworker/crates/service/tests/it/postgres.rs) proves the rollback, concurrent events of one widget, one relay at a time, a slow broker, and the redrive on a real database. [`relay.rs`](../reference/exampleworker/crates/service/tests/it/relay.rs) proves that a slow batch sends nothing twice.
+- [`consumer.rs`](../reference/exampleworker/crates/service/tests/it/consumer.rs) and [`outage.rs`](../reference/exampleworker/crates/service/tests/it/outage.rs) run on a paused clock with a broker double that redelivers. Keep each case for your own store: duplicate, failed attempt, hang, panic, crash, invalid event, failed dead-letter write, late retry, long outage. Then run the duplicate, the delayed return, and a killed process against the real broker. A double cannot prove its acknowledgement time and its delivery limit.
+- [`postgres.rs`](../reference/exampleworker/crates/service/tests/it/postgres.rs) proves the rollback, concurrent events of one widget, one relay at a time, a slow broker, and a redrive that fails halfway on a real database. [`relay.rs`](../reference/exampleworker/crates/service/tests/it/relay.rs) proves that a slow batch sends nothing twice.
 - [`worker.rs`](../reference/exampleworker/crates/service/tests/it/worker.rs) sends an event through a real broker, the built binary, and a real database.
 
 ```bash

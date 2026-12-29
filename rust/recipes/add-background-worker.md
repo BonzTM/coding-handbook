@@ -25,10 +25,10 @@ Use this when the process needs a loop that runs beside its main work.
    }
    ```
 
-4. Start it from `lib.rs` with `tasks.spawn`. The process waits for it at the end, and stops when it ends early.
+4. Start it from `lib.rs` with `tasks.spawn`. The process waits for it at the end, and stops when it ends early. For work that may end while the service continues, use `TaskTracker`.
 5. Decide what several replicas do. Make the work safe to repeat, or take a lock. See [add-scheduled-job.md](add-scheduled-job.md).
 6. Bound each iteration: a time limit, and a batch size for rows.
-7. Record the last success time in a metric, so a stalled loop is visible.
+7. Record the last success time, the duration, and the failures in metrics. A stalled loop and a loop that becomes slower are then visible.
 
 ## Invariants
 

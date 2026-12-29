@@ -9,12 +9,15 @@ use tokio::net::TcpListener;
 /// `/livez` must answer until the last work is finished. The platform would
 /// otherwise kill a process that drains. Only the platform reaches this port,
 /// so plain `axum::serve` is enough.
-pub(crate) async fn serve(
+pub(crate) async fn serve<F>(
     listener: TcpListener,
-    is_ready: impl Fn() -> bool + Clone + Send + Sync + 'static,
-) -> anyhow::Result<()> {
+    is_ready: impl Fn() -> F + Clone + Send + Sync + 'static,
+) -> anyhow::Result<()>
+where
+    F: Future<Output = bool> + Send + 'static,
+{
     let ready = async move || {
-        if is_ready() {
+        if is_ready().await {
             StatusCode::OK
         } else {
             StatusCode::SERVICE_UNAVAILABLE

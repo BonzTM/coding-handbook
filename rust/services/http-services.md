@@ -79,7 +79,7 @@ WARNING: hyper has one timer for a slow request head and for an idle connection.
 - `serde` still stops at the first value of a wrong type. `serde_path_to_error` gives its path. Do not send the text of the error, because it quotes the value.
 - Read query values as text, so that a wrong type gets the same answer as other fields.
 - Fetch one row more than the page size to learn whether another page exists.
-- Decode a cursor into a type. Reject values that the database cannot represent, or an edited cursor becomes a 503.
+- Decode a cursor into a type. Reject values that the database cannot represent, or an edited cursor becomes a 500.
 
 ### OpenAPI
 

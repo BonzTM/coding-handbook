@@ -51,6 +51,7 @@ async fn calls_are_logged_and_writes_are_audited_until_sigterm() {
     };
     client.get_widget(read).await.unwrap();
     drop(client);
+    assert_healthy(&listening);
 
     let pid = server.0.id().to_string();
     let sent = Command::new("kill").args(["-TERM", &pid]).status();
@@ -72,6 +73,7 @@ async fn calls_are_logged_and_writes_are_audited_until_sigterm() {
         "widget.v1.WidgetService/CreateWidget"
     );
     assert_eq!(calls[0]["rpc_status"], "OK");
+    assert_common_members(calls[0]);
     let [record] = with_message("audit event")[..] else {
         panic!("only the write is audited: {logs:#?}");
     };
@@ -83,4 +85,44 @@ async fn calls_are_logged_and_writes_are_audited_until_sigterm() {
     assert_eq!(record["result"], "success");
     assert_eq!(record["request_id"], "req-1");
     assert!(!format!("{logs:?}").contains("Private name"));
+}
+
+/// The health check of the container asks the probe port.
+fn assert_healthy(listening: &Value) {
+    let probes = listening["probes"].as_str().unwrap();
+    let checked = Command::new(env!("CARGO_BIN_EXE_examplegrpc"))
+        .env("HTTP_PORT", probes.rsplit(':').next().unwrap())
+        .arg("healthcheck")
+        .status();
+    assert!(checked.unwrap().success());
+}
+
+/// A new developer copies the file. It must start a program.
+#[test]
+fn the_example_settings_are_valid() {
+    let folder = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    let example = std::fs::read_to_string(format!("{folder}/../../.env.example")).unwrap();
+    let lines = example.lines().filter(|line| !line.starts_with('#'));
+    let checked = Command::new(env!("CARGO_BIN_EXE_examplegrpc"))
+        .env_clear()
+        .envs(lines.filter_map(|line| line.split_once('=')))
+        .arg("check-config")
+        .output()
+        .unwrap();
+    assert!(checked.status.success(), "{checked:?}");
+}
+
+/// Every log record has the common members of the platform, with their types.
+/// The members of an HTTP request and of a trace do not apply here.
+fn assert_common_members(record: &Value) {
+    let folder = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    let file = format!("{folder}/tests/platform-fixtures/log-record.json");
+    let fixture: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    for (name, example) in fixture.as_object().unwrap() {
+        let other = name.starts_with("http_") || ["trace_id", "span_id"].contains(&name.as_str());
+        if !other {
+            let actual = std::mem::discriminant(&record[name]);
+            assert_eq!(actual, std::mem::discriminant(example), "{name}: {record}");
+        }
+    }
 }

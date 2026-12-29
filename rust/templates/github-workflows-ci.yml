@@ -52,9 +52,16 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
+      # Only for a worker. Delete it and NATS_URL otherwise.
+      nats:
+        image: nats:2.15.4-alpine@sha256:fa092d225d8f01cf6a2e8dd0cb51f2dc9457a4cabc47996c18eb1c0bd79aa523
+        command: -js
+        ports:
+          - 4222:4222
     env:
       # Test credentials for a container that exists only in this job.
       DATABASE_URL: postgres://app:app@localhost:5432/app?sslmode=disable
+      NATS_URL: nats://localhost:4222
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,6 +71,21 @@ jobs:
         with:
           cache-directories: .tools
       - run: make test-integration
+
+  # Delete this job when the repository publishes no HTTP API.
+  contract:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The check reads the document of the target branch.
+          fetch-depth: 0
+      - run: make openapi-breaking BASE="origin/$TARGET"
+        env:
+          TARGET: ${{ github.base_ref }}
 
   # Keep this job only in a library. It proves the rust-version in Cargo.toml.
   # msrv:

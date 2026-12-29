@@ -88,7 +88,7 @@ impl From<StoreError> for WidgetError {
     fn from(error: StoreError) -> Self {
         match error {
             StoreError::AlreadyExists => Self::AlreadyExists,
-            StoreError::Unavailable(_) => Self::Storage(error),
+            StoreError::Unavailable(_) | StoreError::Fault(_) => Self::Storage(error),
         }
     }
 }

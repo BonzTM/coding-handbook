@@ -18,7 +18,7 @@ One gate for people and machines, and a release without manual steps. The [platf
 
 Every command uses `--locked`. Warnings are errors.
 
-A separate job runs `make test-integration` with a PostgreSQL container. Make both jobs required. The gate alone does not test SQL. An API adds `make openapi-breaking`.
+A separate job runs `make test-integration` with a PostgreSQL container. A worker also needs NATS. A third job runs `make openapi-breaking` for a pull request that changes an HTTP API. It needs the full history (`fetch-depth: 0`), because it reads the document of the target branch. Make all jobs required. The gate alone does not test SQL. [github-workflows-ci.yml](../templates/github-workflows-ci.yml) has all of them.
 
 ### Pipeline Rules
 

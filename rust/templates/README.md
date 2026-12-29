@@ -21,6 +21,7 @@ For code, copy a whole [reference project](../reference/) instead. It compiles a
 | [core-Cargo.toml.txt](core-Cargo.toml.txt) | `crates/core/Cargo.toml` | [foundations/crate-and-module-design.md](../foundations/crate-and-module-design.md) |
 | [service-Cargo.toml.txt](service-Cargo.toml.txt) | `crates/service/Cargo.toml` | [foundations/crate-and-module-design.md](../foundations/crate-and-module-design.md) |
 | [main.rs.txt](main.rs.txt) | `crates/service/src/main.rs` | [foundations/project-setup.md](../foundations/project-setup.md) |
+| [service-build.rs.txt](service-build.rs.txt) | `crates/service/build.rs` | [services/database.md](../services/database.md) |
 | [rust-toolchain.toml](rust-toolchain.toml) | `rust-toolchain.toml` | [foundations/project-setup.md](../foundations/project-setup.md) |
 | [cargo-config.toml](cargo-config.toml) | `.cargo/config.toml` | [foundations/project-setup.md](../foundations/project-setup.md) |
 | [clippy.toml](clippy.toml) | `clippy.toml` | [quality/linting.md](../quality/linting.md) |

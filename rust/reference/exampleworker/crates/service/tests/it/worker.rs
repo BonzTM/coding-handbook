@@ -233,6 +233,39 @@ async fn an_event_passes_through_the_worker_and_sigterm_drains(pool: PgPool) {
         .find(|record| record["event_id"] == again.as_str());
     let record = record.unwrap();
     assert_eq!(record["message"], "event parked");
+    assert_common_members(record);
     assert_eq!(record["event_type"], rejected.topic);
     assert_eq!(record["event_subject"], gone.as_str());
+}
+
+/// A new developer copies the file. It must start a program.
+#[test]
+fn the_example_settings_are_valid() {
+    let folder = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    let example = std::fs::read_to_string(format!("{folder}/../../.env.example")).unwrap();
+    let lines = example.lines().filter(|line| !line.starts_with('#'));
+    let checked = Command::new(env!("CARGO_BIN_EXE_exampleworker"))
+        .env_clear()
+        .envs(lines.filter_map(|line| line.split_once('=')))
+        .arg("check-config")
+        .output()
+        .unwrap();
+    assert!(checked.status.success(), "{checked:?}");
+}
+
+/// Every log record has the common members of the platform, with their types.
+/// The members of an HTTP request and of a trace do not apply here.
+fn assert_common_members(record: &Value) {
+    let folder = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    let file = format!("{folder}/tests/platform-fixtures/log-record.json");
+    let fixture: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    for (name, example) in fixture.as_object().unwrap() {
+        let other = ["http_", "request_id", "trace_id", "span_id", "duration_ms"]
+            .iter()
+            .any(|other| name.starts_with(other));
+        if !other {
+            let actual = std::mem::discriminant(&record[name]);
+            assert_eq!(actual, std::mem::discriminant(example), "{name}: {record}");
+        }
+    }
 }

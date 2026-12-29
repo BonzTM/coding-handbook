@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod config;
 pub mod grpc;
+mod healthcheck;
 mod metrics;
 mod probes;
 mod shutdown;
@@ -22,7 +23,7 @@ use tracing::info;
 pub use crate::metrics::Metrics;
 use crate::{
     auth::Authenticator,
-    config::{Cli, Config},
+    config::{Cli, Command, Config},
     shutdown::Shutdown,
     tasks::Tasks,
     telemetry::Telemetry,
@@ -31,14 +32,21 @@ use crate::{
 /// Version from the manifest and the commit the binary was built from.
 pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("BUILD_COMMIT"), ")");
 
-/// Serves until the process is told to stop.
+/// Runs the requested command. Serving ends when the process is told to stop.
 ///
 /// # Errors
 ///
 /// Fails when configuration is invalid, a listener cannot start, or in-flight
 /// calls do not finish within the shutdown grace period.
 pub async fn run(cli: Cli) -> anyhow::Result<()> {
+    let command = cli.command.unwrap_or(Command::Serve);
+    if command == Command::Healthcheck {
+        return healthcheck::check(cli.http_port());
+    }
     let config = Config::try_from(cli)?;
+    if command == Command::CheckConfig {
+        return Ok(());
+    }
     let shutdown = Shutdown::on_signal(config.shutdown.drain_delay)?;
     let telemetry = telemetry::init(&config.telemetry, &config.environment)?;
     let result = serve(&config, &telemetry, &shutdown).await;
@@ -58,7 +66,10 @@ async fn serve(config: &Config, telemetry: &Telemetry, shutdown: &Shutdown) -> a
     info!(grpc = %calls.local_addr()?, probes = %probes.local_addr()?, "listening");
 
     let draining = shutdown.draining.clone();
-    let is_ready = move || !draining.is_cancelled() && authenticator.is_ready();
+    let is_ready = move || {
+        let ready = !draining.is_cancelled() && authenticator.is_ready();
+        std::future::ready(ready)
+    };
     let _probes = AbortOnDropHandle::new(tokio::spawn(probes::serve(probes, is_ready)));
 
     let mut tasks = Tasks::default();

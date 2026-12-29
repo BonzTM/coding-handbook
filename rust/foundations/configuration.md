@@ -21,7 +21,7 @@ Convert the raw arguments once into a validated `Config`. [`config/mod.rs`](../r
 - Use types that reject bad values: `IpAddr`, `NonZeroU32`, `Url`, `PathBuf`, and enums with `ValueEnum`.
 - Write durations with a unit, such as `15s`. A bare `15` is rejected.
 - Model settings that belong together as an enum. `AuthConfig::Tokens` holds an issuer, an audience, and the source of the keys, so the code never sees half of them.
-- Check settings that depend on each other in one place. The inner limit must be the shorter one: lock before statement, request before shutdown grace. The error names the variable to set.
+- Check settings that depend on each other in one place. The inner limit must be the shorter one: lock before statement, pool wait before request, request before shutdown grace. The error names the variable to set.
 - Load only what a command needs. `migrate` works without identity settings.
 
 ### Safe By Default
@@ -33,6 +33,7 @@ The default is the safe choice. `APP_ENV` is `production` when it is missing, an
 | identity | verify tokens | `AUTH_ENABLED=false` |
 | storage | PostgreSQL | `STORAGE=memory` |
 | database TLS | `sslmode=verify-full` | any other mode |
+| broker TLS | `tls://` | any other scheme |
 | gRPC transport | mutual TLS | `TLS_MODE=plaintext`. It warns in every environment, because a mesh can encrypt. |
 | gRPC reflection | off | `GRPC_REFLECTION=true` |
 
@@ -42,6 +43,7 @@ A service without configuration refuses to run. It must not run open.
 
 - A secret has no flag, because the process list shows arguments. [`config/secrets.rs`](../reference/exampleservice/crates/service/src/config/secrets.rs) reads the variable, and `--help` names it.
 - Wrap it in `secrecy::SecretString`. `Debug` prints it as redacted, and dropping it clears the memory.
+- Refuse an address that contains a password, such as `NATS_URL`. An address appears in logs and errors.
 - An empty secret counts as missing. An empty variable is a common deployment mistake.
 - Discard the error of a parser that can quote the secret, such as the one for a database URL.
 - Check whether a parsed type hides the secret too. The `Debug` output of `PgConnectOptions` contains the password.
@@ -57,7 +59,7 @@ Record who removes a flag and when. Delete the losing branch with it. A flag ser
 
 ### Documentation
 
-`--help` is the authoritative list. Commit `.env.example` with the same keys, safe values, and one comment line each. Never commit `.env`. Compare the lists:
+`--help` is the authoritative list. Commit `.env.example` with the same keys, safe values, and one comment line each. Never commit `.env`. The program does not read the file. Load it with `set -a; . ./.env; set +a`. A test runs `check-config` with the example file, so a copy of it starts. Compare the lists:
 
 ```bash
 diff <(cargo run -q -- --help | grep -oE '\[env: [A-Z_]+' | sed 's/.*: //' | sort -u) \

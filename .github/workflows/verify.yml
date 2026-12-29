@@ -79,7 +79,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           language: ${{ matrix.language }}
-      # A service container cannot pass arguments, and JetStream needs one.
+      # Only Rust needs a broker. A service container would start for each language.
       - if: matrix.language == 'rust'
         run: |
           docker run --detach --name nats --publish 4222:4222 \

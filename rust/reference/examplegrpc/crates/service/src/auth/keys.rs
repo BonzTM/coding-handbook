@@ -4,7 +4,7 @@
 //! issuer, so an issuer that hangs cannot stall the service. A request that is
 //! dropped cannot abort a fetch.
 
-use std::{error::Error, collections::HashMap, fmt, sync::Arc, time::Duration};
+use std::{collections::HashMap, error::Error, fmt, sync::Arc, time::Duration};
 
 use anyhow::{Context, ensure};
 use jsonwebtoken::{

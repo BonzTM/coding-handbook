@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use tokio::time::timeout;
 
 use crate::{
+    contract::fixture,
     issuer::{Issuer, PATIENCE, refresh, sign, signing_key},
     support::{App, create_request},
 };
@@ -96,6 +97,21 @@ async fn valid_token_is_accepted_and_scoped_to_its_roles() {
     let reply = trust.app.send(write).await;
     assert_eq!(reply.status, StatusCode::FORBIDDEN);
     assert_eq!(reply.json()["code"], "forbidden");
+}
+
+/// The token of the platform has more claims, and a list of audiences.
+#[tokio::test]
+async fn a_token_with_the_claims_of_the_platform_is_accepted() {
+    let trust = Trust::start().await;
+    let ours = Issuer::claims();
+    let mut claims = fixture("access-token-claims.json");
+    // Only the values that belong to one deployment change, and not their types.
+    for name in ["iss", "exp", "iat"] {
+        claims[name] = ours.get(name).unwrap_or(&json!(0)).clone();
+    }
+    claims["aud"][0] = ours["aud"].clone();
+    claims["roles"][0] = ours["roles"][0].clone();
+    assert_eq!(trust.list_with(&claims).await, StatusCode::OK);
 }
 
 #[tokio::test]

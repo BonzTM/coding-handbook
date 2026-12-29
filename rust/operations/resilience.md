@@ -15,7 +15,7 @@ Add protections in this order. Stop when the risk is covered.
 
 - A call without a limit can hold a task, a connection, and a pool slot for ever.
 - Set one deadline for the whole operation. Attempts and waits must fit inside it.
-- Order the limits from the inside out. Each one is shorter than the next: lock wait 2 s, pool wait 3 s, statement 5 s, request 10 s, shutdown grace 15 s, platform grace 30 s. The configuration checks the pairs that it can see.
+- Order the limits from the inside out. Each one is shorter than the next: lock wait 2 s, pool wait 3 s, statement 5 s, request 10 s, shutdown grace 15 s, platform grace 30 s. The configuration checks the pairs that it can see. These are start values. Change one when you know the real latency, and keep the order.
 - `reqwest` has no timeout by default. Set `connect_timeout` and `timeout` when you build the client.
 - Do not put `timeout` around work that must be recorded, such as a transaction that has already sent something. It drops the commit too. Check the elapsed time between two steps.
 
@@ -30,7 +30,7 @@ Retry only when the operation is safe to repeat and the failure can go away.
 
 - Use exponential backoff with full jitter.
 - Limit the attempts and the total time. The check for the end of an outage in an event consumer is the one exception. See [eventing-and-messaging.md](../services/eventing-and-messaging.md#consume).
-- Honor `Retry-After`.
+- Follow `Retry-After` only when the wait fits the deadline. Otherwise return the failure at once.
 - Retry in one layer. Three layers with three attempts each make 27 calls.
 - Count retries in a metric. A rising count is an early warning.
 

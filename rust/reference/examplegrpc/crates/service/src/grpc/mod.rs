@@ -6,6 +6,7 @@ mod authenticate;
 mod contract;
 mod error;
 mod observe;
+mod protect;
 mod widgets;
 
 use std::{any::Any, sync::Arc, time::Duration};
@@ -18,15 +19,15 @@ use axum::{
 };
 use examplegrpc_api::{DESCRIPTORS, widget_v1::widget_service_server::WidgetServiceServer};
 use examplegrpc_core::{WidgetService, WidgetStore};
-use tokio::{fs, net::TcpListener};
-use tokio_util::sync::CancellationToken;
+use tokio::{fs, net::TcpListener, sync::Semaphore, time::interval};
+use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 use tonic::{
     Status,
     server::NamedService,
     service::Routes,
     transport::{Certificate, Identity, ServerTlsConfig},
 };
-use tonic_health::ServingStatus;
+use tonic_health::{ServingStatus, server::HealthReporter};
 use tower_http::catch_panic::CatchPanicLayer;
 use tracing::warn;
 
@@ -42,6 +43,7 @@ const KEEP_ALIVE: Duration = Duration::from_secs(20);
 // Long-lived HTTP/2 connections pin clients to one replica. Closing them
 // gracefully lets a load balancer spread clients over new replicas.
 const MAX_CONNECTION_AGE: Duration = Duration::from_mins(30);
+const HEALTH_INTERVAL: Duration = Duration::from_secs(1);
 
 type WidgetServer<S> = WidgetServiceServer<WidgetGrpc<S>>;
 
@@ -99,8 +101,15 @@ impl<S: WidgetStore> Server<S> {
             contract: Arc::new(Contract::load()?),
             trusted_proxies: self.config.trusted_proxies.clone().into(),
         };
-        let (mut health, health_service) = tonic_health::server::health_reporter();
-        health.set_serving::<WidgetServer<S>>().await;
+        let (reporter, health_service) = tonic_health::server::health_reporter();
+        let names = [<WidgetServer<S> as NamedService>::NAME, ""];
+        let mut health = Health { reporter, names };
+        health.set(ServingStatus::NotServing).await;
+        let follow = health
+            .clone()
+            .follow(Arc::clone(&self.authenticator), draining);
+        let _follow = AbortOnDropHandle::new(tokio::spawn(follow));
+        let slots = Arc::new(Semaphore::new(self.config.max_concurrent_calls.get()));
         let widgets = WidgetServer::new(WidgetGrpc::new(self.widgets))
             .max_decoding_message_size(self.config.max_message_bytes.get());
         let mut routes = Routes::new(widgets).add_service(health_service);
@@ -117,11 +126,17 @@ impl<S: WidgetStore> Server<S> {
                 self.authenticator,
                 authenticate::require_principal,
             ))
+            .layer(from_fn_with_state(
+                self.config.call_timeout,
+                protect::deadline,
+            ))
+            .layer(from_fn_with_state(slots, protect::overload))
             .layer(CatchPanicLayer::custom(from_panic))
             .layer(from_fn_with_state(observer, observe::call));
 
         let incoming = admission::admit(listener, self.config.max_connections.get());
         let mut server = tonic::transport::Server::builder()
+            // The deadline layer ends first, with the right status.
             .timeout(self.config.call_timeout)
             .http2_keepalive_interval(Some(KEEP_ALIVE))
             .max_connection_age(MAX_CONNECTION_AGE);
@@ -131,20 +146,48 @@ impl<S: WidgetStore> Server<S> {
         server
             .add_routes(Routes::from(routes))
             .serve_with_incoming_shutdown(incoming, async move {
-                draining.cancelled().await;
-                health.set_not_serving::<WidgetServer<S>>().await;
-                health
-                    .set_service_status("", ServingStatus::NotServing)
-                    .await;
                 stop.cancelled().await;
-                // Removing the entries ends every `Watch` stream. An open
-                // stream would hold its connection until the grace period ends.
-                for service in [<WidgetServer<S> as NamedService>::NAME, ""] {
-                    health.clear_service_status(service).await;
-                }
+                health.clear().await;
             })
             .await
             .context("serve gRPC")
+    }
+}
+
+/// Status of the health service. Clients that balance the load ask only this.
+#[derive(Clone)]
+struct Health {
+    reporter: HealthReporter,
+    names: [&'static str; 2],
+}
+
+impl Health {
+    async fn set(&self, status: ServingStatus) {
+        for name in self.names {
+            self.reporter.set_service_status(name, status).await;
+        }
+    }
+
+    /// Gives the answer of `/readyz` until the drain starts.
+    async fn follow(self, authenticator: Arc<Authenticator>, draining: CancellationToken) {
+        let mut ticks = interval(HEALTH_INTERVAL);
+        while draining.run_until_cancelled(ticks.tick()).await.is_some() {
+            let status = if authenticator.is_ready() {
+                ServingStatus::Serving
+            } else {
+                ServingStatus::NotServing
+            };
+            self.set(status).await;
+        }
+        self.set(ServingStatus::NotServing).await;
+    }
+
+    /// Removing the entries ends every `Watch` stream. An open stream would
+    /// hold its connection until the grace period ends.
+    async fn clear(&mut self) {
+        for name in self.names {
+            self.reporter.clear_service_status(name).await;
+        }
     }
 }
 

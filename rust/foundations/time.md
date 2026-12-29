@@ -51,7 +51,7 @@ Adapters may use `Instant::now()` to measure latency. A measurement is not a bus
 ### Schedules
 
 - For a fixed interval, use `tokio::time::interval` with `MissedTickBehavior::Delay`. The default, `Burst`, runs the missed ticks back to back after a pause.
-- For a calendar schedule, prefer the platform's scheduler. It runs one instance and records history. See [../recipes/add-scheduled-job.md](../recipes/add-scheduled-job.md).
+- For a calendar schedule, prefer the platform's scheduler. It records history. It can start a job twice, so make the job safe to repeat. See [../recipes/add-scheduled-job.md](../recipes/add-scheduled-job.md).
 - Calendar arithmetic needs a zone. "Every day at 09:00" is not "every 24 hours".
 
 ### Testing

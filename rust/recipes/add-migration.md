@@ -31,7 +31,8 @@ WARNING: Never edit or delete a migration that has run outside your machine. SQL
    - Start any other migration with `SET LOCAL lock_timeout = '2s';`, so a blocked statement gives up.
 4. Write the down file so that it restores the earlier schema. If data would be lost, say so in a comment. Recovery is then a restore from backup.
 5. Update the queries and run `make sqlx-prepare`.
-6. Tell operators in the changelog.
+6. Run `make test-integration`. A new crate with migrations needs [`build.rs`](../reference/exampleservice/crates/service/build.rs), or Cargo does not notice the new file.
+7. Tell operators in the changelog.
 
 ## Invariants
 

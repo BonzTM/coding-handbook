@@ -25,7 +25,7 @@ use crate::{metrics::Metrics, source::client_address, telemetry};
 
 const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 const MAX_REQUEST_ID_BYTES: usize = 64;
-const HEALTH: &str = "/grpc.health.v1.Health/";
+pub(super) const HEALTH: &str = "/grpc.health.v1.Health/";
 
 /// Address of the client, for audit records.
 #[derive(Debug, Clone, Copy)]
@@ -59,7 +59,11 @@ impl Drop for CallRecord {
         self.span.record("rpc.status_code", status);
         if matches!(
             self.code,
-            Code::Unknown | Code::Internal | Code::Unavailable | Code::DataLoss
+            Code::Unknown
+                | Code::DeadlineExceeded
+                | Code::Internal
+                | Code::Unavailable
+                | Code::DataLoss
         ) {
             self.span.record("error.type", status);
             self.span.record("otel.status_code", "ERROR");

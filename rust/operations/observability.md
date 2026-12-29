@@ -29,7 +29,7 @@ Create the instruments once in `Metrics::new(&meter)` and pass the value to the 
 - Set the boundaries of each histogram in seconds. The SDK defaults suit milliseconds.
 - Read a level when it is exported, with an observable instrument. A gauge that code increments and decrements drifts after an early return.
 - Use a no-op meter without a collector. The SDK logs an error for each observable instrument that no reader collects.
-- Report a background job by the time of its last success. An alert on failures does not see a job that never runs.
+- Report the time of the last success of a background job, its duration, and its failures. An alert on failures does not see a job that never runs, and only the duration shows that it becomes slower.
 
 ### Requests That Never Finish
 
@@ -51,7 +51,8 @@ A client that disconnects drops the request future. Code after `.await` does not
 `/livez` checks nothing, or a database outage would restart every replica. `/readyz` returns 503 while the process drains, while no signing key is loaded, and while storage does not answer.
 
 - The check of storage has a limit of one second, and its answer is used for one second.
-- A pool whose connections are all in use counts as ready. Otherwise the load of a busy replica moves to the others, and they fail next.
+- The check has a connection of its own ([`PgStore`](../reference/exampleservice/crates/service/src/db/widgets.rs)). A full pool then does not make a busy replica fail, and does not hide a database that is down. Failed attempts to connect also fill the pool.
+- The check asks the dependency itself. A worker without traffic would otherwise stay ready during an outage.
 - A worker and a gRPC server serve the probes from a separate task until the last work is finished.
 - A background task has no endpoint. If it ends, the process must exit. See [supervision](../foundations/async-and-cancellation.md#supervision).
 
@@ -74,6 +75,6 @@ A client that disconnects drops the request future. Code after `.await` does not
 
 - [`process.rs`](../reference/exampleservice/crates/service/tests/it/process.rs) compares a real access record with the platform fixture, finds the trace id of the caller in it, and stops the process while the collector is silent.
 - Metric tests read an in-memory exporter. See [`meters.rs`](../reference/exampleservice/crates/service/tests/it/meters.rs).
-- Stopping the database turns `/readyz` to 503 and leaves `/livez` at 200.
+- `a_full_pool_does_not_hide_an_outage` and `a_full_pool_is_still_ready` prove both sides of the readiness check. The worker has `an_idle_worker_is_not_ready_without_its_dependencies`.
 
 Add a metric with [add-metric.md](../recipes/add-metric.md).

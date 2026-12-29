@@ -35,7 +35,7 @@ Do not call `tokio::spawn` and drop the handle. A detached task can fail without
 |---|---|
 | parts that run until the process stops | [`Tasks`](../reference/exampleservice/crates/service/src/tasks.rs) |
 | several tasks that must all succeed | `JoinSet`. It aborts the rest when dropped. |
-| many short tasks that only need to finish before exit | `TaskTracker` |
+| many short tasks, or work that may end while the service continues | `TaskTracker` |
 | concurrent calls inside one function | `tokio::try_join!` |
 | fan-out over a list | `buffer_unordered(n)` with an explicit `n` |
 

@@ -19,7 +19,7 @@ use std::{
 };
 
 use anyhow::ensure;
-use clap::{CommandFactory, FromArgMatches, Parser};
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use ipnet::IpNet;
 
 pub(crate) use self::auth::trusted;
@@ -37,6 +37,9 @@ use crate::source::network;
 #[derive(Debug, Parser)]
 #[command(name = "examplegrpc", version = crate::VERSION, about)]
 pub struct Cli {
+    /// Command to run. Defaults to `serve`.
+    #[command(subcommand)]
+    pub(crate) command: Option<Command>,
     /// Deployment environment. Only `development` and `test` allow an unsafe mode.
     #[arg(long, env = "APP_ENV", default_value = "production", value_parser = Environment::from_str)]
     app_env: Environment,
@@ -58,6 +61,9 @@ pub struct Cli {
     /// Largest number of open connections. More clients wait.
     #[arg(long, env = "GRPC_MAX_CONNECTIONS", default_value = "1024")]
     grpc_max_connections: NonZeroUsize,
+    /// Largest number of calls in progress. The server refuses more.
+    #[arg(long, env = "GRPC_MAX_CONCURRENT_CALLS", default_value = "1000")]
+    grpc_max_concurrent_calls: NonZeroUsize,
     /// Serve the reflection API, which publishes the contract to any client.
     #[arg(long, env = "GRPC_REFLECTION", default_value_t = false)]
     grpc_reflection: bool,
@@ -89,6 +95,24 @@ impl Cli {
     }
 }
 
+/// Work the process can do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
+pub(crate) enum Command {
+    /// Serve gRPC until the process is told to stop.
+    Serve,
+    /// Validate the configuration, then exit.
+    CheckConfig,
+    /// Check the service in this container, then exit.
+    Healthcheck,
+}
+
+impl Cli {
+    /// Returns the port of the probes. The health check needs no other setting.
+    pub(crate) fn http_port(&self) -> u16 {
+        self.http_port
+    }
+}
+
 /// Validated settings.
 #[derive(Debug)]
 pub struct Config {
@@ -117,6 +141,8 @@ pub struct GrpcConfig {
     pub max_message_bytes: NonZeroUsize,
     /// Largest number of open connections.
     pub max_connections: NonZeroUsize,
+    /// Largest number of calls in progress.
+    pub max_concurrent_calls: NonZeroUsize,
     /// Networks of the proxies in front.
     pub trusted_proxies: Vec<IpNet>,
     /// Whether to serve the reflection API.
@@ -141,6 +167,7 @@ impl TryFrom<Cli> for Config {
                 call_timeout: cli.grpc_call_timeout,
                 max_message_bytes: cli.grpc_max_message_bytes,
                 max_connections: cli.grpc_max_connections,
+                max_concurrent_calls: cli.grpc_max_concurrent_calls,
                 trusted_proxies: cli.http_trusted_proxies,
                 reflection: cli.grpc_reflection,
                 tls: cli.tls.validate()?,
