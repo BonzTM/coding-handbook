@@ -45,6 +45,8 @@ pub struct TokenConfig {
     pub audience: String,
     /// Where the signing keys come from.
     pub keys: KeySource,
+    /// Whether the issuer may use `http`. Only a local issuer needs it.
+    pub plaintext: bool,
 }
 
 /// Location of the issuer's signing keys.
@@ -65,14 +67,16 @@ impl AuthArgs {
         let audience = self.audience.filter(|text| !text.is_empty());
         let issuer = self.issuer.filter(|text| !text.is_empty());
         let issuer = issuer.context("AUTH_ISSUER is required")?;
+        let plaintext = app.allow_unsafe("http").is_ok();
         let keys = match self.jwks_url {
-            Some(url) => KeySource::KeySet(trusted("AUTH_JWKS_URL", url)?),
-            None => KeySource::Discovery(discovery(&issuer)?),
+            Some(url) => KeySource::KeySet(trusted("AUTH_JWKS_URL", url, plaintext)?),
+            None => KeySource::Discovery(discovery(&issuer, plaintext)?),
         };
         Ok(AuthConfig::Tokens(TokenConfig {
             issuer,
             audience: audience.context("AUTH_AUDIENCE is required")?,
             keys,
+            plaintext,
         }))
     }
 }
@@ -81,20 +85,17 @@ impl AuthArgs {
 ///
 /// # Errors
 ///
-/// Fails for a URL without TLS that leaves this machine.
-pub(crate) fn trusted(name: &str, url: Url) -> anyhow::Result<Url> {
-    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    ensure!(
-        url.scheme() == "https" || (url.scheme() == "http" && loopback),
-        "{name} must use https"
-    );
+/// Fails for another scheme than `https`. `plaintext` also accepts `http`.
+pub(crate) fn trusted(name: &str, url: Url, plaintext: bool) -> anyhow::Result<Url> {
+    let accepted = url.scheme() == "https" || (plaintext && url.scheme() == "http");
+    ensure!(accepted, "{name} must use https");
     Ok(url)
 }
 
 /// Keeps the issuer itself as text, because parsing can add a slash to it.
-fn discovery(issuer: &str) -> anyhow::Result<Url> {
+fn discovery(issuer: &str, plaintext: bool) -> anyhow::Result<Url> {
     let url = Url::parse(issuer).context("AUTH_ISSUER is not a URL")?;
-    let mut url = trusted("AUTH_ISSUER", url)?;
+    let mut url = trusted("AUTH_ISSUER", url, plaintext)?;
     url.path_segments_mut()
         .ok()
         .context("AUTH_ISSUER cannot be a base URL")?

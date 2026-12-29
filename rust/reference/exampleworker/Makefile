@@ -58,7 +58,7 @@ verify: lock-check fmt-check lint test doc deny build ## Full ordered gate. Run 
 	@echo "verify: OK"
 
 run: ## Run locally. Needs DATABASE_URL, NATS_URL, and one run of `migrate`.
-	APP_ENV=development LOG_FORMAT=text cargo run --locked
+	APP_ENV=development LOG_FORMAT=text SHUTDOWN_DRAIN_DELAY=1ms cargo run --locked
 
 test-db: ## Run the PostgreSQL and NATS tests. Needs DATABASE_URL and NATS_URL.
 	@: $${DATABASE_URL:?set DATABASE_URL to a disposable PostgreSQL server}

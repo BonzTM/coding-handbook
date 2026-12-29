@@ -89,6 +89,7 @@ impl Issuer {
                 issuer: ISSUER.to_owned(),
                 audience: AUDIENCE.to_owned(),
                 keys: KeySource::Discovery(discovery),
+                plaintext: true,
             },
         }
     }

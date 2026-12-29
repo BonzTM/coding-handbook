@@ -8,12 +8,12 @@ Every boundary has one source of truth and one owner.
 
 | Boundary | Source of truth | Owner |
 |---|---|---|
-| HTTP API | wire types in `http/`, plus an OpenAPI file if you publish one | the service crate |
+| HTTP API | wire types in `http/`; `api/openapi.json` is generated from them | the service crate |
 | gRPC API | `.proto` files under `api/` | the service crate; types are generated |
 | database | files in `migrations/` | the storage adapter |
-| event | a documented envelope and schema | the producer |
+| event | the schema files in `api/events/` | the producer |
 | library | the public items in `lib.rs` | the crate |
-| configuration | `config.rs` and `.env.example` | the service crate |
+| configuration | `config/` and `.env.example` | the service crate |
 
 ## What Counts As Breaking
 
@@ -24,12 +24,12 @@ Every boundary has one source of truth and one owner.
 | add an optional request field | yes |
 | add a response field | yes, if clients ignore unknown fields |
 | add an error `code` | yes, if clients handle unknown codes |
-| add an enum value to a response | only if the contract says values can grow |
+| add an enum value to a response or an event | only when every client maps an unknown value to a safe one, as `#[serde(other)]` does |
 | rename or remove a field, change its type or meaning | no |
 | make an optional request field required | no |
 | tighten validation | no |
 
-Request types ignore unknown fields, so an old server accepts a newer client. Use `#[serde(deny_unknown_fields)]` only for configuration files and internal formats where a typo must fail.
+A server rejects unknown fields in a request, and a client ignores them in a response. Deploy the server before a client that sends a new field. `make openapi-breaking` finds a breaking change of the HTTP API.
 
 ### Library APIs
 
@@ -52,24 +52,16 @@ To keep room for change, make fields private, mark growing enums `#[non_exhausti
 - Follow [SemVer](https://semver.org/). The version in `Cargo.toml` and the tag `v1.2.3` must agree. The release workflow checks this.
 - Cargo treats `0.x.y` specially: a change in `x` is breaking. Move to `1.0.0` when others depend on the crate.
 - Raising `rust-version` is a minor release. Say so in the changelog.
-- HTTP paths carry no version by default. Evolve them by addition. A breaking change is a new resource or a new negotiated surface.
+- HTTP paths carry no version by default. Evolve them by addition. For a breaking change, add the resource under `/v2/`.
 - Proto packages carry a version from the first day: `widget.v1`.
 
 ## Database Changes
 
-Old and new code run at the same time during a rollout. A migration is safe only if both work with the new schema. Split a destructive change over releases:
-
-1. Add the new column or table.
-2. Write to both. Backfill old rows.
-3. Read from the new one.
-4. Remove the old one in a later release.
-
-See [../recipes/add-migration.md](../recipes/add-migration.md).
+Old and new code run at the same time during a rollout. A migration is safe only if both work with the new schema. Spread a breaking change over [four releases](../../platform/operations.md#data): expand, switch, stop, contract. The steps are in [../recipes/add-migration.md](../recipes/add-migration.md).
 
 ## Event Contracts
 
-- Document the id, type, source, time, and subject of each event, and its ordering key.
-- State the delivery promise: at least once, ordered per key.
+- The envelope and the delivery promise are in the [event contract](../../platform/events.md). The schema of each event states its order rule.
 - Publish a new event type for an incompatible change. Do not change the meaning of an old one.
 
 See [../services/eventing-and-messaging.md](../services/eventing-and-messaging.md).

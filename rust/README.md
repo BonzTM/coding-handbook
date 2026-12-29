@@ -30,7 +30,7 @@ Everyone also reads [testing](quality/testing.md) and [linting](quality/linting.
 - Invalid values cannot be constructed.
 - No `unwrap`, `expect`, or `panic!` outside tests. No `unsafe` in application crates.
 - Every future can be dropped safely. Every task has an owner. Every wait has a limit.
-- A service with no configuration refuses to start.
+- A service with no configuration refuses to start. Only `development` and `test` accept an unsafe mode.
 - Use cases authorize their caller. Every query filters by tenant.
 - Secrets never reach a log, an error, or `Debug` output.
 
@@ -45,8 +45,8 @@ Everyone also reads [testing](quality/testing.md) and [linting](quality/linting.
 | serialization | `serde`, `serde_json` |
 | configuration and arguments | `clap` |
 | errors | `thiserror` in libraries, `anyhow` in programs |
-| logs and traces | `tracing`, OpenTelemetry |
-| metrics | `prometheus-client` |
+| logs and traces | `tracing`, OpenTelemetry with OTLP |
+| metrics | OpenTelemetry with OTLP |
 | time | `jiff` |
 | TLS and cryptography | `rustls`, `aws-lc-rs` |
 | tests | `cargo test`, `proptest`, `#[sqlx::test]` |
@@ -72,22 +72,23 @@ What remains is what production needs early: identity, limits, clean shutdown, s
 
 - [AGENTS.md](AGENTS.md): invariants, change routing, verification
 - [maintainer-reference.md](maintainer-reference.md): architecture and reasons
-- `foundations/`: setup, crate design, ownership, data modeling, errors, async, configuration, contracts, serialization, time, style, unsafe code, git workflow
+- `foundations/`: setup, crate design, ownership, data modeling, errors, async, configuration, contracts, serialization, time, style, unsafe code
 - `services/`: HTTP, gRPC, web pages, database, events, caching
 - `quality/`: linting, testing, performance
-- `operations/`: security, observability, resilience, deployment, releases, data handling, operability
-- `decisions/`: decision records and default crates
+- `operations/`: security, observability, resilience, deployment, releases
+- `decisions/`: default crates and the reasons for them
 - `recipes/`: steps for common changes
 - `checklists/`: gates for projects, reviews, and releases
 - `templates/`: files to copy
 - `reference/`: four projects that compile and pass the gate
-- [glossary.md](glossary.md), [handoff.md](../platform/process/handoff.md), [CONTRIBUTING.md](CONTRIBUTING.md)
+- [`platform/`](../platform/README.md): the values that every language shares, and how to plan, change, release, and operate a project
+- [glossary.md](glossary.md), [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## Prerequisites
 
 - [rustup](https://rustup.rs/). It installs the pinned toolchain when you first run Cargo in a project.
 - A C compiler, `make`, and Bash. `aws-lc-rs` compiles C code.
-- Docker, or another way to run PostgreSQL, for the database tests.
+- Docker, or another way to run PostgreSQL and NATS, for the integration tests.
 
 The Makefile installs its other tools into `.tools/`. The first install compiles them and takes a few minutes on a small machine.
 

@@ -37,7 +37,9 @@ Rust crates change often. When you update a reference, look for text that depend
 - `jsonwebtoken` does not check `nbf`, `iss`, or `aud` presence by default.
 - SQLx uses `sslmode=prefer` by default.
 - Clippy's test allowances do not reach helper functions under `tests/` of a workspace member.
-- `prometheus-client` panics in debug builds when a counter name ends in `_total`.
+- `shutdown_with_timeout` of the OpenTelemetry meter provider ignores its limit.
+- Without a reader, the OpenTelemetry SDK logs an error for each observable instrument.
+- `CancellationToken::run_until_cancelled` can return the result of a future that ended together with the cancellation.
 
 ### Changing The References
 
@@ -46,9 +48,9 @@ make verify          # in the project you changed
 ./verify rust        # from the root: all four, plus the policy probes
 ```
 
-For `exampleservice`, also run `make sqlx-check` and `make test-db`.
+For `exampleservice` and `exampleworker`, also run `make test-integration`. After a change of the HTTP contract, run `make openapi`.
 
-`./verify` compares the templates with the references. Change `clippy.toml`, `rust-toolchain.toml`, the lint tables, and the gate's stages in every copy.
+`./verify` compares the templates with the references, and the modules that several references share. Change every copy.
 
 ### Changing An Invariant
 

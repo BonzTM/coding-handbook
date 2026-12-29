@@ -6,14 +6,15 @@ The fast-path contract for people and agents who work in a Rust repository built
 
 - Use this file to decide where a change belongs and what proves it.
 - Use [maintainer-reference.md](maintainer-reference.md) for architecture and reasons.
-- Full lists: [recipes/README.md](recipes/README.md), [checklists/README.md](checklists/README.md), [decisions/README.md](decisions/README.md), [templates/README.md](templates/README.md).
+- Full lists: [recipes/README.md](recipes/README.md), [checklists/README.md](checklists/README.md), [templates/README.md](templates/README.md).
+- A value that another service sees, such as a JSON body, an event, a log field, a port, or a deadline, belongs to [platform/](../platform/AGENTS.md). It wins over this handbook.
 
 ## Source Of Truth
 
 - This file is the fast path. The topic documents add detail. They do not weaken it.
 - Working code is under `reference/`. Each project passes `make verify`. Copy the one that matches your shape:
   - [reference/exampleservice/](reference/exampleservice/): HTTP with PostgreSQL
-  - [reference/examplegrpc/](reference/examplegrpc/): gRPC with mutual TLS
+  - [reference/examplegrpc/](reference/examplegrpc/): gRPC with mutual TLS and access tokens
   - [reference/exampleworker/](reference/exampleworker/): event consumer and outbox relay with NATS and PostgreSQL
   - [reference/examplecli/](reference/examplecli/): command line tool and library
 - If a document and a reference disagree, the reference is probably right, because it compiles. Fix the document.
@@ -36,11 +37,11 @@ The fast-path contract for people and agents who work in a Rust repository built
 - **Failure**: fallible functions return `Result` with a typed error in `core` and libraries. `anyhow` is for startup and tools. No `unwrap`, `expect`, `panic!`, or indexing outside tests.
 - **Unsafe**: application crates set `unsafe_code = "forbid"`. Any `unsafe` needs its own crate and a decision record.
 - **Cancellation**: a future can be dropped at any `.await`. That must leave consistent state.
-- **Tasks**: every spawned task has an owner that waits for it. A service loop runs until it is told to stop.
+- **Tasks**: every spawned task has an owner that waits for it. A service loop runs until it is told to stop. If it ends early, the process stops.
 - **Limits**: every outside call, queue, body, connection count, and retry has a limit. One exception: the check for the end of an outage repeats until it succeeds.
-- **Configuration**: one module reads flags and environment variables. A bad value stops startup. An unsafe mode is explicit.
+- **Configuration**: one module reads flags and environment variables. A bad value stops startup. An unsafe mode is explicit, and only `development` and `test` accept it.
 - **Authorization**: each use case takes its caller first and checks it. Every query filters by tenant.
-- **Logs**: `tracing` with fields. Each failure is logged once. No secret or personal data.
+- **Logs**: `tracing` with fields. Each failure is logged once. No secret, no personal data, and no text of a library error that can quote data.
 - **Tests**: each behavior change has a test that fails without it. SQL is tested against PostgreSQL.
 - **Lints**: warnings fail the gate. A suppression uses `#[expect(..., reason = "...")]` on the smallest item.
 - **Dependencies**: a new crate answers the [approval questions](decisions/framework-selection.md#approval-questions).
@@ -59,27 +60,27 @@ Start Here is what you read and change first. Also Update is what usually moves 
 | Domain rules, newtypes, enums, state | `crates/core/`, [foundations/data-modeling.md](foundations/data-modeling.md) | wire types, row mapping | tests in `crates/core/tests/` |
 | Error types, panics, log fields | [foundations/errors-and-logging.md](foundations/errors-and-logging.md) | status mapping, dashboards | mapping tests, opaque 5xx test |
 | Tasks, cancellation, shutdown | `lib.rs`, [foundations/async-and-cancellation.md](foundations/async-and-cancellation.md), [recipes/add-background-worker.md](recipes/add-background-worker.md) | grace period, metrics | cancellation test, process test with SIGTERM |
-| Time, clocks, schedules | [foundations/time.md](foundations/time.md), [recipes/add-scheduled-job.md](recipes/add-scheduled-job.md) | the `Clock` in tests | tests with a fixed clock or paused time |
-| Settings and feature flags | `config.rs`, [foundations/configuration.md](foundations/configuration.md), [recipes/add-config-key.md](recipes/add-config-key.md) | `.env.example`, README, manifests | parser tests, `check-config`, `--help` equals `.env.example` |
+| Time, clocks, schedules | [foundations/time.md](foundations/time.md), [recipes/add-scheduled-job.md](recipes/add-scheduled-job.md) | the clock in tests | tests with a fixed clock or paused time |
+| Settings and feature flags | `config/`, [foundations/configuration.md](foundations/configuration.md), [recipes/add-config-key.md](recipes/add-config-key.md) | `.env.example`, README, manifests | parser tests, `check-config`, `--help` equals `.env.example` |
 | JSON shapes and decoding | [foundations/serialization.md](foundations/serialization.md) | API documentation, clients | exact-text tests, malformed and oversized input |
 | Published API, schema, event, or crate interface | [foundations/contracts-and-compatibility.md](foundations/contracts-and-compatibility.md), [recipes/deprecate-and-remove-contract.md](recipes/deprecate-and-remove-contract.md) | changelog, clients | compatibility review, `cargo semver-checks` for a crate |
-| HTTP route | `http/`, [services/http-services.md](services/http-services.md), [recipes/add-http-endpoint.md](recipes/add-http-endpoint.md) | use case in `core`, error codes | router tests, tenant and role tests |
-| HTTP middleware, limits, headers | `http/mod.rs`, [recipes/add-http-middleware.md](recipes/add-http-middleware.md) | layer order, metrics | router test, dropped-request test |
+| HTTP route | `http/`, [services/http-services.md](services/http-services.md), [recipes/add-http-endpoint.md](recipes/add-http-endpoint.md) | use case in `core`, error codes, `api/openapi.json` | router tests, tenant and role tests, `make openapi-breaking` |
+| HTTP middleware, limits, headers | `http/mod.rs`, `http/protect.rs`, [recipes/add-http-middleware.md](recipes/add-http-middleware.md) | layer order, metrics | router test, dropped-request test |
 | Retry-safe create request | [recipes/add-idempotent-write.md](recipes/add-idempotent-write.md) | key table, purge task | concurrent test against PostgreSQL |
 | Pages, forms, sessions | [services/web-apps.md](services/web-apps.md) | security headers, templates | escaping, cross-site, and cookie tests |
 | gRPC method or contract | `api/`, [services/grpc-services.md](services/grpc-services.md), [recipes/add-grpc-method.md](recipes/add-grpc-method.md) | status mapping, health | client tests, TLS test |
-| Query or transaction | `db/`, [services/database.md](services/database.md), [recipes/add-database-feature.md](recipes/add-database-feature.md) | `.sqlx/`, in-memory store | `make sqlx-check`, `make test-db` |
+| Query or transaction | `db/`, [services/database.md](services/database.md), [recipes/add-database-feature.md](recipes/add-database-feature.md) | `.sqlx/`, in-memory store | `make test-integration` |
 | Database schema | `migrations/`, [recipes/add-migration.md](recipes/add-migration.md) | `.sqlx/`, changelog, rollout plan | apply, revert, and reapply test |
 | Event consumer | `messaging/`, [services/eventing-and-messaging.md](services/eventing-and-messaging.md), [recipes/add-event-consumer.md](recipes/add-event-consumer.md) | runbook, dead letters | duplicate, five-failure, and outage tests |
 | Event publisher | [recipes/add-event-publisher.md](recipes/add-event-publisher.md) | outbox table, schema | rollback test, order test |
-| Outbound HTTP or gRPC client | [recipes/add-external-client.md](recipes/add-external-client.md), [operations/resilience.md](operations/resilience.md) | settings, trait in `core` | tests with a local server: retry, deadline |
+| Outbound HTTP or gRPC client | [recipes/add-external-client.md](recipes/add-external-client.md), [operations/resilience.md](operations/resilience.md) | settings, trait in `core` | tests with a local server: retry, deadline, private address |
 | Timeouts, retries, load shedding | [operations/resilience.md](operations/resilience.md) | settings, metrics, runbook | overload test |
 | Cache | [services/caching.md](services/caching.md) | invalidation, metrics | one-load test, tenant test |
 | Command or flag | [recipes/add-cli-command.md](recipes/add-cli-command.md) | README, changelog | tests of the built binary |
-| Logs, traces, probes | `telemetry.rs`, [operations/observability.md](operations/observability.md) | dashboards | process test, `/readyz` with storage down |
-| Metric | `metrics.rs`, [recipes/add-metric.md](recipes/add-metric.md) | dashboard or alert | test of the encoded series |
+| Logs, traces, probes | `telemetry/`, [operations/observability.md](operations/observability.md) | dashboards | process test, `/readyz` with storage down |
+| Metric | `metrics.rs`, [recipes/add-metric.md](recipes/add-metric.md) | dashboard or alert | test of the exported series |
 | Identity, secrets, input limits, cryptography | [operations/security.md](operations/security.md) | [checklists/security-review.md](checklists/security-review.md), runbook | negative tests, `make deny` |
-| Audit records | `http/audit.rs`, [operations/security.md](operations/security.md#audit-logging) | retention, access to the store | process test of the audit stream |
+| Audit records | `http/audit.rs`, `grpc/audit.rs`, [operations/security.md](operations/security.md#audit-logging) | retention, access to the store | process test of the audit records |
 | Personal data, retention, deletion | [data-handling.md](../platform/process/data-handling.md) | inventory, deletion paths | redaction and deletion tests |
 | `unsafe` or a C library | [foundations/unsafe-and-ffi.md](foundations/unsafe-and-ffi.md) | decision record, own crate, `CODEOWNERS` | Miri |
 | Speed or memory | [quality/performance.md](quality/performance.md) | benchmark | results before and after |
@@ -94,15 +95,7 @@ Start Here is what you read and change first. Also Update is what usually moves 
 | Objectives, alerts, runbooks | [operability.md](../platform/process/operability.md), [templates/runbook.md](templates/runbook.md) | dashboards | each alert has a runbook entry |
 | Decision that is hard to reverse | [decision-records.md](../platform/process/decision-records.md) | the project's `decisions/` | record accepted before the merge |
 | Commits, branches, changelog | [git-workflow.md](../platform/process/git-workflow.md) | `CHANGELOG.md` | review |
-| Ownership transfer | [handoff.md](../platform/process/handoff.md), [handoff.md](../platform/process/handoff.md) | `CODEOWNERS`, access | the new owner runs the gate alone |
-
-## High-Value Boundaries
-
-- `core` decides. It receives time, identity, and storage as arguments.
-- `http`, `grpc`, and `messaging` translate. They contain no business rule.
-- `db` owns SQL, transactions, and row mapping.
-- `config.rs` owns the environment.
-- `lib.rs` owns assembly and shutdown. `main.rs` reports the exit status.
+| Ownership transfer | [handoff.md](../platform/process/handoff.md) | `CODEOWNERS`, access | the new owner runs the gate alone |
 
 ## Working Norms
 
@@ -111,7 +104,8 @@ Start Here is what you read and change first. Also Update is what usually moves 
 - When the borrow checker objects, look for two owners before you add a clone, an `Arc`, or a lifetime.
 - Check an unfamiliar API with `cargo doc --open` or in `~/.cargo/registry/src`. Do not guess.
 - Add no trait, generic, macro, or crate for a future need.
-- Report what you ran. "The gate passed" is not true if the database tests were skipped and the change touched SQL.
+- `core` decides, `http`, `grpc`, and `messaging` translate, and `db` owns SQL. Move a rule that sits in an adapter.
+- Report what you ran. "The gate passed" is not true if the change touched SQL and the integration tests were skipped.
 
 ## Baseline Verification
 
@@ -125,4 +119,5 @@ Start Here is what you read and change first. Also Update is what usually moves 
 | advisories, licenses, banned crates, sources | `make deny` |
 | binaries compile | `make build` |
 | all of the above, in order | `make verify` |
-| queries and storage behavior | `make sqlx-check`, `make test-db`, with `DATABASE_URL` |
+| queries, storage, and broker | `make test-integration`, with `DATABASE_URL`, and `NATS_URL` for a worker |
+| published HTTP contract | `make openapi`, `make openapi-breaking` |

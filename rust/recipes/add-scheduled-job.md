@@ -4,7 +4,7 @@ Use this when work runs at set times instead of in response to a request or even
 
 ## Files To Touch
 
-- `crates/service/src/config.rs` for a subcommand, or a module for a loop
+- `crates/service/src/config/` for a subcommand, or a module for a loop
 - the use case in `core`
 - `k8s/` for a `CronJob`, if you use one
 - `crates/service/src/metrics.rs`

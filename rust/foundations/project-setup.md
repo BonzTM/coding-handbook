@@ -36,7 +36,7 @@ repo/
   clippy.toml              # lint thresholds
   deny.toml                # advisories, licenses, banned crates
   rust-toolchain.toml      # exact toolchain
-  api/                     # .proto or OpenAPI sources, if published
+  api/                     # .proto files, the OpenAPI document, event schemas
   crates/
     core/                  # domain rules and the traits they need
       clippy.toml          # bans clocks and environment reads
@@ -45,7 +45,8 @@ repo/
       src/
         main.rs            # parse, run, report the exit status
         lib.rs             # assembly and lifecycle
-        config.rs
+        config/
+        telemetry/
         db/
         http/
       tests/it/main.rs     # one integration test binary
@@ -57,7 +58,7 @@ Keep every crate as a sibling under `crates/`. Never nest one crate inside anoth
 
 - `crates/core`: domain types, use cases, and the storage traits they consume. Its dependency list is the architecture rule.
 - `crates/service/src/lib.rs`: builds dependencies, starts work, and drains it. Readable from top to bottom.
-- `crates/service/src/config.rs`: the only module that reads flags or environment variables.
+- `crates/service/src/config/`: the only module that reads flags or environment variables.
 - `crates/service/src/http`, `grpc`, `db`, or `messaging`: one adapter each.
 - `crates/api`: generated code, when there is any. It keeps generated code out of the workspace lints.
 

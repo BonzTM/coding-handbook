@@ -12,22 +12,22 @@ Wrap every identifier and every value with a rule. Keep the field private. Make 
 
 ```rust
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct WidgetId(String);
+pub struct WidgetName(String);
 
-impl WidgetId {
+impl WidgetName {
     pub fn parse(raw: &str) -> Result<Self, FieldViolation> { /* check length and characters */ }
     pub fn as_str(&self) -> &str { &self.0 }
 }
 ```
 
 - The compiler rejects `get(widget_id, tenant_id)` when the order is wrong. Two `&str` arguments would accept it.
-- A function that takes `WidgetId` needs no validation and no error path for it.
+- A function that takes `WidgetName` needs no validation and no error path for it.
 - Do not implement `Deref`, `From<String>`, or a public field. Each one opens a way around the constructor.
 - Rows read from the database go through the same constructor. A corrupt row then fails where it is read. See [`widgets.rs`](../reference/exampleservice/crates/service/src/db/widgets.rs).
 
 ### Report Every Violation Together
 
-A command type validates its fields together and returns the full list, so a client fixes one request instead of five. `CreateWidget::parse` in [`widget.rs`](../reference/exampleservice/crates/core/src/widget.rs) is the pattern. The violation carries a field name, a code from a closed enum, and a message that is safe to return.
+A conversion from the wire type to a command validates all fields and returns the full list, so a client fixes one request instead of five. See `TryFrom<CreateWidgetRequest>` in [`http/widgets.rs`](../reference/exampleservice/crates/service/src/http/widgets.rs). The violation carries a field name, a code from a closed enum, and a message that is safe to return.
 
 ### Enums For Alternatives
 
@@ -38,7 +38,7 @@ Use an enum when a value is one of several cases. Put the data inside the case t
 struct Auth { enabled: bool, issuer: Option<String> }
 
 // Right: only the two valid cases exist.
-enum AuthConfig { LocalDev, Jwks(JwksConfig) }
+enum AuthConfig { Disabled, Tokens(TokenConfig) }
 ```
 
 - Match exhaustively on your own enums. A `_` arm hides the case someone adds next month.
@@ -59,8 +59,8 @@ When operations are valid only in some states, model each state as its own type 
 
 ### Identifier Generation
 
-- Generate identifiers on the server with `uuid::Uuid::now_v7()`. Version 7 values sort by creation time, so inserts stay near the end of the index.
-- Accept a client-chosen identifier only when the client owns the identity. Validate it and enforce uniqueness in storage, as the reference does.
+- Generate identifiers on the server with `uuid::Uuid::now_v7()`. Version 7 values sort by creation time, so inserts stay near the end of the index. `core` gets them from the same trait as the clock, so tests are deterministic.
+- Accept a client-chosen identifier only when the client owns the identity. Validate it and enforce uniqueness in storage.
 - Do not expose sequential integers. They reveal volume and invite enumeration.
 - A UUID is not a secret. Create tokens with a cryptographic random source.
 
@@ -69,7 +69,7 @@ When operations are valid only in some states, model each state as its own type 
 - Pick the integer width that matches the domain. Use `NonZeroU32` when zero is invalid.
 - Convert with `From` when the conversion cannot fail and `TryFrom` when it can. Clippy reports `as` conversions that can truncate or change sign.
 - Integer overflow panics in debug builds and wraps in release builds. Use `checked_*` or `saturating_*` on any value a caller influences.
-- Store money as integer minor units with a currency code. Never use a float. Adopt `rust_decimal` only for rates and allocation, with a decision record.
+- Store money as [integer minor units](../../platform/http-contract.md#json) with a currency code. Adopt `rust_decimal` only for rates and allocation, with a decision record.
 
 ### Collections
 

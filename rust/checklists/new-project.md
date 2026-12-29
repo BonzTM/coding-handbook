@@ -28,13 +28,13 @@ Bootstrap checklist for a new Rust repository.
 
 - [ ] The service refuses to start without configuration.
 - [ ] Every limit has a value you chose: header, request, body, connections, pool, statement, lock, shutdown.
-- [ ] `/livez`, `/readyz`, and `/metrics` answer.
-- [ ] SIGTERM ends the process with exit code 0.
+- [ ] `/livez` and `/readyz` answer. A test collector receives traces and metrics.
+- [ ] SIGTERM ends the process with exit code 0, and requests during the drain delay succeed.
 
 ## Pipeline
 
 - [ ] CI runs `make verify` on every pull request, and the check is required.
-- [ ] A service with a database also runs `make sqlx-check` and `make test-db`.
+- [ ] A service with a database also runs `make test-integration`.
 - [ ] Dependabot is on.
 - [ ] A pull request with a deliberate lint error was rejected.
 
@@ -42,6 +42,6 @@ Bootstrap checklist for a new Rust repository.
 
 ```bash
 make verify
-docker build -t app .
-docker run --rm app --version
+docker compose up --build --wait
+docker compose down --volumes
 ```

@@ -43,6 +43,6 @@ Review checklist for Rust changes that affect behavior, boundaries, or operation
 
 - [ ] A test fails without this change.
 - [ ] Failure paths are tested, not only success.
-- [ ] `make verify` passed. If SQL changed, `make sqlx-check` and `make test-db` passed too.
+- [ ] `make verify` passed. If SQL or events changed, `make test-integration` passed too.
 - [ ] New dependencies answer the [approval questions](../decisions/framework-selection.md#approval-questions).
 - [ ] A new feature meets [feature-definition-of-done.md](feature-definition-of-done.md).

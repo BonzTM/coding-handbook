@@ -53,7 +53,7 @@ verify: lock-check fmt-check lint test doc deny build ## Full ordered gate. Run 
 	@echo "verify: OK"
 
 run: ## Serve locally in plaintext with no authentication.
-	TLS_MODE=plaintext APP_ENV=development AUTH_ENABLED=false GRPC_REFLECTION=true LOG_FORMAT=text cargo run --locked
+	TLS_MODE=plaintext APP_ENV=development AUTH_ENABLED=false GRPC_REFLECTION=true LOG_FORMAT=text SHUTDOWN_DRAIN_DELAY=1ms cargo run --locked
 
 cover: ## Print coverage. Needs cargo-llvm-cov.
 	cargo llvm-cov --locked --workspace --all-features

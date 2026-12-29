@@ -9,7 +9,7 @@ The slower path: architecture, lifecycle, and the reasons behind the rules in [A
                       |
    +------------------v-------------------+
    | service crate                        |
-   |  config.rs   lib.rs   telemetry.rs   |
+   |  config/   lib.rs   telemetry/       |
    |  http/  grpc/  messaging/  db/       |
    +------------------+-------------------+
                       | calls use cases, implements traits
@@ -37,28 +37,29 @@ A check in the router can be forgotten when a route is added. A use case that ta
 
 | Area | Owns | Must not own |
 |---|---|---|
-| `core` | types, rules, use cases, storage traits | I/O, wire formats, clocks |
+| `core` | types, rules, use cases, storage traits | I/O, wire formats, clocks, random values |
 | `lib.rs` | assembly, supervision, draining | business rules |
-| `config.rs` | flags, environment, validation | defaults that others override |
+| `config/` | flags, environment, validation | defaults that others override |
 | `http`, `grpc` | decoding, status mapping, limits | SQL, rules |
 | `messaging` | delivery, retries, dead letters | the meaning of an event |
 | `db` | SQL, transactions, row mapping | HTTP or gRPC types |
-| `telemetry.rs`, `metrics.rs` | log format, exporters, registry | decisions about what a request means |
+| `telemetry/`, `metrics.rs` | log format, exporters, instruments | decisions about what a request means |
 
 ## Lifecycle
 
 1. Parse arguments. A usage error or a malformed value exits with 2 and names the flag.
 2. Validate settings together. A missing or contradictory one exits with 1 and names the variable.
-3. Install logging and the panic hook.
-4. Connect to dependencies. A missing one stops startup.
-5. Bind listeners. Log the address and version.
-6. Work until the token is cancelled or a supervised task ends.
-7. Drain within the grace period.
-8. Close the pool. Flush spans. Exit with 0, or with 1 if work was cut short.
+3. Install the signal handlers, the log, and the panic hook.
+4. Connect to the database. A missing one stops startup. The signing keys can arrive later, and `/readyz` returns 503 until then.
+5. Bind listeners. Log the address.
+6. Work until the first signal, or until a supervised part ends.
+7. Report "not ready", and accept work for the drain delay.
+8. Drain within the grace period.
+9. Close the pool. Flush the telemetry. Exit with 0, or with 1 if work was cut short.
 
 ## Three Ideas That Carry The Design
 
-**Types carry the rules.** A `WidgetId` that exists is valid. A `Principal` that exists was authenticated. An `AuthConfig::Jwks` has all of its parts. Code that receives them needs no checks and no error path.
+**Types carry the rules.** A `WidgetId` that exists is valid. A `Principal` that exists was authenticated. An `AuthConfig::Tokens` has all of its parts. Code that receives them needs no checks and no error path.
 
 **Ownership carries the protocol.** `ack(self)` happens at most once. A dropped transaction rolls back. A dropped delivery is redelivered. A dropped request is still recorded. The safe result is the one you get when nobody remembers to do anything.
 
@@ -81,7 +82,8 @@ A check in the router can be forgotten when a route is added. A use case that ta
 - **`cargo deny` as an architecture test.** The compiler rejects an import of an undeclared crate. `wrappers` rejects the declaration.
 - **Checked SQL instead of an ORM.** The SQL stays visible, and the build fails when it does not match the schema.
 - **`clap` for settings.** One attribute defines the name, the type, the default, and the help text.
-- **`prometheus-client` instead of the `metrics` facade.** The registry is a value. Label sets are types.
+- **The OpenTelemetry meter as a value.** A test reads its own instruments from memory, and nothing depends on a global.
+- **Our own JSON log layer.** The formatter of `tracing-subscriber` nests the fields of a span, and every language needs one shape.
 - **`jiff`.** It separates instants, zoned times, and civil dates, so mixing them does not compile.
 - **One crypto provider.** Two providers in one build make `rustls` fail at run time.
 - **`cargo test` instead of `cargo-nextest`.** It needs no install and runs documentation tests.
@@ -91,13 +93,15 @@ A check in the router can be forgotten when a route is added. A use case that ta
 
 | Symptom | Likely cause | First step |
 |---|---|---|
-| requests hang under load, with idle CPU | the pool is empty, or something blocks the runtime | look at `db_pool_idle_connections`; search for `std::fs` and blocking clients |
+| requests hang under load, with idle CPU | the pool is empty, or something blocks the runtime | look at `db.client.connection.count`; search for `std::fs` and blocking clients |
 | one CPU at 100%, other tasks slow | a long computation in an async task | move it to `spawn_blocking` |
 | memory grows without limit | an unbounded channel, map, or task set | look for `unbounded_channel` and detached tasks |
-| shutdown ends with "work in flight" | a loop ignores the token, or a request is longer than the grace period | compare the limits; check each `JoinSet` member |
+| shutdown ends with "work in flight" | a loop ignores the token, or a request is longer than the grace period | compare the limits; check each part in `lib.rs` |
 | `future cannot be sent between threads safely` | a guard or `Rc` lives across an `.await` | read the note that names the value; end its scope earlier |
 | a handler does not satisfy `Handler` | an extractor is in the wrong order, or a type is not `Send` | add `#[axum::debug_handler]`; put the body extractor last |
-| no traces arrive | mismatched `opentelemetry` versions, or no flush at exit | `cargo tree --duplicates` |
+| no traces or metrics arrive | mismatched `opentelemetry` versions, or no flush at exit | `cargo tree --duplicates` |
+| a clean stop takes several seconds longer than the drain | work in `spawn_blocking`, which the runtime waits for | use a plain thread for work that must not delay the exit |
+| tests read the files of another checkout | `env!("CARGO_MANIFEST_DIR")` and a shared target folder | read the variable at run time |
 | `no cached data for this query` | a query changed without new metadata | `make sqlx-prepare` |
 | rustls panics about a provider | two crypto providers in the build | `cargo tree -i ring` |
 | a test fails once in fifty runs | shared state, a reused port, or a log capture | see [quality/testing.md](quality/testing.md#determinism) |

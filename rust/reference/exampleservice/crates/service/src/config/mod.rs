@@ -330,17 +330,25 @@ mod tests {
         assert!(load(auth, &verified).is_ok());
     }
 
+    /// Whoever can change the keys can sign any token.
     #[test]
-    fn signing_keys_are_only_loaded_over_tls() {
-        for (url, accepted) in [
-            ("https://issuer.test/keys", true),
-            ("http://127.0.0.1:9000/keys", true),
-            ("http://issuer.test/keys", false),
-            ("file:///keys", false),
+    fn signing_keys_need_tls_outside_development() {
+        let verified = format!("{URL}?sslmode=verify-full");
+        for (environment, url, accepted) in [
+            ("production", "https://issuer.test/keys", true),
+            ("production", "http://127.0.0.1:9000/keys", false),
+            ("production", "http://issuer.test/keys", false),
+            ("development", "http://identity:8090/keys", true),
+            ("development", "file:///keys", false),
         ] {
-            let url = format!("--auth-jwks-url={url}");
-            let flags = [&TOKENS[..], &[&url]].concat();
-            assert_eq!(load(&flags, "").is_ok(), accepted, "{url}");
+            let flags = [
+                &format!("--app-env={environment}"),
+                &format!("--auth-jwks-url={url}"),
+                "--auth-issuer=https://issuer.test",
+                "--auth-audience=widgets",
+            ];
+            let loaded = load(&flags, &verified);
+            assert_eq!(loaded.is_ok(), accepted, "{environment} {url}");
         }
     }
 

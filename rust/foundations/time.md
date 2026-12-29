@@ -23,12 +23,13 @@ Use [`jiff`](https://docs.rs/jiff). It has separate types for an instant, a zone
 ### Inject The Clock
 
 ```rust
-pub trait Clock: Debug + Send + Sync {
+pub trait Ambient: Debug + Send + Sync {
     fn now(&self) -> Timestamp;
+    fn new_widget_id(&self) -> WidgetId;
 }
 ```
 
-- `core` takes `Arc<dyn Clock>`. The service crate supplies `SystemClock`. Tests supply a fixed or manual clock.
+- `core` takes `Arc<dyn Ambient>`: what it needs from the outside and cannot repeat, the time and new identifiers. The service crate supplies the real values. Tests supply fixed ones.
 - [../templates/core-clippy.toml](../templates/core-clippy.toml) makes `Timestamp::now()` and `SystemTime::now()` lint failures in `core`.
 - Read the clock once per operation and pass the value on. Two reads give two different answers.
 
@@ -43,7 +44,7 @@ Adapters may use `Instant::now()` to measure latency. A measurement is not a bus
 ### Durations And Deadlines
 
 - Use `Duration`, never a bare number of seconds. If a wire format needs a number, put the unit in the field name: `retry_after_seconds`.
-- Name constants by meaning and say why the value fits: `const FETCH_TIMEOUT: Duration = Duration::from_secs(5);`.
+- Name constants by meaning and say why the value fits: `const FETCH_TIMEOUT: Duration = Duration::from_secs(3);`.
 - Use `Instant` for elapsed time. A wall clock can move backward.
 - Compute a deadline once and pass it down. Do not restart a full timeout at each step.
 

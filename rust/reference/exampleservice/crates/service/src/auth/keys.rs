@@ -218,7 +218,7 @@ impl KeyRefresher {
             "the discovery document names another issuer"
         );
         let url = Url::parse(&document.jwks_uri).context("jwks_uri is not a URL")?;
-        trusted("jwks_uri", url)
+        trusted("jwks_uri", url, self.config.plaintext)
     }
 
     /// Reads a small JSON document. The limit stops a broken server from

@@ -20,14 +20,15 @@ Use this when the process needs a loop that runs beside its main work.
    ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
    while stop.run_until_cancelled(ticks.tick()).await.is_some() {
        if let Err(error) = run_once().await {
-           error!(error = &error as &dyn std::error::Error, "iteration failed; will retry");
+           error!(error_type = "storage", error = &error as &dyn Error, "iteration failed; will retry");
        }
    }
    ```
 
-4. Start it from `lib.rs` with a tracker that shutdown waits for. Use `JoinSet` when its failure must stop the process. Use `TaskTracker` when the service can continue without it.
+4. Start it from `lib.rs` with `tasks.spawn`. The process waits for it at the end, and stops when it ends early.
 5. Decide what several replicas do. Make the work safe to repeat, or take a lock. See [add-scheduled-job.md](add-scheduled-job.md).
-6. Record the last success time in a metric, so a stalled loop is visible.
+6. Bound each iteration: a time limit, and a batch size for rows.
+7. Record the last success time in a metric, so a stalled loop is visible.
 
 ## Invariants
 
