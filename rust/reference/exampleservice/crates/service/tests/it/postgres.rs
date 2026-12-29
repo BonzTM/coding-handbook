@@ -5,7 +5,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use exampleservice::db::PgStore;
+use exampleservice::db::{self, PgStore};
 use exampleservice_core::{
     Clock, CreateOutcome, CreateWidget, IdempotencyKey, PageSize, Principal, Role, TenantId,
     Widget, WidgetError, WidgetId, WidgetService, WidgetStore,
@@ -13,7 +13,7 @@ use exampleservice_core::{
 use jiff::Timestamp;
 use sqlx::{PgPool, postgres::PgConnectOptions};
 
-use crate::support::FixedClock;
+use crate::support::{FixedClock, postgres_config};
 
 /// Clock that has moved past the lifetime of keys made at [`FixedClock`].
 #[derive(Debug)]
@@ -198,6 +198,43 @@ async fn migrations_apply_revert_and_reapply(pool: PgPool) {
         .create(&caller("t1"), command("w1"), key("k1"))
         .await;
     assert!(matches!(created, Ok(CreateOutcome::Created(_))));
+}
+
+async fn limits_of(pool: &PgPool) -> (String, String) {
+    sqlx::query_as("SELECT current_setting('statement_timeout'), current_setting('lock_timeout')")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// `PgBouncer` rejects a client that sends limits, so the role must set them.
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL"]
+async fn limits_come_from_the_connection_or_from_the_role(pool: PgPool) {
+    let database = pool.connect_options().get_database().unwrap().to_owned();
+    let mut url: reqwest::Url = std::env::var("DATABASE_URL").unwrap().parse().unwrap();
+    url.set_path(&database);
+    let open = async |source: &str| {
+        let config = postgres_config(&[
+            &format!("--database-url={url}"),
+            &format!("--db-limits-from={source}"),
+        ]);
+        db::connect(&config).await
+    };
+    let ours = limits_of(&open("connection").await.unwrap()).await;
+    assert_eq!(ours, ("5s".to_owned(), "2s".to_owned()));
+    let error = open("role").await.unwrap_err();
+    assert!(error.to_string().contains("has no limits"), "{error:#}");
+
+    for limit in ["statement_timeout = '7s'", "lock_timeout = '3s'"] {
+        let statement = format!(r#"ALTER DATABASE "{database}" SET {limit}"#);
+        sqlx::query(sqlx::AssertSqlSafe(statement))
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let role = limits_of(&open("role").await.unwrap()).await;
+    assert_eq!(role, ("7s".to_owned(), "3s".to_owned()));
 }
 
 /// A long index build must not be cancelled by limits meant for requests.

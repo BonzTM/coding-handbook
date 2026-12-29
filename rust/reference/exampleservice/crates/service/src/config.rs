@@ -204,6 +204,15 @@ impl fmt::Debug for DatabaseConfig {
     }
 }
 
+/// Who sets the statement and lock limits of a database session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum LimitSource {
+    /// This process, when it opens a connection.
+    Connection,
+    /// The database role. `PgBouncer` rejects limits from a client.
+    Role,
+}
+
 /// Pool and session limits.
 #[derive(Debug, Clone, Args)]
 pub struct DatabaseLimits {
@@ -228,6 +237,14 @@ pub struct DatabaseLimits {
     /// Time the server allows a statement to wait for a lock.
     #[arg(long = "db-lock-timeout", env = "DB_LOCK_TIMEOUT", default_value = "2s", value_parser = duration)]
     pub lock_timeout: Duration,
+    /// Who sets the two limits above. Use `role` behind `PgBouncer`.
+    #[arg(
+        long = "db-limits-from",
+        env = "DB_LIMITS_FROM",
+        value_enum,
+        default_value = "connection"
+    )]
+    pub source: LimitSource,
 }
 
 impl TryFrom<StorageArgs> for StorageConfig {

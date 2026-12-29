@@ -4,7 +4,7 @@ mod widgets;
 
 use std::time::Duration;
 
-use anyhow::Context;
+use anyhow::{Context, ensure};
 use sqlx::{
     Connection, PgConnection, PgPool,
     postgres::{PgConnectOptions, PgPoolOptions, PgSslMode},
@@ -12,26 +12,52 @@ use sqlx::{
 use tracing::warn;
 pub use widgets::PgStore;
 
-use crate::config::DatabaseConfig;
+use crate::config::{DatabaseConfig, DatabaseLimits, LimitSource};
 
-/// Opens the pool and checks that the server answers.
+/// Opens the pool and checks that the server answers and limits each session.
 ///
 /// # Errors
 ///
-/// Fails when the server cannot be reached.
+/// Fails when the server cannot be reached, or when a session has no statement
+/// or lock limit.
 pub async fn connect(config: &DatabaseConfig) -> anyhow::Result<PgPool> {
     let limits = &config.limits;
-    let options = server(config).options([
-        ("statement_timeout", milliseconds(limits.statement_timeout)),
-        ("lock_timeout", milliseconds(limits.lock_timeout)),
-    ]);
-    PgPoolOptions::new()
+    let options = match limits.source {
+        LimitSource::Connection => with_limits(server(config), limits),
+        LimitSource::Role => server(config),
+    };
+    let pool = PgPoolOptions::new()
         .max_connections(limits.max_connections.get())
         .acquire_timeout(limits.acquire_timeout)
         .max_lifetime(limits.max_lifetime)
         .connect_with(options)
         .await
-        .context("connect to PostgreSQL")
+        .context("connect to PostgreSQL")?;
+    require_limits(&pool).await?;
+    Ok(pool)
+}
+
+fn with_limits(options: PgConnectOptions, limits: &DatabaseLimits) -> PgConnectOptions {
+    options.options([
+        ("statement_timeout", milliseconds(limits.statement_timeout)),
+        ("lock_timeout", milliseconds(limits.lock_timeout)),
+    ])
+}
+
+/// A pooler can drop the limits without an error. A statement could then run
+/// for ever and hold its connection.
+async fn require_limits(pool: &PgPool) -> anyhow::Result<()> {
+    let limits: (String, String) = sqlx::query_as(
+        "SELECT current_setting('statement_timeout'), current_setting('lock_timeout')",
+    )
+    .fetch_one(pool)
+    .await
+    .context("read the limits of the database session")?;
+    ensure!(
+        limits.0 != "0" && limits.1 != "0",
+        "the database session has no limits; run ALTER ROLE ... SET statement_timeout and lock_timeout"
+    );
+    Ok(())
 }
 
 /// Applies the embedded migrations. Concurrent callers wait for each other.
@@ -62,7 +88,12 @@ fn server(config: &DatabaseConfig) -> PgConnectOptions {
     ) {
         warn!("DATABASE_URL does not verify the server; use sslmode=verify-full in production");
     }
-    config.server.clone().application_name("exampleservice")
+    config
+        .server
+        .clone()
+        .application_name("exampleservice")
+        // `PgBouncer` rejects this parameter, and `PostgreSQL` 12 made it needless.
+        .extra_float_digits(None)
 }
 
 fn milliseconds(duration: Duration) -> String {

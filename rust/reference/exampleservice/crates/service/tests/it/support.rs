@@ -10,7 +10,7 @@ use axum::{
 use clap::Parser;
 use exampleservice::{
     auth::Authenticator,
-    config::{AuthConfig, Cli, Config},
+    config::{AuthConfig, Cli, Config, DatabaseConfig, StorageConfig},
     http::{AppState, router},
     metrics::Metrics,
 };
@@ -42,6 +42,16 @@ pub(crate) fn config(flags: &[&str]) -> Config {
     ];
     let cli = Cli::try_parse_from(base.iter().chain(flags)).unwrap();
     Config::try_from(cli.args).unwrap()
+}
+
+/// Database settings of a service that uses `PostgreSQL`.
+pub(crate) fn postgres_config(flags: &[&str]) -> DatabaseConfig {
+    let base = ["exampleservice", "--app-env=test", "--auth-mode=local-dev"];
+    let cli = Cli::try_parse_from(base.iter().chain(flags)).unwrap();
+    match Config::try_from(cli.args).unwrap().storage {
+        StorageConfig::Postgres(database) => *database,
+        StorageConfig::Memory => panic!("the default storage is PostgreSQL"),
+    }
 }
 
 pub(crate) struct Reply {

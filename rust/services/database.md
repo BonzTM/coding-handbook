@@ -39,7 +39,16 @@ Use the function form, `sqlx::query(...)`, only when the statement is built at r
 
 `statement_timeout` matters because a dropped future does not always stop the query on the server.
 
-More connections rarely help. A small pool that stays busy beats a large one that makes the server switch between backends. PgBouncer in transaction mode works with SQLx's prepared statements when its [`max_prepared_statements`](https://www.pgbouncer.org/config.html) is above zero. Check that setting before you turn SQLx's statement cache off.
+More connections rarely help. A small pool that stays busy beats a large one that makes the server switch between backends.
+
+WARNING: PgBouncer disconnects a client that sends `statement_timeout` or `lock_timeout` when it connects. If you put `options` in `ignore_startup_parameters`, PgBouncer drops both limits without an error.
+
+Behind PgBouncer in transaction mode:
+
+1. Set the limits on the role: `ALTER ROLE app SET statement_timeout = '5s'` and `ALTER ROLE app SET lock_timeout = '2s'`.
+2. Set `DB_LIMITS_FROM=role`. The service then sends no limits. It refuses to start when a session has none.
+3. Give the `migrate` command a URL that goes to PostgreSQL directly. Migrations take a session lock, which transaction mode breaks.
+4. Keep PgBouncer's [`max_prepared_statements`](https://www.pgbouncer.org/config.html) above zero. SQLx uses prepared statements.
 
 `/metrics` reports open, idle, and maximum connections. Alert when idle stays at zero.
 
