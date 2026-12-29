@@ -72,7 +72,7 @@
       "customType": "regex",
       "description": "uv version that a project requires",
       "managerFilePatterns": ["/(^|/)pyproject\\.toml$/"],
-      "matchStrings": ["required-version = \"==(?<currentValue>[^\"]+)\""],
+      "matchStrings": ["required-version = \"(?<currentValue>[^\"]+)\""],
       "depNameTemplate": "uv",
       "datasourceTemplate": "pypi"
     }

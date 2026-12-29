@@ -106,10 +106,10 @@ HOMES = (
     Home(
         "uv",
         "python/templates/pyproject.toml",
-        r'required-version = "==([\d.]+)',
+        r'required-version = "\D*([\d.]+)',
         (
-            Use("python/*/pyproject.toml", r'required-version = "==([\d.]+)'),
-            Use("python/*/Dockerfile", r"astral-sh/uv:([\d.]+)"),
+            Use("python/*/pyproject.toml", r'required-version = "\D*([\d.]+)', 2),
+            Use("python/*/Dockerfile", r"astral-sh/uv:([\d.]+)", 2),
         ),
         r"\buv (\d+\.\d+(?:\.\d+)?\+?)",
     ),
