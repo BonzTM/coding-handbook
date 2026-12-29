@@ -22,7 +22,7 @@ Give each field a class when you design it.
 
 - Collect a field only for a feature that needs it.
 - Never put it in a log, a metric, a trace, an error, a URL or an event for a wide audience. Use the identifier of the record.
-- Give its type a `LogValue` method that hides the value. A mistake in a log call then shows `[redacted]`:
+- Give its type a `LogValue` method that hides the value. A log call with the value as a direct attribute then shows `[redacted]`:
 
   ```go
   type Email string
@@ -30,7 +30,7 @@ Give each field a class when you design it.
   func (Email) LogValue() slog.Value { return slog.StringValue("[redacted]") }
   ```
 
-  This works for an attribute of the type itself. It does not work for a struct that contains it, because the JSON handler encodes the struct. Do not log structs.
+  It does not run for a value inside a struct or a slice, because the JSON handler encodes those as a whole. Do not log structs. For a type that never goes into a JSON body, add the two other methods of [`Secret`](security.md#secrets).
 - Encrypt it in transit and on the disk. Encrypt the field in the application only when the database operator must not read it. Record that in an ADR with the key management.
 - Use invented data in tests. Never copy production data to another environment.
 

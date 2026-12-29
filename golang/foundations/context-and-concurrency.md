@@ -35,7 +35,7 @@ Who owns a goroutine, how it stops, and how the process shuts down.
 
 [internal/runtime/process.go](../reference/exampleservice/internal/runtime/process.go) implements the [order and budgets of the platform](../../platform/operations.md#deadlines) for servers, workers and background tasks:
 
-1. Return 503 from `/readyz`, and continue to accept work for the drain delay. `/livez` stays 200. A failed liveness probe makes the platform kill the instance before its requests finish.
+1. Return 503 from `/readyz`, and continue to accept work for the drain delay. `/livez` [stays 200](../../platform/operations.md#probes).
 2. Stop accepting.
 3. Let the accepted work finish. Its context is not cancelled yet.
 4. Cancel what is left at the end of the grace period.
