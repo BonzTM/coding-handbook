@@ -6,6 +6,7 @@ from pathlib import Path
 
 from checks.links import destination, links, prose
 
+CODE = re.compile(r"`([^`\s]+)`")
 LIMIT = 40_000
 SHOWN = 5
 
@@ -22,8 +23,9 @@ class Row:
 
 
 def routed_pages(instructions: Path, row: str) -> set[Path]:
-    """Find the pages that a row names, together with the page that holds the row."""
-    targets = {destination(instructions, link.partition("#")[0]) for link in links(row)[0]}
+    """Find the pages that a row links or names in backticks, and the page that holds the row."""
+    names = [*links(row)[0], *CODE.findall(row)]
+    targets = {destination(instructions, name.partition("#")[0]) for name in names}
     return {page for page in targets if page.suffix == ".md" and page.is_file()} | {instructions}
 
 
