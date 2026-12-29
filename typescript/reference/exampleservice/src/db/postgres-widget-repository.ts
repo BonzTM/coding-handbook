@@ -131,10 +131,6 @@ export class PostgresWidgetRepository implements WidgetRepository {
   purgeExpiredRecords(now: Date, limit: number): Promise<number> {
     return purgeExpired(this.#pool, now, limit);
   }
-
-  async ping(): Promise<void> {
-    await this.#pool.query("SELECT 1");
-  }
 }
 
 async function insertWidget(

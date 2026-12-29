@@ -227,10 +227,11 @@ export class Consumer {
     error: unknown,
     attempts: number,
   ): Promise<ProcessOutcome> {
-    const { clock, deadLetters } = this.#options;
+    const { clock, deadLetters, name } = this.#options;
     const fields = errorFields(error);
     try {
       await deadLetters.add({
+        consumer: name,
         messageId: delivery.messageId,
         body: delivery.body,
         class: letterClass,

@@ -62,6 +62,6 @@ These are start values. Change them when you have measurements.
 ## Recovery And Replay
 
 - Restore/RPO/RTO: <BACKUP_LOCATION_LAST_RESTORE_AND_OBJECTIVES>
-- Queue/DLQ/replay: <BOUNDED_IDEMPOTENT_PROCEDURE>
+- Dead letters: repair the cause, then run `node dist/redrive.js <LIMIT>` in the image of the current release with the `DATABASE_URL` of the service. Watch the dead-letter count.
 - Data correction: <APPROVAL_AND_VERIFICATION>
 - Incident process: <LINK>

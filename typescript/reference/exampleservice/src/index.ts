@@ -8,6 +8,7 @@ import { shuttingDown } from "./core/errors.js";
 import type { WidgetRepository } from "./core/widget-repository.js";
 import { parseWidgetId } from "./core/widget-id.js";
 import { WidgetService } from "./core/widget-service.js";
+import { DatabaseCheck } from "./db/database-check.js";
 import { createPool } from "./db/pool.js";
 import { PostgresWidgetRepository } from "./db/postgres-widget-repository.js";
 import { DevelopmentAuthenticator } from "./lib/auth/development-authenticator.js";
@@ -59,19 +60,21 @@ export async function buildApplication(
   const requests = new AbortController();
   const tasks: Promise<void>[] = [];
   const background = { logger, signal: lifetime.signal, tasks };
-  const pool = createPool({
+  const connection = {
     ...config.database,
     applicationName: config.serviceName,
-    onIdleError: (error) => {
+    onIdleError: (error: Error) => {
       logger.warn(errorFields(error), "idle database connection closed");
     },
-  });
+  };
+  const pool = createPool(connection);
+  const databaseCheck = new DatabaseCheck(connection);
   const repository = new PostgresWidgetRepository(pool);
   const authenticator = createAuthenticator(config.auth, clock, background);
   const readiness = new Readiness({
     clock,
     check: async () => {
-      await repository.ping();
+      await databaseCheck.run();
       return authenticator.isReady();
     },
   });
@@ -103,7 +106,7 @@ export async function buildApplication(
     closeResources: async () => {
       lifetime.abort();
       await Promise.all(tasks);
-      await pool.end();
+      await Promise.all([pool.end(), databaseCheck.close()]);
       await flushTelemetry(telemetry, logger);
     },
   });

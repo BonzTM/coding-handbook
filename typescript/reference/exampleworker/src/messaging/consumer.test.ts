@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   AggregationTemporality,
   InMemoryMetricExporter,
@@ -111,7 +112,8 @@ function setUp(
   const publish = (event: object) =>
     broker.publish(
       {
-        id: "message-1",
+        messageId: randomUUID(),
+        id: "event-1",
         type: "test",
         subject: "test",
         body: JSON.stringify(event),
@@ -269,6 +271,18 @@ describe("one message", () => {
 
     expect(spy).not.toHaveBeenCalled();
     expect(deadLetters.letters).toMatchObject([{ class: "invalid" }]);
+    await stop();
+  });
+
+  it("is invalid when nobody knows its type", async () => {
+    const { publish, spy, deadLetters, stop } = setUp(succeed);
+    await publish(buildEvent({ type: "widgets.widget.moved.v1" }));
+    await advance(0);
+
+    expect(spy).not.toHaveBeenCalled();
+    expect(deadLetters.letters).toMatchObject([
+      { class: "invalid", consumer: CONSUMER },
+    ]);
     await stop();
   });
 

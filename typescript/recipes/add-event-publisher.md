@@ -15,7 +15,7 @@ Use this when other services must learn a fact reliably. Rules: the [event contr
 2. Build the event through the schema. Set a maximum size.
 3. In one transaction, lock the row of the entity, write the change and insert the outbox row. If you publish directly, document the loss that you accept.
 4. Copy [postgres-outbox.ts](../reference/exampleworker/src/db/postgres-outbox.ts), its migration and the relay. Call `addToOutbox` with the client of the transaction.
-5. Publish with the stored event ID. Then mark the row.
+5. Publish with the stored message ID, so that the broker can drop a duplicate. For a new event, it equals the event ID. Then mark the row.
 6. Bound the time of a publish and of a batch. Stop the relay with the intake signal.
 7. Alert on a row that the broker refused five times.
 8. Measure the backlog, the oldest age, the attempts, the result and the publish time.
