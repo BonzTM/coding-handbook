@@ -1,6 +1,7 @@
 package auth_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -199,6 +200,17 @@ func TestProviderOutage(t *testing.T) {
 		time.Sleep(48 * time.Hour)
 		if _, err := v.Verify(t.Context(), token); err != nil {
 			t.Errorf("after an outage of two days: %v", err)
+		}
+	})
+}
+
+func TestAKeySetOverTheLimitIsRefused(t *testing.T) {
+	p := newProvider(t)
+	padding := bytes.Repeat([]byte(" "), 1<<20) // ends just over the limit
+	p.jwks = append(padding, p.jwks...)
+	synctest.Test(t, func(t *testing.T) {
+		if v := p.start(t, fixtureClaims(t)); v.Ready(t.Context()) == nil {
+			t.Error("the verifier read a key set over the limit")
 		}
 	})
 }

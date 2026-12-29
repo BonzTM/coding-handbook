@@ -23,6 +23,7 @@ const (
 	// unknownKeyInterval limits the refresh that an unknown "kid" causes, so a
 	// flood of forged tokens cannot flood the identity provider.
 	unknownKeyInterval = time.Minute
+	maxKeySetBytes     = 1 << 20
 )
 
 // Verifier validates tokens with the published keys of the identity provider.
@@ -39,12 +40,30 @@ type Verifier struct {
 
 // NewVerifier returns a Verifier without keys. Run fetches them.
 func NewVerifier(cfg config.AuthConfig, client *http.Client, now func() time.Time, logger *slog.Logger) *Verifier {
+	bounded := *client
+	bounded.Transport = boundedTransport{client.Transport}
 	return &Verifier{
 		validator: newValidator(cfg.Issuer, cfg.Audience, now),
 		jwksURL:   cfg.JWKSURL,
-		client:    client,
+		client:    &bounded,
 		logger:    logger,
 	}
+}
+
+// boundedTransport limits the response. The library decodes it without a limit.
+type boundedTransport struct{ next http.RoundTripper }
+
+func (t boundedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	next := t.next
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	resp, err := next.RoundTrip(r)
+	if err != nil {
+		return nil, fmt.Errorf("call the identity provider: %w", err)
+	}
+	resp.Body = http.MaxBytesReader(nil, resp.Body, maxKeySetBytes)
+	return resp, nil
 }
 
 // Run fetches the keys, retries until the first fetch succeeds, and refreshes
