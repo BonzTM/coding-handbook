@@ -1,7 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.Extensions.Options;
 using Orders.UnitTests.Fakes;
 using Xunit;
 
@@ -19,57 +18,50 @@ public sealed class SecureStartTests
     [Theory]
     [InlineData("Production")]
     [InlineData("Staging")]
-    public void AuthenticationOff_OutsideDevelopment_FailsStartup(string environment)
+    public async Task AuthenticationOff_OutsideDevelopment_FailsStartup(string environment)
     {
-        using var factory = new EnvironmentFactory(environment, ("Auth:Enabled", "false"));
+        string message = await RefusedStart.MessageAsync(
+            environment, ("Auth:Enabled", "false"), ("ConnectionStrings:Default", ConnectionString));
 
-        var error = Assert.Throws<OptionsValidationException>(factory.CreateClient);
-
-        Assert.Contains("Auth:Enabled is false", error.Message, StringComparison.Ordinal);
+        Assert.Contains("Auth:Enabled is false", message, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void CommittedSettings_InProduction_RequireAnIssuer()
+    public async Task CommittedSettings_InProduction_RequireAnIssuer()
     {
-        using var factory = new EnvironmentFactory("Production");
+        string message = await RefusedStart.MessageAsync("Production", ("ConnectionStrings:Default", ConnectionString));
 
-        var error = Assert.Throws<OptionsValidationException>(factory.CreateClient);
-
-        Assert.Contains("Auth:Authority is required", error.Message, StringComparison.Ordinal);
+        Assert.Contains("Auth:Authority is required", message, StringComparison.Ordinal);
     }
 
     [Theory]
     [InlineData("Auth:Authority")]
     [InlineData("Auth:JwksUrl")]
-    public void IssuerWithoutHttps_InProduction_FailsStartup(string key)
+    public async Task IssuerWithoutHttps_InProduction_FailsStartup(string key)
     {
-        using var factory = new EnvironmentFactory(
+        string message = await RefusedStart.MessageAsync(
             "Production",
             ("Auth:Authority", TestIssuer.Authority),
             ("Auth:Audience", TestIssuer.Audience),
             ("ConnectionStrings:Default", ConnectionString),
             (key, "http://identity:8090/realms/suite"));
 
-        var error = Assert.Throws<OptionsValidationException>(factory.CreateClient);
-
-        Assert.Contains($"{key} needs https", error.Message, StringComparison.Ordinal);
+        Assert.Contains($"{key} needs https", message, StringComparison.Ordinal);
     }
 
     [Theory]
     [InlineData("Host=db;Database=orders")]
     [InlineData("Host=db;Database=orders;SSL Mode=Require")]
     [InlineData("Host=db;Database=orders;SSL Mode=VerifyCA")]
-    public void DatabaseWithoutServerVerification_FailsStartup(string connectionString)
+    public async Task DatabaseWithoutServerVerification_FailsStartup(string connectionString)
     {
-        using var factory = new EnvironmentFactory(
+        string message = await RefusedStart.MessageAsync(
             "Production",
             ("Auth:Authority", TestIssuer.Authority),
             ("Auth:Audience", TestIssuer.Audience),
             ("ConnectionStrings:Default", connectionString));
 
-        var error = Assert.Throws<OptionsValidationException>(factory.CreateClient);
-
-        Assert.Contains("SSL Mode=VerifyFull", error.Message, StringComparison.Ordinal);
+        Assert.Contains("SSL Mode=VerifyFull", message, StringComparison.Ordinal);
     }
 
     [Theory]

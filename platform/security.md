@@ -48,6 +48,7 @@ Validate all of these. Reject the token if one fails.
 - A service requests one token for each tenant that it acts for. The provider sets `tenant_id`. A role that crosses tenants needs an ADR.
 - To act for a user, exchange the user's token with [RFC 8693](https://www.rfc-editor.org/rfc/rfc8693.html). Do not forward a token whose audience is another service.
 - Do not use a shared static token.
+- The connection to the broker uses TLS and verifies the server outside development. The service refuses to start with a plaintext address, or with credentials in the address, because an address appears in logs and errors.
 - Network location is not authentication.
 
 ### Browsers

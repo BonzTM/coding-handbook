@@ -69,6 +69,8 @@ Separate a failure of one message from an outage.
 - Dead-letter classes are `invalid` (cannot parse or validate), `permanent` (a domain rule rejects it) and `exhausted` (no attempts left).
 - `invalid` and `permanent` go to the dead-letter store at once.
 - Alert on dead-letter depth. Every service has a documented redrive command.
+- An event whose type the consumer does not know is `invalid`. A consumer that skips it loses data without a trace.
+- Redrive one message in each transaction, oldest first. Give it a new broker message ID, or the broker drops it as a duplicate and the event is lost. Reset only the inbox record of the consumer that failed, or the other consumers apply the event again.
 
 ### Ordering
 
@@ -86,6 +88,7 @@ Take the broker from the specification. If the specification is silent, use NATS
 - An inbox insert in a different transaction from the change.
 - An inbox key without the consumer name.
 - An acknowledgement after a failed dead-letter write.
+- A redrive that reuses the message ID of an earlier publish.
 - A storage error that is retried forever because every storage error counts as an outage. One bad event then stops the consumer.
 - A per-attempt timeout that requeues without a limit.
 - A dead letter for a message that failed only because the database was down.
@@ -99,6 +102,7 @@ Take the broker from the specification. If the specification is silent, use NATS
 - Let the broker refuse one outbox row. Confirm that later rows are published.
 - Slow the broker until a batch reaches its time limit. Confirm that the events already sent are not sent again.
 - Fail the first attempt. Confirm that the second attempt applies the change.
+- Let a redrive fail on its second message, then run it again at once. Confirm that every event arrives.
 - Fail the dead-letter write. Confirm that the message is delivered again.
 - Stop the database for longer than the retry schedule while messages arrive. Confirm no dead letters, and that every message is processed after the restart.
 - Send one event that always causes a storage error while the database works. Confirm that it ends as `exhausted` and that later events are processed.

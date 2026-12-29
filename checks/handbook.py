@@ -153,6 +153,8 @@ def check_language(domain: Path, language: Language) -> list[str]:
         errors.append(f"{domain.name}/AGENTS.md does not document {language.gate}")
     errors.extend(check_gate(domain / language.starter, language))
     errors.extend(check_mirrors(templates, domain / SERVICE, language))
+    if language.tests is None:
+        errors.append(f"{domain.name} names no unit tests for --repeat")
     if language.repeats:
         errors.extend(check_repeats(projects(domain), language.repeats))
     for folder in projects(domain):

@@ -48,7 +48,6 @@ The command reads the first two columns.
 | [gitignore](gitignore) | `.gitignore` | [git-workflow.md](../../platform/process/git-workflow.md) |
 | [verify.ps1](verify.ps1) | `verify.ps1` | [ci-and-release.md](../operations/ci-and-release.md) |
 | [Makefile](Makefile) | `Makefile` | [ci-and-release.md](../operations/ci-and-release.md) |
-| [program-main.cs.txt](program-main.cs.txt) | `src/<App>.Api/Program.cs` | [http-services.md](../services/http-services.md) |
 | [github-workflows-ci.yml](github-workflows-ci.yml) | `.github/workflows/ci.yml` | [ci-and-release.md](../operations/ci-and-release.md) |
 | [github-workflows-release.yml](github-workflows-release.yml) | `.github/workflows/release.yml` | [ci-and-release.md](../operations/ci-and-release.md) |
 | [dependabot.yml](dependabot.yml) | `.github/dependabot.yml` | [ci-and-release.md](../operations/ci-and-release.md) |

@@ -16,6 +16,7 @@ from checks.handbook import blocks, find_problems, projects, suite_packages
 from checks.languages import LANGUAGES
 from checks.new_projects import check_new_project, shapes
 from checks.parts import Part, run_languages, run_part
+from checks.repeat import repeat_language
 
 
 def run_fixtures(domain: Path, probe: Callable[[Path], None], part: str) -> None:
@@ -75,6 +76,17 @@ def integration(domain: Path) -> None:
             run(package, command, defaults=language.environment(domain))
 
 
+def repeat(root: Path, selected: list[str], count: int) -> None:
+    failures = [
+        f"{name} {failure}"
+        for name in selected
+        for failure in repeat_language(projects(root / name), LANGUAGES[name], count)
+    ]
+    if failures:
+        raise ValueError("\n".join(["these unit tests are not reliable", *failures]))
+    logging.info("No unit test failed in %d runs of each reference", count)
+
+
 def check_own_code(python: Path) -> None:
     """Lint and type-check this script and checks/ with the pinned Python tools."""
     root = python.parent
@@ -110,20 +122,32 @@ def verify(root: Path, selected: list[str]) -> None:
         raise ValueError("\n".join(failures))
 
 
+def positive(text: str) -> int:
+    if (number := int(text)) < 1:
+        raise ValueError(text)
+    return number
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scope", choices=["docs", *LANGUAGES, "all"], default="docs", nargs="?")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--integration", action="store_true", help="run only the database suites of the scope"
     )
-    parser.add_argument("--part", help=argparse.SUPPRESS)
+    mode.add_argument(
+        "--repeat", type=positive, metavar="N", help="run only the unit tests of the scope, N times"
+    )
+    mode.add_argument("--part", help=argparse.SUPPRESS)
     options = parser.parse_args()
     root = Path(__file__).resolve().parent
     selected = [name for name in LANGUAGES if options.scope in (name, "all")]
-    if options.integration:
-        if not selected:
-            parser.error("--integration needs a language")
+    if (options.integration or options.repeat) and not selected:
+        parser.error("--integration and --repeat need a language")
+    if options.repeat:
+        repeat(root, selected, options.repeat)
+    elif options.integration:
         for name in selected:
             integration(root / name)
     elif options.part:

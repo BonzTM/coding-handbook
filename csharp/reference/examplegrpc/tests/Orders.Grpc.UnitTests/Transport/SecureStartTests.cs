@@ -1,7 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.Extensions.Options;
+using Orders.Grpc.UnitTests.Fakes;
 using Xunit;
 
 namespace Orders.Grpc.UnitTests.Transport;
@@ -17,33 +17,27 @@ public sealed class SecureStartTests
     [Theory]
     [InlineData("Production")]
     [InlineData("Staging")]
-    public void AuthenticationOff_OutsideDevelopment_FailsStartup(string environment)
+    public async Task AuthenticationOff_OutsideDevelopment_FailsStartup(string environment)
     {
-        using var factory = new EnvironmentFactory(environment, ("Auth:Enabled", "false"), ("Tls:AllowPlaintext", "true"));
+        string message = await RefusedStart.MessageAsync(environment, ("Auth:Enabled", "false"), ("Tls:AllowPlaintext", "true"));
 
-        var error = Assert.Throws<OptionsValidationException>(factory.CreateClient);
-
-        Assert.Contains("Auth:Enabled is false", error.Message, StringComparison.Ordinal);
+        Assert.Contains("Auth:Enabled is false", message, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void CommittedSettings_InProduction_RequireAnIssuer()
+    public async Task CommittedSettings_InProduction_RequireAnIssuer()
     {
-        using var factory = new EnvironmentFactory("Production", ("Tls:AllowPlaintext", "true"));
+        string message = await RefusedStart.MessageAsync("Production", ("Tls:AllowPlaintext", "true"));
 
-        var error = Assert.Throws<OptionsValidationException>(factory.CreateClient);
-
-        Assert.Contains("Auth:Authority is required", error.Message, StringComparison.Ordinal);
+        Assert.Contains("Auth:Authority is required", message, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void ProxyListWithEveryAddress_FailsStartup()
+    public async Task ProxyListWithEveryAddress_FailsStartup()
     {
-        using var factory = new EnvironmentFactory("Development", ("TrustedProxies:Networks:0", "0.0.0.0/0"));
+        string message = await RefusedStart.MessageAsync("Development", ("TrustedProxies:Networks:0", "0.0.0.0/0"));
 
-        var error = Assert.Throws<OptionsValidationException>(factory.CreateClient);
-
-        Assert.Contains("TrustedProxies:Networks", error.Message, StringComparison.Ordinal);
+        Assert.Contains("TrustedProxies:Networks", message, StringComparison.Ordinal);
     }
 
     [Theory]

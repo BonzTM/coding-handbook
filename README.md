@@ -49,9 +49,11 @@ Run `./verify all` for the full reference suite, or select one row below. These 
 | `./verify rust` | Rust from [rust-toolchain.toml](rust/templates/rust-toolchain.toml), which rustup installs, and a C compiler | Undeclared adapter imports, clock reads in the core crate, unused dependencies and a declared adapter dependency must each fail |
 | `./verify godot` | Godot from [pins.env](godot/reference/examplegame/tools/pins.env) in `GODOT` or on `PATH`, its export templates, Git LFS and [gdtoolkit](godot/reference/examplegame/requirements-dev.txt) | Ten broken copies of the example must fail, and a missing Godot must stop the gate. A new project must pass and build its release files |
 
-Each command then proves the templates. `golang` and `typescript` create a project of each shape with their generator ([new-project.go](golang/templates/new-project.go), [new-project.mjs](typescript/templates/new-project.mjs)) and run the gate of each one. `godot` creates one project. The other commands install the templates over a copy of `exampleservice`, run the gate and compile the source templates.
+Each command then proves the templates. `golang`, `csharp` and `typescript` create a project of each shape with their generator ([new-project.go](golang/templates/new-project.go), [new-project.ps1](csharp/templates/new-project.ps1), [new-project.mjs](typescript/templates/new-project.mjs)) and run the gate of each one. `godot` creates one project. `python` and `typescript` install the templates over a copy of `exampleservice`, run the gate and compile the source templates.
 
 Run `./verify <language> --integration` for the database suites only. They need Docker. The Go suite also needs `TEST_DATABASE_URL`, and the Rust suite needs `DATABASE_URL` and `NATS_URL`. [CI](.github/workflows/verify.yml) shows a working database.
+
+Run `./verify <language> --repeat 20` to find tests that fail only sometimes. It runs the unit tests of each reference 20 times, three runs at once, and reports each test that failed at least once.
 
 Packages, probes and new projects run at the same time, at most three together. Each log appears when its part ends. A failed package stops only the later parts of its own language.
 
