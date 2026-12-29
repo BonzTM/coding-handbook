@@ -1,6 +1,6 @@
 # Recipe: Add Idempotent Write
 
-Use this for a `POST` that creates something or starts work. The [HTTP contract](../../platform/http-contract.md#idempotent-writes) defines the behavior. Copy the code from [exampleservice](../reference/exampleservice/README.md).
+Use this for a `POST` that creates something or starts work. For an event, the inbox does the same job ([eventing-and-messaging.md](../services/eventing-and-messaging.md)). The [HTTP contract](../../platform/http-contract.md#idempotent-writes) defines the behavior. Copy the code from [exampleservice](../reference/exampleservice/README.md).
 
 ## Files To Touch
 
@@ -28,15 +28,20 @@ Use this for a `POST` that creates something or starts work. The [HTTP contract]
 ## Invariants To Preserve
 
 - The claim, the write and the response share one transaction.
+- A replay sends the stored bytes. Never build the response again from the current state, because it can have changed.
+- The scope holds the tenant and the subject, so that no caller sees the response of another one.
+- The lock and the primary key decide between two parallel requests. Application code cannot.
 - A failed or cancelled operation stores nothing. The client can retry with the same key.
 - The operation has no effect outside the transaction.
 - No recovery job is necessary, because PostgreSQL releases the lock with the transaction.
-- A retention job is necessary, because the records would grow forever. An expired record counts as absent before the job deletes it.
+- A retention job is necessary, because the records would grow forever. An expired record counts as absent before the job deletes it. A client that retries later than that repeats the effect, so the time must exceed its retry window.
 
 ## Proof
 
 - Two requests at the same time: one effect, and one 409 with `Retry-After`.
 - A lost connection before the commit, and one after it: one effect each.
 - A cancelled request, then a retry with the same key: the retry succeeds.
+- A request after the retention time, with `FakeTimeProvider`: a new effect.
+- A missing key: 400.
 - The same key with another body: 422. The same key of another user: a new effect.
 - `pwsh ./verify.ps1 -Integration`

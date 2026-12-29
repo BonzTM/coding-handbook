@@ -19,7 +19,7 @@ Use this to add or change one HTTP route. The rules are in [http-services.md](..
 4. Map the route with its complete path, a name and an authorization policy. List its error statuses with `WithProblems`.
 5. For a new domain failure, throw a typed exception in Core. Add a problem kind and one line in `ProblemExceptionHandler`.
 6. For a `POST` that creates something, follow [add-idempotent-write.md](add-idempotent-write.md). For an update, take `expectedVersion`.
-7. Write an audit record for each change.
+7. Write an audit record for each change. Add a metric only for a business event ([add-metric.md](add-metric.md)), because the framework already measures each request.
 8. Run the tests with `UPDATE_GOLDEN=1`. Review the diff of `api/openapi.json`.
 
 ## Invariants To Preserve
@@ -33,4 +33,5 @@ Use this to add or change one HTTP route. The rules are in [http-services.md](..
 
 - One test for the success, each domain failure and each invalid field.
 - A caller without the role gets 403. A caller of another tenant gets 404.
+- One request against the running service, and its access record in the log.
 - `pwsh ./verify.ps1`, and `-Integration` when the query is new
