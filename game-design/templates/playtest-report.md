@@ -2,7 +2,7 @@
 Playtest report template. Copy to the PROJECT repo as design/playtests/<YYYY-MM-DD>-<focus>-report.md.
 One report per session, written the same day while observations are fresh.
 The session it reports on follows [playtest-script.md](playtest-script.md); process rules live in
-[../quality/playtesting.md](../quality/playtesting.md) and [../recipes/run-a-playtest.md](../recipes/run-a-playtest.md).
+[quality/playtesting.md](<HANDBOOK_URL>/quality/playtesting.md) and [recipes/run-a-playtest.md](<HANDBOOK_URL>/recipes/run-a-playtest.md).
 Delete this comment block when installing.
 -->
 
@@ -34,7 +34,7 @@ Delete this comment block when installing.
 
 ## Findings By Severity
 
-<!-- Severity scale (this handbook's convention, defined in [../quality/playtesting.md](../quality/playtesting.md)):
+<!-- Severity scale (this handbook's convention, defined in [quality/playtesting.md](<HANDBOOK_URL>/quality/playtesting.md)):
      Blocker  — prevents testing or invalidates a design pillar; fix before the next session.
      Major    — an experience goal failed for multiple participants.
      Minor    — friction observed but the goal still landed.
@@ -57,7 +57,7 @@ Delete this comment block when installing.
 <!-- Verbatim quotes, video/recording timestamps, observer notes, and telemetry counts. Do not paraphrase
      a quote into your preferred conclusion. Telemetry says what players did, never why — pair every metric
      with an observed behavior or quote before it backs a finding
-     ([../operations/live-tuning-and-telemetry.md](../operations/live-tuning-and-telemetry.md)). -->
+     ([operations/live-tuning-and-telemetry.md](<HANDBOOK_URL>/operations/live-tuning-and-telemetry.md)). -->
 
 | ID | Type (quote / timestamp / observer note / metric) | Content or link | Participant |
 |----|---------------------------------------------------|-----------------|-------------|
@@ -79,7 +79,7 @@ Delete this comment block when installing.
 <!-- What the next session must re-test to confirm each change landed, and with whom. If a change touches
      onboarding, first-session clarity, or tutorialization, the retest requires fresh first-time testers —
      everyone in this session is now burned for that purpose. Gate the next session on
-     [../checklists/playtest-readiness.md](../checklists/playtest-readiness.md). -->
+     [checklists/playtest-readiness.md](<HANDBOOK_URL>/checklists/playtest-readiness.md). -->
 
 - Re-test <FINDING/CHANGE> with <fresh | returning> testers; reuse script section <SECTION>.
 - <NEXT>
