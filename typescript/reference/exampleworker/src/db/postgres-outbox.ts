@@ -8,6 +8,7 @@ import { PostgresDeadLetterStore } from "./postgres-dead-letters.js";
 import { inTransaction } from "./transaction.js";
 
 const messageSchema = z.strictObject({
+  messageId: z.string(),
   id: z.string(),
   type: z.string(),
   subject: z.string(),
@@ -25,9 +26,16 @@ export async function addToOutbox(
   message: OutgoingMessage,
 ): Promise<void> {
   await client.query(
-    `INSERT INTO outbox_events (event_id, event_type, event_subject, body)
-     VALUES ($1, $2, $3, $4)`,
-    [message.id, message.type, message.subject, message.body],
+    `INSERT INTO outbox_events
+       (message_id, event_id, event_type, event_subject, body)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [
+      message.messageId,
+      message.id,
+      message.type,
+      message.subject,
+      message.body,
+    ],
   );
 }
 
@@ -56,7 +64,7 @@ export class PostgresOutbox implements OutboxStore {
       );
       if (!lockSchema.parse(lock.rows[0]).locked) return undefined;
       const { rows } = await client.query<Record<string, unknown>>(
-        `SELECT event_id AS id, event_type AS type, event_subject AS subject, body
+        `SELECT message_id AS "messageId", event_id AS id, event_type AS type, event_subject AS subject, body
          FROM outbox_events ORDER BY sequence LIMIT $1`,
         [limit],
       );
@@ -68,23 +76,26 @@ export class PostgresOutbox implements OutboxStore {
     client: PoolClient,
     messages: readonly OutgoingMessage[],
   ): OutboxBatch {
-    const remove = async ({ id }: OutgoingMessage): Promise<void> => {
-      await client.query("DELETE FROM outbox_events WHERE event_id = $1", [id]);
+    const remove = async ({ messageId }: OutgoingMessage): Promise<void> => {
+      await client.query("DELETE FROM outbox_events WHERE message_id = $1", [
+        messageId,
+      ]);
     };
     return {
       messages,
       markSent: remove,
-      countRefusal: async ({ id }) => {
+      countRefusal: async ({ messageId }) => {
         const { rows } = await client.query<Record<string, unknown>>(
           `UPDATE outbox_events SET refusals = refusals + 1
-           WHERE event_id = $1 RETURNING refusals`,
-          [id],
+           WHERE message_id = $1 RETURNING refusals`,
+          [messageId],
         );
         return refusalSchema.parse(rows[0]).refusals;
       },
       moveToDeadLetters: async (message, reason) => {
         await new PostgresDeadLetterStore(client).add({
-          messageId: message.id,
+          consumer: undefined,
+          messageId: message.messageId,
           body: message.body,
           class: "exhausted",
           reason,

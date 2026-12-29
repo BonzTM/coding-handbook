@@ -1,4 +1,6 @@
 export type OutgoingMessage = Readonly<{
+  /** The broker drops a second message with the same ID. A redrive needs a new one. */
+  messageId: string;
   /** The `id`, `type` and `subject` of the event. */
   id: string;
   type: string;
@@ -19,6 +21,11 @@ export interface Delivery {
   release(): Promise<void>;
 }
 
+/**
+ * An adapter for a real broker needs TLS and verifies the server outside
+ * development and test. The service refuses to start with a plaintext address or
+ * with credentials in the address, because an address appears in logs and errors.
+ */
 export interface Broker {
   publish(message: OutgoingMessage, signal: AbortSignal): Promise<void>;
   /** Ends when the signal aborts. */

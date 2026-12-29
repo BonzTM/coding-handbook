@@ -57,7 +57,7 @@ export class MemoryOutbox implements OutboxStore {
   }
 
   add(message: OutgoingMessage): void {
-    this.#entries.set(message.id, { message, refusals: 0 });
+    this.#entries.set(message.messageId, { message, refusals: 0 });
   }
 
   async withBatch<T>(
@@ -78,26 +78,27 @@ export class MemoryOutbox implements OutboxStore {
       messages: [...this.#entries.values()]
         .slice(0, limit)
         .map(({ message }) => message),
-      markSent: ({ id }) => {
-        this.#entries.delete(id);
+      markSent: ({ messageId }) => {
+        this.#entries.delete(messageId);
         return Promise.resolve();
       },
-      countRefusal: ({ id }) => {
-        const entry = this.#entries.get(id);
+      countRefusal: ({ messageId }) => {
+        const entry = this.#entries.get(messageId);
         if (entry === undefined) return Promise.resolve(0);
         entry.refusals += 1;
         return Promise.resolve(entry.refusals);
       },
-      moveToDeadLetters: async ({ id, body }, reason) => {
+      moveToDeadLetters: async ({ messageId, body }, reason) => {
         await this.#deadLetters.add({
-          messageId: id,
+          consumer: undefined,
+          messageId,
           body,
           class: "exhausted",
           reason,
           attempts: MAX_ATTEMPTS,
           deadLetteredAt: this.#clock.now(),
         });
-        this.#entries.delete(id);
+        this.#entries.delete(messageId);
       },
     };
   }

@@ -2,11 +2,14 @@ import type { Clock } from "../core/clock.js";
 import type { Broker, Delivery, OutgoingMessage } from "./broker.js";
 import { ServiceError } from "../core/service-error.js";
 
+const REMEMBERED_IDS = 10_000;
+
 /** Models at-least-once delivery with delayed redelivery. Not durable. */
 export class MemoryBroker implements Broker {
   readonly #clock: Clock;
   readonly #capacity: number;
   readonly #ready: OutgoingMessage[] = [];
+  readonly #seen = new Set<string>();
   readonly #timers = new Set<NodeJS.Timeout>();
   /** Publication time of each message that nobody acknowledged. */
   readonly #pending = new Map<OutgoingMessage, number>();
@@ -32,6 +35,8 @@ export class MemoryBroker implements Broker {
     return Promise.try(() => {
       signal.throwIfAborted();
       this.#requireSpace();
+      if (this.#seen.has(message.messageId)) return;
+      this.#remember(message.messageId);
       const queued = { ...message };
       this.#pending.set(queued, this.#clock.now().getTime());
       this.#enqueue(queued);
@@ -65,6 +70,15 @@ export class MemoryBroker implements Broker {
     });
   }
 
+  /** Real brokers forget an ID after some time. This one keeps the newest. */
+  #remember(messageId: string): void {
+    this.#seen.add(messageId);
+    const [oldest] = this.#seen;
+    if (this.#seen.size > REMEMBERED_IDS && oldest !== undefined) {
+      this.#seen.delete(oldest);
+    }
+  }
+
   #requireSpace(): void {
     if (this.#closed) throw new ServiceError("the broker is closed");
     if (this.depth >= this.#capacity)
@@ -91,7 +105,7 @@ export class MemoryBroker implements Broker {
 
   #deliver(message: OutgoingMessage): Delivery {
     return {
-      messageId: message.id,
+      messageId: message.messageId,
       body: message.body,
       ack: () => {
         this.#pending.delete(message);

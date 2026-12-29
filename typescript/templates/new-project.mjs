@@ -38,7 +38,7 @@ const shapes = {
     identity: [
       [".env.example", /^(OTEL_SERVICE_NAME=).*$/m],
       ["src/config/index.ts", /(OTEL_SERVICE_NAME: .*\.default\(")[^"]+/],
-      ["src/index.ts", /(CONSUMER_NAME = ")[^"]+/],
+      ["src/messaging/consumer-name.ts", /(CONSUMER_NAME = ")[^"]+/],
       ["src/telemetry/instruments.ts", /(SCOPE = ")[^"]+/],
     ],
   },
@@ -216,6 +216,9 @@ function rename(target, name) {
 /** The compose file, the example settings and the defaults use one name. */
 function renameIdentity(target, name, places) {
   for (const [file, pattern] of places) {
+    if (!fs.existsSync(path.join(target, file))) {
+      throw new Error(`the reference has no ${file}`);
+    }
     replaceIn(target, file, pattern, `$1${name}`);
   }
 }

@@ -36,6 +36,17 @@ DATABASE_URL=postgres://migrator:migrator@localhost:5432/app npm run migrate
 
 [local-users.sql](database/local-users.sql) creates both users.
 
+## Redrive Dead Letters
+
+Repair the cause first. Then move up to 100 letters back, oldest first:
+
+```bash
+npm run build
+npm run redrive -- 100
+```
+
+In the container, run `node dist/redrive.js 100`. The worker must run, because its relay publishes them. A letter that nobody can read stays in the table, and the log names it.
+
 ## Configuration
 
 `src/config/index.ts` is the only module that reads the environment. Shared names come from [operations.md](../../../platform/operations.md#configuration-names).
