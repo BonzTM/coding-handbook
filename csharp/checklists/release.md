@@ -1,33 +1,24 @@
 # Release Checklist
 
-Release checklist for .NET artifacts that should be traceable, reproducible enough, and safe to deploy.
+For a service. A library follows [release-library-version.md](../recipes/release-library-version.md).
 
-## Source And CI
+## Before The Tag
 
-- [ ] `dotnet restore --locked-mode` succeeds on the release commit — every `packages.lock.json` is in sync with `Directory.Packages.props`, with no drift.
-- [ ] Required CI stages passed on the release commit (the full `pwsh ./verify.ps1` matrix: restore (locked), format-check, build (warnings-as-errors), test, audit).
-- [ ] `dotnet list package --vulnerable --include-transitive` is clean, or each finding has a documented, justified exception.
-- [ ] Migrations, compatibility notes, and operator-facing config changes are documented.
+- [ ] CI is green on the commit of `main`, on three systems and with the integration job.
+- [ ] The audit is clean, or each exception has a reason.
+- [ ] The changelog has the version and the date. It names new keys, migrations, ports and contract changes.
+- [ ] The previous version runs on the new schema. You know which migration a rollback allows.
+- [ ] An event change says what happens to old events and to a mixed rollout.
 
-## Artifact Quality
+## The Tag
 
-- [ ] The workflow run of the tag is green. It ran the gate, built once, scanned, pushed and attested.
-- [ ] `gh attestation verify` accepts the digest from the job summary.
-- [ ] The log records of the running container name the version of the tag.
+- [ ] Tag the commit as `v1.2.3`, and push the tag.
+- [ ] The workflow is green. It ran the gate, built once, scanned, pushed and attested.
+
+## After It
+
+- [ ] `gh attestation verify oci://<image>@<digest> --repo <org>/<repo>` accepts the digest of the job summary.
+- [ ] The logs of the started image name the version of the tag.
+- [ ] A SIGTERM during a slow request loses nothing.
 - [ ] Native AOT or ReadyToRun, if used, has a current measurement and an ADR.
-
-## Deploy Safety
-
-- [ ] Readiness and shutdown behavior were smoke-tested on the release artifact: a SIGTERM during a slow request loses nothing.
-- [ ] Schema or API changes have a backward-compatibility or rollback story; the migration step is explicit (`--migrate` flag or init job), never auto-run on normal startup per [../services/database.md](../services/database.md).
-- [ ] Release notes mention new env vars, migration requirements, port changes, or dependency changes that matter to operators.
-- [ ] Event or message contract changes have a compatibility, replay, and DLQ or rollback story that operators understand.
-
-## Verification
-
-```powershell
-pwsh ./verify.ps1                                        # restore (locked), format-check, build (warnings-as-errors), test, audit
-dotnet restore --locked-mode                             # lock files in sync on the release commit
-dotnet list package --vulnerable --include-transitive    # audit posture is current
-gh attestation verify oci://<image>@<digest> --repo <org>/<repo>
-```
+- [ ] Continue with [rollout-readiness.md](../../platform/process/rollout-readiness.md).
