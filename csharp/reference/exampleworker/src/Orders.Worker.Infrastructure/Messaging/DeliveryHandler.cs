@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using Orders.Worker.Core.Events;
 using Orders.Worker.Core.Messaging;
 using Orders.Worker.Core.Shipments;
+using Orders.Worker.Infrastructure.Data.Configurations;
 using Orders.Worker.Infrastructure.Telemetry;
 
 namespace Orders.Worker.Infrastructure.Messaging;
@@ -102,7 +103,7 @@ internal sealed partial class DeliveryHandler(
             return "dead_letter_failed";
         }
 
-        LogDeadLettered(failure, reason, delivery.Attempt);
+        LogDeadLettered(failure, DeadLetterClassNames.ToName(reason), delivery.Attempt);
         await delivery.AcknowledgeAsync(cancellationToken).ConfigureAwait(false);
         return "dead_lettered";
     }
@@ -114,7 +115,7 @@ internal sealed partial class DeliveryHandler(
     private partial void LogRetry(Exception exception, int attempt, double delaySeconds);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "event dead-lettered")]
-    private partial void LogDeadLettered(Exception exception, DeadLetterClass deadLetterClass, int attempt);
+    private partial void LogDeadLettered(Exception exception, string deadLetterClass, int attempt);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "dead letter not stored")]
     private partial void LogDeadLetterFailed(Exception exception);

@@ -2,7 +2,12 @@ using System.Net;
 
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+
+using Orders.Worker.Infrastructure;
 
 using Xunit;
 
@@ -50,6 +55,10 @@ public sealed class WorkerHostTests
         return response.StatusCode;
     }
 
+    private static bool IsWorkerLoop(ServiceDescriptor service)
+        => service.ServiceType == typeof(IHostedService)
+            && service.ImplementationType?.Assembly == typeof(WorkerInfrastructureExtensions).Assembly;
+
     private sealed class WorkerFactory(string environment, params (string Key, string Value)[] settings)
         : WebApplicationFactory<Program>
     {
@@ -63,6 +72,15 @@ public sealed class WorkerHostTests
             {
                 builder.UseSetting(key, value);
             }
+
+            // The loops would only wait for a database that does not exist.
+            builder.ConfigureTestServices(services =>
+            {
+                foreach (var loop in services.Where(IsWorkerLoop).ToArray())
+                {
+                    services.Remove(loop);
+                }
+            });
         }
     }
 }
