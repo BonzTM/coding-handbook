@@ -43,6 +43,15 @@ impl Setup {
         }
     }
 
+    /// A new consumer starts with the oldest event of the stream. The events of
+    /// earlier runs would delay the test more each time.
+    async fn forget_earlier_runs(&self) {
+        let client = async_nats::connect(self.nats.url.as_str()).await.unwrap();
+        let jetstream = async_nats::jetstream::new(client);
+        // The first run has no stream.
+        jetstream.delete_stream(&self.nats.stream).await.ok();
+    }
+
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_exampleworker"));
         command
@@ -87,6 +96,7 @@ async fn wait_for(pool: &PgPool, condition: &'static str) {
 #[ignore = "needs DATABASE_URL and NATS_URL"]
 async fn an_event_passes_through_the_worker_and_sigterm_drains(pool: PgPool) {
     let setup = Setup::new(&pool);
+    setup.forget_earlier_runs().await;
     assert!(setup.command(&["migrate"]).status().unwrap().success());
     let mut worker = Running(setup.command(&[]).spawn().unwrap());
     let mut logs = BufReader::new(worker.0.stdout.take().unwrap()).lines();

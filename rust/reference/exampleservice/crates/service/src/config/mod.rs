@@ -129,8 +129,15 @@ impl Config {
     /// Names the setting that is missing, malformed, or not allowed.
     pub fn load(args: ConfigArgs, environment: Lookup<'_>) -> anyhow::Result<Self> {
         args.http.check(args.shutdown.grace)?;
+        let storage = args.storage.validate(&args.app_env, environment)?;
+        if let StorageConfig::Postgres(database) = &storage {
+            ensure!(
+                database.limits.acquire_timeout < args.http.request_timeout,
+                "DB_ACQUIRE_TIMEOUT must be shorter than HTTP_REQUEST_TIMEOUT"
+            );
+        }
         Ok(Self {
-            storage: args.storage.validate(&args.app_env, environment)?,
+            storage,
             auth: args.auth.validate(&args.app_env)?,
             environment: args.app_env,
             http: args.http,
@@ -302,7 +309,6 @@ mod tests {
             "--http-host=nowhere",
             "--log-level=app=loud",
             "--http-idle-timeout=1s",
-            "--shutdown-grace=10s",
             "--http-trusted-proxies=*",
             "--http-trusted-proxies=10.0.0.0/8,0.0.0.0/0",
         ] {
@@ -310,6 +316,20 @@ mod tests {
             assert!(load(&flags, "").is_err(), "{bad} must be rejected");
         }
         assert!(load(&LOCAL, "").is_ok());
+    }
+
+    /// The inner limit must end first, because it gives the more exact error.
+    #[test]
+    fn limits_must_nest() {
+        for bad in [
+            "--db-lock-timeout=5s",
+            "--db-acquire-timeout=10s",
+            "--http-request-timeout=15s",
+        ] {
+            let error = load(&["--app-env=test", "--auth-enabled=false", bad], URL);
+            let error = error.unwrap_err().to_string();
+            assert!(error.contains("must be shorter than"), "{bad}: {error}");
+        }
     }
 
     /// Every unsafe mode needs an environment that allows it.

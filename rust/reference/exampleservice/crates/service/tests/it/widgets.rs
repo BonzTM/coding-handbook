@@ -108,7 +108,7 @@ async fn every_invalid_field_is_reported_without_its_value() {
     for (body, expected) in [
         (r"{}", json!([["name", "required"]])),
         (r#"{"name":null}"#, json!([["name", "required"]])),
-        (r#"{"name":987}"#, json!([["name", "invalid_type"]])),
+        (r#"{"name":987654321}"#, json!([["name", "invalid_type"]])),
         (r#"["marked"]"#, json!([["", "invalid_type"]])),
         (
             r#"{"name":"","colour":"marked"}"#,
@@ -128,7 +128,7 @@ async fn every_invalid_field_is_reported_without_its_value() {
             .map(|error| [&error["field"], &error["code"]])
             .collect();
         assert_eq!(json!(found), expected, "{body}");
-        assert!(!reply.body.contains("marked") && !reply.body.contains("987"));
+        assert!(!reply.body.contains("marked") && !reply.body.contains("987654321"));
     }
 }
 

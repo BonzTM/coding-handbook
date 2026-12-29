@@ -123,16 +123,16 @@ async fn one_relay_works_at_a_time(pool: PgPool) {
 #[sqlx::test]
 #[ignore = "needs DATABASE_URL"]
 async fn a_batch_outlives_the_idle_limit_of_the_session(pool: PgPool) {
-    let short = [("idle_in_transaction_session_timeout", "50ms")];
+    let event = event(&created("e1", "w1", 1, "One"));
+    process(&PgStore::new(pool.clone()), &event).await.unwrap();
+    let short = [("idle_in_transaction_session_timeout", "500ms")];
     let options = (*pool.connect_options()).clone().options(short);
     let store = PgStore::new(PgPool::connect_with(options).await.unwrap());
-    let event = event(&created("e1", "w1", 1, "One"));
-    process(&store, &event).await.unwrap();
 
     let mut batch = store.lock(TEN).await.unwrap().unwrap();
     let id = batch.take()[0].id.clone();
     // The broker is slow.
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
     batch.sent(&id).await.unwrap();
     batch.commit().await.unwrap();
     assert_eq!(announced(&store).await.len(), 0);
