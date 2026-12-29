@@ -43,19 +43,13 @@
           "name": "audience widgets",
           "protocol": "openid-connect",
           "protocolMapper": "oidc-audience-mapper",
-          "config": {
-            "included.custom.audience": "widgets",
-            "access.token.claim": "true"
-          }
+          "config": { "included.custom.audience": "widgets", "access.token.claim": "true" }
         }
       ]
     }
   ],
   "scopeMappings": [
-    {
-      "clientScope": "platform-claims",
-      "roles": ["widgets.reader", "widgets.writer"]
-    }
+    { "clientScope": "platform-claims", "roles": ["widgets.reader", "widgets.writer"] }
   ],
   "clients": [
     {
@@ -105,9 +99,7 @@
       "email": "writer@example.com",
       "firstName": "Test",
       "lastName": "Writer",
-      "credentials": [
-        { "type": "password", "value": "local-only", "temporary": false }
-      ],
+      "credentials": [{ "type": "password", "value": "local-only", "temporary": false }],
       "realmRoles": ["widgets.reader", "widgets.writer"]
     },
     {
@@ -117,9 +109,7 @@
       "email": "reader@example.com",
       "firstName": "Test",
       "lastName": "Reader",
-      "credentials": [
-        { "type": "password", "value": "local-only", "temporary": false }
-      ],
+      "credentials": [{ "type": "password", "value": "local-only", "temporary": false }],
       "realmRoles": ["widgets.reader"]
     },
     {

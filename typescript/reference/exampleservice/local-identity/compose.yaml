@@ -11,17 +11,10 @@ services:
       KC_HTTP_PORT: "8090"
       KC_HEALTH_ENABLED: "true"
     ports: ["127.0.0.1:8090:8090"]
-    volumes:
-      ["./suite-realm.json:/opt/keycloak/data/import/suite-realm.json:ro"]
+    volumes: ["./suite-realm.json:/opt/keycloak/data/import/suite-realm.json:ro"]
     healthcheck:
       # The image has no curl. This is the check from the Keycloak health guide.
-      test:
-        [
-          "CMD",
-          "bash",
-          "-c",
-          "{ printf 'HEAD /health/ready HTTP/1.0\\r\\n\\r\\n' >&0; grep 'HTTP/1.0 200'; } 0<>/dev/tcp/localhost/9000",
-        ]
+      test: ["CMD", "bash", "-c", "{ printf 'HEAD /health/ready HTTP/1.0\\r\\n\\r\\n' >&0; grep 'HTTP/1.0 200'; } 0<>/dev/tcp/localhost/9000"]
       interval: 5s
       timeout: 3s
       retries: 30
