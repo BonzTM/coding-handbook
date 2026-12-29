@@ -17,7 +17,7 @@ How a Go process emits logs, metrics, traces and readiness. The field names, met
 
 - Create one logger in `main` and pass it to constructors. Do not use the default logger in a package.
 - Use `LogAttrs` with a constant message. Put values in attributes.
-- The handler adds `request_id`, `trace_id` and `span_id` from the context, so every call must pass the context.
+- The handler adds `request_id`, `trace_id`, `span_id` and the fields of `telemetry.WithFields` from the context, so every call must pass the context.
 - Log an error once, where it is handled. Return it everywhere else.
 - A second logger writes audit records. The log level does not affect it.
 

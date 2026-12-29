@@ -187,7 +187,7 @@ func (c *Consumer) dispatch(ctx context.Context) {
 		select {
 		case c.workers[c.partition(event)] <- message{delivery, event, invalid}:
 		case <-ctx.Done():
-			c.giveBack(ctx, delivery, 0)
+			c.giveBack(withEvent(ctx, event), delivery, 0)
 			return
 		}
 	}
@@ -214,6 +214,7 @@ func (c *Consumer) pauseAfter(ctx context.Context, err error) {
 func (c *Consumer) handle(ctx context.Context, m message) {
 	start := time.Now()
 	topic := m.delivery.Topic()
+	ctx = withEvent(ctx, m.event)
 	ctx, span := c.tracer.Start(m.event.Context(ctx), "process "+topic,
 		trace.WithSpanKind(trace.SpanKindConsumer), trace.WithAttributes(attribute.String("messaging.message.id", m.event.ID)))
 	defer span.End()
@@ -226,6 +227,16 @@ func (c *Consumer) handle(ctx context.Context, m message) {
 	labels := metric.WithAttributes(attribute.String("messaging.destination.name", topic), attribute.String("outcome", outcome))
 	c.processed.Add(ctx, 1, labels)
 	c.duration.Record(ctx, time.Since(start).Seconds(), labels)
+}
+
+// withEvent puts the names of the event into every log record. A message that is not
+// an event has none.
+func withEvent(ctx context.Context, e events.Event) context.Context {
+	if e.ID == "" {
+		return ctx
+	}
+	return telemetry.WithFields(ctx,
+		slog.String("event_id", e.ID), slog.String("event_type", e.Type), slog.String("event_subject", e.Subject))
 }
 
 // acknowledge only warns on an error. The broker then delivers the message

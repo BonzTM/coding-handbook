@@ -10,6 +10,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 
+	"github.com/example/exampleworker/internal/events"
 	"github.com/example/exampleworker/internal/telemetry"
 )
 
@@ -19,6 +20,15 @@ type Message struct {
 	ID    string
 	Topic string
 	Body  []byte
+}
+
+// context returns ctx with the names of the event for the log.
+func (m Message) context(ctx context.Context) context.Context {
+	event, err := events.Parse(m.Body)
+	if err != nil {
+		event = events.Event{ID: m.ID, Type: m.Topic}
+	}
+	return withEvent(ctx, event)
 }
 
 // Publisher sends messages to the broker.
@@ -46,10 +56,10 @@ type Outbox interface {
 	Drain(ctx context.Context, limit int, publish func(context.Context, Message) error) (Drained, error)
 }
 
-// Drained counts the messages that left the outbox.
+// Drained tells which messages left the outbox.
 type Drained struct {
 	Sent         int
-	DeadLettered int
+	DeadLettered []Message
 }
 
 const (
@@ -94,7 +104,8 @@ func (r *Relay) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			if err := r.drain(ctx); err != nil && ctx.Err() == nil {
+			// publish logged a refusal with the names of its event.
+			if err := r.drain(ctx); err != nil && ctx.Err() == nil && !errors.Is(err, ErrRefused) {
 				r.logger.LogAttrs(ctx, slog.LevelWarn, "outbox relay failed", telemetry.ErrorAttrs(err)...)
 			}
 		}
@@ -113,8 +124,8 @@ func (r *Relay) drain(ctx context.Context) error {
 			return r.publish(ctx, m)
 		})
 		cancel()
-		if done.DeadLettered > 0 {
-			r.logger.LogAttrs(ctx, slog.LevelError, "outbox events dead-lettered", slog.Int("count", done.DeadLettered))
+		for _, m := range done.DeadLettered {
+			r.logger.LogAttrs(m.context(ctx), slog.LevelError, "event dead-lettered; the broker refuses it")
 		}
 		if errors.Is(err, errBatchOver) {
 			continue
@@ -122,7 +133,7 @@ func (r *Relay) drain(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("drain the outbox: %w", err)
 		}
-		if done.Sent+done.DeadLettered < relayBatch {
+		if done.Sent+len(done.DeadLettered) < relayBatch {
 			return nil
 		}
 	}
@@ -138,6 +149,7 @@ func (r *Relay) publish(ctx context.Context, m Message) error {
 		if within(ctx, r.publisher.Answers) == nil {
 			outcome = "refused"
 			err = fmt.Errorf("%w: %w", ErrRefused, err)
+			r.logger.LogAttrs(m.context(ctx), slog.LevelWarn, "the broker refuses an event", telemetry.ErrorAttrs(err)...)
 		}
 	}
 	r.published.Add(ctx, 1, metric.WithAttributes(

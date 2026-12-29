@@ -169,7 +169,7 @@ func (c *Consumer) settleStoreFailure(ctx context.Context, m message, cause erro
 }
 
 func attrs(m message, cause error) []slog.Attr {
-	return append(telemetry.ErrorAttrs(cause), slog.String("message_id", m.event.ID), slog.String("topic", m.delivery.Topic()))
+	return append(telemetry.ErrorAttrs(cause), slog.String("topic", m.delivery.Topic()))
 }
 
 // retryDelay returns a random wait up to the ceiling for the attempt that

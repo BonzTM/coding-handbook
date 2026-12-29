@@ -33,6 +33,18 @@ func TestErrorAttrsHideTheTextOfADatabase(t *testing.T) {
 	}
 }
 
+func TestFieldsOfTheContext(t *testing.T) {
+	var lines testutil.Lines
+	logger := telemetry.NewLogger(&lines, telemetry.Identity{}, slog.LevelInfo)
+	outer := telemetry.WithFields(t.Context(), slog.String("event_id", "e1"))
+	logger.InfoContext(telemetry.WithFields(outer, slog.String("event_type", "a")), "inner")
+	logger.InfoContext(outer, "outer")
+	records := lines.Records(t)
+	if records[0]["event_id"] != "e1" || records[0]["event_type"] != "a" || records[1]["event_id"] != "e1" || records[1]["event_type"] != nil {
+		t.Errorf("records = %v", records)
+	}
+}
+
 func TestPanicText(t *testing.T) {
 	var empty []int
 	for want, cause := range map[string]func(){

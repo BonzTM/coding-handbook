@@ -274,11 +274,32 @@ func TestARefusedEventMovesToTheDeadLetters(t *testing.T) {
 		}
 	}
 	last, err := store.Drain(t.Context(), 10, publish)
-	if err != nil || last != (messaging.Drained{Sent: 1, DeadLettered: 1}) {
+	if err != nil || last.Sent != 1 || len(last.DeadLettered) != 1 {
 		t.Errorf("last refusal: %+v, %v", last, err)
 	}
 	if !slices.Equal(sent, []string{"1", "3"}) || count(t, pool, "outbox_events") != 0 || count(t, pool, "dead_letters") != 1 {
 		t.Errorf("sent %v, %d dead letters", sent, count(t, pool, "dead_letters"))
+	}
+}
+
+// The log names each dead letter, so a move that was undone must not be in the result.
+func TestAFailedCommitReportsNoDeadLetter(t *testing.T) {
+	store, pool := open(t)
+	fillOutbox(t, pool, "bad", "2")
+	if _, err := pool.ExecContext(t.Context(), "UPDATE outbox_events SET refusals = $1 WHERE id = 'bad'", messaging.MaxRefusals-1); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done, err := store.Drain(ctx, 10, func(ctx context.Context, m messaging.Message) error {
+		if m.ID == "bad" {
+			return messaging.ErrRefused
+		}
+		cancel()
+		return ctx.Err()
+	})
+	if err == nil || len(done.DeadLettered) != 0 || count(t, pool, "outbox_events") != 2 || count(t, pool, "dead_letters") != 0 {
+		t.Errorf("Drain() = %+v, %v with %d dead letters", done, err, count(t, pool, "dead_letters"))
 	}
 }
 
@@ -302,7 +323,7 @@ func TestASlowBrokerDoesNotUndoTheRelay(t *testing.T) {
 			t.Fatalf("run %d: %d events are left, want only the refused one", i, n)
 		}
 	}
-	if done, err := store.Drain(t.Context(), 10, publish); err != nil || done.DeadLettered != 1 {
+	if done, err := store.Drain(t.Context(), 10, publish); err != nil || len(done.DeadLettered) != 1 {
 		t.Errorf("last run: %+v, %v", done, err)
 	}
 	if n, err := store.Redrive(t.Context(), 1, func(context.Context, messaging.Message) error {
