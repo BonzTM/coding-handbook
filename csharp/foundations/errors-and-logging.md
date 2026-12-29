@@ -15,7 +15,7 @@ When to throw, when to return, and where to log. The wire format of errors is in
 
 ```csharp
 public sealed class OrderNotFoundException(OrderId orderId)
-    : Exception($"Order {orderId} was not found.")
+    : Exception("The order was not found.")
 {
     public OrderId OrderId { get; } = orderId;
 }
@@ -75,6 +75,7 @@ private partial void LogPlaced(OrderId orderId, int lineCount);
 - Inject `ILogger<T>`. There is no static logger.
 - Write each log call with `[LoggerMessage]`. CA1848 finds the others.
 - The message is fixed text. Each parameter becomes a field, without a placeholder in the text. The [.editorconfig](../templates/.editorconfig) allows that (SYSLIB1015). Never build the message with `$"..."`.
+- The text of a foreign exception can quote data. The formatter writes only [safe texts](../operations/observability.md#logging), so put no value into the message of your own exceptions. Carry it as a property.
 - `PlatformLogFormatter` adds the request ID, the trace and the service ([observability.md](../operations/observability.md#logging)). It reads only `request_id` from a scope. Add a key there before you depend on another one.
 - Never log a secret, a token, a connection string, personal data or a body ([data-handling.md](../../platform/process/data-handling.md)).
 

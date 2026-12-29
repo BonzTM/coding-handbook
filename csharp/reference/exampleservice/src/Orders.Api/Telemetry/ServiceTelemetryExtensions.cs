@@ -44,8 +44,9 @@ internal static class ServiceTelemetryExtensions
         var telemetry = builder.Services.AddOpenTelemetry()
             .ConfigureResource(resource => resource.AddService(identity.Name, serviceVersion: identity.Version))
             .WithTracing(tracing => tracing
-                .AddProcessor(new QueryStringRemover())
+                .AddProcessor(new SpanSanitizer())
                 .AddSource(OrdersTelemetry.ActivitySourceName)
+                .AddSource("Npgsql")
                 .AddAspNetCoreInstrumentation()
                 .AddHttpClientInstrumentation())
             .WithMetrics(metrics => metrics
@@ -54,7 +55,7 @@ internal static class ServiceTelemetryExtensions
                 .AddAspNetCoreInstrumentation()
                 .AddHttpClientInstrumentation()
                 .AddRuntimeInstrumentation())
-            .WithLogging();
+            .WithLogging(configureBuilder: null, options => options.AddProcessor(new LogSanitizer()));
 
         // Without an endpoint, export nothing. The SDK would use localhost.
         if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]))

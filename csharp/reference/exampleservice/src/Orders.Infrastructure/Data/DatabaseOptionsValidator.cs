@@ -20,9 +20,16 @@ internal sealed class DatabaseOptionsValidator(IHostEnvironment environment) : I
             return ValidateOptionsResult.Success; // [Required] reports an empty value.
         }
 
-        return new NpgsqlConnectionStringBuilder(options.Default).SslMode == SslMode.VerifyFull
-            ? ValidateOptionsResult.Success
-            : ValidateOptionsResult.Fail(
+        var connection = new NpgsqlConnectionStringBuilder(options.Default);
+        if (connection.SslMode != SslMode.VerifyFull)
+        {
+            return ValidateOptionsResult.Fail(
                 "ConnectionStrings:Default needs SSL Mode=VerifyFull outside Development and Test.");
+        }
+
+        return connection.IncludeErrorDetail
+            ? ValidateOptionsResult.Fail(
+                "ConnectionStrings:Default has Include Error Detail. The detail quotes the values of a row.")
+            : ValidateOptionsResult.Success;
     }
 }

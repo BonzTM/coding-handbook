@@ -2,7 +2,9 @@ using System.ComponentModel.DataAnnotations;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 using Npgsql;
@@ -33,10 +35,17 @@ internal sealed class DatabaseOptionsValidator(IHostEnvironment environment) : I
             return ValidateOptionsResult.Success; // [Required] reports an empty value.
         }
 
-        return new NpgsqlConnectionStringBuilder(options.Default).SslMode == SslMode.VerifyFull
-            ? ValidateOptionsResult.Success
-            : ValidateOptionsResult.Fail(
+        var connection = new NpgsqlConnectionStringBuilder(options.Default);
+        if (connection.SslMode != SslMode.VerifyFull)
+        {
+            return ValidateOptionsResult.Fail(
                 "ConnectionStrings:Default needs SSL Mode=VerifyFull outside Development and Test.");
+        }
+
+        return connection.IncludeErrorDetail
+            ? ValidateOptionsResult.Fail(
+                "ConnectionStrings:Default has Include Error Detail. The detail quotes the values of a row.")
+            : ValidateOptionsResult.Success;
     }
 }
 
@@ -50,7 +59,14 @@ public static class WorkerDbContextOptions
         return options
             .UseNpgsql(connectionString, npgsql => npgsql.EnableRetryOnFailure())
             .UseSnakeCaseNamingConvention()
-            .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking);
+            .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking)
+            .ConfigureWarnings(warnings => warnings.Log(
+                // The boundary decides whether a failure is an error, and logs it once.
+                // A duplicate, for example, is a normal 409.
+                (CoreEventId.SaveChangesFailed, LogLevel.Debug),
+                (CoreEventId.QueryIterationFailed, LogLevel.Debug),
+                (RelationalEventId.CommandError, LogLevel.Debug),
+                (RelationalEventId.ConnectionError, LogLevel.Debug)));
     }
 }
 

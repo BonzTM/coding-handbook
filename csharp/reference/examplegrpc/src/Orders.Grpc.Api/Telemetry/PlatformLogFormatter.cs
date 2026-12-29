@@ -89,7 +89,7 @@ internal sealed class PlatformLogFormatter(ServiceIdentity identity, TimeProvide
                 }
                 else
                 {
-                    fields[ToFieldName(key)] = value;
+                    fields[ToFieldName(key)] = value is Exception nested ? ErrorText.Message(nested) : value;
                 }
             }
         }
@@ -102,8 +102,8 @@ internal sealed class PlatformLogFormatter(ServiceIdentity identity, TimeProvide
         if (exception is not null)
         {
             fields["error_type"] = exception.GetType().FullName;
-            fields["error_message"] = exception.Message;
-            fields["error_stack"] = exception.ToString();
+            fields["error_message"] = ErrorText.Message(exception);
+            fields["error_stack"] = ErrorText.Stack(exception);
         }
     }
 

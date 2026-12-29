@@ -38,7 +38,7 @@ public sealed class SpanTests
     {
         using var span = new Activity("GET");
         span.SetTag("url.full", "https://payments.example.com/v1/charges?token=secret");
-        using var remover = new QueryStringRemover();
+        using var remover = new SpanSanitizer();
 
         remover.OnEnd(span);
 

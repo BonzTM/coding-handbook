@@ -1,4 +1,6 @@
+using System.Data.Common;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 
 using Microsoft.Extensions.Logging;
@@ -55,6 +57,41 @@ public sealed partial class PlatformLogFormatterTests
         Assert.NotEmpty(line.GetProperty("error_stack").GetString()!);
     }
 
+    public static TheoryData<Exception> ErrorsThatQuoteData()
+    {
+        Exception[] errors =
+        [
+            new RefusedByDatabase(),
+            new KeyNotFoundException("no 'marked'", new RefusedByDatabase()),
+            Assert.Throws<FormatException>(() => int.Parse("marked", CultureInfo.InvariantCulture)),
+            Assert.ThrowsAny<JsonException>(() => JsonSerializer.Deserialize<Dictionary<string, int>>("""{"marked": "x"}""")),
+            new InvalidOperationException("outer", new ArgumentException("marked")),
+        ];
+        return [.. errors];
+    }
+
+    /// <summary>The value that a driver or a parser refused can be personal data (platform/operations.md, Logs).</summary>
+    [Theory]
+    [MemberData(nameof(ErrorsThatQuoteData), DisableDiscoveryEnumeration = true)]
+    public void TextOfADriverOrParser_IsNotWritten(Exception exception)
+    {
+        Assert.Contains("marked", exception.ToString(), StringComparison.Ordinal);
+
+        var line = Write(logger => LogFailure(logger, exception));
+        var field = Write(logger => LogNested(logger, exception));
+
+        Assert.DoesNotContain("marked", line.GetRawText(), StringComparison.Ordinal);
+        Assert.DoesNotContain("marked", field.GetRawText(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void DatabaseError_HasItsStateAndConstraint()
+    {
+        var line = Write(logger => LogFailure(logger, new RefusedByDatabase()));
+
+        Assert.Equal("SQLSTATE 23505, constraint ix_orders", line.GetProperty("error_message").GetString());
+    }
+
     [Fact]
     public void FrameworkScopes_AddNothing()
     {
@@ -75,6 +112,26 @@ public sealed partial class PlatformLogFormatterTests
 
     [LoggerMessage(Level = LogLevel.Critical, Message = "stopped")]
     private static partial void LogFailure(ILogger logger, Exception exception);
+
+    /// <summary>EF Core passes the exception as a field of the message too.</summary>
+    private static void LogNested(ILogger logger, Exception exception)
+        => logger.Log(
+            LogLevel.Error,
+            default,
+            new KeyValuePair<string, object?>[] { new("error", exception), new("{OriginalFormat}", "saving failed") },
+            exception: null,
+            (_, _) => "saving failed");
+
+    private sealed class RefusedByDatabase : DbException
+    {
+        public RefusedByDatabase()
+            : base("duplicate key value (email)=(marked)")
+        {
+            Data["ConstraintName"] = "ix_orders";
+        }
+
+        public override string SqlState => "23505";
+    }
 
     private JsonElement Write(Action<ILogger> log, object? frameworkScope = null)
     {

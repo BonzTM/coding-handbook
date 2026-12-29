@@ -5,7 +5,7 @@ namespace Orders.Core.Identity;
 /// to 403.
 /// </summary>
 public sealed class PermissionDeniedException(string subject, string requiredRole)
-    : Exception($"Principal '{subject}' requires role '{requiredRole}'.")
+    : Exception("The caller does not have the required role.")
 {
     public string Subject { get; } = subject;
 
