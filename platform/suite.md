@@ -40,7 +40,7 @@ Start with one deployable. Split when a part needs its own scaling, failure isol
 
 - The provider owns its contract file. A consumer generates its client or types from that file.
 - CI compares each contract with the main branch and fails on an unreviewed breaking change.
-- Commit generated code. CI regenerates it and fails on a difference.
+- Commit generated code. CI regenerates it and fails on a difference. If the normal build of a language always generates it, as `build.rs` does in Rust, do not commit it.
 
 ### Calls Between Services
 
