@@ -118,17 +118,21 @@ func TestRetryAfterClientDisconnect(t *testing.T) {
 	}
 }
 
-// endless is a body without an end.
-type endless struct{ read int64 }
+// largeBody is far over the limit, but it ends. An endless body would use all
+// memory of the machine if someone removed the limit.
+type largeBody struct{ read int64 }
 
-func (e *endless) Read(p []byte) (int, error) {
-	e.read += int64(len(p))
+func (b *largeBody) Read(p []byte) (int, error) {
+	if b.read >= 1024*maxBody {
+		return 0, io.EOF
+	}
+	b.read += int64(len(p))
 	return len(p), nil
 }
 
 func TestLargeBodyUsesBoundedMemory(t *testing.T) {
 	h := newHarness(t, slog.LevelInfo, nil)
-	body := &endless{}
+	body := &largeBody{}
 	req := create("writer", "k1", "n").build(t.Context())
 	req.Body, req.ContentLength = io.NopCloser(body), -1
 	w := httptest.NewRecorder()
