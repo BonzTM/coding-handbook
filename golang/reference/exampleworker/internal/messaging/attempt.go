@@ -90,7 +90,7 @@ func (c *Consumer) count(ctx context.Context, e events.Event) (attempt int, proc
 func (c *Consumer) attempt(ctx context.Context, e events.Event) (duplicate bool, err error) {
 	defer func() {
 		if cause := recover(); cause != nil {
-			err = fmt.Errorf("handler panicked: %v", cause)
+			err = errors.New("handler panicked: " + telemetry.PanicText(cause))
 		}
 	}()
 	change, err := e.Decode()

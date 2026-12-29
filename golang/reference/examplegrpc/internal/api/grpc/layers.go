@@ -2,7 +2,6 @@ package grpc
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"regexp"
 	"runtime/debug"
@@ -119,7 +118,7 @@ func recovery(logger *slog.Logger) layer {
 			if cause := recover(); cause != nil {
 				logger.LogAttrs(ctx, slog.LevelError, "handler panicked",
 					slog.String("error_type", "panic"),
-					slog.String("error_message", fmt.Sprint(cause)),
+					slog.String("error_message", telemetry.PanicText(cause)),
 					slog.String("error_stack", string(debug.Stack())),
 				)
 				err = status.Error(codes.Internal, "internal error")

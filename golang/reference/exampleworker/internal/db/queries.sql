@@ -33,6 +33,11 @@ INSERT INTO outbox_events (id, topic, body) VALUES ($1, $2, $3);
 -- publish a later event of a subject first.
 SELECT pg_try_advisory_xact_lock($1);
 
+-- name: LimitIdleTime :exec
+-- This transaction only. The limit of the pool would end the session while the
+-- broker is slow, and PostgreSQL would undo the deletions and the refusals.
+SELECT set_config('idle_in_transaction_session_timeout', sqlc.arg(milliseconds)::text, true);
+
 -- name: NextInOutbox :many
 SELECT position, id, topic, body FROM outbox_events ORDER BY position LIMIT $1;
 

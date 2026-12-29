@@ -5,7 +5,7 @@ How a Go service uses PostgreSQL. Table names, columns and data ownership are in
 ## Default Approach
 
 - Use `database/sql` with the `pgx` driver, and generate the query code with `sqlc`. You write SQL, and the compiler checks its use.
-- SQL, migrations, transactions and driver errors stay in `internal/db`. The package returns domain types and domain errors.
+- SQL, migrations, transactions and driver errors stay in `internal/db`. The package returns domain types and domain errors. [driver_error.go](../reference/exampleservice/internal/db/driver_error.go) replaces the text of every other error, because it can quote a value.
 - Copy [internal/db](../reference/exampleservice/internal/db/) and [sqlc.yaml](../reference/exampleservice/sqlc.yaml).
 - Commit the generated code. `make gen-check` fails when it is stale.
 

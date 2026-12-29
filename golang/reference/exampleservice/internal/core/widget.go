@@ -5,6 +5,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -91,6 +92,8 @@ func validateName(name string) error {
 		return Invalid("name", CodeRequired, "Name is required.")
 	case utf8.RuneCountInString(name) > maxNameLength:
 		return Invalid("name", CodeTooLong, fmt.Sprintf("Name must have at most %d characters.", maxNameLength))
+	case strings.ContainsRune(name, 0): // PostgreSQL cannot store it in a text
+		return Invalid("name", CodeInvalidFormat, "Name must not contain a NUL character.")
 	default:
 		return nil
 	}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"runtime"
 	"strings"
 
 	"go.opentelemetry.io/otel/trace"
@@ -89,15 +90,43 @@ func (h contextHandler) WithGroup(name string) slog.Handler {
 	return contextHandler{h.Handler.WithGroup(name)}
 }
 
-// ErrorAttrs returns the shared fields of an error record. The type is that of
-// the innermost error, because the outer types are only wrappers.
+// ErrorAttrs returns the shared fields of an error record.
+//
+// The text of a library can quote the data of a user. The adapter that calls the
+// library replaces it, see internal/db/driver_error.go. ErrorAttrs is the second
+// barrier for the most likely case, a database error.
 func ErrorAttrs(err error) []slog.Attr {
-	cause := err
-	for next := errors.Unwrap(cause); next != nil; next = errors.Unwrap(cause) {
-		cause = next
+	text := err.Error()
+	if refused, ok := errors.AsType[sqlError](err); ok {
+		text = strings.ReplaceAll(text, refused.Error(), "SQLSTATE "+refused.SQLState())
 	}
-	return []slog.Attr{
-		slog.String("error_type", fmt.Sprintf("%T", cause)),
-		slog.String("error_message", err.Error()),
+	return []slog.Attr{slog.String("error_type", ErrorType(err)), slog.String("error_message", text)}
+}
+
+// sqlError is an error of the PostgreSQL driver.
+type sqlError interface {
+	error
+	SQLState() string
+}
+
+// ErrorType returns the type of the innermost error, because the outer types are
+// only wrappers.
+func ErrorType(err error) string {
+	for next := errors.Unwrap(err); next != nil; next = errors.Unwrap(err) {
+		err = next
+	}
+	return fmt.Sprintf("%T", err)
+}
+
+// PanicText returns the text of a panic. An error of a library can quote data, so
+// only its type is safe.
+func PanicText(cause any) string {
+	switch cause := cause.(type) {
+	case runtime.Error:
+		return cause.Error()
+	case string:
+		return cause
+	default:
+		return fmt.Sprintf("panic with a %T", cause)
 	}
 }

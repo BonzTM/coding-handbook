@@ -196,16 +196,16 @@ func mapError(err error) error {
 		case pg.ConstraintName == "widgets_tenant_name_key":
 			return core.ErrNameTaken
 		case pg.Code == "57014": // query_canceled, by statement_timeout or by us
-			return fmt.Errorf("%w: %w", context.DeadlineExceeded, err)
+			return fmt.Errorf("%w: %w", context.DeadlineExceeded, driverError{err})
 		case unavailable(pg.Code):
-			return fmt.Errorf("%w: %w", core.ErrUnavailable, err)
+			return fmt.Errorf("%w: %w", core.ErrUnavailable, driverError{err})
 		}
-		return err
+		return driverError{err}
 	}
 	if lostConnection(err) {
-		return fmt.Errorf("%w: %w", core.ErrUnavailable, err)
+		return fmt.Errorf("%w: %w", core.ErrUnavailable, driverError{err})
 	}
-	return err
+	return driverError{err}
 }
 
 // unavailable reports SQLSTATE classes 08 (connection), 53 (resources) and the

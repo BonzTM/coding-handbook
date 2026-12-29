@@ -46,6 +46,7 @@ Parallel workers and retries both change the order.
 - `Tx.Announce` writes the event in the transaction of the change. No code publishes from a handler.
 - One relay runs at a time behind an advisory lock. `FOR UPDATE SKIP LOCKED` with several relays would break the order of one subject. If one relay is too slow, partition the outbox by subject.
 - The relay deletes exactly the rows that it sent. A transaction with a lower position can commit later, so a delete by range can lose an event.
+- The relay waits for the broker inside its transaction. `LimitIdleTime` therefore raises `idle_in_transaction_session_timeout` for this transaction only. With the limit of the pool, PostgreSQL ends the session while a slow broker answers, and undoes the deletions and the refusals. A batch ends after 10 seconds, and its commit has its own time after that.
 - After a failed publish, the relay asks the broker for the stream. If the stream answers, the broker refused this event. The fifth refusal moves the event to the dead letters, and the relay continues behind it. If the stream does not answer, nothing counts, and the relay waits.
 - Send the event ID as the message ID of the broker. It drops most second copies. The inbox of the consumer drops the others.
 

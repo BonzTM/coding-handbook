@@ -54,7 +54,7 @@ func (p *Postgres) ObserveBacklog(meters metric.MeterProvider) error {
 	_, err := meter.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
 		backlog, err := sqlcgen.New(p.pool).Backlog(ctx)
 		if err != nil {
-			return fmt.Errorf("read the backlog: %w", err)
+			return failed("read the backlog", err)
 		}
 		o.ObserveInt64(letters, backlog.DeadLetters)
 		o.ObserveFloat64(age, backlog.OutboxAgeSeconds)

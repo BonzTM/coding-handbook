@@ -28,7 +28,7 @@ How a Go process emits logs, metrics, traces and readiness. The field names, met
 - The route label is the pattern, not the path. `otelhttp.WithRouteTracking` and `otelhttp.RouteMiddleware` set it.
 - Give each histogram in seconds explicit boundaries. See [add-metric.md](../recipes/add-metric.md). `otelhttp` and `otelgrpc` do it for the server metrics.
 - A consumer has more metrics than a server. See the [table](../services/eventing-and-messaging.md#metrics).
-- `telemetry.WithoutQuery` removes the query string from every span. `otelhttp` records it.
+- `telemetry.WithoutData` wraps the exporter. It removes the query string, the SQL text, the text of each recorded error and the status description from every span, because instrumentation libraries such as `otelhttp` and `otelpgx` write them by themselves. Set `error.type` on your own spans. The log record with the same trace ID has the [safe text](../foundations/errors-and-logging.md#keep-the-text-of-libraries-out).
 - Record pool statistics. See [db/metrics.go](../reference/exampleservice/internal/db/metrics.go).
 - Create a span for a unit of work that can be slow: a call to another system or the processing of a message. Do not create one for a helper.
 - Without `OTEL_EXPORTER_OTLP_ENDPOINT`, the SDK exports nothing. Tests use a manual reader.
@@ -43,6 +43,7 @@ How a Go process emits logs, metrics, traces and readiness. The field names, met
 
 - An attribute with an unbounded set of values, such as a user, a request ID or a raw path.
 - The same error in the log of each layer.
+- `span.RecordError`. It writes the text of the error into the span.
 - A `/metrics` endpoint in the application.
 - A telemetry flush without a time limit. The exporter retries against an unreachable collector.
 
