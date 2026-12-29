@@ -5,21 +5,25 @@ build-backend = "uv_build"
 [project]
 name = "exampleservice"
 version = "0.1.0"
-description = "Reference FastAPI orders sidecar for the Python engineering handbook"
+description = "Reference FastAPI orders service for the Python engineering handbook"
 readme = "README.md"
 requires-python = ">=3.15"
 license = "Apache-2.0"
 authors = [{ name = "Coding Handbook Maintainers" }]
 dependencies = [
+    "alembic==1.20.1",
+    "asyncpg==0.32.0",
     "fastapi==0.170.3",
     "httpx2==2.18.4",
     "opentelemetry-api==1.46.2",
-    "opentelemetry-instrumentation-fastapi==0.67b2",
+    "opentelemetry-exporter-otlp-proto-http==1.46.2",
     "opentelemetry-instrumentation-httpx==0.67b2",
+    "opentelemetry-instrumentation-sqlalchemy==0.67b2",
     "opentelemetry-sdk==1.46.2",
-    "prometheus-client==0.27.0",
     "pydantic==2.14.4",
     "pydantic-settings==2.16.4",
+    "pyjwt[crypto]==2.15.1",
+    "sqlalchemy[asyncio]==2.1.10",
     "uvicorn==0.58.0",
 ]
 
@@ -34,6 +38,7 @@ dev = [
     "pytest-asyncio==1.5.0",
     "pytest-cov==7.1.0",
     "ruff==0.17.8",
+    "testcontainers==4.16.0",
 ]
 
 [tool.uv]
@@ -42,8 +47,8 @@ required-version = ">=0.14.0,<0.15"
 [tool.uv.build-backend]
 module-name = "exampleservice"
 
+# Ruff takes its target version from requires-python.
 [tool.ruff]
-target-version = "py315"
 line-length = 100
 src = ["src", "tests"]
 
@@ -53,6 +58,7 @@ select = [
     "PERF", "PIE", "PL", "PT", "RET", "RUF", "S", "SIM", "T20", "TID",
     "TRY", "UP", "W",
 ]
+# Formatter-owned layout and deliberately excluded high-noise policies.
 ignore = [
     "E501", "ISC001", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "TRY003",
     "TRY301",
@@ -60,13 +66,15 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = [
-    "S101",
-    "S105",
-    "S106",
+    "PLR2004", # expected values are clearer inline
+    "S101", # pytest assertions are the test contract
+    "S105", # fixed test credentials are not production secrets
+    "S106", # fixed test credentials are not production secrets
 ]
 
 [tool.ruff.lint.isort]
 known-first-party = ["exampleservice"]
+known-third-party = ["alembic"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "parents"
@@ -78,14 +86,17 @@ warn_unreachable = true
 disallow_any_unimported = true
 show_error_codes = true
 pretty = true
-files = ["src", "tests"]
+files = ["src", "tests", "alembic"]
 
 [tool.pytest.ini_options]
-addopts = "--strict-config --strict-markers -m 'not integration' --cov=exampleservice --cov-report=term-missing --cov-report=xml"
+addopts = "--strict-config --strict-markers -m 'not integration'"
 testpaths = ["tests"]
 asyncio_mode = "strict"
 asyncio_default_fixture_loop_scope = "function"
 asyncio_default_test_loop_scope = "function"
+filterwarnings = ["error"]
+faulthandler_timeout = 180 # a hung test ends the run with a traceback
+faulthandler_exit_on_timeout = true
 markers = [
     "integration: requires a real external dependency such as PostgreSQL or a broker",
 ]

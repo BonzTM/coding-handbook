@@ -1,26 +1,25 @@
 """Thin process entrypoint."""
 
-from __future__ import annotations
+import sys
 
-import uvicorn
+from pydantic import ValidationError
 
-from exampleservice.app import create_app
-from exampleservice.config import load_settings
+from exampleservice.config import describe_errors, load_settings
+from exampleservice.lifecycle import Lifecycle
+from exampleservice.main import create_app
+from exampleservice.server import build_server
 from exampleservice.telemetry.logging import configure_logging
 
 
 def main() -> None:
-    """Validate settings, configure logging, and start Uvicorn."""
-    settings = load_settings()
+    """Validate settings, configure logging, and serve until a stop signal."""
+    try:
+        settings = load_settings()
+    except ValidationError as error:
+        sys.exit("invalid configuration\n" + "\n".join(describe_errors(error)))
     configure_logging(settings)
-    uvicorn.run(
-        create_app(settings),
-        host=settings.http_host,
-        port=settings.http_port,
-        limit_concurrency=settings.http_concurrency,
-        timeout_keep_alive=settings.http_keep_alive_seconds,
-        timeout_graceful_shutdown=settings.shutdown_grace_seconds,
-    )
+    lifecycle = Lifecycle()
+    build_server(create_app(settings, lifecycle), settings, lifecycle).run()
 
 
 if __name__ == "__main__":

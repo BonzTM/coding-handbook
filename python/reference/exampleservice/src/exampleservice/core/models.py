@@ -1,12 +1,13 @@
 """Orders domain values."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import NewType
+from uuid import UUID
 
-OrderId = NewType("OrderId", str)
+from exampleservice.core.identity import TenantId
+
+OrderId = NewType("OrderId", UUID)
 Sku = NewType("Sku", str)
 _CURRENCY_CODE_LENGTH = 3
 
@@ -15,12 +16,12 @@ _CURRENCY_CODE_LENGTH = 3
 class Money:
     """Non-negative amount in integer minor units."""
 
-    minor_units: int
+    amount_minor: int
     currency: str
 
     def __post_init__(self) -> None:
-        if self.minor_units < 0:
-            raise ValueError("minor_units must be non-negative")
+        if self.amount_minor < 0:
+            raise ValueError("amount_minor must be non-negative")
         if len(self.currency) != _CURRENCY_CODE_LENGTH or not self.currency.isupper():
             raise ValueError("currency must be a three-letter uppercase code")
 
@@ -29,17 +30,40 @@ class Money:
 class Order:
     """Immutable order snapshot."""
 
-    order_id: OrderId
+    id: OrderId
+    tenant_id: TenantId
     sku: Sku
     price: Money
     created_at: datetime
 
     def __post_init__(self) -> None:
-        if not self.order_id:
-            raise ValueError("order_id must not be empty")
-        if not self.sku:
-            raise ValueError("sku must not be empty")
-        if self.created_at.tzinfo is None or self.created_at.utcoffset() is None:
-            raise ValueError("created_at must be timezone-aware")
-        if self.created_at.utcoffset() != UTC.utcoffset(self.created_at):
+        if self.created_at.utcoffset() != UTC.utcoffset(None):
             raise ValueError("created_at must be UTC")
+
+
+@dataclass(frozen=True, slots=True)
+class OrderPage:
+    """One page, newest first. `next_after` is None on the last page."""
+
+    items: tuple[Order, ...]
+    next_after: OrderId | None
+
+
+@dataclass(frozen=True, slots=True)
+class IdempotencyClaim:
+    """One attempt of one caller to do an operation at most once."""
+
+    tenant_id: TenantId
+    subject: str
+    operation: str
+    key: str
+    fingerprint: str
+
+
+@dataclass(frozen=True, slots=True)
+class RecordedResponse:
+    """The answer that every retry of one claim receives."""
+
+    status: int
+    body: bytes
+    replayed: bool = False
