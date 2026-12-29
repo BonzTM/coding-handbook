@@ -12,7 +12,13 @@ from checks.gates import check_copies, check_gate, check_mirrors, check_pins, ch
 from checks.languages import LANGUAGES, Language
 from checks.links import check_links, prose
 from checks.versions import check_versions
-from checks.workflows import check_ci_gate, check_matrix, check_workflow, workflows
+from checks.workflows import (
+    check_ci_gate,
+    check_database_probes,
+    check_matrix,
+    check_workflow,
+    workflows,
+)
 
 DOMAINS = {*LANGUAGES, "game-design", "platform"}
 SUPPORT_FOLDERS = {"checks"}
@@ -199,6 +205,7 @@ def find_problems(root: Path) -> list[str]:
         *check_workflows(root, files),
         *check_renovate(root, LANGUAGES),
         *check_versions(root, files),
+        *check_database_probes(root, files),
     ]
     for name, language in LANGUAGES.items():
         problems.extend(check_language(root / name, language))

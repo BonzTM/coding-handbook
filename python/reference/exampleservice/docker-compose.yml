@@ -13,7 +13,7 @@ services:
       - pgdata:/var/lib/postgresql
     mem_limit: 1g
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U app -d exampleservice"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U app -d exampleservice"]
       interval: 2s
       timeout: 3s
       retries: 15
