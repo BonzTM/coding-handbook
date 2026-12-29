@@ -40,7 +40,7 @@ Skip a question only when the shape makes it meaningless.
 
 | Question | Default | Record |
 |---|---|---|
-| Language | the language of the existing suite. For a new suite: Go for a service, worker or CLI, TypeScript for a browser application, Godot for a game | ADR `0001` |
+| Language | the language of the existing suite. For a new suite: Go for a service, worker or CLI, TypeScript for a browser application, Godot for a game. Rust instead of Go when the specification asks for it, or needs one of these: predictable latency without garbage collection, a small memory limit, CPU-heavy work, or a native or WebAssembly library for other languages. Record the need in ADR `0001` | ADR `0001` |
 | Shape: HTTP API, server-rendered web application, React application, gRPC service, worker, CLI, library or a combination | an HTTP API. Always the smallest shape that does the job, as [one deployable](../suite.md#split-a-service-only-for-a-reason) | note |
 | Name and place | the plural of the main record, for example `orders`, in the current repository. The package path and the image owner come from the Git remote. Without a remote, use `example.com/<name>` and list the owner as a missing choice | note |
 | Scope of the first version | the features that the request names. For a stored record: create it, read one, list them. Update and delete only when the request or a rule for personal data needs them | note |
