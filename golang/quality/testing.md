@@ -46,7 +46,7 @@ synctest.Test(t, func(t *testing.T) {
 ```
 
 - The bubble also finds leaks. The test fails when a goroutine is still blocked at its end.
-- `httptest.NewTestServer(t, handler)` gives a server and a client on an in-memory network that works in a bubble.
+- `httptest.NewTestServer(t, handler)` gives a server and a client on an in-memory network that works in a bubble. Call `server.Client()` before you read `server.URL`. The first call sets it.
 - A goroutine that waits for a `sync.Mutex` does not count as blocked. A fake must not hold a mutex while it waits for time.
 - A real network, a real database and a file do not work in a bubble. Poll a condition with a time limit there.
 - Outside a bubble, never use `time.Sleep` to wait for something.

@@ -65,10 +65,11 @@ func (p *provider) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 func (p *provider) start(t *testing.T, claims map[string]any) *auth.Verifier {
 	t.Helper()
 	server := httptest.NewTestServer(t, p)
+	client := server.Client() // sets server.URL
 	issued := time.Unix(int64(claims["iat"].(float64)), 0) //nolint:errcheck,forcetypeassert // the fixture has the claim
 	v := auth.NewVerifier(config.AuthConfig{
 		Issuer: "https://identity.example.com", Audience: "orders", JWKSURL: server.URL,
-	}, server.Client(), func() time.Time { return issued }, slog.New(slog.DiscardHandler))
+	}, client, func() time.Time { return issued }, slog.New(slog.DiscardHandler))
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- v.Run(ctx) }()

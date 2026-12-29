@@ -1,35 +1,31 @@
 # Recipe: Add Event Consumer
 
-Use this when the repo needs to consume queue or stream messages and turn them into durable behavior.
+Use this when the service must react to an event. Rules: [eventing-and-messaging.md](../services/eventing-and-messaging.md) and the [event contract](../../platform/events.md). Example: [exampleworker](../reference/exampleworker/README.md).
 
 ## Files To Touch
 
-- the eventing or broker adapter package
-- the owning core service invoked by the consumer
-- inbox or dedupe storage if duplicate delivery matters
-- telemetry and readiness wiring if the consumer is operationally significant
-- consumer tests and integration tests
+- `internal/events/`: the type in `Consumed` and in `Decode`
+- `internal/core/`: the change
+- `internal/db/`: the inbox and dead-letter tables, and the new statements of `Tx`
+- `internal/messaging/` and `internal/broker/`, when the service has no consumer yet
+- `docs/runbook.md`: the alert and the redrive command
 
 ## Steps
 
-1. Define the accepted contract and compatibility policy before writing handler logic.
-2. Decode, validate, and classify failures into retryable versus terminal.
-3. Make the handler idempotent before enabling retries.
-4. Choose the ack or settlement point only after durable side effects complete.
-5. Document ordering guarantees, retry limits, and dead-letter behavior.
+1. Add the event type and decode only the members that you use.
+2. Write the change against `core.Tx`. Return `core.ErrRejected` when a rule refuses it and a retry cannot help.
+3. Decide what an old event after a newer one does. Compare the event time or a version.
+4. Create the broker subscription in the `-migrate` mode.
+5. Add the alert on the dead-letter count.
 
-## Invariants To Preserve
+## Invariants
 
-- duplicate delivery is safe
-- schema or validation failures do not retry forever
-- per-key ordering is preserved when the contract requires it
-- DLQ or parked-message flows preserve enough metadata for replay and diagnosis
+- The inbox record and the change are in one transaction.
+- The change does nothing outside the transaction. Put an effect on another system into the outbox.
+- The consumer acknowledges after the commit or after a stored dead letter.
 
 ## Proof
 
-- duplicate-delivery and replay tests
-- integration test against a real broker path or realistic emulator when semantics matter
-- failure-path test proving retry exhaustion and DLQ or operator-visible handling
-- telemetry review for receive, retry, success, and dead-letter transitions
-
-Governing doc: [eventing-and-messaging.md](../services/eventing-and-messaging.md). The compiling exemplar is [`reference/exampleworker/`](../reference/exampleworker/): the consume loop (decode → inbox dedupe → process → retry-or-DLQ, ack after the terminal decision) in [`internal/messaging/consumer.go`](../reference/exampleworker/internal/messaging/consumer.go), the id-keyed dedupe in [`inbox.go`](../reference/exampleworker/internal/messaging/inbox.go), bounded backoff with full jitter in [`backoff.go`](../reference/exampleworker/internal/messaging/backoff.go), and the dead-letter store in [`dlq.go`](../reference/exampleworker/internal/messaging/dlq.go) — all offline-testable against the in-memory broker in [`memory.go`](../reference/exampleworker/internal/messaging/memory.go).
+- Unit tests: duplicate, transient failure, exhausted attempts, timeout, panic, invalid message, failed dead-letter write.
+- Integration tests: rollback, and two deliveries at the same time.
+- Restart the database under load. Each event has one effect.

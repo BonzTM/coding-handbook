@@ -1,31 +1,31 @@
 # Recipe: Add CLI Command
 
-Use this when a repo-owned binary gains a new subcommand or user-visible flag set.
+Use this when a command-line tool gets a command or a flag. Example: [cmd-cli-main.go.txt](../templates/cmd-cli-main.go.txt).
 
 ## Files To Touch
 
-- `cmd/<app>/...`
-- `internal/config` if the command introduces new config or env integration
-- the owning core package if the command triggers domain behavior
-- CLI tests and README/help text when user-visible behavior changes
+- `cmd/<app>/`
+- `internal/core/` for the work itself
+- the tests of `run`
+- `README.md` and `CHANGELOG.md`
 
 ## Steps
 
-1. Decide whether stdlib `flag` is still enough; only reach for `cobra` if the command tree truly needs it.
-2. Add the command wiring in `cmd/<app>` and keep it thin.
-3. Parse flags explicitly and pass validated values into core services.
-4. Return errors with clear exit behavior; do not hide failures behind logs only.
-5. Update help text and usage examples if the command is user-facing.
+1. Use the `flag` package. Move to `cobra` when you need nested commands or shell completion.
+2. Add the command to the `switch` in `run`. Give it its own `flag.FlagSet` when it has flags.
+3. Check the arguments, and return `errUsage` for a wrong one.
+4. Call `internal/core`. The command only reads input and writes output.
+5. Write the result to `stdout`, and messages to `stderr`.
 
-## Invariants To Preserve
+## Invariants
 
-- business logic stays out of `cmd/`
-- flags and env precedence remain documented and predictable
-- version and help output still work from the built artifact
+- Exit codes: 0 success, 1 failure, 2 incorrect usage.
+- `run` takes the arguments and the writers, so a test needs no process.
+- No secret as a flag. Read it from the environment, a file or `stdin`.
+- `SIGINT` cancels the context, and a second one ends the process.
+- The output for programs has a stable form, such as `-json`. Text for people can change.
 
 ## Proof
 
-- command parsing tests
-- `go build ./cmd/...`
-- local `--help` smoke test
-- one success and one failure-path execution against the built binary
+- Tests of `run`: success, failure, wrong usage and `-h`.
+- Run the built binary: `go build -o /tmp/app ./cmd/<app> && /tmp/app -version | cat`.

@@ -1,63 +1,79 @@
 # Recipe: Add External Client
 
-Use this when the repo needs to call another HTTP or gRPC service.
+Use this when the service calls another system over HTTP or gRPC. Rules: [resilience.md](../operations/resilience.md) and the [deadlines of the platform](../../platform/operations.md#deadlines).
 
 ## Files To Touch
 
-- `internal/client/<name>/...`
-- the consuming package in `internal/core` or another adapter
-- config docs and loader if new endpoints, credentials, or timeouts are introduced
-- client tests using a test server
+- `internal/client/<name>/`
+- `internal/core/` for the interface that the use case needs
+- `internal/config/` and `.env.example` for the address and the credential
+- the tests with `httptest`
 
 ## Steps
 
-1. Define the dependency seam from the consumer's perspective.
-2. Implement the client with explicit base URL, auth, timeout, and retry policy.
-3. Add request and response mapping in the client package only.
-4. Instrument requests with logs, metrics, and tracing at the client boundary.
-5. Decide what is retryable and what is terminal before adding automatic retries.
+1. Define the interface in the consuming package, with domain types.
+2. Create one `http.Client` for each system and reuse it. Clone the default transport, and wrap it with `otelhttp.NewTransport`.
+3. Limit each attempt to 3 seconds and each response to a size.
+4. Decode with `encoding/json/v2`. Ignore unknown members.
+5. Map a status to a domain error. Only the client package knows the statuses.
+6. Retry a transient failure of an idempotent call, at most three attempts in total:
 
-### Outbound HTTP Transport
+   ```go
+   func retry(ctx context.Context, attempt func(context.Context) error) error {
+   	for n := 1; ; n++ {
+   		try, cancel := context.WithTimeout(ctx, attemptTimeout)
+   		err := attempt(try)
+   		cancel()
+   		if err == nil || n == maxAttempts || !transient(err) || ctx.Err() != nil {
+   			return err
+   		}
+   		select {
+   		case <-ctx.Done():
+   			return err
+   		case <-time.After(rand.N(100 * time.Millisecond << n)): // full jitter
+   		}
+   	}
+   }
+   ```
 
-For an HTTP upstream, never use `http.DefaultClient`, `http.Get`, or any package-level helper: they share one process-global client with no timeout and a transport tuned for nobody. Construct exactly one `*http.Client` per upstream, store it on the client struct, and reuse it for every request — `http.Client` and `http.Transport` are safe for concurrent use and pool connections, so a per-request client defeats keep-alives and leaks file descriptors.
+   ```go
+   func (c *Client) GetOrder(ctx context.Context, id OrderID) (Order, error) {
+   	var order Order
+   	err := retry(ctx, func(ctx context.Context) error {
+   		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base.JoinPath("orders", string(id)).String(), http.NoBody)
+   		if err != nil {
+   			return fmt.Errorf("build the request: %w", err)
+   		}
+   		resp, err := c.http.Do(req)
+   		if err != nil {
+   			return fmt.Errorf("%w: %w", errTransient, err)
+   		}
+   		defer func() { _ = resp.Body.Close() }()
+   		if resp.StatusCode != http.StatusOK {
+   			return statusError(resp.StatusCode)
+   		}
+   		return json.UnmarshalRead(http.MaxBytesReader(nil, resp.Body, maxResponseBytes), &order)
+   	})
+   	return order, err
+   }
+   ```
 
-Set both layers of deadline. The client gets an explicit `Timeout` as a backstop covering the whole request including body read; every call also carries the caller's `context` deadline so cancellation propagates and the timeout is per-operation, not just per-client. Tune a non-default `http.Transport` so a slow upstream cannot stall a connection forever:
+7. Treat a network error, 429, 502, 503 and 504 as transient. Obey `Retry-After` if the wait fits the deadline.
+8. For a write, send an `Idempotency-Key`, and use the same key for every attempt.
 
-```go
-func newUpstreamClient(base string) *Client {
-	t := &http.Transport{
-		MaxIdleConns:          100,
-		MaxIdleConnsPerHost:   10,              // default is 2 — too low for a busy upstream
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   5 * time.Second,
-		ResponseHeaderTimeout: 5 * time.Second, // cap time-to-first-byte
-		ExpectContinueTimeout: 1 * time.Second,
-	}
-	return &Client{
-		base: base,
-		http: &http.Client{Transport: t, Timeout: 30 * time.Second},
-	}
-}
-```
+## Invariants
 
-Build requests with `http.NewRequestWithContext(ctx, ...)`, never `http.NewRequest`. On every response, `defer resp.Body.Close()` and drain the body to EOF (`io.Copy(io.Discard, resp.Body)`) before closing so the connection returns to the pool instead of being dropped — the `bodyclose` linter (per [../quality/linting.md](../quality/linting.md)) enforces the close. Layer retries, backoff, and circuit breakers on top of this client per [../operations/resilience.md](../operations/resilience.md#composition-order); the transport handles connection hygiene, not policy.
-
-## Invariants To Preserve
-
-- caller context and deadlines flow into every outbound request
-- secrets stay out of logs
-- SSRF or arbitrary-destination risk is constrained by config and validation
-- retries are bounded and idempotent-safe
-- no `http.DefaultClient` / `http.Get`; one reused `*http.Client` per upstream with an explicit `Timeout` and a tuned non-default `Transport`
-- every response body is drained and closed exactly once
+- The context of the caller ends the call and the wait between attempts.
+- An identifier is validated before it becomes part of a path. `JoinPath` follows `..`.
+- `http.DefaultClient` and `http.Get` are not used. They have no timeout.
+- The address comes from the configuration, never from a request.
+- You do not need to read the rest of a body before `Close`. Since Go 1.27, `Close` does it up to a limit. A body of unknown size must not be read without a limit.
 
 ## Proof
 
-- client tests with `httptest.Server` or protocol-specific test server
-- timeout and cancellation tests, including an `httptest.Server` that stalls (`time.Sleep` past the deadline) to prove the client `Timeout` and context deadline fire instead of hanging
-- a test or review check asserting the client carries its own `*http.Client` and does not fall back to `http.DefaultClient`
-- `bodyclose` clean under `make lint` — proof every response body is closed
-- negative tests for auth failures and malformed upstream responses
-- config validation proving required client settings fail fast at startup
+- A server that never answers: the call ends at the deadline.
+- One 503 and then a 200: two attempts. A 400: one attempt.
+- A response over the limit: an error.
+- The caller cancels during the wait: the call returns at once.
 
-If the external system interaction is asynchronous publish or subscribe rather than request/response, use [add-event-publisher.md](add-event-publisher.md) or [add-event-consumer.md](add-event-consumer.md) instead.
+Run these in a `synctest` bubble with `httptest.NewTestServer`.
