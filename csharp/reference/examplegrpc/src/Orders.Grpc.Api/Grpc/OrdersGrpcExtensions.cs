@@ -2,6 +2,7 @@ using Grpc.AspNetCore.Server;
 
 using Microsoft.Extensions.Options;
 
+using Orders.Grpc.Api.Auth;
 using Orders.Grpc.Api.Grpc.Interceptors;
 using Orders.Grpc.Api.Middleware;
 
@@ -31,10 +32,25 @@ internal static class OrdersGrpcExtensions
     public static WebApplication UseOrdersGrpcPipeline(this WebApplication app)
     {
         ArgumentNullException.ThrowIfNull(app);
+        app.UseTrustedProxies();
         app.UseMiddleware<RequestIdMiddleware>();
         app.UseMiddleware<RpcAccessLogMiddleware>();
+        app.Use(AnswerUnavailableWithoutKeysAsync);
         app.UseAuthentication();
         app.UseAuthorization();
         return app;
+    }
+
+    /// <summary>A gRPC client reads HTTP 503 as UNAVAILABLE, so it retries later and keeps its token.</summary>
+    private static async Task AnswerUnavailableWithoutKeysAsync(HttpContext context, RequestDelegate next)
+    {
+        try
+        {
+            await next(context).ConfigureAwait(false);
+        }
+        catch (SigningKeysUnavailableException)
+        {
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable; // the JwtBearer handler logged it
+        }
     }
 }

@@ -35,6 +35,16 @@ public sealed class SecureStartTests
         Assert.Contains("Auth:Authority is required", error.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void ProxyListWithEveryAddress_FailsStartup()
+    {
+        using var factory = new EnvironmentFactory("Development", ("TrustedProxies:Networks:0", "0.0.0.0/0"));
+
+        var error = Assert.Throws<OptionsValidationException>(factory.CreateClient);
+
+        Assert.Contains("TrustedProxies:Networks", error.Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("Development")]
     [InlineData("Test")]

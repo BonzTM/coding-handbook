@@ -1,9 +1,12 @@
+using System.Net;
+
 using Grpc.Core;
 using Grpc.Health.V1;
 
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 
+using Orders.Grpc.Api.Auth;
 using Orders.Grpc.Api.V1;
 using Orders.Grpc.UnitTests.Fakes;
 
@@ -74,6 +77,41 @@ public sealed class AuthTests : IDisposable
         await ListAsync(_factory.Issuer.CreateToken());
     }
 
+    /// <summary>The token is good, so UNAUTHENTICATED would be wrong.</summary>
+    [Fact]
+    public async Task KeysOlderThanADay_AreUnavailable()
+    {
+        string token = _factory.Issuer.CreateToken();
+        await ListAsync(token);
+        _factory.Issuer.IsAvailable = false;
+        _factory.Time.Advance(SigningKeyCache.MaxAge);
+
+        var error = await Assert.ThrowsAsync<RpcException>(() => ListAsync(token));
+
+        Assert.Equal(StatusCode.Unavailable, error.StatusCode);
+        Assert.Equal("Unavailable", _factory.Logs.AccessRecords()[^1].Field("grpc_status"));
+        Assert.Empty(_factory.Logs.AuditRecords());
+    }
+
+    [Theory]
+    [InlineData("10.1.2.3", "203.0.113.7")]
+    [InlineData("192.0.2.1", "192.0.2.1")]
+    public async Task AuditSource_TrustsOnlyTheConfiguredProxies(string peer, string expected)
+    {
+        await using var factory = new JwtFactory(("TrustedProxies:Networks:0", "10.0.0.0/8"));
+
+        await factory.Server.SendAsync(
+            context =>
+            {
+                context.Connection.RemoteIpAddress = IPAddress.Parse(peer);
+                context.Request.Path = "/orders.v1.OrdersService/ListOrders";
+                context.Request.Headers["X-Forwarded-For"] = "203.0.113.7";
+            },
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(expected, Assert.Single(factory.Logs.AuditRecords()).Field("source"));
+    }
+
     [Fact]
     public async Task TokenWithoutWriterRole_CreateIsPermissionDenied()
     {
@@ -93,6 +131,7 @@ public sealed class AuthTests : IDisposable
     [Fact]
     public async Task HealthService_NeedsNoToken()
     {
+        await ListAsync(_factory.Issuer.CreateToken()); // It waits for the first signing keys.
         using var channel = _factory.CreateGrpcChannel();
         var health = new Health.HealthClient(channel);
 
@@ -116,7 +155,7 @@ public sealed class AuthTests : IDisposable
 
     private static Metadata Bearer(string token) => new() { { "authorization", $"Bearer {token}" } };
 
-    private sealed class JwtFactory : OrdersGrpcFactory
+    private sealed class JwtFactory(params (string Key, string? Value)[] settings) : OrdersGrpcFactory
     {
         public TestIssuer Issuer { get; } = new();
 
@@ -124,6 +163,11 @@ public sealed class AuthTests : IDisposable
         {
             base.ConfigureWebHost(builder);
             foreach (var (key, value) in TestIssuer.Settings)
+            {
+                builder.UseSetting(key, value);
+            }
+
+            foreach (var (key, value) in settings)
             {
                 builder.UseSetting(key, value);
             }

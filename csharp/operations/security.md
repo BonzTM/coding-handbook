@@ -34,18 +34,19 @@ How to protect a C# service. Tokens, roles, tenancy, browsers and audit fields b
 options.Authority = auth.Authority;
 options.MapInboundClaims = false;
 options.IncludeErrorDetails = false; // the 401 must not say which check failed
-options.RefreshInterval = TimeSpan.FromMinutes(1);
 options.TokenValidationParameters.ValidAudience = auth.Audience;
 options.TokenValidationParameters.ValidTypes = ["at+jwt", "application/at+jwt"];
 options.TokenValidationParameters.ValidAlgorithms = ["RS256", "ES256"];
 options.TokenValidationParameters.ClockSkew = TimeSpan.FromSeconds(60);
 ```
 
-- The handler fetches and refreshes the signing keys. Never embed a key.
+- Never embed a key. `SigningKeyCache` fetches the keys and implements the [cache rules](../../platform/security.md#user-and-service-tokens). One background loop refreshes every hour, and a minute after an unknown key ID. A request only reads the cache, so a provider that hangs delays nobody.
+- The `ConfigurationManager` of the handler does not meet these rules. It keeps old keys forever and refreshes only when a request arrives, by default after 12 hours.
+- Without a successful refresh for 24 hours, the keys stop. The service then answers 503 and is not ready. It does not answer 401, because a client would throw away its good token.
 - The handler does not check the token type, the algorithm list, `sub` or `tenant_id` by itself. Set the first two, and check the claims in `OnTokenValidated`.
 - Keep `RequireHttpsMetadata` on outside local development.
 - `Auth:Enabled` is true in `appsettings.json`. Only `appsettings.Development.json` turns it off. An options validator stops the start in every other case ([secure start](../../platform/security.md#secure-start)).
-- Report "not ready" until the first fetch of the signing keys succeeds. The handler keeps the keys after that, so an outage of the provider does not stop validation.
+- Report "not ready" until the first fetch of the signing keys succeeds. A shorter outage of the provider does not matter after that.
 - A call to another service uses the client credentials grant. Do not forward the token of the user, and do not use a shared static key.
 
 ### Authorization
@@ -71,7 +72,7 @@ Outside Development and Test, the connection string needs `SSL Mode=VerifyFull` 
 - Production gets secrets as environment variables or mounted files (`AddKeyPerFile`) from a secret manager. Choose it in [framework-selection.md](../decisions/framework-selection.md). `dotnet user-secrets` is for a workstation only.
 - Never put a secret into source, `appsettings.json`, an image, a build argument, a log, an exception, a problem body or a dump. A build argument stays in the layer history, also when a later layer removes it.
 - Validate that each required secret exists at startup. Name the missing key, never its value.
-- Prefer a credential that lives for a short time. You can revoke what you can replace.
+- Prefer the identity of the workload with credentials that live for a short time over a stored key.
 - Decide for each secret how a new value reaches the process, and write it into the [runbook](../templates/runbook.md). The default is a rolling restart. For a change without a restart, mount a file, and read it with `reloadOnChange` and `IOptionsMonitor<T>`.
 - Commit `.env.example` only, never a real `.env`.
 
@@ -91,6 +92,7 @@ The [audit contract](../../platform/security.md#audit) sets the events, the fiel
 - Record a failed authentication in `OnChallenge`, and a denial in an `IAuthorizationMiddlewareResultHandler`. Record a denial from Core in the exception handler.
 - Record a change after the commit, not inside a transaction that can run again. `TrackAsync` records `unknown` when the deadline or a lost connection cuts the write off.
 - Do not record ordinary reads. They hide the important records. Record a read only when a law or a contract requires it.
+- `source` is the address of the peer, or of the client behind a [trusted proxy](../services/http-services.md#middleware-order). A worker records the `source` of the event.
 - Name a resource by its ID. Never write a payload, a token or a secret.
 
 ### Supply Chain
@@ -130,6 +132,7 @@ Decide how a report reaches you before the first one arrives. Without a private 
 - Tests for path traversal and for outbound destinations.
 - One audit record for a failed authentication, a denial and a change, also with the log level `Error`. No record holds a payload.
 - Start fails and names the key when a required secret is missing.
+- Withdraw a signing key. Its tokens fail within the hour, without any request. With a provider that hangs, known keys work until 24 hours have passed.
 - Replace a credential in a test environment. The process uses the new one without a new build.
 - Scan an image and a log for secrets.
 - Send a test report through the private channel.

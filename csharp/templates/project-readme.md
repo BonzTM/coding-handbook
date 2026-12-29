@@ -55,14 +55,18 @@ pwsh ./verify.ps1 -Integration   # with real dependencies; needs Docker
 | `ASPNETCORE_ENVIRONMENT` | no | `Production` | no | Only `Development` and `Test` relax a security rule. |
 | `Logging__LogLevel__Default` | no | `Information` | no | Audit records ignore it. |
 <!-- region database -->
-| `ConnectionStrings__Default` | yes | | yes | PostgreSQL. |
+| `ConnectionStrings__Default` | yes | | yes | PostgreSQL. Outside `Development` and `Test`, it needs `SSL Mode=VerifyFull`. |
 <!-- endregion -->
 <!-- region auth -->
 | `Auth__Authority` | yes | | no | Issuer of the access tokens. |
 | `Auth__Audience` | yes | | no | The name of this service in the tokens. |
+| `Auth__JwksUrl` | no | | no | Address of the signing keys, when this process cannot reach the issuer under its own name. |
+| `TrustedProxies__Networks__0` | behind a proxy | | no | Network of the proxy, for example `10.0.0.0/8`. Without it, every client has the address of the proxy. |
+| `Server__KeepAliveTimeout` | no | `00:02:00` | no | Longer than the idle timeout of the proxy. |
 <!-- endregion -->
 <!-- region http -->
 | `Server__RequestTimeout` | no | `00:00:10` | no | Longest time for one request. |
+| `Server__MaxConcurrentRequests` | no | `200` | no | More requests in progress get 503. Size it with a load test. |
 | `Server__DrainDelay` | no | `00:00:05` | no | `/readyz` returns 503 and the listener still accepts. |
 | `Server__InFlightTimeout` | no | `00:00:15` | no | Time for accepted requests after the listener closes. |
 <!-- endregion -->

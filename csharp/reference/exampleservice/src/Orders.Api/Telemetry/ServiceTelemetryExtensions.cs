@@ -44,6 +44,7 @@ internal static class ServiceTelemetryExtensions
         var telemetry = builder.Services.AddOpenTelemetry()
             .ConfigureResource(resource => resource.AddService(identity.Name, serviceVersion: identity.Version))
             .WithTracing(tracing => tracing
+                .AddProcessor(new QueryStringRemover())
                 .AddSource(OrdersTelemetry.ActivitySourceName)
                 .AddAspNetCoreInstrumentation()
                 .AddHttpClientInstrumentation())

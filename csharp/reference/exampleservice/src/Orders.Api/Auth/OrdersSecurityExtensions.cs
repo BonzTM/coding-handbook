@@ -31,7 +31,7 @@ internal static class OrdersSecurityExtensions
             builder.Services
                 .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                 .AddJwtBearer(options => ConfigureJwt(options, auth));
-            builder.Services.AddSingleton<SigningKeyReadinessCheck>();
+            AddSigningKeys(builder.Services);
             builder.Services.AddHealthChecks().AddCheck<SigningKeyReadinessCheck>(
                 "signing-keys", tags: ["ready"], timeout: TimeSpan.FromSeconds(1));
         }
@@ -51,15 +51,26 @@ internal static class OrdersSecurityExtensions
         return builder;
     }
 
+    private static void AddSigningKeys(IServiceCollection services)
+    {
+        services.AddHttpClient(SigningKeyCache.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(10);
+            client.MaxResponseContentBufferSize = 1024 * 1024;
+        });
+        services.AddSingleton<SigningKeyCache>();
+        services.AddHostedService(provider => provider.GetRequiredService<SigningKeyCache>());
+        services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
+            .Configure<SigningKeyCache>((options, keys) => options.ConfigurationManager = keys);
+        services.AddSingleton<SigningKeyReadinessCheck>();
+    }
+
     /// <summary>The checks of platform/security.md, User And Service Tokens.</summary>
     private static void ConfigureJwt(JwtBearerOptions options, AuthOptions auth)
     {
         options.Authority = auth.Authority;
         options.MapInboundClaims = false;
         options.IncludeErrorDetails = false; // the 401 must not say which check failed
-        // A key id that is not in the cache triggers a refresh, at most once per
-        // minute. A failed refresh keeps the cached keys.
-        options.RefreshInterval = TimeSpan.FromMinutes(1);
         options.TokenValidationParameters.ValidIssuer = auth.Authority;
         options.TokenValidationParameters.ValidAudience = auth.Audience;
         options.TokenValidationParameters.ValidTypes = ["at+jwt", "application/at+jwt"];

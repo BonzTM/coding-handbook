@@ -20,6 +20,7 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.AddServiceTelemetry();
+builder.AddTrustedProxies();
 builder.AddOrdersSecurity();
 builder.AddOrdersRateLimiting();
 builder.Services.AddOrdersInfrastructure(builder.Configuration);
@@ -35,6 +36,7 @@ builder.WebHost.ConfigureKestrel(kestrel =>
 {
     kestrel.AddServerHeader = false;
     kestrel.Limits.MaxRequestBodySize = server.MaxRequestBodyBytes;
+    kestrel.Limits.KeepAliveTimeout = server.KeepAliveTimeout;
 });
 builder.Services.AddRequestTimeouts(options =>
     options.DefaultPolicy = new RequestTimeoutPolicy { Timeout = server.RequestTimeout });
@@ -55,12 +57,14 @@ var app = builder.Build();
 
 // The order is a contract (platform/http-contract.md, Middleware Order). Kestrel
 // applies the body limit when a component reads the body.
+app.UseTrustedProxies();
 app.UseMiddleware<RequestIdMiddleware>();
 app.UseMiddleware<SecurityHeadersMiddleware>();
 app.UseMiddleware<AccessLogMiddleware>();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseRouting();
+app.UseMiddleware<ConcurrencyLimitMiddleware>();
 app.UseRequestTimeouts();
 app.UseAuthentication();
 app.UseRateLimiter();

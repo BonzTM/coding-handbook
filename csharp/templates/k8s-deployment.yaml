@@ -70,6 +70,8 @@ spec:
             # region auth
             - { name: Auth__Authority, value: "https://identity.example.com" }
             - { name: Auth__Audience, value: <app> }
+            # The network of the ingress. Without it, audit records and rate limits see only the proxy.
+            - { name: TrustedProxies__Networks__0, value: "10.0.0.0/8" }
             # endregion
             - { name: OTEL_SERVICE_NAME, value: <app> }
             - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector.observability:4317" }

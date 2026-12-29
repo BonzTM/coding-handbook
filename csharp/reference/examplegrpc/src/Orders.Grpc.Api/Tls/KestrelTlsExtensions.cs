@@ -20,6 +20,8 @@ internal static class KestrelTlsExtensions
         ArgumentNullException.ThrowIfNull(server);
         ArgumentNullException.ThrowIfNull(tls);
 
+        kestrel.Limits.KeepAliveTimeout = server.KeepAliveTimeout;
+
         // gRPC listener: HTTP/2 only. Plaintext h2c and HTTP/1.1 cannot share
         // a listener (no ALPN without TLS), hence the separate probes port.
         kestrel.ListenAnyIP(server.GrpcPort, listen =>

@@ -27,6 +27,13 @@ internal sealed class ServerOptions
     /// <summary>Reflection publishes the complete schema without a token. Use it in Development.</summary>
     public bool EnableReflection { get; init; }
 
+    /// <summary>
+    /// Longer than the idle timeout of the proxy in front. A shorter one closes a
+    /// connection that the proxy is about to use.
+    /// </summary>
+    [Range(typeof(TimeSpan), "00:00:05", "01:00:00")]
+    public TimeSpan KeepAliveTimeout { get; init; } = TimeSpan.FromSeconds(120);
+
     /// <summary>How long readiness fails while the listener still accepts calls.</summary>
     [Range(typeof(TimeSpan), "00:00:00", "00:01:00")]
     public TimeSpan DrainDelay { get; init; } = TimeSpan.FromSeconds(5);

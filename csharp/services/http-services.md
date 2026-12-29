@@ -87,12 +87,14 @@ builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadReq
 `Program.cs` sets the [platform order](../../platform/http-contract.md#middleware-order):
 
 ```csharp
+app.UseTrustedProxies();
 app.UseMiddleware<RequestIdMiddleware>();
 app.UseMiddleware<SecurityHeadersMiddleware>();
 app.UseMiddleware<AccessLogMiddleware>();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseRouting();
+app.UseMiddleware<ConcurrencyLimitMiddleware>();
 app.UseRequestTimeouts();
 app.UseAuthentication();
 app.UseRateLimiter();
@@ -101,11 +103,17 @@ app.UseAuthorization();
 
 - Set response headers in `Response.OnStarting`. `UseExceptionHandler` clears headers that were set before.
 - The rate limiter runs after authentication, because the caller is its key. It runs before authorization, so that denied requests count too.
-- Add `UseForwardedHeaders` with the known proxies when a proxy sits in front. The scheme and the client address then survive. Never trust the headers from other addresses.
+- The concurrency limit runs before authentication, because checking tokens is a part of the load. It lets the probes pass.
+
+WARNING: `UseForwardedHeaders` with empty lists of proxies and networks trusts every caller, and `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` does the same. A caller can then choose its own address for the audit log and the rate limit.
+
+- Set `TrustedProxies:Networks` when a proxy sits in front. The scheme and the client address then survive. `UseTrustedProxies` adds the middleware only for these networks. An entry for all addresses, or the variable above, stops the start.
 
 ### Limits
 
 - `Server:RequestTimeout` and `Server:MaxRequestBodyBytes` set the [platform defaults](../../platform/http-contract.md#headers-and-limits). The default of Kestrel is 30 MB.
+- `Server:KeepAliveTimeout` is 120 seconds, longer than the [idle timeout of the proxy](../../platform/operations.md#deadlines). A shorter one gives the client a 502 now and then.
+- `Server:MaxConcurrentRequests` limits the requests in progress. The next one gets 503 `overloaded` with `Retry-After` at once. There is no queue, because waiting requests make every request slow. Size the value with a load test.
 - For a route that is slow by design, use `WithRequestTimeout` with a named policy. For an upload, raise the body limit on that route only.
 
 ### Rate Limiting
@@ -182,6 +190,8 @@ Add no CORS middleware for a service without browser clients. A browser applicat
 - Compare an error, a validation error and a list with the [platform fixtures](../../platform/fixtures/README.md).
 - Test an unmatched route, a wrong method, malformed JSON, an unhandled error and a timeout. Each has a request ID, the security headers and no type name.
 - Test 401, 403 and 404 for the tokens in [security.md](../operations/security.md#verification-and-proof).
+- Hold one request at a limit of one. The next one gets 503 `overloaded`, the probe still answers, and the first one completes.
+- Send `X-Forwarded-For` from a trusted and from another address. Only the first changes the `source` of the audit record.
 - Exhaust the rate limit. Confirm 429 with `Retry-After`, and that `/livez` still answers.
 - Send one request to the running container.
 - Run `pwsh ./verify.ps1` — restore (locked), format-check, build (warnings-as-errors), test, audit.

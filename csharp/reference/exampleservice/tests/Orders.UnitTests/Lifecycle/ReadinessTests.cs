@@ -1,5 +1,6 @@
 using System.Net;
 
+using Orders.Api.Auth;
 using Orders.UnitTests.Transport;
 
 using Xunit;
@@ -19,7 +20,12 @@ public sealed class ReadinessTests
         Assert.Equal(HttpStatusCode.ServiceUnavailable, await ProbeAsync(client, "/readyz"));
         Assert.Equal(HttpStatusCode.OK, await ProbeAsync(client, "/livez"));
         factory.Issuer.IsAvailable = true;
-        Assert.Equal(HttpStatusCode.OK, await ProbeAsync(client, "/readyz"));
+        while (await ProbeAsync(client, "/readyz") != HttpStatusCode.OK)
+        {
+            factory.Time.Advance(SigningKeyCache.StartupInterval);
+            await Task.Delay(TimeSpan.FromMilliseconds(5), TestContext.Current.CancellationToken);
+        }
+
         factory.Issuer.IsAvailable = false;
         Assert.Equal(HttpStatusCode.OK, await ProbeAsync(client, "/readyz"));
     }

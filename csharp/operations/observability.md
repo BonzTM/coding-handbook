@@ -47,6 +47,7 @@ The Prometheus exporter for ASP.NET Core has only prerelease versions ([NuGet](h
 ### Tracing
 
 - The ASP.NET Core and HttpClient instrumentations cover the edges, also gRPC. Add a span only for work that explains a delay or a failure.
+- `QueryStringRemover` deletes the query string from server and client spans. The instrumentations hide only the values, and a name can be data too. Register it before the exporter.
 - Continue the trace of an event from its `traceparent` ([eventing-and-messaging.md](../services/eventing-and-messaging.md#observability)).
 - The standard `OTEL_TRACES_SAMPLER` variables set the ratio. Keep it parent-based, so that a trace is complete or absent. Development samples everything.
 
@@ -68,6 +69,7 @@ Follow [http-services.md](../services/http-services.md#health-endpoints). A work
 - Compare a line of the formatter with the [log fixture](../../platform/fixtures/README.md).
 - Assert on the fields of captured records, not on their text.
 - Assert on metrics with `MetricCollector<T>` and the `IMeterFactory` of the test.
+- Send a request with a query string. No attribute of its span contains it.
 - Start the container without a collector. It starts and stops without a delay. Every line of `docker logs` is a JSON object without a secret.
 - With a local collector: the request metric has the route, and one trace covers the endpoint, the database and an outbound call.
 - Stop the database. `/readyz` fails and `/livez` does not.

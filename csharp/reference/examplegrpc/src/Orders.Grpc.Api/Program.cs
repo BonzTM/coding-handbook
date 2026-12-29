@@ -15,6 +15,7 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.AddServiceTelemetry();
+builder.AddTrustedProxies();
 builder.AddOrdersSecurity();
 builder.AddOrdersGrpc();
 builder.Services.AddGrpcHealthChecks();

@@ -1,6 +1,9 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+
+using Orders.Grpc.Api;
 using Orders.Grpc.Api.Tls;
 
 using Xunit;
@@ -19,6 +22,17 @@ public sealed class TlsGatingTests : IDisposable
     private readonly string _dir = Directory.CreateTempSubdirectory("orders-grpc-tls-").FullName;
 
     public void Dispose() => Directory.Delete(_dir, recursive: true);
+
+    /// <summary>The proxy in front must be the side that closes an idle connection.</summary>
+    [Fact]
+    public void KeepAlive_IsTheValueOfThePlatform()
+    {
+        var kestrel = new KestrelServerOptions();
+
+        kestrel.ConfigureOrdersListeners(new ServerOptions(), new TlsOptions());
+
+        Assert.Equal(TimeSpan.FromSeconds(120), kestrel.Limits.KeepAliveTimeout);
+    }
 
     [Fact]
     public void ServerCertificateLoader_MissingFiles_Throws()

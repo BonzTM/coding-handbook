@@ -34,6 +34,7 @@ internal static class ProblemKinds
     public static readonly ProblemKind RateLimited = new(429, "rate_limited", "Too many requests", "Wait for the time in the Retry-After header.");
     public static readonly ProblemKind InternalError = new(500, "internal_error", "Internal error", "The service could not complete the request.");
     public static readonly ProblemKind DependencyUnavailable = new(503, "dependency_unavailable", "Dependency unavailable", "A required dependency does not answer. Retry later.");
+    public static readonly ProblemKind Overloaded = new(503, "overloaded", "Overloaded", "The service has too many requests in progress. Wait for the time in the Retry-After header.");
     public static readonly ProblemKind DeadlineExceeded = new(504, "deadline_exceeded", "Deadline exceeded", "The request took too long.");
 
     public static readonly ProblemKind DuplicateOrder = new(409, "duplicate_order", "Duplicate order", "An order with this externalReference already exists.");
@@ -44,7 +45,7 @@ internal static class ProblemKinds
         MalformedRequest, ValidationFailed, IdempotencyKeyInvalid, Unauthenticated, Forbidden, NotFound,
         MethodNotAllowed, Conflict, VersionConflict, IdempotencyInProgress, PayloadTooLarge,
         UnsupportedMediaType, IdempotencyKeyReused, RateLimited, InternalError, DependencyUnavailable,
-        DeadlineExceeded, DuplicateOrder, OrderClosed,
+        Overloaded, DeadlineExceeded, DuplicateOrder, OrderClosed,
     ];
 
     public static ProblemKind? ForType(string? type)

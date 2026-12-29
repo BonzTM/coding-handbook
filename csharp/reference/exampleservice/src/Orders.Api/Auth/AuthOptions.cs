@@ -18,6 +18,12 @@ internal sealed class AuthOptions
     /// <summary>OIDC issuer; discovery + JWKS live under it. Also the pinned `iss`.</summary>
     public string Authority { get; init; } = string.Empty;
 
+    /// <summary>
+    /// Replaces the discovery document. Only for a container that cannot reach the
+    /// issuer under the address in the tokens, for example in docker compose.
+    /// </summary>
+    public string JwksUrl { get; init; } = string.Empty;
+
     /// <summary>The pinned `aud`; a token minted for another API must not work here.</summary>
     public string Audience { get; init; } = string.Empty;
 }
@@ -28,12 +34,16 @@ internal sealed class AuthOptions
 /// </summary>
 internal sealed class AuthOptionsValidator(IHostEnvironment environment) : IValidateOptions<AuthOptions>
 {
+    /// <summary>The environments that may turn authentication off, or use an issuer without https.</summary>
+    public static bool IsRelaxed(IHostEnvironment environment)
+        => environment.IsDevelopment() || environment.IsEnvironment("Test");
+
     public ValidateOptionsResult Validate(string? name, AuthOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         if (!options.Enabled)
         {
-            return environment.IsDevelopment() || environment.IsEnvironment("Test")
+            return IsRelaxed(environment)
                 ? ValidateOptionsResult.Success
                 : ValidateOptionsResult.Fail(
                     $"Auth:Enabled is false in environment '{environment.EnvironmentName}'. Only Development and Test may disable authentication.");
@@ -48,6 +58,14 @@ internal sealed class AuthOptionsValidator(IHostEnvironment environment) : IVali
         if (string.IsNullOrWhiteSpace(options.Audience))
         {
             failures.Add("Auth:Audience is required when Auth:Enabled is true.");
+        }
+
+        if (!IsRelaxed(environment))
+        {
+            failures.AddRange(
+                from setting in new[] { ("Authority", options.Authority), ("JwksUrl", options.JwksUrl) }
+                where setting.Item2.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                select $"Auth:{setting.Item1} needs https outside Development and Test.");
         }
 
         return failures.Count == 0

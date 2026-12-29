@@ -72,6 +72,7 @@ internal sealed partial class RpcAccessLogMiddleware(
             StatusCodes.Status401Unauthorized => StatusCode.Unauthenticated,
             StatusCodes.Status403Forbidden => StatusCode.PermissionDenied,
             StatusCodes.Status404NotFound => StatusCode.Unimplemented,
+            StatusCodes.Status503ServiceUnavailable => StatusCode.Unavailable,
             _ => StatusCode.Unknown,
         };
     }

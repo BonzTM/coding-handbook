@@ -39,6 +39,23 @@ public sealed class SecureStartTests
     }
 
     [Theory]
+    [InlineData("Auth:Authority")]
+    [InlineData("Auth:JwksUrl")]
+    public void IssuerWithoutHttps_InProduction_FailsStartup(string key)
+    {
+        using var factory = new EnvironmentFactory(
+            "Production",
+            ("Auth:Authority", TestIssuer.Authority),
+            ("Auth:Audience", TestIssuer.Audience),
+            ("ConnectionStrings:Default", ConnectionString),
+            (key, "http://identity:8090/realms/suite"));
+
+        var error = Assert.Throws<OptionsValidationException>(factory.CreateClient);
+
+        Assert.Contains($"{key} needs https", error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("Host=db;Database=orders")]
     [InlineData("Host=db;Database=orders;SSL Mode=Require")]
     [InlineData("Host=db;Database=orders;SSL Mode=VerifyCA")]

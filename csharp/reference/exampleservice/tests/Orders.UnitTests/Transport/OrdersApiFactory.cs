@@ -53,7 +53,7 @@ public class OrdersApiFactory : WebApplicationFactory<Program>
 }
 
 /// <summary>The same host with real token validation against an in-memory issuer.</summary>
-public sealed class JwtApiFactory : OrdersApiFactory
+public class JwtApiFactory : OrdersApiFactory
 {
     public TestIssuer Issuer { get; } = new();
 
