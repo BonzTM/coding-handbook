@@ -29,17 +29,19 @@ Copy [http-client.ts](../reference/examplefrontend/src/lib/api/http-client.ts).
 ```tsx
 export const widgetKeys = {
   all: ["widgets"] as const,
-  detail: (id: WidgetId) => ["widgets", "detail", id] as const,
+  detail: (id: string) => ["widgets", "detail", id] as const,
 };
 
-export function useWidget(id: WidgetId) {
+export function useWidget(id: string) {
+  const api = useWidgetsApi();
   return useQuery({
     queryKey: widgetKeys.detail(id),
-    queryFn: ({ signal }) => getJson(widgetUrl(id), widgetSchema, signal),
-    staleTime: 30_000,
+    queryFn: ({ signal }) => api.get(id, signal),
   });
 }
 ```
+
+This is [widget-queries.ts](../reference/examplefrontend/src/features/widgets/hooks/widget-queries.ts).
 
 - A key contains every input that changes the result, for example the filter, the tenant and the locale. It contains no secret and no unstable object.
 - Set `staleTime`, garbage collection, retry and refetch explicitly in [query-client.ts](../reference/examplefrontend/src/app/query-client.ts), from the needs of the product.

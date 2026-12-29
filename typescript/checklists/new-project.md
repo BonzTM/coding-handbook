@@ -37,7 +37,7 @@ docker compose down
 - [ ] Replace the placeholders in the files that the generator listed. This command finds the rest, also in hidden folders:
 
 ```bash
-rg --hidden --glob '!.git' --glob '!node_modules' '<[A-Z][A-Z0-9]*(_[A-Z0-9]+)+>|<ORG>' .
+rg --hidden --glob '!.git' --glob '!node_modules' '<[A-Z][A-Z0-9_]+>' .
 ```
 
 - [ ] Build the first real feature beside the widget example, then delete the example: its routes, use case, repository, migrations, tests and roles.
@@ -47,7 +47,7 @@ rg --hidden --glob '!.git' --glob '!node_modules' '<[A-Z][A-Z0-9]*(_[A-Z0-9]+)+>
 ## Decide
 
 - [ ] The identity provider, issuer and audience are named.
-- [ ] A worker has a real broker client and durable stores in place of the in-memory ones.
+- [ ] A worker has a real broker client in place of the in-memory one, and `DATABASE_URL`. Without it, the stores are in memory.
 - [ ] A frontend has a backend-for-frontend, or an ADR that says why it needs none.
 - [ ] Resource limits come from a load test.
 - [ ] The runbook, SLO and dashboard links work.

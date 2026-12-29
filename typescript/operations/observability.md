@@ -29,6 +29,7 @@ Use Pino and copy [logger.ts](../reference/exampleservice/src/telemetry/logger.t
 
 OpenTelemetry marks its JavaScript logs signal as [in development](https://opentelemetry.io/docs/languages/js/). Keep Pino on standard output.
 
+- `request.log` carries `request_id`. Pass it down, or keep it in `AsyncLocalStorage`. The [operations contract](../../platform/operations.md#logs) says why a module variable is wrong.
 - Turn off Fastify's request logging. Write one access record when the response closes.
 - Log the fields from `errorFields(error)`. See [errors and logging](../foundations/errors-and-logging.md#logs).
 - Give audit records their own logger with a fixed level. See [audit](security.md#audit).

@@ -14,7 +14,7 @@ The platform contract owns the error shape, JSON rules, lists, idempotency, head
 - Core never receives a Fastify request or a raw body.
 - Set `keepAliveTimeout` to the [platform value](../../platform/operations.md#deadlines). The defaults of Fastify and Node.js are shorter than the idle timeout of some proxies, and the client then gets a 502.
 - Fastify is the default. Use Express only for inherited middleware or a platform limit, and record the reason. Never run both in one new service.
-- Declare Zod schemas for the path, query, body, headers and every response. `z.strictObject` rejects an unknown request property. Use `z.object` for responses.
+- Declare Zod schemas for the path, query, body, headers and every response. `z.strictObject` rejects an unknown request property. Use `z.object` for responses. Give each string in the path, query and headers a maximum length.
 
 ```ts
 app.get(
@@ -85,6 +85,7 @@ Work that continues after the response belongs in a durable queue. For an upload
 
 - Compare real responses with the [platform fixtures](../../platform/fixtures/README.md).
 - Test each failure class: malformed JSON, unknown path, wrong method, oversized body, wrong content type, missing token, denied role, conflict, deadline and unexpected error. No log and no body contains the rejected value.
+- Test the largest page and a page size above the maximum.
 - Send the same key twice at the same time. Confirm one effect. See [add-idempotent-write](../recipes/add-idempotent-write.md).
 - Start the built artifact as a process. Drop a client during a write, and confirm the rollback. A test with `inject()` cannot show this.
 - Confirm that `api/openapi.yaml` matches the routes.

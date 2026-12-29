@@ -16,7 +16,7 @@ Test an observable contract at the narrowest boundary that proves it. Then add a
 | integration | PostgreSQL, migrations, the built process | Testcontainers |
 | contract | HTTP, event and library compatibility | schemas, fixtures, packed consumers |
 | external boundary | browser HTTP; backend HTTP client | MSW; a local HTTP server |
-| end-to-end | a few critical journeys | the harness that the project approved |
+| end-to-end | a few critical journeys | Playwright with `@axe-core/playwright` |
 
 Unit and component tests are fast and offline. Integration tests need their own script and CI job. A mocked database is not an integration test.
 

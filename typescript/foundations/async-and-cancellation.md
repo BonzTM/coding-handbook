@@ -70,16 +70,21 @@ export async function runBounded(
   const failure = new AbortController();
   const stop = AbortSignal.any([signal, failure.signal]);
   const queue = tasks.values();
+  let finished = 0;
   const work = async (): Promise<void> => {
     for (const task of queue) {
       if (stop.aborted) return;
-      await task(stop).catch((error: unknown) => {
+      try {
+        await task(stop);
+        finished += 1;
+      } catch (error: unknown) {
         failure.abort(error);
-      });
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.floor(concurrency) }, work));
-  stop.throwIfAborted();
+  // A cancellation that came after the last task finished changes nothing.
+  if (finished < tasks.length) stop.throwIfAborted();
 }
 ```
 
