@@ -58,10 +58,10 @@ spec:
               valueFrom:
                 secretKeyRef: { name: <APP_NAME>-database, key: url }
             # Leaves room under the memory limit for memory outside the heap.
-            - { name: NODE_OPTIONS, value: --max-old-space-size=192 }
+            - { name: NODE_OPTIONS, value: --max-old-space-size=384 }
           resources:
-            requests: { cpu: 100m, memory: 256Mi }
-            limits: { memory: 256Mi }
+            requests: { cpu: 250m, memory: 256Mi }
+            limits: { cpu: "1", memory: 512Mi }
           startupProbe:
             httpGet: { path: /livez, port: http }
             periodSeconds: 2

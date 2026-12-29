@@ -30,7 +30,7 @@ Use Pino and copy [logger.ts](../reference/exampleservice/src/telemetry/logger.t
 OpenTelemetry marks its JavaScript logs signal as [in development](https://opentelemetry.io/docs/languages/js/). Keep Pino on standard output.
 
 - Turn off Fastify's request logging. Write one access record when the response closes.
-- Log the fields from `errorFields(error)`. Do not log the error object, because a library can attach a request or a secret to it.
+- Log the fields from `errorFields(error)`. See [errors and logging](../foundations/errors-and-logging.md#logs).
 - Give audit records their own logger with a fixed level. See [audit](security.md#audit).
 
 ### Spans And Metrics
@@ -40,8 +40,15 @@ OpenTelemetry marks its JavaScript logs signal as [in development](https://opent
 - A metric attribute has a small, fixed set of values. Never use a path, SQL, a cache key, a principal, a tenant or an error text.
 - A metric needs an owner and a question that it answers.
 - A span contains no query string. The HTTP instrumentation records `url.query`, and `@fastify/otel` puts the query into `url.path`. Remove both as [sdk.ts](../reference/exampleservice/src/telemetry/sdk.ts) does. An instrumentation of outbound calls records `url.full`.
+- A failed span has `error.type` and no error text. The HTTP, `pg` and Fastify instrumentations write the text into the span status or an exception event. Give each one the `dropErrorText` hook of [sdk.ts](../reference/exampleservice/src/telemetry/sdk.ts). The connect spans of `pg` have no hook, so turn them off.
 - Core code gets a narrow telemetry interface only when the domain needs one.
 - Decide how to keep the traces of errors when you sample. Telemetry has a classification and a retention like other data.
+
+### Runtime Signals
+
+Export the event-loop delay and the memory of the process. `RuntimeNodeInstrumentation` in [sdk.ts](../reference/exampleservice/src/telemetry/sdk.ts) does this. Constant delay means that synchronous work blocks every request. Show both on the dashboard. Do not page on them.
+
+The OpenTelemetry name is `nodejs.eventloop.delay.p99`, in seconds. Its [convention](https://github.com/open-telemetry/semantic-conventions/blob/main/docs/runtime/nodejs-metrics.md) has the status Development, so the name can change.
 
 ### Shutdown
 
@@ -63,10 +70,10 @@ Use [readiness.ts](../reference/exampleservice/src/lib/lifecycle/readiness.ts). 
 ## Verification And Proof
 
 - Compare a real access record with [the fixture](../../platform/fixtures/README.md).
-- Run the built artifact against a local OTLP receiver. Confirm a trace, the request metric and its route. Send a query string, and confirm that no span contains it.
+- Run the built artifact against a local OTLP receiver. Confirm a trace, the request metric and its route. Send a query string and cause a database error with a marked value. Confirm that no log and no span contains them.
 - Test the trace context in and out, and a span for an error, a timeout and a cancellation.
 - Test the probes during the start, the drain and a database outage.
 - Stop the collector. Confirm that requests and shutdown stay inside their budgets.
 - Set `LOG_LEVEL=error`. Confirm that audit records still appear.
 
-Related: [errors and logging](../foundations/errors-and-logging.md) and [operability](operability.md).
+Related: [errors and logging](../foundations/errors-and-logging.md) and [operability](../../platform/process/operability.md).
