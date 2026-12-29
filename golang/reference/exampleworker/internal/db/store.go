@@ -19,7 +19,9 @@ const (
 	relayLock = 7_301_001
 	// inboxRetention must be longer than the broker keeps a message.
 	inboxRetention = 30 * 24 * time.Hour
-	purgeBatch     = 1000
+	// publishIdleLimit is longer than the longest publish inside a transaction.
+	publishIdleLimit = messaging.MaxPublishTime + 9*time.Second
+	purgeBatch       = 1000
 )
 
 // Postgres holds the catalog, the inbox, the outbox and the dead letters.
@@ -127,12 +129,22 @@ func (t transaction) Announce(ctx context.Context, f core.Fact) error {
 	return nil
 }
 
+// inPublishTx is inTx for a transaction that waits for the broker.
+func (p *Postgres) inPublishTx(ctx context.Context, work func(*sqlcgen.Queries) error) error {
+	return p.inTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := q.LimitIdleTime(ctx, millis(publishIdleLimit)); err != nil {
+			return failed("set the idle limit", err)
+		}
+		return work(q)
+	})
+}
+
 // Drain implements messaging.Outbox. After a failed publish it commits what
 // happened before, and then returns the failure.
 func (p *Postgres) Drain(ctx context.Context, limit int, publish func(context.Context, messaging.Message) error) (messaging.Drained, error) {
 	var done messaging.Drained
 	var publishErr error
-	err := p.inTx(ctx, func(q *sqlcgen.Queries) error {
+	err := p.inPublishTx(ctx, func(q *sqlcgen.Queries) error {
 		locked, err := q.TryLockRelay(ctx, relayLock)
 		if err != nil {
 			return failed("lock the relay", err)
@@ -221,7 +233,7 @@ func text(s string) string {
 func (p *Postgres) Redrive(ctx context.Context, limit int, publish func(context.Context, messaging.Message) error) (int, error) {
 	for sent := range limit {
 		found := false
-		err := p.inTx(ctx, func(q *sqlcgen.Queries) error {
+		err := p.inPublishTx(ctx, func(q *sqlcgen.Queries) error {
 			rows, err := q.NextDeadLetters(ctx, 1)
 			if err != nil {
 				return failed("read the dead letters", err)

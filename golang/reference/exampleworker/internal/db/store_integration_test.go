@@ -30,6 +30,11 @@ const statementTimeout = 5 * time.Second
 // open returns a store in a schema of its own, so tests can run together.
 func open(t *testing.T) (*db.Postgres, *sql.DB) {
 	t.Helper()
+	return openWith(t, statementTimeout)
+}
+
+func openWith(t *testing.T, limit time.Duration) (*db.Postgres, *sql.DB) {
+	t.Helper()
 	base := os.Getenv("TEST_DATABASE_URL")
 	if base == "" {
 		t.Fatal("set TEST_DATABASE_URL")
@@ -57,7 +62,7 @@ func open(t *testing.T) (*db.Postgres, *sql.DB) {
 	query.Set("search_path", schema)
 	target.RawQuery = query.Encode()
 	cfg.URL = target.String()
-	pool, err := db.Open(t.Context(), cfg, statementTimeout)
+	pool, err := db.Open(t.Context(), cfg, limit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,6 +299,37 @@ func TestARefusedEventMovesToTheDeadLetters(t *testing.T) {
 	}
 	if !slices.Equal(sent, []string{"1", "3"}) || count(t, pool, "outbox_events") != 0 || count(t, pool, "dead_letters") != 1 {
 		t.Errorf("sent %v, %d dead letters", sent, count(t, pool, "dead_letters"))
+	}
+}
+
+// The broker needs longer for each answer than the pool lets a transaction wait.
+// The deletions and the refusals must still be committed.
+func TestASlowBrokerDoesNotUndoTheRelay(t *testing.T) {
+	store, pool := openWith(t, 300*time.Millisecond)
+	fillOutbox(t, pool, "slow", "bad")
+	publish := func(_ context.Context, m messaging.Message) error {
+		time.Sleep(600 * time.Millisecond)
+		if m.ID == "bad" {
+			return fmt.Errorf("%w: no answer in time", messaging.ErrRefused)
+		}
+		return nil
+	}
+	for i := 1; i < messaging.MaxRefusals; i++ {
+		if _, err := store.Drain(t.Context(), 10, publish); !errors.Is(err, messaging.ErrRefused) {
+			t.Fatalf("run %d: Drain() error = %v", i, err)
+		}
+		if n := count(t, pool, "outbox_events"); n != 1 {
+			t.Fatalf("run %d: %d events are left, want only the refused one", i, n)
+		}
+	}
+	if done, err := store.Drain(t.Context(), 10, publish); err != nil || done.DeadLettered != 1 {
+		t.Errorf("last run: %+v, %v", done, err)
+	}
+	if n, err := store.Redrive(t.Context(), 1, func(context.Context, messaging.Message) error {
+		time.Sleep(600 * time.Millisecond)
+		return nil
+	}); n != 1 || err != nil {
+		t.Errorf("Redrive() = %d, %v", n, err)
 	}
 }
 
