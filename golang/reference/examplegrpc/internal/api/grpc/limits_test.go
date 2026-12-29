@@ -34,7 +34,7 @@ func TestHealthGivesTheAnswerOfReadyz(t *testing.T) {
 	for name, tc := range map[string]struct {
 		readiness *telemetry.Readiness
 		code      int
-		state     healthpb.HealthCheckResponse_ServingStatus
+		state     servingStatus
 	}{
 		"starting":       {telemetry.NewReadiness(), http.StatusServiceUnavailable, healthpb.HealthCheckResponse_NOT_SERVING},
 		"no signing key": {noKeys, http.StatusServiceUnavailable, healthpb.HealthCheckResponse_NOT_SERVING},
@@ -42,46 +42,63 @@ func TestHealthGivesTheAnswerOfReadyz(t *testing.T) {
 		"draining":       {draining, http.StatusServiceUnavailable, healthpb.HealthCheckResponse_NOT_SERVING},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := plain(t, func(d *grpcapi.Deps) { d.Readiness = tc.readiness })
 			probe := httptest.NewRecorder()
 			runtime.Probes(tc.readiness).ServeHTTP(probe, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/readyz", http.NoBody))
 			if probe.Code != tc.code {
 				t.Errorf("/readyz = %d, want %d", probe.Code, tc.code)
 			}
-			client := healthpb.NewHealthClient(f.conn)
-			for _, service := range []string{"", "widget.v1.WidgetService"} {
-				req := &healthpb.HealthCheckRequest{Service: service}
-				if got, err := client.Check(t.Context(), req); err != nil || got.GetStatus() != tc.state {
-					t.Errorf("Check(%q) = %v, %v, want %v", service, got.GetStatus(), err, tc.state)
+			for method, ask := range healthMethods {
+				for _, service := range []string{"", "widget.v1.WidgetService"} {
+					// A new server for each question, so no earlier one updated the state.
+					f := plain(t, func(d *grpcapi.Deps) { d.Readiness = tc.readiness })
+					if got, err := ask(t.Context(), healthpb.NewHealthClient(f.conn), service); err != nil || got != tc.state {
+						t.Errorf("%s(%q) = %v, %v, want %v", method, service, got, err, tc.state)
+					}
 				}
-				stream, err := client.Watch(t.Context(), req)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if got, err := stream.Recv(); err != nil || got.GetStatus() != tc.state {
-					t.Errorf("Watch(%q) = %v, %v, want %v", service, got.GetStatus(), err, tc.state)
-				}
-			}
-			list, err := client.List(t.Context(), &healthpb.HealthListRequest{})
-			if err != nil || list.GetStatuses()[""].GetStatus() != tc.state {
-				t.Errorf("List() = %v, %v, want %v", list, err, tc.state)
 			}
 		})
 	}
 }
 
+type servingStatus = healthpb.HealthCheckResponse_ServingStatus
+
+var healthMethods = map[string]func(context.Context, healthpb.HealthClient, string) (servingStatus, error){
+	"Check": func(ctx context.Context, c healthpb.HealthClient, service string) (servingStatus, error) {
+		got, err := c.Check(ctx, &healthpb.HealthCheckRequest{Service: service})
+		return got.GetStatus(), err
+	},
+	"List": func(ctx context.Context, c healthpb.HealthClient, service string) (servingStatus, error) {
+		got, err := c.List(ctx, &healthpb.HealthListRequest{})
+		return got.GetStatuses()[service].GetStatus(), err
+	},
+	"Watch": func(ctx context.Context, c healthpb.HealthClient, service string) (servingStatus, error) {
+		stream, err := c.Watch(ctx, &healthpb.HealthCheckRequest{Service: service})
+		if err != nil {
+			return 0, err
+		}
+		got, err := stream.Recv()
+		return got.GetStatus(), err
+	},
+}
+
 func TestACallOverTheLimitIsRefused(t *testing.T) {
-	started, release := make(chan struct{}), make(chan struct{})
+	started, release := make(chan struct{}, 3), make(chan struct{})
 	cfg := config.GRPCConfig{MaxConcurrentCalls: 1, CallTimeout: time.Minute}
 	f := start(t, cfg, insecure.NewCredentials(), func(d *grpcapi.Deps) {
-		d.Widgets = brokenService{func(context.Context) error {
+		d.Widgets = brokenService{func(ctx context.Context) error {
 			started <- struct{}{}
-			<-release
-			return nil
+			select {
+			case <-release:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		}}
 	})
 	get := func() error {
-		_, err := f.client.GetWidget(as(t, "reader"), &widgetv1.GetWidgetRequest{Id: validID})
+		ctx, cancel := context.WithTimeout(as(t, "reader"), 10*time.Second)
+		defer cancel()
+		_, err := f.client.GetWidget(ctx, &widgetv1.GetWidgetRequest{Id: validID})
 		return err
 	}
 	first := make(chan error, 1)
@@ -102,24 +119,23 @@ func TestACallOverTheLimitIsRefused(t *testing.T) {
 	if err := <-first; err != nil {
 		t.Errorf("the call in progress: %v", err)
 	}
-	go func() { <-started }()
 	if err := get(); err != nil {
 		t.Errorf("a call after the load: %v", err)
 	}
 }
 
-// The client allows a minute and sends nothing, so only the limit of the server can
+// The client allows ten seconds and sends nothing, so only the limit of the server can
 // end the stream.
 func TestTheServerLimitEndsAWaitingStream(t *testing.T) {
 	f := plain(t, nil)
-	ctx, cancel := context.WithTimeout(as(t, "reader"), time.Minute)
+	ctx, cancel := context.WithTimeout(as(t, "reader"), 10*time.Second)
 	defer cancel()
 	begin := time.Now()
 	stream, err := reflectionpb.NewServerReflectionClient(f.conn).ServerReflectionInfo(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := stream.Recv(); status.Code(err) != codes.DeadlineExceeded || time.Since(begin) > 30*time.Second {
+	if _, err := stream.Recv(); status.Code(err) != codes.DeadlineExceeded || time.Since(begin) > 5*time.Second {
 		t.Errorf("after %s: %v, want DEADLINE_EXCEEDED of the server", time.Since(begin), err)
 	}
 	if records := f.logs.Find(t, "call completed"); len(records) != 1 || records[0]["rpc_status"] != "DeadlineExceeded" {
