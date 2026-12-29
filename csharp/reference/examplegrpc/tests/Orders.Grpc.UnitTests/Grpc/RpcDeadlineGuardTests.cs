@@ -6,55 +6,33 @@ using Xunit;
 
 namespace Orders.Grpc.UnitTests.Grpc;
 
-/// <summary>
-/// The server's self-protection contract
-/// (csharp/services/grpc-services.md): a client deadline passes through
-/// untouched (the framework enforces it), and a MISSING client deadline gets
-/// the configured ceiling - deterministic via FakeTimeProvider.
-/// </summary>
+/// <summary>The server limit applies to every RPC, whatever deadline the client sends.</summary>
 public sealed class RpcDeadlineGuardTests
 {
-    private static readonly TimeSpan _ceiling = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan _limit = TimeSpan.FromSeconds(10);
 
     [Fact]
-    public void Bind_WhenClientSetADeadline_PassesTheCallTokenThrough()
+    public void Limit_CancelsTheGuard_AndNotTheCall()
     {
         var time = new FakeTimeProvider();
         using var call = new CancellationTokenSource();
-
-        using var guard = RpcDeadlineGuard.Bind(
-            clientSetDeadline: true, _ceiling, time, call.Token);
-
-        Assert.Equal(call.Token, guard.Token);
-    }
-
-    [Fact]
-    public void Bind_WithoutClientDeadline_CancelsWhenTheCeilingElapses()
-    {
-        var time = new FakeTimeProvider();
-        using var call = new CancellationTokenSource();
-        using var guard = RpcDeadlineGuard.Bind(
-            clientSetDeadline: false, _ceiling, time, call.Token);
-
+        using var guard = RpcDeadlineGuard.Bind(_limit, time, call.Token);
         Assert.False(guard.Token.IsCancellationRequested);
 
-        time.Advance(_ceiling + TimeSpan.FromSeconds(1));
+        time.Advance(_limit);
 
+        // The exception interceptor uses this difference: DEADLINE_EXCEEDED or CANCELLED.
         Assert.True(guard.Token.IsCancellationRequested);
-        // The CLIENT did not cancel - that distinction is how the exception
-        // interceptor maps this to DEADLINE_EXCEEDED instead of CANCELLED.
         Assert.False(call.Token.IsCancellationRequested);
     }
 
     [Fact]
-    public void Bind_WithoutClientDeadline_ClientCancellationStillPropagates()
+    public async Task ClientCancellation_CancelsTheGuard()
     {
-        var time = new FakeTimeProvider();
         using var call = new CancellationTokenSource();
-        using var guard = RpcDeadlineGuard.Bind(
-            clientSetDeadline: false, _ceiling, time, call.Token);
+        using var guard = RpcDeadlineGuard.Bind(_limit, new FakeTimeProvider(), call.Token);
 
-        call.Cancel();
+        await call.CancelAsync();
 
         Assert.True(guard.Token.IsCancellationRequested);
     }

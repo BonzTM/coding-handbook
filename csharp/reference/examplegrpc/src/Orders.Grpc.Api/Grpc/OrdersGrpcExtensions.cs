@@ -1,3 +1,7 @@
+using Grpc.AspNetCore.Server;
+
+using Microsoft.Extensions.Options;
+
 using Orders.Grpc.Api.Grpc.Interceptors;
 using Orders.Grpc.Api.Middleware;
 
@@ -14,6 +18,8 @@ internal static class OrdersGrpcExtensions
     {
         ArgumentNullException.ThrowIfNull(builder);
         builder.Services.AddGrpc(options => options.Interceptors.Add<ExceptionMappingInterceptor>());
+        builder.Services.AddOptions<GrpcServiceOptions>().Configure<IOptions<ServerOptions>>(
+            (grpc, server) => grpc.MaxReceiveMessageSize = server.Value.MaxMessageBytes);
         return builder;
     }
 
@@ -25,6 +31,7 @@ internal static class OrdersGrpcExtensions
     public static WebApplication UseOrdersGrpcPipeline(this WebApplication app)
     {
         ArgumentNullException.ThrowIfNull(app);
+        app.UseMiddleware<RequestIdMiddleware>();
         app.UseMiddleware<RpcAccessLogMiddleware>();
         app.UseAuthentication();
         app.UseAuthorization();

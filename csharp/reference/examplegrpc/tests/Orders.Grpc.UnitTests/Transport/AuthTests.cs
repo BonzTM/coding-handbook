@@ -61,8 +61,8 @@ public sealed class AuthTests : IDisposable
     {
         await Assert.ThrowsAsync<RpcException>(() => ListAsync(token: null));
 
-        Assert.Single(_factory.Logs.Snapshot(), record => record.Message.StartsWith(
-            "rpc /orders.v1.OrdersService/ListOrders Unauthenticated", StringComparison.Ordinal));
+        Assert.Equal("Unauthenticated", Assert.Single(_factory.Logs.AccessRecords()).Field("grpc_status"));
+        Assert.Equal("failure", Assert.Single(_factory.Logs.AuditRecords()).Field("result"));
     }
 
     [Fact]
@@ -87,6 +87,7 @@ public sealed class AuthTests : IDisposable
             cancellationToken: TestContext.Current.CancellationToken));
 
         Assert.Equal(StatusCode.PermissionDenied, error.StatusCode);
+        Assert.Equal("denied", Assert.Single(_factory.Logs.AuditRecords()).Field("result"));
     }
 
     [Fact]

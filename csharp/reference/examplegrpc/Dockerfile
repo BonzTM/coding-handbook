@@ -79,12 +79,9 @@ WORKDIR /app
 # Copy only the publish output.
 COPY --from=build /app/publish .
 
-# This host configures its own listeners from config (Server:GrpcPort,
-# Server:ProbesPort - see appsettings.json), NOT from ASPNETCORE_URLS: gRPC
-# needs an HTTP/2-only listener and the probes an HTTP/1.1 one. Override the
-# ports at RUNTIME via Server__GrpcPort / Server__ProbesPort. EXPOSE is
-# documentation only.
-EXPOSE 5001 8080
+# The host reads its two ports from configuration (Server:GrpcPort and
+# Server:ProbesPort), not from ASPNETCORE_URLS.
+EXPOSE 9090 8080
 
 # Exec form - there is no shell in this image. dotnet is PID 1; the generic
 # host translates SIGTERM into graceful shutdown (IHostApplicationLifetime +

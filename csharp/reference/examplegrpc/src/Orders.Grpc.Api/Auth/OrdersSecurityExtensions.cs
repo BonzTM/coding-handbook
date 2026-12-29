@@ -3,6 +3,8 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
 
+using Orders.Grpc.Api.Telemetry;
+
 namespace Orders.Grpc.Api.Auth;
 
 /// <summary>
@@ -29,6 +31,9 @@ internal static class OrdersSecurityExtensions
             builder.Services
                 .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
                 .AddJwtBearer(options => ConfigureJwt(options, auth));
+            builder.Services.AddSingleton<SigningKeyReadinessCheck>();
+            builder.Services.AddHealthChecks().AddCheck<SigningKeyReadinessCheck>(
+                "signing-keys", tags: ["ready"], timeout: TimeSpan.FromSeconds(1));
         }
         else
         {
@@ -69,6 +74,12 @@ internal static class OrdersSecurityExtensions
                     context.Fail("The token has no sub or no tenant_id.");
                 }
 
+                return Task.CompletedTask;
+            },
+            OnChallenge = context =>
+            {
+                context.HttpContext.RequestServices.GetRequiredService<AuditLogger>()
+                    .AuthenticationFailed(context.HttpContext);
                 return Task.CompletedTask;
             },
         };

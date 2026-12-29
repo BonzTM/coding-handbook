@@ -1,6 +1,9 @@
 using Grpc.Core;
 using Grpc.Core.Interceptors;
 
+using Orders.Grpc.Api.Telemetry;
+using Orders.Grpc.Core.Identity;
+
 namespace Orders.Grpc.Api.Grpc.Interceptors;
 
 /// <summary>
@@ -11,7 +14,7 @@ namespace Orders.Grpc.Api.Grpc.Interceptors;
 /// and InterceptorCoverageTests fails if one is missing.
 /// </summary>
 internal sealed partial class ExceptionMappingInterceptor(
-    ILogger<ExceptionMappingInterceptor> logger) : Interceptor
+    AuditLogger audit, ILogger<ExceptionMappingInterceptor> logger) : Interceptor
 {
     public override async Task<TResponse> UnaryServerHandler<TRequest, TResponse>(
         TRequest request,
@@ -92,16 +95,20 @@ internal sealed partial class ExceptionMappingInterceptor(
                     StatusCode.DeadlineExceeded, "server-side maximum RPC duration exceeded"));
         }
 
-        var mapped = GrpcErrorMapping.Map(exception);
-        if (mapped is not null)
+        if (exception is PermissionDeniedException)
+        {
+            audit.AuthorizationDenied(context.GetHttpContext());
+        }
+
+        if (GrpcErrorMapping.Map(exception) is { } mapped)
         {
             return mapped;
         }
 
-        LogUnexpected(exception, context.Method);
+        LogUnexpected(exception);
         return new RpcException(new Status(StatusCode.Internal, "internal error"));
     }
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "unexpected exception in {Method}")]
-    private partial void LogUnexpected(Exception exception, string method);
+    [LoggerMessage(Level = LogLevel.Error, Message = "unhandled exception")]
+    private partial void LogUnexpected(Exception exception);
 }

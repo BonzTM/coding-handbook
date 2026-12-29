@@ -25,9 +25,9 @@ internal sealed class OrdersGrpcMetrics
         var meter = meterFactory.Create(MeterName);
 #pragma warning restore CA2000
         _ordersCreated = meter.CreateCounter<long>(
-            "orders.created", unit: "{order}", description: "Orders successfully created.");
+            "orders.order.created", unit: "{order}", description: "Orders successfully created.");
         _ordersStreamed = meter.CreateCounter<long>(
-            "orders.streamed", unit: "{order}", description: "Orders written to StreamOrders responses.");
+            "orders.order.streamed", unit: "{order}", description: "Orders written to StreamOrders responses.");
     }
 
     public void OrderCreated() => _ordersCreated.Add(1);

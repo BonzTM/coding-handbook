@@ -3,33 +3,35 @@ using System.ComponentModel.DataAnnotations;
 namespace Orders.Grpc.Api;
 
 /// <summary>
-/// Server shape and hardening knobs, all from config
-/// (csharp/foundations/configuration.md). Two listeners, mirroring the Go
-/// reference: gRPC on an HTTP/2-only port, probes on a plain HTTP/1.1 port -
-/// h2c and HTTP/1.1 cannot share a plaintext listener.
+/// Listeners, limits and shutdown budgets (platform/operations.md, Ports and
+/// Deadlines). gRPC and the probes need separate ports, because HTTP/1.1 and
+/// HTTP/2 cannot share a listener without TLS.
 /// </summary>
 internal sealed class ServerOptions
 {
     public const string SectionName = "Server";
 
     [Range(1, 65535)]
-    public int GrpcPort { get; init; } = 5001;
+    public int GrpcPort { get; init; } = 9090;
 
     [Range(1, 65535)]
     public int ProbesPort { get; init; } = 8080;
 
-    /// <summary>
-    /// Server-side ceiling applied only when the CLIENT sends no deadline: a
-    /// missing deadline is not permission to run forever
-    /// (csharp/services/grpc-services.md). A client deadline that is tighter
-    /// is enforced by the framework and left untouched.
-    /// </summary>
-    [Range(typeof(TimeSpan), "00:00:01", "00:10:00")]
-    public TimeSpan MaxRpcDuration { get; init; } = TimeSpan.FromSeconds(30);
+    /// <summary>The longest time for one RPC, also when the client asks for more.</summary>
+    [Range(typeof(TimeSpan), "00:00:00.100", "00:10:00")]
+    public TimeSpan MaxRpcDuration { get; init; } = TimeSpan.FromSeconds(10);
 
-    /// <summary>
-    /// Server reflection is for internal services; config-gate it OFF at
-    /// public edges (csharp/services/grpc-services.md).
-    /// </summary>
-    public bool EnableReflection { get; init; } = true;
+    [Range(1_024, 32 * 1024 * 1024)]
+    public int MaxMessageBytes { get; init; } = 1024 * 1024;
+
+    /// <summary>Reflection publishes the complete schema without a token. Use it in Development.</summary>
+    public bool EnableReflection { get; init; }
+
+    /// <summary>How long readiness fails while the listener still accepts calls.</summary>
+    [Range(typeof(TimeSpan), "00:00:00", "00:01:00")]
+    public TimeSpan DrainDelay { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>How long accepted calls can run after the listener closes.</summary>
+    [Range(typeof(TimeSpan), "00:00:01", "00:05:00")]
+    public TimeSpan InFlightTimeout { get; init; } = TimeSpan.FromSeconds(15);
 }

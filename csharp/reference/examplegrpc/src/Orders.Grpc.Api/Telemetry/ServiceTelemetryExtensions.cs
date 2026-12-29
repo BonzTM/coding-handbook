@@ -1,8 +1,7 @@
-using System.Reflection;
+using Microsoft.Extensions.Logging.Console;
 
-using Microsoft.Extensions.Diagnostics.HealthChecks;
-
-using OpenTelemetry.Logs;
+using OpenTelemetry;
+using OpenTelemetry.Exporter;
 using OpenTelemetry.Metrics;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
@@ -10,56 +9,61 @@ using OpenTelemetry.Trace;
 namespace Orders.Grpc.Api.Telemetry;
 
 /// <summary>
-/// ALL telemetry wiring, called once from Program.cs - services and
-/// interceptors never configure exporters themselves
+/// All log, trace and metric wiring. Program.cs calls it once
 /// (csharp/operations/observability.md).
-///
-/// Every signal exports over OTLP; endpoint/protocol/headers come from the
-/// standard OTEL_EXPORTER_OTLP_* environment variables (default
-/// localhost:4317). The ASP.NET Core instrumentation covers gRPC server spans
-/// and RPC metrics - tracing is NOT an interceptor
-/// (csharp/services/grpc-services.md). There is no Prometheus /metrics
-/// endpoint by design: OTLP push is the handbook default; see this module's
-/// README for the swap when the org scrapes.
 /// </summary>
 internal static class ServiceTelemetryExtensions
 {
+    /// <summary>Three exporters flush one after the other inside the five-second budget.</summary>
+    private const int ExportTimeoutMilliseconds = 1_500;
+
     public static WebApplicationBuilder AddServiceTelemetry(this WebApplicationBuilder builder)
     {
-        string version = typeof(ServiceTelemetryExtensions).Assembly
-            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "dev";
-
-        builder.Services.AddOpenTelemetry()
-            .ConfigureResource(resource => resource.AddService(
-                serviceName: OrdersGrpcTelemetry.ServiceName, serviceVersion: version))
-            .WithTracing(tracing => tracing
-                .AddSource(OrdersGrpcTelemetry.ActivitySourceName)
-                .AddAspNetCoreInstrumentation()
-                .AddOtlpExporter())
-            .WithMetrics(metrics => metrics
-                .AddMeter(OrdersGrpcMetrics.MeterName)
-                .AddAspNetCoreInstrumentation()
-                .AddRuntimeInstrumentation()
-                .AddOtlpExporter())
-            .WithLogging(logging => logging.AddOtlpExporter());
-
-        // Base registration; this module has no external dependency, so
-        // readiness has no "ready"-tagged checks yet - a real service adds
-        // them here (the keystone adds its database check). The SAME
-        // registrations back /livez, /readyz, AND grpc.health.v1. The "self"
-        // check exists because the gRPC health service aggregates REGISTERED
-        // checks: with zero registrations it answers UNKNOWN, not SERVING.
-        builder.Services.AddHealthChecks()
-            .AddCheck("self", () => HealthCheckResult.Healthy());
-
+        ArgumentNullException.ThrowIfNull(builder);
+        var identity = ServiceIdentity.From(builder.Configuration, builder.Environment);
+        builder.Services.AddSingleton(identity);
+        AddLogging(builder.Logging);
+        AddOpenTelemetry(builder, identity);
         builder.Services.AddSingleton<OrdersGrpcMetrics>();
         return builder;
     }
+
+    private static void AddLogging(ILoggingBuilder logging)
+    {
+        logging.ClearProviders();
+        logging.AddConsole(options => options.FormatterName = PlatformLogFormatter.FormatterName);
+        logging.AddConsoleFormatter<PlatformLogFormatter, ConsoleFormatterOptions>();
+        // A rule for this exact category wins over Logging:LogLevel:Default, so
+        // the application log level cannot silence the audit records.
+        logging.AddFilter(AuditLogger.CategoryName, LogLevel.Information);
+        logging.Services.AddSingleton<AuditLogger>();
+    }
+
+    private static void AddOpenTelemetry(WebApplicationBuilder builder, ServiceIdentity identity)
+    {
+        var telemetry = builder.Services.AddOpenTelemetry()
+            .ConfigureResource(resource => resource.AddService(identity.Name, serviceVersion: identity.Version))
+            .WithTracing(tracing => tracing
+                .AddSource(OrdersGrpcTelemetry.ActivitySourceName)
+                .AddAspNetCoreInstrumentation()) // includes gRPC server spans
+            .WithMetrics(metrics => metrics
+                .AddMeter(OrdersGrpcMetrics.MeterName)
+                .AddAspNetCoreInstrumentation()
+                .AddRuntimeInstrumentation())
+            .WithLogging();
+
+        // Without an endpoint, export nothing. The SDK would use localhost.
+        if (!string.IsNullOrWhiteSpace(builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"]))
+        {
+            builder.Services.Configure<OtlpExporterOptions>(
+                options => options.TimeoutMilliseconds = ExportTimeoutMilliseconds);
+            telemetry.UseOtlpExporter();
+        }
+    }
 }
 
-/// <summary>Telemetry identity: one place for the source names, or they silently export nothing.</summary>
+/// <summary>A source that is not registered above exports nothing, silently.</summary>
 internal static class OrdersGrpcTelemetry
 {
-    public const string ServiceName = "orders-grpc";
     public const string ActivitySourceName = "Orders.Grpc.Api";
 }

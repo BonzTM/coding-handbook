@@ -26,6 +26,7 @@ namespace Orders.Grpc.Api.Grpc;
 internal sealed class OrdersGrpcService(
     OrderService orders,
     OrdersGrpcMetrics metrics,
+    AuditLogger audit,
     IOptions<ServerOptions> serverOptions,
     TimeProvider time) : OrdersService.OrdersServiceBase
 {
@@ -40,6 +41,7 @@ internal sealed class OrdersGrpcService(
             caller, request.ExternalReference, request.CustomerId, request.Quantity, guard.Token)
             .ConfigureAwait(false);
         metrics.OrderCreated();
+        audit.Changed(caller, "orders.create", $"orders/{order.Id}");
         return new CreateOrderResponse { Order = ToWire(order) };
     }
 

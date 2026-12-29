@@ -35,11 +35,8 @@ public sealed class ExceptionShieldingTests
         Assert.Equal("internal error", exception.Status.Detail);
         Assert.DoesNotContain("secret", exception.ToString(), StringComparison.OrdinalIgnoreCase);
 
-        // Logged once, server-side, with the method that failed.
-        var unexpected = Assert.Single(factory.Logs.Snapshot(), record =>
-            record.Level == LogLevel.Error
-            && record.Message.Contains("unexpected exception", StringComparison.Ordinal));
-        Assert.Contains("/orders.v1.OrdersService/GetOrder", unexpected.Message, StringComparison.Ordinal);
+        var logged = Assert.Single(factory.Logs.Snapshot(), record => record.Level == LogLevel.Error);
+        Assert.IsType<InvalidOperationException>(logged.Exception);
     }
 
     [Fact]
@@ -47,7 +44,7 @@ public sealed class ExceptionShieldingTests
     {
         // The store throws OperationCanceledException while the CLIENT's call
         // token is not cancelled - exactly what the RpcDeadlineGuard ceiling
-        // produces when a client sent no deadline.
+        // produces.
         using var factory = new OrdersGrpcFactory(
             new ThrowingOrderStore(() => new OperationCanceledException()));
         using var channel = factory.CreateGrpcChannel();

@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 using Orders.Grpc.Api.Auth;
 using Orders.Grpc.Api.Grpc;
+using Orders.Grpc.Api.Telemetry;
 using Orders.Grpc.UnitTests.Fakes;
 using Orders.Grpc.UnitTests.Probe.V1;
 
@@ -68,6 +69,7 @@ public sealed class CallTypeSecurityTests
             builder.WebHost.UseTestServer();
             builder.Configuration.AddInMemoryCollection(TestIssuer.Settings);
             builder.Services.AddSingleton(TimeProvider.System);
+            builder.AddServiceTelemetry();
             builder.AddOrdersSecurity();
             builder.AddOrdersGrpc();
             Issuer.Configure(builder.Services);

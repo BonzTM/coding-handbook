@@ -52,6 +52,7 @@ public class OrdersGrpcFactory : WebApplicationFactory<Program>
     {
         ArgumentNullException.ThrowIfNull(builder);
 
+        builder.UseSetting("Server:DrainDelay", "00:00:00"); // The clock stands still.
         foreach ((string key, string? value) in Settings)
         {
             builder.UseSetting(key, value);
