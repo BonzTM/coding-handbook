@@ -15,7 +15,7 @@ use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 use tracing::{Instrument, Span, error, field, info, info_span, warn};
 
 use super::{
-    broker::{Broker, Delivery},
+    broker::{Broker, Delivery, chain},
     envelope,
     store::{Applied, ApplyError, Attempt, DeadLetter, EventStore, FailureClass},
 };
@@ -24,7 +24,7 @@ use crate::{metrics::Metrics, telemetry};
 const MAX_ATTEMPTS: u32 = 5;
 /// Limit of one attempt. It is shorter than the shutdown grace period, so a
 /// stop never interrupts an attempt.
-const ATTEMPT_LIMIT: Duration = Duration::from_secs(10);
+pub(crate) const ATTEMPT_LIMIT: Duration = Duration::from_secs(10);
 /// Limit of each short call to storage around an attempt.
 const STORE_LIMIT: Duration = Duration::from_secs(3);
 /// Waits between attempts, and between checks in an outage.
@@ -331,16 +331,4 @@ impl<B: Broker, S: EventStore> Consumer<B, S> {
 async fn pause(attempt: u32, stop: &CancellationToken) -> bool {
     let delay = WAITS.delay(attempt, rand::random());
     stop.run_until_cancelled(sleep(delay)).await.is_some()
-}
-
-/// Joins an error with its sources, for the dead letter.
-fn chain(error: &dyn Error) -> String {
-    let mut text = error.to_string();
-    let mut source = error.source();
-    while let Some(cause) = source {
-        text.push_str(": ");
-        text.push_str(&cause.to_string());
-        source = cause.source();
-    }
-    text
 }

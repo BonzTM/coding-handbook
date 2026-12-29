@@ -2,15 +2,18 @@
 
 use std::{num::NonZeroU32, time::Duration};
 
+use anyhow::Context;
 use sqlx::{PgConnection, Postgres, Transaction};
+use uuid::Uuid;
 
-use super::store::{PgStore, failed};
+use super::store::{CONSUMER, PgStore, failed};
 use crate::messaging::{
     BROKER_LIMIT, Broker, Message, Outbox, OutboxBatch, OutboxMessage, StoreError,
 };
 
 /// Any constant works, as long as no other lock in this database uses it.
 const RELAY_LOCK: i64 = 0x6f75_7462_6f78;
+const REDRIVE_LOCK: i64 = RELAY_LOCK + 1;
 const MAX_REFUSALS: i32 = 5;
 const IDLE_MARGIN: Duration = Duration::from_secs(9);
 
@@ -108,10 +111,11 @@ impl OutboxBatch for PgBatch {
         }
         sqlx::query!(
             "WITH refused AS (DELETE FROM outbox_events WHERE id = $1 RETURNING topic, body)
-             INSERT INTO dead_letters (topic, body, class, reason)
-             SELECT topic, body, 'exhausted', $2 FROM refused",
+             INSERT INTO dead_letters (consumer, topic, body, class, reason)
+             SELECT $3, topic, body, 'exhausted', $2 FROM refused",
             id,
             reason,
+            CONSUMER,
         )
         .execute(&mut *self.tx)
         .await
@@ -130,38 +134,70 @@ impl PgStore {
     ///
     /// # Errors
     ///
-    /// Fails when storage or the broker fails. Nothing is lost then, but some
-    /// messages can be published twice.
-    pub async fn redrive<B: Broker>(&self, limit: NonZeroU32, broker: &B) -> anyhow::Result<usize> {
-        let mut tx = self.pool.begin().await.map_err(failed)?;
-        allow_slow_broker(&mut tx).await?;
-        let letters = sqlx::query!(
-            "DELETE FROM dead_letters WHERE position IN (
-                 SELECT position FROM dead_letters ORDER BY position LIMIT $1 FOR UPDATE)
-             RETURNING position, topic, body, source, event_id",
-            i64::from(limit.get()),
+    /// Fails at the first message that storage or the broker does not take. The
+    /// messages before it are published, and the others stay parked.
+    pub async fn redrive<B: Broker>(&self, limit: NonZeroU32, broker: &B) -> anyhow::Result<u32> {
+        // A message that is parked again meanwhile waits for the next redrive.
+        let newest = sqlx::query_scalar!(
+            r#"SELECT coalesce(max(position), 0) AS "newest!" FROM dead_letters"#
         )
-        .fetch_all(&mut *tx)
+        .fetch_one(&self.pool)
         .await
         .map_err(failed)?;
-        for letter in &letters {
-            // A consumer that gets the message early waits for this row.
-            sqlx::query!(
-                "DELETE FROM inbox_events WHERE source = $1 AND id = $2",
-                letter.source,
-                letter.event_id,
-            )
+        let mut published = 0;
+        while published < limit.get() {
+            let next = self.redrive_oldest(newest, broker).await;
+            if !next.with_context(|| format!("{published} messages were published before"))? {
+                break;
+            }
+            published += 1;
+        }
+        Ok(published)
+    }
+
+    /// Publishes one dead letter in a transaction of its own. With one for all
+    /// of them, a failure would restore the inbox records of messages that the
+    /// broker already has, and the consumer would ignore those.
+    async fn redrive_oldest<B: Broker>(&self, newest: i64, broker: &B) -> anyhow::Result<bool> {
+        let mut tx = self.pool.begin().await.map_err(failed)?;
+        allow_slow_broker(&mut tx).await?;
+        // Two redrives at once would change the order.
+        sqlx::query!("SELECT pg_advisory_xact_lock($1)", REDRIVE_LOCK)
             .execute(&mut *tx)
             .await
             .map_err(failed)?;
-            let message = Message {
-                topic: letter.topic.clone(),
-                body: letter.body.clone(),
-            };
-            let id = format!("redrive-{}", letter.position);
-            broker.publish(&id, &message).await?;
-        }
+        let letter = sqlx::query!(
+            "DELETE FROM dead_letters WHERE position = (
+                 SELECT min(position) FROM dead_letters WHERE consumer = $1 AND position <= $2)
+             RETURNING topic, body, source, event_id",
+            CONSUMER,
+            newest,
+        )
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(failed)?;
+        let Some(letter) = letter else {
+            return Ok(false);
+        };
+        // A consumer that gets the message early waits for this row.
+        sqlx::query!(
+            "DELETE FROM inbox_events WHERE consumer = $1 AND source = $2 AND id = $3",
+            CONSUMER,
+            letter.source,
+            letter.event_id,
+        )
+        .execute(&mut *tx)
+        .await
+        .map_err(failed)?;
+        let message = Message {
+            topic: letter.topic,
+            body: letter.body,
+        };
+        // The broker drops a message id that it has seen, so each publish needs
+        // a new one.
+        let id = format!("redrive-{}", Uuid::now_v7());
+        broker.publish(&id, &message).await?;
         tx.commit().await.map_err(failed)?;
-        Ok(letters.len())
+        Ok(true)
     }
 }

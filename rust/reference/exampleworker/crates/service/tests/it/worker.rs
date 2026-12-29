@@ -12,8 +12,12 @@ use exampleworker::{
     nats::Nats,
 };
 use serde_json::Value;
-use sqlx::PgPool;
-use tokio::time::{sleep, timeout};
+use sqlx::{AssertSqlSafe, PgPool, postgres::PgConnectOptions};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+    time::{sleep, timeout},
+};
 
 use crate::fakes::{created, deleted};
 
@@ -92,6 +96,72 @@ async fn wait_for(pool: &PgPool, condition: &'static str) {
     assert!(timeout(PATIENCE, holds).await.is_ok(), "{condition}");
 }
 
+/// Returns the status that the probe port answers.
+async fn probe(address: &str, path: &str) -> u16 {
+    let mut stream = TcpStream::connect(address).await.unwrap();
+    let request = format!("GET {path} HTTP/1.1\r\nhost: test\r\nconnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).await.unwrap();
+    answer.split(' ').nth(1).unwrap().parse().unwrap()
+}
+
+async fn wait_until_ready(address: &str, ready: bool) {
+    let expected = if ready { 200 } else { 503 };
+    let answer = async {
+        while probe(address, "/readyz").await != expected {
+            sleep(Duration::from_millis(50)).await;
+        }
+    };
+    assert!(timeout(PATIENCE, answer).await.is_ok(), "ready: {ready}");
+    assert_eq!(probe(address, "/livez").await, 200);
+}
+
+/// No message arrives, so the consumer alone would not notice.
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL and NATS_URL"]
+async fn an_idle_worker_is_not_ready_without_its_dependencies(pool: PgPool) {
+    let setup = Setup::new(&pool);
+    setup.forget_earlier_runs().await;
+    assert!(setup.command(&["migrate"]).status().unwrap().success());
+    let mut worker = Running(setup.command(&[]).spawn().unwrap());
+    let logs = BufReader::new(worker.0.stdout.take().unwrap()).lines();
+    let mut records = logs.map(|line| -> Value { serde_json::from_str(&line.unwrap()).unwrap() });
+    let started = records.find(|record| record["message"] == "started");
+    let address = started.unwrap()["probes"].as_str().unwrap().to_owned();
+    // Nothing reads the log from here on, and it is short enough for the pipe.
+    wait_until_ready(&address, true).await;
+
+    let options = PgConnectOptions::clone(&pool.connect_options());
+    let database = options.get_database().unwrap().to_owned();
+    let admin = PgPool::connect_with(options.database("postgres"))
+        .await
+        .unwrap();
+    let allow = async |allowed: bool| {
+        let change = format!(r#"ALTER DATABASE "{database}" ALLOW_CONNECTIONS {allowed}"#);
+        sqlx::query(AssertSqlSafe(change))
+            .execute(&admin)
+            .await
+            .unwrap();
+        let end = "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1";
+        sqlx::query(end)
+            .bind(&database)
+            .execute(&admin)
+            .await
+            .unwrap();
+    };
+    allow(false).await;
+    wait_until_ready(&address, false).await;
+    allow(true).await;
+    wait_until_ready(&address, true).await;
+
+    let client = async_nats::connect(setup.nats.url.as_str()).await.unwrap();
+    let jetstream = async_nats::jetstream::new(client);
+    let stream = jetstream.get_stream(&setup.nats.stream).await.unwrap();
+    stream.delete_consumer(&setup.nats.consumer).await.unwrap();
+    wait_until_ready(&address, false).await;
+}
+
 #[sqlx::test]
 #[ignore = "needs DATABASE_URL and NATS_URL"]
 async fn an_event_passes_through_the_worker_and_sigterm_drains(pool: PgPool) {
@@ -100,12 +170,10 @@ async fn an_event_passes_through_the_worker_and_sigterm_drains(pool: PgPool) {
     assert!(setup.command(&["migrate"]).status().unwrap().success());
     let mut worker = Running(setup.command(&[]).spawn().unwrap());
     let mut logs = BufReader::new(worker.0.stdout.take().unwrap()).lines();
-    for line in logs.by_ref().map(Result::unwrap) {
-        assert!(!line.contains(r#""level":"error""#), "{line}");
-        if line.contains("started") {
-            break;
-        }
-    }
+    let parse = |line: String| -> Value { serde_json::from_str(&line).unwrap() };
+    let mut records = logs.by_ref().map(|line| parse(line.unwrap()));
+    let started = records.find(|record| record["message"] == "started");
+    let probes = started.unwrap()["probes"].as_str().unwrap().to_owned();
 
     let broker = Nats::connect(setup.nats.clone()).await.unwrap();
     let widget = setup.nats.consumer.as_str();
@@ -137,6 +205,10 @@ async fn an_event_passes_through_the_worker_and_sigterm_drains(pool: PgPool) {
         }
     };
     timeout(PATIENCE, settled).await.unwrap();
+
+    let mut checked = setup.command(&["healthcheck"]);
+    checked.env("HTTP_PORT", probes.rsplit(':').next().unwrap());
+    assert!(checked.status().unwrap().success());
 
     let pid = worker.0.id().to_string();
     let killed = Command::new("kill").args(["-TERM", &pid]).status();

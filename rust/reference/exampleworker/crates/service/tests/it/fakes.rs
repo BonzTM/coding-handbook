@@ -38,6 +38,8 @@ struct Queue {
     waiting: Mutex<Vec<(Instant, Message)>>,
     arrived: Notify,
     refuses: Mutex<HashSet<String>>,
+    /// Ids of the messages it has stored. It drops a repeated one, as NATS does.
+    stored: Mutex<HashSet<String>>,
     down: AtomicBool,
     /// Time that one publish takes.
     publish_time: Mutex<Duration>,
@@ -62,8 +64,22 @@ impl FakeBroker {
         waiting.iter().map(|(_, sent)| sent.topic.clone()).collect()
     }
 
+    /// Refuses a message by its id, or by the id of the event in it.
     pub(crate) fn refuse(&self, id: &str) {
         lock(&self.0.refuses).insert(id.to_owned());
+    }
+
+    pub(crate) fn accept_all(&self) {
+        lock(&self.0.refuses).clear();
+    }
+
+    fn refuses(&self, id: &str, message: &Message) -> bool {
+        let body = String::from_utf8_lossy(&message.body);
+        let in_body = |refused: &String| body.contains(&format!(r#""id":"{refused}""#));
+        let refuses = lock(&self.0.refuses);
+        refuses
+            .iter()
+            .any(|refused| refused == id || in_body(refused))
     }
 
     pub(crate) fn set_publish_time(&self, time: Duration) {
@@ -112,11 +128,13 @@ impl Broker for FakeBroker {
         if self.0.down.load(SeqCst) {
             return Err(BrokerError("connection reset".into()));
         }
-        if lock(&self.0.refuses).contains(id) {
+        if self.refuses(id, message) {
             // NATS does not answer a publish to a subject that is denied.
             return std::future::pending().await;
         }
-        self.send(message.clone());
+        if lock(&self.0.stored).insert(id.to_owned()) {
+            self.send(message.clone());
+        }
         Ok(())
     }
 
@@ -127,8 +145,11 @@ impl Broker for FakeBroker {
         Ok(Duration::ZERO)
     }
 
-    fn is_connected(&self) -> bool {
-        true
+    async fn check(&self) -> Result<(), BrokerError> {
+        if self.0.down.load(SeqCst) {
+            return Err(BrokerError("connection reset".into()));
+        }
+        Ok(())
     }
 }
 

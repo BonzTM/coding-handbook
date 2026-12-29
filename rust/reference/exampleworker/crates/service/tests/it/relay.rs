@@ -22,6 +22,7 @@ use crate::{
 struct Rows {
     waiting: Vec<(OutboxMessage, u32)>,
     parked: Vec<String>,
+    reasons: Vec<String>,
 }
 
 /// Outbox whose batches change it only on commit.
@@ -32,7 +33,7 @@ struct FakeBatch {
     outbox: FakeOutbox,
     messages: Vec<OutboxMessage>,
     sent: Vec<String>,
-    refused: Option<String>,
+    refused: Option<(String, String)>,
 }
 
 impl Outbox for FakeOutbox {
@@ -65,8 +66,8 @@ impl OutboxBatch for FakeBatch {
         Ok(())
     }
 
-    async fn refused(&mut self, id: &str, _: &str) -> Result<bool, StoreError> {
-        self.refused = Some(id.to_owned());
+    async fn refused(&mut self, id: &str, reason: &str) -> Result<bool, StoreError> {
+        self.refused = Some((id.to_owned(), reason.to_owned()));
         let rows = lock(&self.outbox.0);
         let row = rows.waiting.iter().find(|(row, _)| row.id == id);
         Ok(row.unwrap().1 == 4)
@@ -75,7 +76,7 @@ impl OutboxBatch for FakeBatch {
     async fn commit(self) -> Result<(), StoreError> {
         let mut rows = lock(&self.outbox.0);
         rows.waiting.retain(|(row, _)| !self.sent.contains(&row.id));
-        let Some(id) = self.refused else {
+        let Some((id, reason)) = self.refused else {
             return Ok(());
         };
         let row = rows.waiting.iter_mut().find(|(row, _)| row.id == id);
@@ -84,6 +85,7 @@ impl OutboxBatch for FakeBatch {
         if *refusals == 5 {
             rows.waiting.retain(|(row, _)| row.id != id);
             rows.parked.push(id);
+            rows.reasons.push(reason);
         }
         Ok(())
     }
@@ -153,6 +155,11 @@ async fn a_message_that_is_refused_five_times_is_parked() {
 
     relay_for(&outbox, &broker, Duration::from_secs(20)).await;
     assert_eq!(lock(&outbox.0).parked, ["1"]);
+    // The operator reads the cause in the dead letter.
+    assert_eq!(
+        lock(&outbox.0).reasons,
+        ["the broker failed: deadline has elapsed"]
+    );
     assert_eq!(broker.topics(), ["0", "2", "3"]);
 }
 

@@ -1,21 +1,10 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM dead_letters WHERE position IN (\n                 SELECT position FROM dead_letters ORDER BY position LIMIT $1 FOR UPDATE)\n             RETURNING position, topic, body, source, event_id",
+  "query": "DELETE FROM dead_letters WHERE position = (\n                 SELECT min(position) FROM dead_letters WHERE consumer = $1 AND position <= $2)\n             RETURNING topic, body, source, event_id",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "position",
-        "type_info": "Int8",
-        "origin": {
-          "Table": {
-            "table": "dead_letters",
-            "name": "position"
-          }
-        }
-      },
-      {
-        "ordinal": 1,
         "name": "topic",
         "type_info": "Text",
         "origin": {
@@ -26,7 +15,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 1,
         "name": "body",
         "type_info": "Bytea",
         "origin": {
@@ -37,7 +26,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 2,
         "name": "source",
         "type_info": "Text",
         "origin": {
@@ -48,7 +37,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 3,
         "name": "event_id",
         "type_info": "Text",
         "origin": {
@@ -61,16 +50,16 @@
     ],
     "parameters": {
       "Left": [
+        "Text",
         "Int8"
       ]
     },
     "nullable": [
       false,
       false,
-      false,
       true,
       true
     ]
   },
-  "hash": "c9c13d6f358e6a792d66dadf61733f0ddbe30f26e93f87a35cc0aae054a778e0"
+  "hash": "31bb363e05afd2f44b8b06011d00ef6f6986d4baaa5f9c748f2f6257567f593e"
 }

@@ -18,6 +18,18 @@ pub struct Message {
 #[error("the broker failed")]
 pub struct BrokerError(#[source] pub Source);
 
+/// Joins an error with its sources, for the reason of a dead letter.
+pub(super) fn chain(error: &dyn Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
+}
+
 /// A message the broker has handed to this consumer.
 ///
 /// Each method takes ownership, so a delivery is settled at most once. If the
@@ -59,8 +71,9 @@ pub trait Broker: Send + Sync + 'static {
     /// Returns the age of the oldest message that waits for this consumer.
     fn oldest_waiting(&self) -> impl Future<Output = Result<Duration, BrokerError>> + Send;
 
-    /// Reports whether the connection is up.
-    fn is_connected(&self) -> bool;
+    /// Asks the broker whether this consumer can receive. A failure means that
+    /// the broker is down or that the consumer does not exist.
+    fn check(&self) -> impl Future<Output = Result<(), BrokerError>> + Send;
 }
 
 impl<B: Broker> Broker for Arc<B> {
@@ -82,7 +95,7 @@ impl<B: Broker> Broker for Arc<B> {
         B::oldest_waiting(self)
     }
 
-    fn is_connected(&self) -> bool {
-        B::is_connected(self)
+    fn check(&self) -> impl Future<Output = Result<(), BrokerError>> + Send {
+        B::check(self)
     }
 }

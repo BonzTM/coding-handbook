@@ -7,7 +7,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{error, warn};
 
 use super::{
-    broker::{Broker, BrokerError, Message},
+    broker::{Broker, BrokerError, Message, chain},
     store::StoreError,
 };
 use crate::metrics::Metrics;
@@ -169,8 +169,8 @@ impl<O: Outbox, B: Broker> Relay<O, B> {
         };
         // The error does not show whether the broker is down. A message that the
         // broker drops without an answer would otherwise block the outbox for ever.
-        let refused = within(self.broker.oldest_waiting()).await.is_ok();
-        let parked = refused && batch.refused(id, &failure.to_string()).await?;
+        let refused = within(self.broker.check()).await.is_ok();
+        let parked = refused && batch.refused(id, &chain(&failure)).await?;
         let outcome = match (refused, parked) {
             (_, true) => "parked",
             (true, false) => "refused",

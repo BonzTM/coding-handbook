@@ -185,6 +185,98 @@ async fn a_redrive_publishes_again_and_starts_a_new_count(pool: PgPool) {
     assert_eq!(store.begin_attempt(&key).await.unwrap(), Attempt::Number(1));
 }
 
+/// Parks an event as the consumer does after its last attempt.
+async fn park(store: &PgStore, id: &str) {
+    let message = created(id, id, 1, "One");
+    let key = event(&message).key;
+    store.begin_attempt(&key).await.unwrap();
+    let letter = DeadLetter {
+        message,
+        key: Some(key),
+        class: FailureClass::Exhausted,
+        reason: "broken".to_owned(),
+    };
+    store.park(&letter).await.unwrap();
+}
+
+/// The first event is in the broker when the second one fails. The next redrive
+/// follows at once, while the broker still remembers the message ids.
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_redrive_that_fails_halfway_loses_no_event(pool: PgPool) {
+    let (store, broker) = (PgStore::new(pool), FakeBroker::default());
+    for id in ["e1", "e2"] {
+        park(&store, id).await;
+    }
+    broker.refuse("e2");
+    let failed = tokio::time::timeout(Duration::from_secs(5), store.redrive(TEN, &broker));
+    assert!(!matches!(failed.await, Ok(Ok(_))));
+    // The worker receives what the broker has, and ignores a settled event.
+    let mut received = Vec::new();
+    let mut drain = async || {
+        while broker.depth() > 0 {
+            let delivery = broker.receive().await.unwrap();
+            let key = event(delivery.message()).key;
+            if store.begin_attempt(&key).await.unwrap() != Attempt::AlreadySettled {
+                received.push(key.id().to_owned());
+            }
+            delivery.ack().await.unwrap();
+        }
+    };
+    drain().await;
+    broker.accept_all();
+    store.redrive(TEN, &broker).await.unwrap();
+    drain().await;
+    assert_eq!(received, ["e1", "e2"]);
+    assert_eq!(store.parked().await.unwrap(), 0);
+}
+
+/// Another consumer in this database has applied the event. It must not lose
+/// the record of that.
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_redrive_leaves_other_consumers_alone(pool: PgPool) {
+    let (store, broker) = (PgStore::new(pool.clone()), FakeBroker::default());
+    let other = "INSERT INTO inbox_events (consumer, source, id, attempts, settled_at)
+                 VALUES ('billing', '/widgets', 'e1', 1, now())";
+    sqlx::query(other).execute(&pool).await.unwrap();
+    park(&store, "e1").await;
+    store.redrive(TEN, &broker).await.unwrap();
+    let left = "SELECT count(*) FROM inbox_events WHERE consumer = 'billing'";
+    let left: i64 = sqlx::query_scalar(left).fetch_one(&pool).await.unwrap();
+    assert_eq!(left, 1);
+}
+
+/// `DELETE ... RETURNING` follows the order of the table and not of the query.
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_redrive_starts_with_the_oldest_letter(pool: PgPool) {
+    let (store, broker) = (PgStore::new(pool.clone()), FakeBroker::default());
+    let ids: Vec<_> = (0..200).map(|number| format!("e{number}")).collect();
+    for id in &ids[..150] {
+        park(&store, id).await;
+    }
+    // New rows then use the space of the old ones, at the start of the table.
+    let delete = "DELETE FROM dead_letters WHERE position <= 100";
+    sqlx::query(delete).execute(&pool).await.unwrap();
+    sqlx::query("VACUUM dead_letters")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for id in &ids[150..] {
+        park(&store, id).await;
+    }
+    let all = NonZeroU32::new(100).unwrap();
+    assert_eq!(store.redrive(all, &broker).await.unwrap(), 100);
+    let mut sent = Vec::new();
+    while broker.depth() > 0 {
+        let delivery = broker.receive().await.unwrap();
+        sent.push(event(delivery.message()).key.id().to_owned());
+        delivery.ack().await.unwrap();
+    }
+    assert_eq!(sent, ids[100..]);
+}
+
 #[sqlx::test]
 #[ignore = "needs DATABASE_URL"]
 async fn only_old_inbox_rows_are_purged(pool: PgPool) {
@@ -209,7 +301,8 @@ async fn a_database_error_names_its_code_and_no_data(pool: PgPool) {
     for (statement, expected) in [
         ("SELECT 'marked'::date", "SQLSTATE 22007"),
         (
-            "INSERT INTO dead_letters (topic, body, class, reason) VALUES ('marked', '', 'marked', '')",
+            "INSERT INTO dead_letters (consumer, topic, body, class, reason)
+             VALUES ('c', 'marked', '', 'marked', '')",
             "SQLSTATE 23514, constraint dead_letters_class_check",
         ),
     ] {

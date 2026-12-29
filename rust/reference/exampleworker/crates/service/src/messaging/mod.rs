@@ -11,6 +11,7 @@ mod store;
 mod trace;
 
 pub use broker::{Broker, BrokerError, Delivery, Message};
+pub(crate) use consumer::ATTEMPT_LIMIT;
 pub use consumer::{Consumer, Health};
 pub use envelope::{CONSUMED, decode, encode};
 pub(crate) use relay::BROKER_LIMIT;

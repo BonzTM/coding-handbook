@@ -169,6 +169,47 @@ mod tests {
         assert!(trace.unwrap().starts_with("00-4bf9"));
     }
 
+    fn fixture(name: &str) -> Value {
+        let folder = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+        let file = format!("{folder}/tests/platform-fixtures/{name}");
+        serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
+    }
+
+    /// The members of an envelope and their JSON types. `data` belongs to the
+    /// service.
+    fn envelope_shape(event: &Value) -> Vec<(String, std::mem::Discriminant<Value>)> {
+        let members = event.as_object().unwrap().iter();
+        members
+            .filter(|(name, _)| *name != "data")
+            .map(|(name, value)| (name.clone(), std::mem::discriminant(value)))
+            .collect()
+    }
+
+    #[test]
+    fn published_events_have_the_envelope_of_the_platform() {
+        let (event, _) = decode(created().to_string().as_bytes()).unwrap();
+        let trace = Some("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".to_owned());
+        let sent = encode(&Announcement::Removed, &event, trace, Timestamp::UNIX_EPOCH).unwrap();
+        let sent: Value = serde_json::from_slice(&sent.message.body).unwrap();
+        assert_eq!(
+            envelope_shape(&sent),
+            envelope_shape(&fixture("event.json"))
+        );
+    }
+
+    /// Another service can add an attribute at any time.
+    #[test]
+    fn the_envelope_of_the_platform_is_read_with_an_unknown_attribute() {
+        let mut event = fixture("event.json");
+        event["type"] = json!(CREATED);
+        event["data"] = json!({ "version": 1, "name": "One", "extra": 1 });
+        event["extra"] = json!("new");
+        let (read, trace) = decode(event.to_string().as_bytes()).unwrap();
+        assert_eq!(read.key.id(), event["id"]);
+        assert_eq!(read.widget.tenant(), event["tenantid"]);
+        assert_eq!(trace.as_deref(), event["traceparent"].as_str());
+    }
+
     /// The schema files are the published contract.
     #[test]
     fn announcements_have_the_members_of_their_schemas() {

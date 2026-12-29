@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT count(*) AS \"count!\" FROM dead_letters",
+  "query": "SELECT coalesce(max(position), 0) AS \"newest!\" FROM dead_letters",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "count!",
+        "name": "newest!",
         "type_info": "Int8",
         "origin": "Expression"
       }
@@ -17,5 +17,5 @@
       null
     ]
   },
-  "hash": "9235b723437c73df4522f8c8aef1a26a9bdd5ffb2df27d7b1481d6c935ae335e"
+  "hash": "bd0065dbc90155e4e61eb98824cfba0d024a2f8f3c73aea79c06b03d7b13d26b"
 }

@@ -7,8 +7,7 @@ use std::{
 
 use anyhow::Context;
 use async_nats::{
-    Client, ConnectOptions,
-    connection::State,
+    ConnectOptions,
     jetstream::{
         self, AckKind,
         consumer::{AckPolicy, PullConsumer, pull},
@@ -37,7 +36,6 @@ const STREAM_AGE: Duration = Duration::from_hours(7 * 24);
 /// Receives from one durable consumer and publishes to `JetStream`.
 #[derive(Debug)]
 pub struct Nats {
-    client: Client,
     jetstream: jetstream::Context,
     config: NatsConfig,
     consumer: OnceCell<PullConsumer>,
@@ -63,8 +61,7 @@ impl Nats {
         let connecting = options.connect(config.url.as_str()).await;
         let client = connecting.context("connect to NATS_URL")?;
         Ok(Self {
-            jetstream: jetstream::new(client.clone()),
-            client,
+            jetstream: jetstream::new(client),
             config,
             consumer: OnceCell::new(),
         })
@@ -184,8 +181,10 @@ impl Broker for Nats {
         Ok(oldest)
     }
 
-    fn is_connected(&self) -> bool {
-        self.client.connection_state() == State::Connected
+    async fn check(&self) -> Result<(), BrokerError> {
+        let info = limited(self.consumer().await?.get_info()).await?;
+        debug!(waiting = info.num_pending, "the broker answers");
+        Ok(())
     }
 }
 

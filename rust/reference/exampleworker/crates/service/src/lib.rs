@@ -1,7 +1,9 @@
 //! `PostgreSQL` and NATS adapters around [`exampleworker_core`].
 
+pub mod cached_check;
 pub mod config;
 pub mod db;
+mod healthcheck;
 mod maintenance;
 pub mod messaging;
 mod metrics;
@@ -16,14 +18,15 @@ use std::{num::NonZeroU32, sync::Arc, time::Duration};
 use anyhow::Context;
 use sqlx::PgPool;
 use tokio::{net::TcpListener, time::timeout};
-use tokio_util::task::AbortOnDropHandle;
+use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
 use tracing::{info, warn};
 
 pub use crate::metrics::Metrics;
 use crate::{
+    cached_check::CachedCheck,
     config::{Cli, Command, Config, from_process},
     db::PgStore,
-    messaging::{Broker, Consumer, Health, Relay},
+    messaging::{Broker, Consumer, EventStore, Health, Relay},
     nats::Nats,
     shutdown::Shutdown,
     tasks::Tasks,
@@ -45,8 +48,11 @@ pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("BUILD_C
 /// startup, a task ends early, or running work does not finish within the
 /// shutdown grace period.
 pub async fn run(cli: Cli) -> anyhow::Result<()> {
-    let config = Config::load(cli.args, &from_process)?;
     let command = cli.command.unwrap_or(Command::Serve);
+    if command == Command::Healthcheck {
+        return healthcheck::check(cli.args.http_port());
+    }
+    let config = Config::load(cli.args, &from_process)?;
     if command == Command::CheckConfig {
         return Ok(());
     }
@@ -54,18 +60,23 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     let telemetry = telemetry::init(&config.telemetry, &config.environment)?;
     // The future of a whole command is too large for the stack.
     let result = match command {
-        Command::Migrate => until_stopped(&shutdown, Box::pin(migrate(config))).await,
+        // A migration that has started must finish. PostgreSQL can complete a
+        // concurrent index build that SQLx then does not know. A second signal
+        // still ends the process.
+        Command::Migrate => Box::pin(migrate(config)).await,
         Command::Redrive { limit } => {
             until_stopped(&shutdown, Box::pin(redrive(config, limit))).await
         }
-        Command::Serve | Command::CheckConfig => serve(config, &telemetry, &shutdown).await,
+        Command::Serve | Command::CheckConfig | Command::Healthcheck => {
+            serve(config, &telemetry, &shutdown).await
+        }
     };
     telemetry.shutdown().await;
     result
 }
 
-/// Ends a command at the first stop signal. Both commands work in transactions,
-/// so nothing stays half done.
+/// Ends a command at the first stop signal. A redrive has one transaction for
+/// each message, so nothing stays half done.
 async fn until_stopped(
     shutdown: &Shutdown,
     command: impl Future<Output = anyhow::Result<()>>,
@@ -114,13 +125,17 @@ async fn process(
 
     let (meter, health) = (telemetry.meter(), Health::default());
     db::observe_pool(&meter, pool.clone());
-    let (ready, connection) = (health.clone(), Arc::clone(&broker));
-    let draining = shutdown.draining.clone();
-    let is_ready =
-        move || !draining.is_cancelled() && ready.is_ready() && connection.is_connected();
+    let store = PgStore::new(pool.clone());
+    let readiness = Readiness {
+        health: health.clone(),
+        store: store.clone(),
+        broker: Arc::clone(&broker),
+        check: Arc::default(),
+        draining: shutdown.draining.clone(),
+    };
+    let is_ready = move || readiness.clone().answer();
     let _probes = AbortOnDropHandle::new(tokio::spawn(probes::serve(listener, is_ready)));
 
-    let store = PgStore::new(pool.clone());
     let tasks = start(
         config,
         &store,
@@ -130,6 +145,28 @@ async fn process(
         shutdown,
     );
     tasks.run(shutdown, config.shutdown.grace).await
+}
+
+/// What `/readyz` asks. It does not wait until a message finds an outage.
+#[derive(Clone)]
+struct Readiness {
+    health: Health,
+    store: PgStore,
+    broker: Arc<Nats>,
+    check: Arc<CachedCheck>,
+    draining: CancellationToken,
+}
+
+impl Readiness {
+    async fn answer(self) -> bool {
+        let dependencies = async {
+            let (store, broker) = tokio::join!(self.store.check(), self.broker.check());
+            store.is_ok() && broker.is_ok()
+        };
+        !self.draining.is_cancelled()
+            && self.health.is_ready()
+            && self.check.answer(dependencies).await
+    }
 }
 
 fn start(

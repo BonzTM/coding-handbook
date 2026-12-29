@@ -26,6 +26,8 @@ CREATE TABLE outbox_events (
 -- One row per message that needs an operator.
 CREATE TABLE dead_letters (
     position   BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    -- Service that parked the message. Only its own redrive takes it.
+    consumer   TEXT        NOT NULL,
     topic      TEXT        NOT NULL,
     body       BYTEA       NOT NULL,
     class      TEXT        NOT NULL CHECK (class IN ('invalid', 'permanent', 'exhausted')),

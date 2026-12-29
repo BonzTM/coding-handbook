@@ -5,7 +5,10 @@ use exampleworker_core::{
     Announcement, Decision, Entry, EventKey, Version, WidgetEvent, WidgetName,
 };
 use jiff::Timestamp;
-use sqlx::{PgConnection, PgPool};
+use sqlx::{
+    PgConnection, PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
 
 use super::fault::DbFault;
 use crate::messaging::{
@@ -14,19 +17,25 @@ use crate::messaging::{
 
 /// Part of the inbox key. Without it, a second consumer in this database would
 /// take the event for a duplicate.
-const CONSUMER: &str = "catalog";
+pub(super) const CONSUMER: &str = "catalog";
 
 /// Stores consumed events and their effects in `PostgreSQL`.
 #[derive(Debug, Clone)]
 pub struct PgStore {
     pub(super) pool: PgPool,
+    /// One connection for the question whether storage answers. The other pool
+    /// can be full while the database is down.
+    checks: PgPool,
 }
 
 impl PgStore {
     /// Wraps an open pool.
     #[must_use]
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        let checks = PgPoolOptions::new().max_connections(1);
+        let options = PgConnectOptions::clone(&pool.connect_options());
+        let checks = checks.connect_lazy_with(options);
+        Self { pool, checks }
     }
 
     /// Deletes up to `limit` inbox rows older than `days`, and returns how many.
@@ -111,8 +120,9 @@ impl EventStore for PgStore {
     async fn park(&self, letter: &DeadLetter) -> Result<(), StoreError> {
         let mut tx = self.pool.begin().await.map_err(failed)?;
         sqlx::query!(
-            "INSERT INTO dead_letters (topic, body, class, reason, source, event_id)
-             VALUES ($1, $2, $3, $4, $5, $6)",
+            "INSERT INTO dead_letters (consumer, topic, body, class, reason, source, event_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+            CONSUMER,
             letter.message.topic,
             letter.message.body,
             letter.class.as_str(),
@@ -133,18 +143,21 @@ impl EventStore for PgStore {
 
     async fn check(&self) -> Result<(), StoreError> {
         sqlx::query("SELECT 1")
-            .execute(&self.pool)
+            .execute(&self.checks)
             .await
             .map(|_| ())
             .map_err(failed)
     }
 
     async fn parked(&self) -> Result<u64, StoreError> {
-        sqlx::query_scalar!(r#"SELECT count(*) AS "count!" FROM dead_letters"#)
-            .fetch_one(&self.pool)
-            .await
-            .map(i64::unsigned_abs)
-            .map_err(failed)
+        sqlx::query_scalar!(
+            r#"SELECT count(*) AS "count!" FROM dead_letters WHERE consumer = $1"#,
+            CONSUMER,
+        )
+        .fetch_one(&self.pool)
+        .await
+        .map(i64::unsigned_abs)
+        .map_err(failed)
     }
 }
 
