@@ -15,7 +15,7 @@ The cancellation contract passed through I/O, long-running work, React-owned req
 Conversion of untrusted `unknown` input into a validated typed value, normally through Zod. Owned by [type system](foundations/type-system.md) and [serialization](foundations/serialization.md).
 
 ## Composition Root
-`src/index.ts`, the only module that knows concrete adapters on every side and constructs the runnable application. Owned by [module design](foundations/module-design.md).
+`src/index.ts`, the only module that knows concrete adapters on every side. It constructs the application and owns the shutdown order. Owned by [module design](foundations/module-design.md).
 
 ## Contract
 An externally observable HTTP, event, persistence, configuration, browser, or package behavior that independent code may rely on. Owned by [contracts and compatibility](foundations/contracts-and-compatibility.md).
@@ -27,7 +27,7 @@ An externally observable HTTP, event, persistence, configuration, browser, or pa
 A boundary-specific data-transfer value parsed and mapped explicitly rather than reused as a domain model. Owned by [serialization](foundations/serialization.md).
 
 ## Envelope
-Stable event metadata containing ID, type, version, occurred-at instant, producer, trace context, and payload. Owned by [eventing](services/eventing-and-messaging.md).
+The CloudEvents attributes around an event payload. Owned by the [event contract](../platform/events.md).
 
 ## Error Budget
 The allowed unsuccessful portion of an SLI population over an SLO window. Owned by [operability](operations/operability.md).
@@ -39,7 +39,7 @@ A staged schema or contract change: add compatible shape, move/backfill use, the
 The property that repeating a request or message does not repeat its durable effect. Owned by [HTTP services](services/http-services.md) and [eventing](services/eventing-and-messaging.md).
 
 ## Inbox
-A durable consumer dedupe record keyed by event ID plus consumer identity and committed with the effect. Owned by [eventing](services/eventing-and-messaging.md).
+A durable record of the event source and ID, committed with the effect. Owned by [eventing](services/eventing-and-messaging.md).
 
 ## NodeNext
 The backend TypeScript module and resolution mode that models Node's ESM behavior, including runtime-correct relative extensions. Owned by [project setup](foundations/project-setup.md).
@@ -60,7 +60,7 @@ Readiness answers whether the process can accept work; liveness answers whether 
 Remote data whose fetch, cache, invalidation, and mutation lifecycle is owned by TanStack Query in a React application. Owned by [frontend data and state](services/frontend-data-and-state.md).
 
 ## Thin Entrypoint
-`src/main.ts`, which loads configuration, creates logging/lifetime control, handles fatal startup and signals, and contains no business rules. Owned by [project setup](foundations/project-setup.md).
+`src/main.ts`, which loads configuration, starts telemetry, and handles signals and the exit code. Owned by [project setup](foundations/project-setup.md).
 
 ## Trust Boundary
 A point where HTTP, environment, database, message, file, storage, or third-party data enters owned code and must be bounded and parsed. Owned by [security](operations/security.md).

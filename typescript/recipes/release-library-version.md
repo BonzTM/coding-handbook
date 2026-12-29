@@ -25,7 +25,7 @@ Use this when publishing a TypeScript package version.
    ```
 
 7. Install the tarball in a clean consumer and test ESM runtime plus declarations.
-8. Publish from an approved protected workflow using trusted or short-lived identity.
+8. Push the tag. The `package` job of [the release workflow](../templates/github-workflows-release.yml) stages the version with trusted publishing. A maintainer approves it with 2FA.
 9. Tag the published commit and verify registry metadata, provenance, and consumer install.
 
 ## Invariants To Preserve

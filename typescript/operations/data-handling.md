@@ -20,7 +20,7 @@ Do not repurpose data for telemetry, analytics, model training, or product behav
 
 ### Access And Tenant Isolation
 
-Apply least privilege to application roles, operators, support tools, analytics, backups, and exports. Enforce tenant scope server-side at every read and write boundary; client-supplied tenant IDs are not authority.
+Apply least privilege to application roles, operators, support tools, analytics, backups, and exports. The [security contract](../../platform/security.md#claims-and-roles) owns tenant isolation.
 
 Sensitive access is authenticated, authorized, auditable, and reviewed. Bulk endpoints and support impersonation receive stronger controls and explicit audit events.
 

@@ -6,6 +6,7 @@ This handbook is the default engineering contract for new TypeScript repositorie
 
 - Humans: read this file, then follow the reading path for the project shape.
 - Agents: read [AGENTS.md](AGENTS.md), route the change, then read the named topical docs and recipes.
+- Contracts between services: [platform/AGENTS.md](../platform/AGENTS.md).
 - Defaults: one npm package, the newest Node.js LTS line, ESM, current TypeScript, strict type checking, Zod at trust boundaries, and `npm run verify` as the canonical gate.
 
 ## Reading Paths
@@ -29,6 +30,7 @@ Every shape adopts [quality/linting.md](quality/linting.md), [foundations/data-m
 - Keep `src/api` and `src/db` pointed inward at `src/core`; core code does not import transport, persistence, framework, or process-global configuration.
 - Parse every trust boundary with Zod. Raw HTTP, environment, database, queue, and third-party values do not cross into domain logic.
 - Pass `AbortSignal` through I/O and long-running work. Every external operation has a timeout; concurrency and retries are bounded.
+- Refuse to start in an unsafe configuration. Drain before you cancel.
 - Handle every promise. Floating promises, swallowed rejections, and fire-and-forget work without ownership are forbidden.
 - Use typed errors and RFC 9457 problem details. Log once at the boundary that can act, with Pino redaction configured.
 - Use real PostgreSQL integration tests with Testcontainers. Components are tested through user-visible behavior with React Testing Library.
@@ -42,16 +44,17 @@ Every shape adopts [quality/linting.md](quality/linting.md), [foundations/data-m
 | Runtime | newest Node.js LTS line, ESM | another runtime is an organizational constraint, via ADR |
 | Language/build | current stable TypeScript for `tsc`, with a second compiler for lint ([ADR 0002](decisions/0002-typescript-7-side-by-side.md)); Vite for frontend | a library needs a multi-format publishing build, via ADR |
 | Package manager | npm, committed lockfile, `npm ci` | workspace scale and measured install pressure justify pnpm, via ADR |
-| HTTP | Fastify v5 with Zod type provider | Express 5 compatibility is required by middleware or an inherited app |
-| Validation | Zod 4 at every trust boundary | a published JSON Schema is the controlling contract and generation is proven |
+| HTTP | Fastify with the Zod type provider | Express 5 compatibility is required by middleware or an inherited app |
+| Validation | Zod at every trust boundary | a published JSON Schema is the controlling contract and generation is proven |
 | Persistence | `pg`, handwritten parameterized SQL, Zod row parsing | SQL volume justifies Kysely; an ORM requires an ADR |
 | Migrations | `node-pg-migrate`, run as an explicit deployment step | the platform already mandates another PostgreSQL migrator |
 | Logging | Pino JSON with child loggers and redaction | the hosting platform mandates an adapter; reusable code still accepts an injected logger |
 | Testing | Vitest, React Testing Library, Testcontainers, MSW | an inherited suite uses another runner; see [ADR 0001](decisions/0001-vitest-test-runner.md) |
-| Frontend | React 19, Vite, React Router, TanStack Query | a framework requirement controls rendering or routing, via ADR |
+| Frontend | React, Vite, React Router, TanStack Query | a framework requirement controls rendering or routing, via ADR |
 | Client state | local state, then lifted state/context; TanStack Query for server state | complex client-only event transitions justify a dedicated state machine; Redux is not default |
+| Authentication | access tokens verified with `jose`; a backend-for-frontend for browsers | see [security](operations/security.md) |
 | Observability | OpenTelemetry JS traces/metrics, Pino logs, OTLP | the platform requires a compatible exporter or collector topology |
-| Time | injected `Clock`; `Date` at the edge | Temporal is available across every supported runtime or an approved polyfill is adopted |
+| Time | injected `Clock`; `Date` for instants | calendar rules in a service use `Temporal`; see [time](foundations/time.md) |
 
 See [decisions/framework-selection.md](decisions/framework-selection.md) for rationale and escalation rules. Exact versions live only in the files that [templates/README.md](templates/README.md#version-homes) names. Current platform claims are anchored in the [TypeScript download page](https://www.typescriptlang.org/download/), [Node.js documentation](https://nodejs.org/docs/latest/api/), [Fastify reference](https://fastify.dev/docs/latest/Reference/), [Vitest guide](https://vitest.dev/guide/), and [React versions](https://react.dev/versions).
 

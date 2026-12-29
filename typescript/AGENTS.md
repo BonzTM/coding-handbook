@@ -12,6 +12,7 @@ Read this file first; use [maintainer-reference.md](maintainer-reference.md) for
 ## Source Of Truth
 
 - This file is the fast path. Detailed docs refine it; they do not weaken it.
+- [platform/AGENTS.md](../platform/AGENTS.md) owns every value that crosses a process boundary: HTTP bodies, tokens, events, logs, metrics, ports, configuration names and deadlines. It wins over this handbook.
 - Runtime, package, ESM, compiler, and layout defaults live in [foundations/project-setup.md](foundations/project-setup.md).
 - Import direction lives in [foundations/module-design.md](foundations/module-design.md); type policy in [foundations/type-system.md](foundations/type-system.md); shared seams in [foundations/shared-constructs.md](foundations/shared-constructs.md).
 - Domain, wire, and compatibility rules live in [foundations/data-modeling.md](foundations/data-modeling.md), [foundations/serialization.md](foundations/serialization.md), and [foundations/contracts-and-compatibility.md](foundations/contracts-and-compatibility.md).
@@ -34,13 +35,15 @@ Read this file first; use [maintainer-reference.md](maintainer-reference.md) for
 - **Pinned runtime**: the newest Node.js LTS line in `engines` and the exact release in `.nvmrc`; CI uses the pin and `npm ci`.
 - **ESM only**: `type: module`; backend imports and output obey NodeNext. No new CommonJS.
 - **Strict types**: TypeScript strict baseline is mandatory; `any`, unchecked assertions, and floating promises are forbidden.
-- **Boundary parsing**: Zod parses HTTP, env, database rows, messages, files, and external responses before domain use.
+- **Boundary parsing**: Zod parses HTTP, env, database rows, messages, files, and external responses before domain use. Requests are strict. Responses and events ignore unknown members.
+- **Secure start**: authentication is on by default, and an unsafe configuration stops the process.
 - **Dependency direction**: `api -> core <- db`; core imports neither adapter. Composition owns concrete wiring.
 - **Cancellation**: `AbortSignal` reaches every I/O and long-running operation; timeouts, retries, and fan-out are bounded.
+- **Shutdown**: drain, stop intake, let accepted work finish, and cancel only when the budget ends.
 - **Failures**: typed errors preserve `cause`; expected outcomes may use discriminated results; process-level uncaught failures terminate.
-- **Logging**: Pino JSON, injected into reusable code, redacted at construction, and emitted once at the acting boundary.
+- **Telemetry**: Pino JSON logs; OpenTelemetry traces and metrics over OTLP, started before the application loads.
 - **Persistence**: `pg` plus parameterized SQL and parsed rows; schema migration is an explicit deployment step.
-- **Frontend**: React function components and hooks; TanStack Query owns server state; accessibility is a merge gate.
+- **Frontend**: React function components and hooks; TanStack Query owns server state; the browser calls only its own origin; accessibility is a merge gate.
 - **Verification**: format, lint, types, tests, audit, and build run through `npm run verify`.
 
 ## Change Routing
@@ -83,6 +86,7 @@ Read this file first; use [maintainer-reference.md](maintainer-reference.md) for
 | Security-sensitive boundary | [operations/security.md](operations/security.md), [checklists/security-review.md](checklists/security-review.md) | validation, authz, secrets, release note | negative tests; audit; SSRF/injection review |
 | Audit logging | [operations/security.md](operations/security.md) (### Audit Logging) | event schema, sink access, retention | action emits tamper-resistant audit record |
 | PII, classification, retention, export, or deletion | [operations/data-handling.md](operations/data-handling.md) | schemas, redaction, jobs, access controls | deletion/retention proof; no telemetry leak |
+| Access token, role, tenant, or browser session | [operations/security.md](operations/security.md), [platform/security.md](../platform/security.md) | configuration, audit, deny tests | token, role and tenant tests; unsafe start exits |
 | CI, dependency automation, publishing, or release | [operations/ci-and-release.md](operations/ci-and-release.md) | lockfile, changelog, artifacts, rollback | clean checkout `npm run verify` |
 | New dependency or framework | [decisions/framework-selection.md](decisions/framework-selection.md), [recipes/bump-dependency.md](recipes/bump-dependency.md) | adapter, lockfile, security review | rationale and dependency diff |
 | ESLint, Prettier, or type-check policy | [quality/linting.md](quality/linting.md) | scripts, CI, suppressions | lint, format check, typecheck |
@@ -90,18 +94,19 @@ Read this file first; use [maintainer-reference.md](maintainer-reference.md) for
 | Architecture decision | [decisions/architecture-decision-records.md](decisions/architecture-decision-records.md) | new/superseded ADR and affected docs | accepted record before implementation |
 | CLI command or flag | [recipes/add-cli-command.md](recipes/add-cli-command.md) | config, help, exit codes | command tests, `--help`, smoke run |
 | Package/library version release | [recipes/release-library-version.md](recipes/release-library-version.md), [checklists/release.md](checklists/release.md) | exports, types, changelog, consumers | pack/install smoke and compatibility |
-| New repository scaffold | [checklists/new-project.md](checklists/new-project.md), [templates/README.md](templates/README.md), matching `reference/` exemplar | placeholders, ownership, CI | fresh clone `npm run verify` |
+| New repository scaffold | [checklists/new-project.md](checklists/new-project.md), [templates/README.md](templates/README.md) | placeholders, ownership, CI | gate, integration tests and running container |
 | Ownership transfer | [onboarding-and-handoff.md](onboarding-and-handoff.md), [checklists/handoff.md](checklists/handoff.md) | CODEOWNERS, access, runbooks, decisions | new owner verifies and deploys unaided |
 
 ## High-Value Boundaries
 
-- `src/index.ts` owns composition and process lifetime; it holds no business rules.
+- `src/main.ts` owns the process: configuration, telemetry start, signals and exit code.
+- `src/index.ts` owns composition and the shutdown order. Neither file holds a business rule.
 - `src/core/` owns domain behavior and ports; it imports no Fastify, React, Pino, `pg`, or environment state.
 - `src/api/` translates validated transport DTOs into core calls and maps outcomes to transport responses.
 - `src/db/` owns SQL, transaction helpers, row schemas, and persistence mapping.
 - `src/config/` owns environment parsing and exports a typed object created once at startup.
 - `src/telemetry/` owns logger and OpenTelemetry construction, not domain decisions.
-- `src/lib/http/` owns outbound fetch policy, timeouts, safe URL resolution, response parsing, and telemetry.
+- `src/lib/` owns adapters that are neither API nor database: outbound HTTP, token verification and lifecycle.
 - `src/testutil/` owns test-only builders and controlled fakes; production code never imports it.
 
 ## Proof Hints
@@ -129,9 +134,9 @@ Read this file first; use [maintainer-reference.md](maintainer-reference.md) for
 | lockfile honesty | clean-checkout `npm ci` | `package.json` and committed lockfile agree; install succeeds without rewriting |
 | formatting | `prettier --check .` | no diff |
 | lint correctness | `npm run lint` | ESLint passes without warnings and the [import check](templates/check-imports.mjs) accepts the module graph |
-| type safety | `tsc --noEmit` or project references/build type gate | zero diagnostics |
+| type safety | `npm run typecheck` | zero diagnostics |
 | tests | `npm test` | deterministic unit/component suites pass offline |
-| integration | explicit integration flag/script | real dependencies pass where available; CI runs the gated suite |
+| integration | `npm run test:integration` | the built process passes against real PostgreSQL; a required CI job |
 | supply chain | `npm audit` with repository threshold | no unaccepted blocking advisories |
 | build | backend `tsc` emit or frontend `vite build` | production artifact builds from a clean install |
 | canonical gate | `npm run verify` | format, lint, types, unit tests, audit and build pass after installation. Integration runs separately |

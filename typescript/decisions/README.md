@@ -8,6 +8,7 @@ This directory records binding architecture and dependency decisions for TypeScr
 - [framework-selection.md](framework-selection.md) defines the default stack, alternatives, and approval questions.
 - [0001-vitest-test-runner.md](0001-vitest-test-runner.md) records why Vitest replaced Jest.
 - [0002-typescript-7-side-by-side.md](0002-typescript-7-side-by-side.md) records why two compilers are installed, and when to remove one.
+- [0003-jose-access-tokens.md](0003-jose-access-tokens.md) records how services verify access tokens.
 
 ## Recording A Decision
 

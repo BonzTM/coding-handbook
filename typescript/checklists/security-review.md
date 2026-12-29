@@ -12,7 +12,8 @@ Apply the OWASP-aligned controls in [security](../operations/security.md) to the
 
 ## Identity And Browser
 
-- [ ] Authentication validates protocol-required issuer, audience, signature, time, algorithm, and key rotation.
+- [ ] Authentication passes every check in the [security contract](../../platform/security.md#user-and-service-tokens), and each check has a deny test.
+- [ ] The process refuses to start in an unsafe configuration.
 - [ ] Every resource action is authorized server-side with deny-by-default and tenant scope.
 - [ ] Horizontal, vertical, stale-privilege, bulk, and cross-tenant negative tests exist.
 - [ ] Cookie, CSRF, CORS, CSP, framing, MIME, referrer, and transport policy fit the deployed topology.

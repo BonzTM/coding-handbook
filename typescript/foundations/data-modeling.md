@@ -85,9 +85,9 @@ Readonly is shallow. Copy nested input before retaining it, and do not expose a 
 
 ### Identifiers And Money
 
-Treat identifiers as opaque strings after format validation; never infer authorization or chronology from an identifier unless that is its documented contract.
+The server creates identifiers with `randomUUIDv7()` from `node:crypto`. Treat them as opaque strings after validation; never infer authorization or chronology from an identifier unless that is its documented contract.
 
-Represent money as an integer minor-unit amount plus an ISO currency code, or use an approved decimal representation. Binary floating point is forbidden for exact monetary arithmetic. Define rounding at the business boundary.
+Represent money as an integer amount in the minor unit plus an ISO 4217 code. The [HTTP contract](../../platform/http-contract.md#json) defines the wire form. Never use floating point for money. Define rounding at the business boundary.
 
 ### State And Results
 

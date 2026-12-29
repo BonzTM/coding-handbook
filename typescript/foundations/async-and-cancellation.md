@@ -34,24 +34,7 @@ const signal = AbortSignal.any([requestSignal, timeout]);
 const response = await fetch(url, { signal });
 ```
 
-Keep composition inside the outbound adapter and check failure explicitly:
-
-```ts
-export async function fetchJson(
-  url: URL,
-  callerSignal: AbortSignal,
-  timeoutMs: number,
-): Promise<unknown> {
-  const signal = AbortSignal.any([
-    callerSignal,
-    AbortSignal.timeout(timeoutMs),
-  ]);
-  const response = await fetch(url, { signal });
-  if (!response.ok) throw new Error(`dependency returned ${response.status}`);
-  const body: unknown = await response.json();
-  return body;
-}
-```
+Keep the composition inside the outbound adapter. [fetch-json.ts](../reference/exampleservice/src/lib/http/fetch-json.ts) also bounds the response and refuses redirects.
 
 Do not layer independent timeouts that can exceed the top-level deadline. A timeout is an operational policy, not a magic constant hidden in an adapter. Record it in configuration, telemetry, and runbooks where operators need it.
 
@@ -88,7 +71,7 @@ const MAX_BATCH = 1_000;
 const MAX_WORKERS = 32;
 
 export async function runBounded(
-  tasks: ReadonlyArray<() => Promise<void>>,
+  tasks: readonly (() => Promise<void>)[],
   concurrency: number,
 ): Promise<void> {
   if (tasks.length > MAX_BATCH) throw new RangeError("batch too large");
@@ -117,69 +100,25 @@ Awaited work preserves typed failures and `cause`. Do not catch merely to log an
 
 Attach process-level handlers for `uncaughtException` and `unhandledRejection` only to record a last-resort fatal event, initiate best-effort bounded shutdown where safe, and terminate. Continuing after an unknown process-level failure is forbidden.
 
-The final handler owns its shutdown promise and always terminates:
-
-```ts
-process.once("unhandledRejection", (reason: unknown) => {
-  logger.fatal({ err: reason }, "unhandled promise rejection");
-  lifetime.abort(reason);
-  void shutdown().then(
-    () => process.exit(1),
-    () => process.exit(1),
-  );
-});
-```
+See [main.ts](../reference/exampleservice/src/main.ts) for the handlers.
 
 ### Graceful Shutdown And Drain
 
-The composition root owns shutdown. On `SIGTERM` or `SIGINT`:
+The [operations contract](../../platform/operations.md#deadlines) owns the order and the budgets. The composition root implements them:
 
-1. mark readiness false so new traffic stops arriving;
-2. stop accepting new HTTP requests, messages, and scheduled work;
-3. abort the process-lifetime signal;
-4. allow in-flight work to settle within a fixed drain deadline;
-5. close consumers, servers, database pools, workers, and telemetry exporters;
-6. exit zero for a clean signal-driven stop, nonzero for fatal startup or runtime failure.
+1. Turn readiness off. Continue to accept requests for the drain delay.
+2. Stop the listener, the consumers and the schedulers.
+3. Wait for accepted work. **Do not abort its signal yet.**
+4. When the in-flight budget ends, abort what remains.
+5. Close pools and clients. Flush telemetry last.
 
-Signal handling is idempotent. A second signal may shorten the wait, but cleanup still must not run concurrently twice. Shutdown never waits forever; when the drain deadline expires, record remaining work without sensitive payloads and terminate.
+WARNING: A shutdown that aborts first turns each deploy into failed requests. It can also report a failure for a write that committed.
 
-Queue consumers stop fetching before they wait for current handlers. A message is acknowledged only after the durable effect required by its contract. Work interrupted before that point remains eligible for redelivery.
-
-HTTP shutdown rejects or stops new connections and permits in-flight requests only within the deadline. Coordinate server keep-alive behavior with the orchestrator's termination grace period.
-
-Track owned work and race its settlement against the process deadline:
-
-```ts
-const lifetime = new AbortController();
-const inFlight = new Set<Promise<void>>();
-
-export function track(task: Promise<void>): Promise<void> {
-  inFlight.add(task);
-  return task.finally(() => {
-    inFlight.delete(task);
-  });
-}
-
-async function shutdown(): Promise<void> {
-  lifetime.abort(new Error("process stopping"));
-  const drain = Promise.allSettled([...inFlight]);
-  let timer: NodeJS.Timeout | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("drain deadline exceeded")), 10_000);
-  });
-  try {
-    await Promise.race([drain, deadline]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-}
-
-process.once("SIGTERM", () => {
-  void shutdown().then(() => process.exit(0), () => process.exit(1));
-});
-```
-
-Production composition stops intake and closes resources around this drain. Callers await `track(task)` so task rejection remains observed.
+- Use one signal for the process lifetime and another for accepted work. They end at different times.
+- Copy [shutdown.ts](../reference/exampleservice/src/lib/lifecycle/shutdown.ts). It takes the steps as functions, so fake timers can test it.
+- A second stop call returns the first promise.
+- A fatal error skips the drain delay, because the process state is unknown.
+- When a resource does not close in time, exit with a nonzero code.
 
 ### Event-Loop Discipline
 
@@ -221,7 +160,7 @@ Test pre-aborted signals, abort during work, timeout, sibling failure, partial c
 - Real sleeps in tests or production polling without a fixed bound and backoff.
 - Synchronous CPU or filesystem work on request and consumer paths.
 - Process handlers that log an unhandled failure and continue serving.
-- Shutdown that closes the database before in-flight handlers finish.
+- Shutdown that aborts accepted work before its budget ends, or closes the database before that work finishes.
 - Worker threads used for ordinary I/O or without a bounded job queue.
 
 ## Verification And Proof

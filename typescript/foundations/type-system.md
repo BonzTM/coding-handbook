@@ -80,7 +80,6 @@ declare const widgetIdBrand: unique symbol;
 export type WidgetId = string & { readonly [widgetIdBrand]: true };
 
 const widgetIdSchema = z
-  .string()
   .uuid()
   .transform((value): WidgetId => value as WidgetId);
 

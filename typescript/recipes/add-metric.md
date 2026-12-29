@@ -4,7 +4,7 @@ Use this when a product or operational question needs a metric.
 
 ## Files To Touch
 
-- `src/telemetry/metrics.ts` or the owning instrumentation module
+- `src/telemetry/instruments.ts`
 - the acting boundary that records the measurement
 - unit and exporter smoke tests
 - dashboard, alert, SLO, and runbook when the metric supports them
@@ -12,9 +12,9 @@ Use this when a product or operational question needs a metric.
 
 ## Steps
 
-1. Write the question, owner, unit, instrument kind, and expected action first.
+1. Check that an automatic HTTP or `pg` metric does not already answer the question. Write the question, owner, unit, instrument kind, and expected action first.
 2. Choose a counter for events, histogram for distributions, or observable gauge for current state.
-3. Name the metric and unit consistently with existing telemetry conventions.
+3. Look for a name in the OpenTelemetry semantic conventions first. Otherwise follow the [operations contract](../../platform/operations.md#metrics).
 4. Define a closed attribute vocabulary such as operation, route template, result, or status class.
 5. Reject raw paths, IDs, URLs, SQL, cache keys, messages, tenants, and error strings as attributes.
 6. Record at the boundary that owns the completed outcome.
@@ -39,7 +39,7 @@ npm run verify
 
 ## Proof
 
-- A recording exporter test asserts name, kind, unit, value, and attributes.
+- A test with `InMemoryMetricExporter` asserts name, unit and attributes. See [consumer.test.ts](../reference/exampleworker/src/messaging/consumer.test.ts).
 - Cardinality review enumerates every possible attribute value or bound.
 - Failure-path tests prove one final outcome per logical operation.
 - OTLP smoke exports the metric and shutdown flushes within deadline.

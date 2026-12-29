@@ -8,17 +8,18 @@ Make contracts explicit, validate both sides, and prefer additive evolution with
 
 ### Contract Sources
 
-Publish the controlling artifact for each boundary: OpenAPI or JSON Schema for HTTP, a versioned schema for events, package exports and declarations for libraries, and migrations plus row parsing for persistence.
+Publish the controlling artifact for each boundary: `api/openapi.yaml` for HTTP, a JSON Schema for each event type, package exports and declarations for libraries, and migrations for persistence. In a suite, the contracts live in one folder. See [suite.md](../../platform/suite.md#repository).
 
 Generated artifacts are committed or reproduced deterministically in CI. Generated TypeScript types never replace runtime validation at a trust boundary.
 
 ### Compatibility Rules
 
-- Adding an optional response or event field is normally backward compatible when readers ignore allowed unknown fields.
-- Adding a required request field, removing or renaming a field, narrowing accepted values, or changing meaning is breaking.
+The [HTTP contract](../../platform/http-contract.md#versions-and-compatibility) and the [event contract](../../platform/events.md#evolution) say what is compatible. In addition:
+
+- Narrowing accepted values or changing a meaning is breaking.
 - Changing nullability, omission rules, units, precision, ordering, or error semantics is a contract change.
 - Enum expansion is breaking for consumers that exhaustively reject unknown values; document an unknown-value strategy.
-- HTTP status and problem `type` values are part of the public contract.
+- The HTTP status and the problem `code` are part of the public contract.
 
 Assess both directions during rolling deployment: old producer/new consumer and new producer/old consumer. Internal APIs still cross version boundaries during rollout and rollback.
 

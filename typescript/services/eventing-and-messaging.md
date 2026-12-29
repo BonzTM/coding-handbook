@@ -1,71 +1,53 @@
 # Eventing And Messaging
 
-Producer, consumer, delivery, replay, and schema rules for reliable asynchronous integration.
+How to publish and consume events that meet the [event contract](../../platform/events.md).
 
 ## Default Approach
 
-Assume at-least-once delivery, validate every message, and make effects idempotent.
+The platform contract owns the envelope, names, delivery order, retry limits, dead-letter classes and the default broker. This page owns the TypeScript implementation. [exampleworker](../reference/exampleworker/) is the worked example. Its stores are in memory, so replace them before you deploy.
 
-### Event Contracts
+### Envelope
 
-An event records a completed fact in past tense. Commands request an action and use a distinct contract. Each envelope includes stable event ID, type, schema version, occurred-at UTC instant, producer identity, trace context, and payload.
+- Parse with `z.object`. It drops unknown members, so an added attribute is safe. Never use `z.strictObject` for an event.
+- Check the byte size before `JSON.parse`.
+- Map the envelope and payload to a domain event. Core code never sees CloudEvents names.
 
-Parse envelope and payload with Zod before domain use. Define maximum message size and unknown-version behavior. Never trust broker metadata or generic TypeScript parameters as runtime validation.
+### Publish
 
-Evolve schemas additively and test old/new producer-consumer combinations. An incompatible meaning gets a new event type or version and a migration/replay plan.
+- Write the outbox row in the transaction of the state change.
+- The relay claims rows with `FOR UPDATE SKIP LOCKED` and a lease. A crashed relay loses its claim when the lease ends.
+- Publish first, then mark the row as sent. A crash between the two causes a duplicate, which the inbox removes.
 
-### Producer Reliability
+### Consume
 
-Publishing after a database commit can lose an event; publishing before it can announce a rolled-back fact. Use a transactional outbox when an event must correspond to PostgreSQL state.
+Copy [consumer.ts](../reference/exampleworker/src/messaging/consumer.ts) and the files beside it.
 
-Write domain change and outbox record in one transaction. A bounded publisher claims pending rows, publishes with a stable message ID, and marks success. Duplicate publish remains possible, so consumers stay idempotent.
+- Give the consumer two signals. One stops intake. The other cancels attempts, and only after the in-flight budget ends.
+- Race each attempt against its time limit. A handler that ignores its signal must not hold a slot forever.
+- Count an attempt in the database before the work. After a failure, check the database once. Then decide between an outage and a failed message.
+- Treat only a domain rejection as permanent. Retry every other error.
+- In an outage, end the subscription, return the messages, and turn readiness off. Take the counts back after the recovery.
+- Run the events of one subject one after another. [lanes.ts](../reference/exampleworker/src/messaging/lanes.ts) does this inside one process. More replicas need a partition by subject in the broker.
+- Compare the entity `version` with the stored one. Ignore an event that is not newer.
 
-Direct publish is acceptable only when loss and inconsistency are explicitly tolerable. Do not hide reliability semantics behind a generic broker abstraction.
+### Telemetry
 
-### Consumer Ownership
-
-Limit concurrent handlers and prefetched messages. Bound each batch and retry budget. Keep healthy subscriptions and outbox polling alive until shutdown or a terminal failure. Never treat a lifetime delivery count as an error. Pass a process-lifetime `AbortSignal`; on shutdown stop intake, drain owned handlers within the deadline, then close the broker client.
-
-Acknowledge only after the required durable effect completes. Classify validation, authorization, permanent business, transient dependency, and cancellation failures. Retry only transient failures with bounded exponential backoff and jitter.
-
-### Idempotency And Inbox
-
-Use event ID plus consumer identity as the deduplication key. When the consumer writes PostgreSQL, record inbox receipt and business effect in one transaction. A duplicate returns the previously completed outcome without repeating the effect.
-
-Define retention long enough for broker redelivery and operational replay. Key expiry is a delivery contract, not arbitrary cache cleanup.
-
-### Ordering, DLQ, And Replay
-
-Do not assume global ordering. If per-key ordering matters, define the partition key and behavior when a predecessor is delayed or dead-lettered.
-
-After bounded retries, route poison messages to a DLQ with failure classification and safe metadata. DLQ is not disposal: define alert, owner, inspection, repair, replay, and age objectives.
-
-Replay uses the original stable event ID, preserves or records original occurrence time, is rate-limited, and cannot bypass current schema validation or authorization policy. Prove reprocessing is idempotent before a bulk replay.
-
-### Observability
-
-Propagate trace context without treating it as trusted authorization state. Record low-cardinality event type, consumer, result, attempt bucket, and latency. Message IDs belong in logs and traces, not metric attributes.
-
-Measure queue lag, oldest age, retry/DLQ rate, handler latency, and outbox backlog. Alerts are symptom-based and route to an actionable runbook.
+- Start a consumer span for each attempt. Continue the trace from the `traceparent` attribute.
+- Record `messaging.process.duration`, a counter with the outcome, and the age of the oldest message. Outcomes are a closed set, and they include retries, outages and each dead-letter class.
 
 ## Common Mistakes And Forbidden Patterns
 
-- Claiming exactly-once delivery from broker settings alone.
-- Acknowledging before the durable effect completes.
-- Unbounded consumer concurrency, prefetch, retry, or replay.
-- Event payloads used as mutable database snapshots without compatibility rules.
-- Publishing separately from the transaction when loss is unacceptable.
-- Retrying validation and permanent business failures forever.
-- DLQ without owner, alert, repair, and replay procedure.
-- Message IDs as metric attributes.
+- A strict event parser.
+- An inbox row in a different transaction from the effect.
+- An acknowledgement after a failed dead-letter write.
+- An unknown error that goes to the dead-letter store on the first attempt.
+- A total delivery limit that stops a healthy consumer.
+- An event ID or tenant as a metric attribute.
 
 ## Verification And Proof
 
-- Contract fixtures prove current and supported older message versions.
-- Duplicate and concurrent duplicate tests produce one durable effect.
-- Outbox tests cover crash before publish, duplicate publish, claim expiry, and backlog recovery.
-- Consumer tests cover success, transient retry, retry exhaustion, poison message, abort, and drain.
-- Broker integration proves acknowledgement, redelivery, partitioning, and DLQ behavior.
-- Replay of a representative batch is bounded, observable, and idempotent.
+- Run the tests that the [event contract](../../platform/events.md#verification-and-proof) lists. Use fake timers for the waits.
+- Prove the concurrency maximum with a controlled promise.
+- Test the real broker adapter against a real broker in the integration suite.
 
-Related: [../foundations/contracts-and-compatibility.md](../foundations/contracts-and-compatibility.md), [database.md](database.md), and [../operations/resilience.md](../operations/resilience.md).
+Related: [database](database.md), [resilience](../operations/resilience.md), and [contracts](../foundations/contracts-and-compatibility.md).

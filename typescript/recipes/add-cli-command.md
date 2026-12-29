@@ -6,7 +6,7 @@ Use this when adding a command, subcommand, option, or flag.
 
 - `src/cli/<name>.ts` adapter and parser
 - focused core use case under `src/core/`
-- `src/index.ts` or CLI composition root
+- `src/main.ts` for argv, signals and the exit code
 - config schema, help text, README, and shell examples
 - command tests and process smoke tests
 
@@ -24,7 +24,7 @@ Use this when adding a command, subcommand, option, or flag.
 
 ```bash
 npm test -- src/cli/<name>.test.ts
-node dist/index.js <name> --help
+node dist/main.js <name> --help
 npm run verify
 ```
 

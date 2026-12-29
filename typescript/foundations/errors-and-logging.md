@@ -44,71 +44,30 @@ Codes are closed, machine-readable vocabulary. Messages remain safe summaries an
 
 ### Boundary Mapping
 
-Transport adapters map internal failures into RFC 9457 problem details. Publish stable `type`, `title`, `status`, and safe extensions. Do not expose stack traces, SQL, dependency URLs containing credentials, schema internals, or raw rejected input.
+The [HTTP contract](../../platform/http-contract.md#errors) owns the error body, the codes and the status of each condition.
 
-Map cancellation separately from timeout. Map dependency failures conservatively; do not convert every exception to a client-visible 400 or every missing row to a server error.
+- Keep one table from code to status and title. `satisfies Record<ErrorCode, Definition>` makes the compiler reject a missing entry.
+- Core code throws an `AppError` with a code. It never names an HTTP status.
+- Keep cancellation, deadline and dependency failure apart. Each has its own code.
+- An unknown error becomes a generic 500. Log it once.
 
-Keep mapping exhaustive and transport-owned:
-
-```ts
-type Problem = Readonly<{
-  type: string;
-  title: string;
-  status: number;
-}>;
-
-const problems = {
-  widget_not_found: { type: "/problems/not-found", title: "Not found", status: 404 },
-  widget_conflict: { type: "/problems/conflict", title: "Conflict", status: 409 },
-  dependency_failed: { type: "/problems/unavailable", title: "Unavailable", status: 503 },
-} as const satisfies Readonly<Record<ErrorCode, Problem>>;
-
-export function toProblem(error: AppError): Problem {
-  return problems[error.code];
-}
-```
-
-Unknown errors map to a separate generic 500 at the final handler; they do not enter this expected-error table.
+See [problems.ts](../reference/exampleservice/src/api/problems.ts).
 
 ### Pino Logging
 
-Use Pino JSON and child loggers with stable bindings: service, version, environment, request or trace context, component, and operation. Pass a narrow injected logger to reusable modules; core decisions do not depend on Pino.
+Copy [logger.ts](../reference/exampleservice/src/telemetry/logger.ts). It writes the fields that the [operations contract](../../platform/operations.md#logs) defines. [Observability](../operations/observability.md) explains the wiring.
 
-Configure redaction at logger construction for authorization, cookies, tokens, passwords, connection strings, and known sensitive fields. Redaction is defense in depth; callers still must not log entire requests, config, rows, or payloads.
-
-Construct redaction once and inject an operation-scoped child logger into the adapter:
-
-```ts
-import pino, { type Logger } from "pino";
-
-export const rootLogger = pino({
-  level: "info",
-  redact: {
-    paths: [
-      "req.headers.authorization",
-      "req.headers.cookie",
-      "config.databaseUrl",
-      "*.password",
-      "*.token",
-    ],
-    censor: "[REDACTED]",
-  },
-});
-
-export function widgetLogger(logger: Logger, requestId: string): Logger {
-  return logger.child({ component: "widget", requestId });
-}
-```
-
-Core modules accept no Pino type. An adapter may accept `Logger`; a reusable cross-framework module accepts a smaller repository-owned interface.
+- Configure redaction when you create the logger. It is a second defense. Do not log requests, configuration or rows in the first place.
+- Core code accepts no Pino type. An adapter may accept `Logger`.
+- Log `errorFields(error)`, not the error object.
 
 ### Log Once And Act
 
 Log at the boundary that retries, translates, drops, or terminates. Lower layers return or throw with context and `cause`. Do not log and rethrow at every layer.
 
-Choose levels by operator action: debug for bounded diagnostics, info for lifecycle and material business milestones, warn for handled degradation, error for failed operations, fatal immediately before process termination.
+Choose levels by operator action: debug for bounded diagnostics, info for lifecycle and material business milestones, warn for handled degradation, and error for failed operations.
 
-Use stable event names and structured fields. Message templates are readable summaries, not the query interface. IDs may go in logs and traces; do not create high-cardinality metric attributes from them.
+Use a fixed message and structured fields. IDs may go in logs and traces; do not create high-cardinality metric attributes from them.
 
 ### Process Failures
 

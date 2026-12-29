@@ -63,7 +63,7 @@ export function useOnlineStatus(): boolean {
 
 ### Routing
 
-Use React Router with route-level loading/error boundaries and lazy imports at meaningful page boundaries. Deep links must work without prior client navigation. Authentication guards do not replace server authorization.
+Use React Router with route-level loading/error boundaries and lazy imports at meaningful page boundaries. Deep links must work without prior client navigation. Keep page routes and API routes apart: the API lives below `/api/`, and every other path returns the application. Authentication guards do not replace server authorization.
 
 Define not-found and forbidden behavior explicitly. Preserve accessible focus and page-title updates after navigation. Avoid navigation side effects during render.
 
@@ -71,7 +71,7 @@ Define not-found and forbidden behavior explicitly. Preserve accessible focus an
 
 Use native form semantics first. Parse user input with Zod at the form boundary, show errors beside associated controls, move focus to a useful summary or first invalid control, and preserve user input after rejection.
 
-Disable duplicate submission only as UX; backend idempotency owns correctness. Show pending state without removing context, and surface safe server problem details.
+Disable duplicate submission only as UX; the idempotency key owns correctness. Show pending state without removing context, and surface safe server problem details.
 
 ### Accessibility
 
@@ -147,6 +147,7 @@ Avoid unsafe HTML. If product requirements demand it, sanitize through one revie
 - Route tests cover navigation, deep links, not-found, forbidden, lazy loading, and error boundaries.
 - Form tests cover client validation, server rejection, focus, resubmission, and duplicate clicks.
 - `eslint-plugin-react-hooks` and `eslint-plugin-jsx-a11y` pass with no warnings.
+- A test requests a page address from a real Vite server and gets HTML. A memory router cannot prove this.
 - Vite production build loads under the deployment base path and contains no secrets.
 
 Related: [frontend-data-and-state.md](frontend-data-and-state.md), [../quality/testing.md](../quality/testing.md), and [../operations/deployment.md](../operations/deployment.md).

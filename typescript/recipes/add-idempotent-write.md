@@ -1,46 +1,42 @@
 # Recipe: Add Idempotent Write
 
-Use this when clients may retry a state-changing HTTP request.
+Use this for a `POST` that creates something or starts work. The [HTTP contract](../../platform/http-contract.md#idempotent-writes) owns the rules.
 
 ## Files To Touch
 
-- request and response schemas under `src/api/`
-- core write use case and idempotency contract
-- `src/db/` dedupe store, SQL, row schema, and migration
-- transport and PostgreSQL integration tests
-- metrics, retention config, and API documentation
+- the header and body schemas under `src/api/`
+- the use case and repository port under `src/core/`
+- [idempotency.ts](../reference/exampleservice/src/db/idempotency.ts), copied to `src/db/`, and a migration for its table
+- integration tests, the purge task in `src/index.ts`, and `api/openapi.yaml`
 
 ## Steps
 
-1. Define key syntax, scope, retention, request fingerprint, replayed response, and conflict behavior.
-2. Parse and bound the `Idempotency-Key`; never log or metric-label the raw key.
-3. Hash a canonical request representation when key reuse with different input must conflict.
-4. Atomically reserve or complete the key with the durable business effect.
-5. Store the stable response status and body needed for contractually identical replay.
-6. Define concurrent in-progress behavior: bounded wait, conflict, or retry guidance.
-7. Recover expired claims safely and keep retention longer than supported client retry windows.
-8. Emit bounded first/replay/conflict/in-progress outcome metrics.
-9. Document which operations are idempotent and how clients retry.
+1. Validate the `Idempotency-Key` header with a schema.
+2. Hash the parsed body. Two requests with the same key and different hashes are a conflict.
+3. Begin a transaction. Take the advisory lock on tenant, subject, operation and key.
+4. If the lock is taken, answer 409 with `Retry-After`.
+5. Read the stored record. If it exists and is not expired, return its status and body with `Idempotency-Replayed: true`.
+6. Do the write. Build the response from the result. Store the status and body in the same transaction.
+7. Check the caller's signal, then commit.
+8. Write the audit event only for a new result, not for a replay.
+9. Delete expired records in batches with a background task.
 
 ```bash
+npm test -- src/api
 npm run test:integration
-npm test -- src/api/<feature>-route.test.ts
 npm run verify
 ```
 
 ## Invariants To Preserve
 
-- Duplicate and concurrent duplicate requests produce one durable effect.
-- The dedupe record and business effect share one consistency boundary.
-- Key reuse with a different canonical request cannot replay unrelated success.
-- Authorization is re-evaluated according to the documented replay policy.
-- Retention cleanup is bounded and cannot race active claims incorrectly.
-- Raw keys and request bodies remain absent from telemetry.
+- The lock, the write and the stored response share one transaction.
+- Only a 2xx response is stored. After any other result, the same key works again.
+- The stored body comes back byte for byte, even after the resource changed or was deleted.
+- One caller never receives the response of another caller.
+- The key and the body stay out of logs and metrics.
 
 ## Proof
 
-- Real PostgreSQL tests cover first request, sequential replay, and concurrent duplicate.
-- Tests cover key conflict, expired claim, failed effect, cancellation, and cleanup.
-- Replay matches the documented status, headers, and body contract.
-- Metrics distinguish outcomes without high-cardinality values.
+- PostgreSQL tests cover the first request, a replay, a concurrent duplicate, a reused key, a failed write, a cancelled request and an expired record.
+- An HTTP test replays after an update and after a delete.
 - `npm run verify` is green.

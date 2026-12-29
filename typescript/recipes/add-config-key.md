@@ -4,7 +4,7 @@ Use this when a service or frontend adds one configuration value.
 
 ## Files To Touch
 
-- `src/config/schema.ts` and config tests
+- `src/config/index.ts` and its test
 - `src/index.ts` composition or the adapter receiving a narrow slice
 - `.env.example`
 - deployment values and secret references
@@ -12,7 +12,7 @@ Use this when a service or frontend adds one configuration value.
 
 ## Steps
 
-1. Name the key, owner, source, safe default, sensitivity, unit, and bounds.
+1. Look for a shared name in the [operations contract](../../platform/operations.md#configuration-names). Otherwise name the key, owner, source, safe default, sensitivity, unit, and bounds.
 2. Add it to the Zod startup schema; parse strings explicitly.
 3. Select the owned environment name before `z.strictObject` parsing.
 4. Expose the result as readonly and inject only the slice a consumer needs.
@@ -30,7 +30,7 @@ npm run verify
 
 ## Invariants To Preserve
 
-- Only `src/config/` reads `process.env`.
+- Only `src/config/` reads the environment.
 - Parsing completes before listeners, workers, pools, or clients start.
 - Errors name invalid keys but never reveal secret values.
 - Boolean and numeric strings are parsed, not coerced by truthiness.

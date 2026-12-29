@@ -28,13 +28,13 @@ React follows the same ownership principle. Routes translate navigation, compone
 
 | Path | Owns | Must not own |
 |---|---|---|
-| `src/main.ts` | fatal startup, signals, exit | business rules, SQL, request mapping |
-| `src/index.ts` | composition, readiness, lifecycle | domain decisions |
+| `src/main.ts` | configuration, telemetry start, signals, exit | business rules, SQL, request mapping |
+| `src/index.ts` | composition, readiness, shutdown order | domain decisions |
 | `src/config/` | environment selection and Zod parsing | ambient mutable config |
 | `src/core/` | domain values, use cases, consumer-owned ports | Fastify, React, Pino, `pg`, env reads |
 | `src/api/` | transport schemas, auth enforcement, problem mapping | SQL and business decisions |
 | `src/db/` | SQL, transactions, row schemas, persistence mapping | transport DTOs |
-| `src/lib/http/` | URL policy, fetch, timeout, response parsing | domain decisions |
+| `src/lib/` | outbound HTTP, token verification, lifecycle | domain decisions |
 | `src/telemetry/` | Pino and OpenTelemetry construction | sensitive payloads, domain policy |
 | `src/testutil/` | controlled fakes and valid builders | production imports |
 | `src/app/` | frontend composition | feature internals |
@@ -47,22 +47,13 @@ The [import checker](templates/check-imports.mjs) runs with ESLint in `npm run l
 
 Startup follows one direction:
 
-1. read and parse configuration before side effects;
-2. construct redacted Pino and telemetry providers;
-3. create bounded pools, clients, brokers, and adapters;
-4. compose core use cases with those adapters;
-5. register Fastify plugins/routes or worker handlers;
-6. initialize required dependencies and migrations only through the explicit deploy job;
-7. mark readiness true and accept work.
+1. parse the configuration, and exit when it is unsafe;
+2. create the logger and start telemetry;
+3. load the application module, so that telemetry can patch its dependencies;
+4. create pools, clients and adapters, then the use cases, then the routes or handlers;
+5. listen, then turn readiness on. Readiness also needs the database and the first signing keys.
 
-Shutdown reverses ownership:
-
-1. mark readiness false;
-2. stop HTTP, broker, scheduler, and queue intake;
-3. abort the process-lifetime signal;
-4. drain owned work within a fixed deadline;
-5. close servers, consumers, pools, workers, and exporters;
-6. exit zero for a clean signal or nonzero for fatal failure.
+Shutdown follows [async and cancellation](foundations/async-and-cancellation.md#graceful-shutdown-and-drain). Migrations run in their own job before the rollout.
 
 Every promise is awaited, returned, or supervised by a lifecycle object that observes rejection. Bound each queue, batch, page traversal, retry and wait. Supervise service loops until cancellation or terminal failure. Keep lifetime delivery counts out of shutdown decisions. No work starts merely because a module was imported.
 
@@ -103,6 +94,10 @@ The narrowest meaningful test runs first. Broader proof follows the blast radius
 | `ERR_MODULE_NOT_FOUND` only from `dist/` | NodeNext relative import omitted runtime `.js` extension or points at a source-only alias | inspect emitted import; author the TypeScript relative specifier with `.js`; run built-artifact smoke |
 | tests pass but the emitted app fails | Vite resolved an import that Node rejects | build and run `node dist/main.js`; fix NodeNext path/package exports |
 | a value import disappears at runtime | it was type-only under `verbatimModuleSyntax`, or a type import was used for a runtime side effect | separate `import type`; import runtime initialization explicitly and test it |
+| POST handlers are cancelled at random | the code uses Fastify's `request.signal` | use the signal in [HTTP services](services/http-services.md#cancellation-and-deadline) |
+| the service exits when the database restarts | the pool has no `error` listener | add it; see [database](services/database.md#connection-ownership) |
+| metrics have no `http.route` | `@fastify/otel` was registered after the routes, or not awaited | register it first and await it |
+| spans are missing | the application was imported before the SDK started | load it with a dynamic import |
 | CommonJS dependency has no expected named export | Node ESM/CJS interop shape differs from its declarations or bundler behavior | inspect the package's documented exports; isolate a default/namespace import in one adapter |
 | ESLint says a file is outside the project service | the file is not included by the relevant tsconfig | include it deliberately or add a non-type-checked config-file override |
 | tests hang after completion | server, pool, container, timer, MSW server, or worker was not closed | find the owner; close in `finally`/teardown; diagnose with open-handle reporting |

@@ -15,8 +15,8 @@ Use this when a backend calls an external HTTP service.
 1. Define the port from the consuming use case, not from the vendor SDK.
 2. Parse and allowlist the configured origin; reject credentials and unsafe schemes.
 3. Resolve owned relative paths against that origin; never accept an arbitrary request URL.
-4. Compose caller cancellation with `AbortSignal.timeout` and preserve abort classification.
-5. Bound redirects, response bytes, content type, retries, attempts, and concurrency.
+4. Start from [fetch-json.ts](../reference/exampleservice/src/lib/http/fetch-json.ts). It joins the caller's signal with a time limit, bounds the bytes and refuses redirects.
+5. Take the attempt count and time limits from the [deadlines](../../platform/operations.md#deadlines). For another service, get a token with the client credentials grant.
 6. Validate every success and problem body from `unknown` with Zod.
 7. Retry only classified transient failures when the operation is safe to repeat.
 8. Emit one boundary log and bounded route/dependency/result telemetry.

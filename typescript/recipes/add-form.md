@@ -21,7 +21,7 @@ Reference implementation: [examplefrontend](../reference/examplefrontend/).
 5. Move focus to the summary or first invalid control after rejection.
 6. Preserve input after client or server failure.
 7. Use a TanStack Query mutation; invalidate only affected query keys.
-8. Disable duplicate clicks for UX and use backend idempotency for correctness.
+8. Create one idempotency key for each set of values. Keep it until the request succeeds. Disable the button only for UX.
 9. Add MSW tests for accepted, rejected, malformed, aborted, and network outcomes.
 
 ```bash

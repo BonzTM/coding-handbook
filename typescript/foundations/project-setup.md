@@ -26,9 +26,10 @@ src/
   config/     # environment parsing
   core/       # domain rules and ports
   db/         # PostgreSQL adapter
-  lib/        # owned infrastructure adapters
+  lib/        # adapters for outbound HTTP, tokens and lifecycle
   telemetry/  # logger and OpenTelemetry construction
-  index.ts    # composition and process lifetime
+  main.ts     # process: configuration, telemetry, signals
+  index.ts    # composition and shutdown order
 ```
 
 React applications use `src/app`, `src/components`, `src/features`, `src/routes`, and `src/lib`; keep feature code together until a proven shared seam exists. Tests live beside their subject or under a clearly scoped integration directory.
@@ -39,35 +40,13 @@ Enable `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noIm
 
 Backends use `module` and `moduleResolution` set to `NodeNext`. Frontends use bundler resolution and Vite-owned emit. `tsc --noEmit` remains the type gate for every shape.
 
-Copy [tsconfig.json](../templates/tsconfig.json) for a backend or [tsconfig.frontend.json](../templates/tsconfig.frontend.json) for React. Set `types` explicitly: the compiler no longer includes every `@types` package by default. A backend build uses [tsconfig.build.json](../templates/tsconfig.build.json), which excludes tests from `dist/`.
+Copy [tsconfig.json](../templates/tsconfig.json) for a backend or [the frontend tsconfig](../reference/examplefrontend/tsconfig.json) for React. Set `types` explicitly: the compiler no longer includes every `@types` package by default. A backend build uses [tsconfig.build.json](../templates/tsconfig.build.json), which excludes tests from `dist/`.
 
 ### Scripts And Artifacts
 
-Provide `format`, `format:check`, `lint`, `typecheck`, `test`, `audit`, `build`, and `verify` scripts. `npm run verify` is canonical; a Makefile may expose only `verify: ; npm run verify`.
+Copy the scripts from [package.json.txt](../templates/package.json.txt). `npm run verify` is canonical. The Makefile only forwards to it.
 
-Keep the package anatomy explicit and the gate readable:
-
-```jsonc
-{
-  "name": "example-service",
-  "private": true,
-  "type": "module",
-  "engines": { "node": "26.x" },
-  "scripts": {
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
-    "lint": "eslint . --max-warnings 0 && node check-imports.mjs",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "test:integration": "vitest run --config vitest.integration.config.mjs",
-    "audit": "npm audit --audit-level=high",
-    "build": "tsc --project tsconfig.build.json",
-    "verify": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run audit && npm run build"
-  }
-}
-```
-
-CI runs `npm ci` before this chain. Do not place `npm ci` inside a script executed from the installed dependency tree.
+Run `npm ci` before the gate. Do not put `npm ci` inside a script that runs from the installed tree.
 
 Emit backend JavaScript and source maps into `dist/`. Never execute source TypeScript as the production artifact. Exclude `dist`, coverage, local environment files, and editor state from version control.
 

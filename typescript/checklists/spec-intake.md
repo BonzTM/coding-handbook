@@ -13,7 +13,7 @@ Resolve these decisions before implementation. Link every answer to the spec, is
 ## Trust And Data
 
 - [ ] Every input boundary, maximum size/count, and Zod parsing owner is listed.
-- [ ] Authentication source and server-side authorization rules are explicit.
+- [ ] The identity provider, issuer, audience and roles are named. Browser applications name their backend-for-frontend.
 - [ ] Tenant isolation and horizontal/vertical privilege cases are specified.
 - [ ] Data classification, residency, retention, deletion, and audit requirements are stated.
 - [ ] Secrets, rotation owner, and frontend-public configuration are distinguished.

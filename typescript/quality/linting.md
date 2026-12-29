@@ -8,57 +8,7 @@ Use ESLint flat config for correctness and Prettier for formatting; both fail CI
 
 ### Blessed Flat Configuration
 
-Build `eslint.config.mjs` with typescript-eslint flat config. Apply `tseslint.configs.strictTypeChecked` and `tseslint.configs.stylisticTypeChecked` to TypeScript source:
-
-```js
-import eslint from "@eslint/js";
-import eslintConfigPrettier from "eslint-config-prettier";
-import jsxA11y from "eslint-plugin-jsx-a11y";
-import reactHooks from "eslint-plugin-react-hooks";
-import globals from "globals";
-import tseslint from "typescript-eslint";
-
-export default tseslint.config(
-  { ignores: ["dist/**", "coverage/**", "node_modules/**"] },
-  eslint.configs.recommended,
-  {
-    files: ["**/*.{ts,tsx}"],
-    extends: [
-      ...tseslint.configs.strictTypeChecked,
-      ...tseslint.configs.stylisticTypeChecked,
-    ],
-    languageOptions: {
-      parserOptions: {
-        projectService: true,
-        tsconfigRootDir: import.meta.dirname,
-      },
-    },
-    rules: {
-      "@typescript-eslint/no-floating-promises": "error",
-      "@typescript-eslint/no-misused-promises": "error",
-      "@typescript-eslint/switch-exhaustiveness-check": "error",
-      "@typescript-eslint/consistent-type-imports": "error",
-      "@typescript-eslint/no-explicit-any": "error",
-      "@typescript-eslint/no-non-null-assertion": "error",
-    },
-  },
-  {
-    files: ["src/**/*.{ts,tsx}"],
-    languageOptions: { globals: globals.browser },
-    plugins: {
-      "react-hooks": reactHooks,
-      "jsx-a11y": jsxA11y,
-    },
-    rules: {
-      ...reactHooks.configs.flat.recommended.rules,
-      ...jsxA11y.flatConfigs.recommended.rules,
-    },
-  },
-  eslintConfigPrettier,
-);
-```
-
-Backend-only repositories omit the frontend block and browser globals. Mixed repositories narrow its `files` glob to the actual frontend root.
+Copy [eslint.config.mjs](../templates/eslint.config.mjs) for a backend. A React application copies [its own config](../reference/examplefrontend/eslint.config.mjs), which adds the hooks and accessibility rules. Both apply the `strictTypeChecked` and `stylisticTypeChecked` presets.
 
 Use type-aware config only for files included by the relevant tsconfig. Give config files, generated files, and other JavaScript an explicit non-type-checked override rather than broad parser exceptions.
 

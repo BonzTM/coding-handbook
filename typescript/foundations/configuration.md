@@ -18,67 +18,20 @@ Treat `process.env` as `unknown` string input. Parse booleans, integers, duratio
 
 Apply defaults in the schema or one mapper. Report all invalid key names at startup when practical, but never print values for secret keys. Freeze or expose the parsed object as readonly.
 
-Parse strings deliberately and return one typed value:
+Copy [config/index.ts](../reference/exampleservice/src/config/index.ts). It shows the pattern:
 
-```ts
-import { z } from "zod";
+- Select only the names that the schema owns, then parse with `z.strictObject`. The platform injects other variables.
+- Parse a number from digits. Never use `Number(value)` on its own, because an empty string becomes 0.
+- Check combinations in `superRefine`: authentication outside development, and shutdown phases that fit the platform grace.
+- Report the key and the rule for each error. Never print a value.
 
-const portSchema = z
-  .string()
-  .regex(/^\d+$/)
-  .transform((value) => Number(value))
-  .pipe(z.int().min(1).max(65_535));
-
-const envSchema = z.strictObject({
-  NODE_ENV: z.enum(["development", "test", "production"]),
-  PORT: portSchema.prefault("3000"),
-  DATABASE_URL: z.url(),
-  LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
-  FEATURE_WIDGET_V2: z
-    .enum(["true", "false"])
-    .prefault("false")
-    .transform((value) => value === "true"),
-});
-
-export type Config = Readonly<z.infer<typeof envSchema>>;
-
-export function loadConfig(env: NodeJS.ProcessEnv): Config {
-  const ownedInput = {
-    NODE_ENV: env.NODE_ENV,
-    PORT: env.PORT,
-    DATABASE_URL: env.DATABASE_URL,
-    LOG_LEVEL: env.LOG_LEVEL,
-    FEATURE_WIDGET_V2: env.FEATURE_WIDGET_V2,
-  };
-  return Object.freeze(envSchema.parse(ownedInput));
-}
-```
-
-`z.strictObject` also detects misspelled keys when the input is a purpose-built config object. If the deployment platform injects unrelated environment keys, select only the owned names before strict parsing rather than switching to an unbounded loose schema.
+Shared names, such as `APP_ENV` and `HTTP_PORT`, come from the [operations contract](../../platform/operations.md#configuration-names). Do not read `NODE_ENV`. Libraries read it, so the image sets it to `production`.
 
 ### Ownership And Access
 
-Only `src/config` reads environment state. Core modules never read `process.env`. Composition passes narrow configuration slices to the adapters that own them.
+Only `src/config` and the OpenTelemetry SDK read the environment. Core modules never read `process.env`. Composition passes narrow configuration slices to the adapters that own them.
 
 Configuration is startup state by default. A value that must change without restart needs an explicit dynamic-configuration design covering validation, atomic replacement, failure fallback, telemetry, and operator control.
-
-Create configuration once in composition and pass narrow slices inward:
-
-```ts
-type ServerConfig = Pick<Config, "PORT">;
-
-async function main(env: NodeJS.ProcessEnv): Promise<void> {
-  const config = loadConfig(env);
-  await startServer({ config: { PORT: config.PORT } });
-}
-
-void main(process.env).catch(() => {
-  console.error("startup configuration failed");
-  process.exitCode = 1;
-});
-```
-
-Production startup uses the configured redacting logger and reports Zod issue paths, not raw input. The example keeps the parse call inside `main`, not at module import.
 
 ### Secrets
 

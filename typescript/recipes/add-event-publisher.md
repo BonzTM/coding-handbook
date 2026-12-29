@@ -12,11 +12,11 @@ Use this when a completed fact must be published reliably.
 
 ## Steps
 
-1. Name a past-tense event and define stable ID, type, version, occurred-at, producer, and payload.
+1. Name the type as the [event contract](../../platform/events.md#envelope) says. Put the entity `version` in `data`. Commit the payload schema.
 2. Parse and serialize through reviewed Zod schemas; set a maximum message size.
 3. Decide whether direct-publish loss is acceptable; otherwise use a transactional outbox.
 4. Write the domain change and outbox row in one PostgreSQL transaction.
-5. Claim rows in bounded batches with lease/ownership semantics.
+5. Claim rows in batches with `FOR UPDATE SKIP LOCKED` and a lease.
 6. Publish using the stable event ID, then mark success; assume duplicate publish is possible.
 7. Bound relay concurrency, timeout, retry, backoff, and shutdown drain.
 8. Define additive evolution and old/new consumer compatibility.

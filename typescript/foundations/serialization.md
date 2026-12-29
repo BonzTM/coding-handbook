@@ -10,17 +10,14 @@ Treat every decoded value as `unknown`, parse it with Zod 4, and map it into a d
 
 Define an explicit schema for request bodies, responses, messages, configuration files, and third-party payloads. Set size limits before parsing. Reject malformed JSON, invalid encodings, excessive nesting where relevant, and values outside documented bounds.
 
-Choose unknown-key behavior deliberately. Public requests should normally reject unexpected keys when they may indicate a client error or security issue; compatibility-oriented readers may strip or preserve them only by contract.
+The [HTTP contract](../../platform/http-contract.md) and the [event contract](../../platform/events.md) own the JSON rules.
 
 ### Wire Types
 
-JSON supports null, booleans, numbers, strings, arrays, and objects. It does not preserve `Date`, `bigint`, `Map`, `Set`, `undefined`, class identity, or numeric precision beyond interoperable bounds.
+JSON has no `Date`, `bigint`, `Map`, `Set` or `undefined`. Convert each one in a mapper.
 
-- Encode timestamps as RFC 3339 UTC strings and parse them explicitly.
-- Encode integers outside the safe JavaScript range as canonical decimal strings.
-- Encode bytes as a documented base64 variant.
-- Encode maps with non-string keys as arrays of entries or a defined object mapping.
-- Omit optional fields only when omission is part of the contract; never rely on `JSON.stringify` silently dropping `undefined`.
+- `JSON.stringify` drops an `undefined` property without an error. Use `null` for a known empty value.
+- `JSON.stringify` throws on a `bigint`. Send it as a string.
 
 ### Schema Ownership
 
@@ -84,36 +81,15 @@ export function encodeWidget(widget: Widget): WidgetWireDto {
 
 The transform output makes `WidgetDto["sequence"]` a `bigint`; `WidgetWireDto["sequence"]` remains the JSON decimal string. Encoding maps the domain value back explicitly.
 
-### Unknown-Key Policy In Zod 4
+### Unknown Members
 
-Zod 4 exposes object policy through top-level constructors. Use strict objects for commands and public writes where unexpected keys should identify a client error:
+| Constructor | Unknown member | Use for |
+|---|---|---|
+| `z.strictObject` | rejected | request bodies that this service owns, and configuration |
+| `z.object` | dropped | responses, events, claims and provider metadata |
+| `z.looseObject` | kept | a relay that must forward members that it does not know |
 
-```ts
-const createWidgetSchema = z.strictObject({
-  name: z.string().min(1).max(100),
-});
-
-createWidgetSchema.parse({ name: "Meter", admin: true }); // throws
-```
-
-Use a loose object only for an intentionally forward-compatible reader that must retain additive fields:
-
-```ts
-const eventEnvelopeSchema = z.looseObject({
-  id: z.uuid(),
-  type: z.literal("widget.created"),
-  occurredAt: z.iso.datetime({ offset: true }),
-});
-
-const envelope = eventEnvelopeSchema.parse({
-  id: "550e8400-e29b-41d4-a716-446655440000",
-  type: "widget.created",
-  occurredAt: "2026-08-08T12:00:00Z",
-  futureField: "preserved",
-});
-```
-
-Do not select loose mode merely to avoid updating a schema. The contract must state who owns retained unknown fields and whether they may be re-emitted.
+A strict response or event parser turns every added property into an outage of the consumer.
 
 ### Mapping And Errors
 

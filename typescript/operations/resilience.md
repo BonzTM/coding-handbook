@@ -8,7 +8,7 @@ Bound every external operation and design failure policy from an end-to-end budg
 
 ### Timeout Budgets
 
-The inbound request, job, or shutdown deadline owns the total budget. Each dependency call receives the caller `AbortSignal` plus a shorter timeout that leaves time for mapping and cleanup.
+The [operations contract](../../platform/operations.md#deadlines) sets the default budgets. The inbound request, job, or shutdown deadline owns the total. Each dependency call receives the caller `AbortSignal` plus a shorter timeout that leaves time for mapping and cleanup.
 
 Configure connect, response, statement, lock, and overall deadlines where supported. Timeout values are validated, observable, documented, and tested. Longer timeouts are not a substitute for capacity or dependency repair.
 
@@ -32,7 +32,7 @@ Use separate pools or concurrency limits for dependencies and workloads whose fa
 
 ### Rate Limiting And Load Shedding
 
-Rate limits state identity, scope, algorithm, burst, response, retry guidance, and distributed consistency. Apply authentication and trusted proxy policy before selecting a client identity.
+Use `@fastify/rate-limit`. Register it after authentication, and count by tenant and subject. It counts in memory for each replica, so it protects one process. The gateway owns the limit for the whole service.
 
 Load shedding uses measured saturation signals such as queue depth, event-loop delay, pool wait, or memory pressure. Reject before expensive parsing or downstream work when safe.
 

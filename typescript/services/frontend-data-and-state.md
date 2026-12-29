@@ -20,9 +20,9 @@ Do not copy query data into local state merely to read or filter it. A dedicated
 
 ### API Client Boundary
 
-One typed client owns URL resolution, credentials, headers, timeout, abort, response-size policy, problem parsing, and Zod validation. Query functions receive and pass TanStack Query's `signal`.
+The client calls only its own origin, below `/api/`. The [browser rule](../operations/security.md#browser-applications) explains why. One typed client owns the address, headers, timeout, abort, response size, problem parsing, and Zod validation. Parse responses with `z.object`, never `z.strictObject`. Query functions receive and pass TanStack Query's `signal`.
 
-The client returns domain-facing DTOs or typed problems, never unchecked generic JSON. Authentication refresh is centralized, bounded, and unable to create retry loops.
+The client returns domain-facing DTOs or typed problems, never unchecked generic JSON. Branch on the problem `code`, not on the message. Show `requestId` with an unexpected error.
 
 ```ts
 import { z } from "zod";
@@ -63,7 +63,7 @@ Mutation functions validate inputs and surface typed problems. On success, updat
 
 Optimistic updates require a reversible snapshot, conflict policy, failure rollback, and tests. Do not optimistically represent an effect the server may reject for authorization or business rules without a deliberate UX contract.
 
-Prevent duplicate clicks for usability; server idempotency protects correctness. Mutation cancellation and navigation behavior are explicit.
+Send an `Idempotency-Key` with each create. Create the key once for each set of values, and keep it until the request succeeds. A new key for each click defeats the server, because a retry after a timeout then creates a second record. See [widget-form.tsx](../reference/examplefrontend/src/features/widgets/components/widget-form.tsx).
 
 ```tsx
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -117,6 +117,7 @@ When hydration is used, prove server/client schema, query keys, and timestamps a
 - Tests cover loading, empty, success, stale refresh, malformed response, error, retry, and cancellation.
 - Query-key tests prove distinct inputs cannot collide or leak between tenants/users.
 - Mutation tests cover success, validation failure, conflict, retry policy, invalidation, and optimistic rollback.
+- A failed create, sent again without a change, uses the same idempotency key.
 - MSW fails unhandled requests and validates request contracts.
 - Logout and principal changes clear or segregate sensitive cached data.
 - No query function discards the supplied `AbortSignal`.

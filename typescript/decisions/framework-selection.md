@@ -39,7 +39,12 @@ The lockfile diff is part of the review. Package popularity is not a substitute 
 | Global client state | none by default; local state, lifting, then narrow context | complex client-only state transitions justify a state machine or Redux through ADR |
 | Routing | React Router | a selected application framework controls routing |
 | Frontend build | Vite | a selected framework controls bundling or library output needs a specialized build |
-| Telemetry | OpenTelemetry JS for traces and metrics; Pino for logs; OTLP export | the platform requires a compatible exporter; OTel JS logs remain non-default while their SDK status is development |
+| Access tokens | `jose` with an owned key cache ([ADR 0003](0003-jose-access-tokens.md)) | an inherited service already verifies tokens to the same contract |
+| HTTP hardening | `@fastify/rate-limit`; three response headers in one hook | the service returns HTML: add `@fastify/helmet` |
+| API document | `@fastify/swagger` from the Zod route schemas | a contract file already controls the service |
+| Browser end-to-end tests | Playwright with `@axe-core/playwright` for the few critical journeys | none |
+| Broker | the [event contract](../../platform/events.md#broker) decides | the specification names another broker |
+| Telemetry | OpenTelemetry `NodeSDK` for traces and metrics; Pino for logs; OTLP export | the platform requires a compatible exporter; OTel JS logs remain non-default while their SDK status is development |
 | Containers | multi-stage OCI image, Debian slim or distroless runtime, non-root | native dependencies have proven Alpine/musl support and size gains justify the tradeoff |
 
 See [Fastify reference](https://fastify.dev/docs/latest/Reference/), [Fastify type providers](https://fastify.dev/docs/latest/Reference/Type-Providers/), and [Zod versioning](https://zod.dev/v4/versioning).
@@ -49,6 +54,12 @@ See [Fastify reference](https://fastify.dev/docs/latest/Reference/), [Fastify ty
 Handwritten SQL keeps PostgreSQL behavior, indexes, locks, and query plans visible. Parameter binding prevents values from becoming SQL syntax; Zod row parsing prevents database rows from becoming trusted domain objects by assertion.
 
 Kysely is the first escalation when numerous compositional queries make manual types repetitive. Prisma and TypeORM are not defaults: each introduces a larger abstraction, schema/migration ownership questions, and query behavior that must be evaluated against operational needs. “Fewer lines” alone does not justify that coupling.
+
+### gRPC
+
+This handbook does not cover gRPC. The [suite rules](../../platform/suite.md#calls-between-services) make HTTP the default between services. When an internal call needs streaming or a strict schema, write that service in Go, C# or Python. Their handbooks have a gRPC page and a tested reference.
+
+The reason: gRPC in Node.js adds a second server, code generation and its own interceptors for authentication, deadlines and telemetry. No reference here proves that combination. A TypeScript service that must serve or call gRPC needs an ADR and its own tests.
 
 ### npm Versus pnpm
 

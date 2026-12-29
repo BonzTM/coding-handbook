@@ -19,7 +19,7 @@ Use this when a process owns long-running or queued work.
 5. Classify permanent, transient, cancellation, and poison-item outcomes.
 6. Make retryable durable effects idempotent before enabling retries.
 7. Register the worker only after config and dependencies are ready.
-8. On shutdown, stop intake, abort owned waits, drain within deadline, then close resources.
+8. On shutdown, stop intake and wait for accepted work. Abort it only when the budget ends. Then close resources.
 9. Record backlog, oldest age, latency, result, and saturation with bounded attributes.
 
 ```bash

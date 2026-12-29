@@ -68,7 +68,7 @@ Persist instants in PostgreSQL `timestamptz` and serialize as RFC 3339 UTC strin
 
 Parse with an explicit schema and reject ambiguous locale strings. Accept only documented formats. Formatting for humans belongs at the UI edge with an explicit locale and zone.
 
-JavaScript `Date` is mutable and has legacy parsing traps. Copy retained dates, compare numeric epoch values, and never rely on implementation-defined parsing. Temporal may replace selected handling only when every supported runtime or an accepted polyfill strategy supports it.
+JavaScript `Date` is mutable and has legacy parsing traps. Copy retained dates, compare numeric epoch values, and never rely on implementation-defined parsing. Node.js has the `Temporal` API since version 26. Use it in a service for calendar rules: time zones, daylight saving and recurrence. Keep `Date` for instants, because `pg` and the libraries return it. Add `ESNext.Temporal` to `lib` in `tsconfig.json` first. Do not send `Temporal` to a browser without a polyfill decision.
 
 ### Durations And Deadlines
 

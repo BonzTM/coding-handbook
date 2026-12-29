@@ -8,7 +8,7 @@ Ship one logical, green, reviewable change at a time through a protected main br
 
 ### Branches
 
-Branch from current main and keep branches short-lived. Use descriptive names such as `feat/idempotent-widget-create` or the repository's established issue convention.
+Branch from current main and keep branches short-lived. Name a branch by type and work: `feature/`, `fix/`, `chore/` or `bug/`, for example `feature/idempotent-create`.
 
 Rebase or merge main according to project policy before final verification. Never rewrite shared history without coordination. Release and hotfix branches exist only when the release model requires them.
 
@@ -16,7 +16,7 @@ Rebase or merge main according to project policy before final verification. Neve
 
 Use Conventional Commits subjects: `feat:`, `fix:`, `refactor:`, `test:`, `docs:`, `build:`, `ci:`, `chore:`, or `revert:`. Keep the subject imperative and specific.
 
-Each commit should build and explain one coherent step when practical. Do not mix generated artifacts, dependency changes, formatting churn, and unrelated refactors into feature work. Never add a co-author trailer unless explicitly instructed for that commit.
+Each commit should build and explain one coherent step when practical. Do not mix generated artifacts, dependency changes, formatting churn, and unrelated refactors into feature work. Do not add co-author trailers or tool attribution.
 
 Breaking changes use `!` or a `BREAKING CHANGE:` footer and include migration guidance. Reference issues and ADRs in the body where they explain intent.
 
@@ -30,7 +30,7 @@ Update tests, schemas, migrations, config examples, changelog, docs, and generat
 
 ### Review And Merge
 
-Require green `npm run verify`, required integration jobs, and approval from the owning reviewers. Resolve comments with code or evidence; do not dismiss correctness concerns as style.
+Require green `npm run verify` and the integration jobs. When the project has a second maintainer, also require an approval from someone other than the author. A solo maintainer reviews the final diff before the merge and records what they checked. Resolve comments with code or evidence; do not dismiss correctness concerns as style.
 
 Use the repository's chosen merge strategy consistently. The resulting main-branch history must preserve the Conventional Commit information required for release automation.
 

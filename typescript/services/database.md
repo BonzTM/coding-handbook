@@ -10,15 +10,22 @@ Use `pg`, parameterized SQL, Zod row parsing, and `node-pg-migrate`; keep persis
 
 Composition creates one bounded pool from validated configuration and injects the adapter. Set connection, statement, lock, and idle transaction timeouts appropriate to the service budget. Close the pool during graceful shutdown.
 
-Do not acquire a client until needed. Release it in `finally` on every path. Pass `AbortSignal` through where the driver and owned adapter support it; a caller deadline still bounds waiting and follow-up work.
+Do not acquire a client until needed. Release it in `finally` on every path. `pg` cannot cancel a running statement, so the statement timeout must be shorter than the request deadline.
+
+WARNING: Attach an `error` listener to the pool **and** to each client that you check out. Without one, a database restart ends the process, because Node treats the event as an uncaught error. The pool listens only to its idle clients. See [node-postgres](https://node-postgres.com/apis/pool#error).
+
+WARNING: `pg` connects without TLS when the URL does not ask for it. Refuse to start when the URL has no `sslmode=verify-full` outside development and test. For a private CA, set `NODE_EXTRA_CA_CERTS`.
 
 Construct one bounded pool from typed configuration:
 
 ```ts
 import { Pool } from "pg";
 
-export function createPool(databaseUrl: string): Pool {
-  return new Pool({
+export function createPool(
+  databaseUrl: string,
+  onIdleError: (error: Error) => void,
+): Pool {
+  const pool = new Pool({
     connectionString: databaseUrl,
     application_name: "example-service",
     max: 10,
@@ -29,6 +36,8 @@ export function createPool(databaseUrl: string): Pool {
     lock_timeout: 1_000,
     idle_in_transaction_session_timeout: 5_000,
   });
+  pool.on("error", onIdleError);
+  return pool;
 }
 ```
 
@@ -38,7 +47,7 @@ Pool size and deadlines come from bounded configuration in a real service; the v
 
 Write explicit SQL with parameter placeholders for every value. Identifiers cannot be parameterized; choose them from code-owned allowlists rather than user input.
 
-Select named columns, constrain result counts, and define deterministic ordering for pagination. Avoid `SELECT *`, string interpolation, offset pagination on large mutable sets, and queries without a reviewed bound.
+Name tables and columns as the [operations contract](../../platform/operations.md#data) says. Select named columns, constrain result counts, and define deterministic ordering for pagination. Avoid `SELECT *`, string interpolation, offset pagination on large mutable sets, and queries without a reviewed bound.
 
 ### Row Parsing And Mapping
 
@@ -77,43 +86,28 @@ export async function findWidget(pool: Pool, id: WidgetId): Promise<Widget | nul
 
 A transaction owns one checked-out client and one business consistency boundary. Keep it short, avoid remote calls while locks are held, and pass a transaction-scoped repository object inward.
 
-Always `BEGIN`, then `COMMIT` on success or `ROLLBACK` on failure, and release in `finally`. Preserve the original cause if rollback also fails. Define isolation and retry policy from the anomaly being prevented.
+Copy [transaction.ts](../reference/exampleservice/src/db/transaction.ts):
 
-```ts
-import type { Pool, PoolClient } from "pg";
-
-export async function inTransaction<T>(
-  pool: Pool,
-  operation: (client: PoolClient) => Promise<T>,
-): Promise<T> {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    const value = await operation(client);
-    await client.query("COMMIT");
-    return value;
-  } catch (error: unknown) {
-    try {
-      await client.query("ROLLBACK");
-    } catch (rollbackError: unknown) {
-      throw new AggregateError([error, rollbackError], "transaction and rollback failed");
-    }
-    throw error;
-  } finally {
-    client.release();
-  }
-}
-```
+- Check the caller's signal before `COMMIT`, never after it. After `COMMIT` the write exists.
+- Do not check the signal after a single `UPDATE` or `DELETE`. It commits by itself.
+- When `ROLLBACK` fails or the connection breaks, pass the error to `release()`. The pool then discards the client.
+- A connection that breaks during `COMMIT`, or during a single `UPDATE` or `DELETE`, hides the result. Mark the error, and audit the write as `unknown`.
 
 Retries are bounded and apply only to recognized transient PostgreSQL conditions when the entire transaction is safe to repeat. Idempotency and side effects outside PostgreSQL must be addressed first.
 
 ### Migrations
 
-Use `node-pg-migrate` as an explicit deployment step, never application startup. Commit ordered migrations and test them on an empty database and the prior supported schema.
+Use `node-pg-migrate` as an explicit deployment step, never at application start. Write migrations in SQL in `migrations/`. Create one with `npm run migrate:create -- <name>`. Test them on an empty database and on the previous schema.
 
-Use expand/migrate/contract for rolling compatibility: add nullable or compatible structures, deploy mixed-version code, backfill in bounded resumable batches, then enforce and remove after old code is gone.
+Spread a breaking change over the four releases of the [operations contract](../../platform/operations.md#data). Copy old rows in bounded, repeatable batches, apart from the migration.
 
 Destructive or long-locking changes require measured production-scale evidence, a rollout window, monitoring, and rollback or restore plan. Down migrations do not create recoverability for lost data.
+
+### Locks
+
+- For "only one at a time", use `pg_try_advisory_xact_lock`. It returns at once, and it ends with the transaction. See [idempotency.ts](../reference/exampleservice/src/db/idempotency.ts).
+- For a work queue, use `FOR UPDATE SKIP LOCKED`.
+- Take the time from the injected clock in every query. A mix of `CURRENT_TIMESTAMP` and application time makes expiry tests fail on a later date.
 
 ### Query Builders And ORMs
 
@@ -130,6 +124,8 @@ Use Testcontainers with a pinned PostgreSQL image. Apply production migrations, 
 - SQL values or identifiers interpolated from external input.
 - Generic result typing or ORM models treated as runtime row validation.
 - `SELECT *`, unbounded reads, or pagination without stable ordering.
+- A pool or a checked-out client without an `error` listener.
+- A database URL that permits plaintext in production.
 - A pool client not released in `finally`.
 - Remote network calls inside a database transaction.
 - Migrations run automatically by every service instance.
@@ -142,6 +138,8 @@ Use Testcontainers with a pinned PostgreSQL image. Apply production migrations, 
 - Empty and prior-schema migration paths succeed; mixed-version reads/writes remain compatible.
 - Injection tests prove values never become SQL syntax and dynamic identifiers are allowlisted.
 - Row tests cover nulls, large integers, numerics, timestamps, JSON, and malformed representations.
+- A test ends the idle connections, and another ends a connection inside a transaction. The process survives both, and the next query succeeds.
+- `sslmode=verify-full` against a server without TLS fails.
 - Transaction tests prove commit, rollback, retry bounds, conflict, and cleanup.
 - Representative query plans and lock impact are reviewed for high-risk changes.
 
