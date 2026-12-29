@@ -11,6 +11,7 @@ const PACKAGE_FILES = [
   "CONTRIBUTING.md",
   "README.md",
   "SECURITY.md",
+  "release-version.mjs",
   ".github/",
 ];
 // The template destinations that each shape uses. A trailing slash is a folder.
@@ -31,12 +32,7 @@ const shapes = {
   },
   worker: {
     source: "exampleworker",
-    uses: [
-      ...PACKAGE_FILES,
-      "Dockerfile",
-      "deploy/k8s/deployment.yaml",
-      "docs/",
-    ],
+    uses: [...PACKAGE_FILES, "Dockerfile", "deploy/", "docs/"],
     identity: [
       [".env.example", /^(OTEL_SERVICE_NAME=).*$/m],
       ["src/config/index.ts", /(OTEL_SERVICE_NAME: .*\.default\(")[^"]+/],
@@ -134,6 +130,8 @@ function writePackage(target) {
     tools.map((tool) => [tool, manifest.devDependencies[tool]]),
   );
   manifest.dependencies = {};
+  // The release publishes it. npm refuses a private package at the last step.
+  delete manifest.private;
   delete manifest.allowScripts;
   manifest.exports = {
     ".": { types: "./dist/index.d.ts", default: "./dist/index.js" },
@@ -149,6 +147,22 @@ function writePackage(target) {
     target,
     "src/index.test.ts",
     'import { expect, it } from "vitest";\nimport { greet } from "./index.js";\n\nit("greets by name", () => {\n  expect(greet("Ada")).toBe("Hello, Ada.");\n});\n',
+  );
+  write(
+    target,
+    "src/release.test.ts",
+    `import { execFileSync } from "node:child_process";
+import { expect, it } from "vitest";
+import manifest from "../package.json" with { type: "json" };
+
+it("can be released with the tag of its version", () => {
+  const tag = \`v\${manifest.version}\`;
+  const args = ["release-version.mjs", tag, "--publish"];
+  const version = execFileSync(process.execPath, args, { encoding: "utf8" });
+
+  expect(version.trim()).toBe(manifest.version);
+});
+`,
   );
 }
 
@@ -183,9 +197,7 @@ function report(target) {
     .readdirSync(target, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => path.join(entry.parentPath, entry.name))
-    .filter((file) =>
-      /<[A-Z][A-Z0-9]*(_[A-Z0-9]+)+>|<ORG>/.test(fs.readFileSync(file, "utf8")),
-    )
+    .filter((file) => /<[A-Z][A-Z0-9_]+>/.test(fs.readFileSync(file, "utf8")))
     .map((file) => path.relative(target, file));
   console.log(`Created ${target}`);
   console.log(`Replace the placeholders in:\n  ${open.sort().join("\n  ")}`);

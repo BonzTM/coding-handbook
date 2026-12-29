@@ -2,6 +2,12 @@
 
 Use this when you publish a package. The [release checklist](../checklists/release.md) is the gate.
 
+## Before The First Release
+
+1. Delete `"private": true` from `package.json`. A project of the `package` shape has no such line. npm refuses a private package at the last step, and `npm stage publish --dry-run` does not check it. `release-version.mjs --publish` does.
+2. Add the release workflow as a [trusted publisher](https://docs.npmjs.com/trusted-publishers) in the npm settings of the package.
+3. Create the GitHub environment `npm`. Add a reviewer when the project has a second maintainer.
+
 ## Files To Touch
 
 - `package.json`, its `exports`, and the lockfile
@@ -24,7 +30,7 @@ Use this when you publish a package. The [release checklist](../checklists/relea
 
 6. Install the file in the clean consumer. Import every documented path and run the type check.
 7. Push the tag. The `package` job of [the release workflow](../templates/github-workflows-release.yml) stages the version with trusted publishing. A maintainer approves it with 2FA.
-8. Install the published version in the consumer. Check the provenance in the registry.
+8. Install the published version in the consumer. If the repository and the package are public, check the provenance in the registry. Otherwise record the commit and the checksum in the release notes.
 
 If a release fails halfway, publish a new patch version. A published version cannot be replaced.
 
@@ -39,5 +45,5 @@ If a release fails halfway, publish a new patch version. A published version can
 
 - The gate passed on the release commit.
 - The consumer works with the packed file and with the published version.
-- The registry shows the revision and the provenance.
+- The registry shows the provenance, or the notes contain the commit and the checksum.
 - The notes name breaking, operator-visible and security changes.
