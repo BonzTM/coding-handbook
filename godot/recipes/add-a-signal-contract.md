@@ -38,7 +38,7 @@ signal health_changed(old_value: int, new_value: int)
 
 ## Proof
 
-- `gdlint` passes on all touched scripts — [../quality/linting-and-formatting.md](../quality/linting-and-formatting.md)
+- `./verify.sh` passes
 - the unit test fails when the emit is removed and when a payload value is wrong
 - `grep -rn "get_parent()" --include="*.gd"` shows no new hits from this change
 - editor's Node > Signals panel shows the intended connections and no broken ones after any node rename or move

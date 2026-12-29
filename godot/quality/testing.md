@@ -20,7 +20,7 @@ The cheapest tests are the ones that never touch the tree. Scene architecture ma
 
 | Situation | Framework | Why |
 |---|---|---|
-| GDScript-only repo (the handbook default) | GUT 9.x | GDScript-native, targets Godot 4.x, CLI runner for headless CI, doubles/stubs/spies, JUnit XML export (`github.com/bitwes/Gut`) |
+| GDScript-only repo (the handbook default) | GUT | GDScript-native, CLI runner for headless CI, doubles/stubs/spies, JUnit XML export (`github.com/bitwes/Gut`). Each release supports one Godot minor, so [pins.env](../reference/examplegame/tools/pins.env) holds both versions |
 | C# scripts present, or IDE test-adapter integration matters | gdUnit4 (+ gdUnit4Net for C#) | tests in GDScript and C#, scene runners, VS/Rider test adapters, parameterized tests, JUnit XML reports (`github.com/godot-gdunit-labs/gdUnit4`, `github.com/godot-gdunit-labs/gdUnit4Net`) |
 
 - One framework per repo. Two frameworks means two runners, two CI stages, and two assertion dialects for the same proof; do not mix them.
@@ -33,7 +33,6 @@ The cheapest tests are the ones that never touch the tree. Scene architecture ma
 - Test files are `test_<subject>.gd` — `test_` is GUT's default discovery prefix (`gut.readthedocs.io/en/latest/Command-Line.html`), and `snake_case` file naming is already the repo-wide rule owned by [../foundations/gdscript-style-and-typing.md](../foundations/gdscript-style-and-typing.md).
 - Mirror the source layout: the test for `characters/player/player.gd` is `test/unit/characters/player/test_player.gd`. A reviewer finds the proof for a script without searching.
 - Test code follows the same style and static-typing rules as production code. Untyped test scripts hide exactly the argument-shape bugs the tests exist to catch.
-- Commit the runner configuration — GUT reads `res://.gutconfig.json` by default (`gut.readthedocs.io/en/latest/Command-Line.html`) — so the editor panel, the local CLI run, and CI all discover the same directories with the same options.
 - The step-by-step version of adding a test is [../recipes/add-a-unit-test.md](../recipes/add-a-unit-test.md).
 
 ### Scene And Signal Testing
@@ -51,19 +50,18 @@ Scene tests are where the handbook's architecture rules pay rent: a scene design
 
 ### Headless CI Runs
 
-Godot 4 runs fully headless with `--headless`, which is required on runners without GPU access (`docs.godotengine.org/en/stable/tutorials/editor/command_line_tutorial.html`). The test suite runs headless on every push, before the export job.
-
-- GUT runs through its command-line script; it returns exit code 0 when all tests pass and 1 when any fail (`gut.readthedocs.io/en/latest/Command-Line.html`), so the CI step gates on the exit code with no output parsing:
+[verify.sh](../reference/examplegame/verify.sh) runs the tests headless, locally and in CI. To run GUT alone during development:
 
 ```bash
-godot --headless -d -s --path "$PWD" addons/gut/gut_cmdln.gd \
-  -gdir=res://test/unit,res://test/integration -ginclude_subdirs -gexit
+godot --headless -s addons/gut/gut_cmdln.gd -gdir=res://test/unit -ginclude_subdirs -gexit </dev/null
 ```
 
-- gdUnit4 ships a runner script driven by a `GODOT_BIN` environment variable — `./runtest.sh -a ./test` — and emits JUnit XML reports for CI ingestion (`github.com/godot-gdunit-labs/gdUnit4`).
-- CI must run the exact Godot version the repo pins — minor versions may break compatibility "in very specific areas" (`docs.godotengine.org/en/stable/about/release_policy.html`), so a version drift between CI and the team is a silent proof gap. The pin lives with [../foundations/project-setup.md](../foundations/project-setup.md).
-- `.godot/` is gitignored per [../foundations/project-setup.md](../foundations/project-setup.md), so a fresh CI checkout has no import cache. Run `godot --headless --import` first — it "starts the editor, waits for any resources to be imported, and then quits" (`docs.godotengine.org/en/stable/tutorials/editor/command_line_tutorial.html`) — then run the tests. The committed [../templates/github-workflows-ci.yml](../templates/github-workflows-ci.yml) owns this ordering; the pipeline stages and export gates are owned by [../operations/ci-and-release.md](../operations/ci-and-release.md).
-- The local proof command and the CI command are the same command. If a developer cannot reproduce a CI test failure by running the headless line above locally, fix the pipeline, not the test.
+> **Warning:** do not copy `-d` from the GUT documentation. With it, a runtime error stops in the debugger. The run then hangs, or exits 0 when stdin is closed.
+
+- GUT exits 1 when a test fails. It exits 0 when it skips a file that does not parse, and when it finds no test. The gate checks for both.
+- On a fresh clone, run `godot --headless --import` first. The import cache is not in Git.
+- `test/full_disk/` runs separately with a 1 KiB file size limit. Put every test of a failed write there.
+- gdUnit4 repos replace the GUT call in `verify.sh` with `GODOT_BIN="$GODOT" ./addons/gdUnit4/runtest.sh --headless --ignoreHeadlessMode -a ./test`. That flag is necessary because gdUnit4 stops in headless mode by default. Tests that simulate UI input need a virtual display, for example `xvfb-run`, instead of `--headless`.
 
 ## Common Mistakes And Forbidden Patterns
 
@@ -75,24 +73,13 @@ godot --headless -d -s --path "$PWD" addons/gut/gut_cmdln.gd \
 - Testing autoload-dependent logic by mutating the live singleton and hoping test order restores it.
 - Physics-tick behavior asserted from render-frame tests, then blamed on flakiness.
 - Shipping `test/` or the framework addon because export presets never excluded them.
-- CI running a different Godot version than the repo pins, or skipping the `--import` step and shrugging at resource-load errors.
 - Committing tests that were never run headless locally — green-in-editor is not the gate.
 
 ## Verification And Proof
 
-```bash
-# import cache first on a fresh checkout, then the suite — same commands locally and in CI
-godot --headless --import
-godot --headless -d -s --path "$PWD" addons/gut/gut_cmdln.gd \
-  -gdir=res://test/unit,res://test/integration -ginclude_subdirs -gexit
-# gdUnit4 repos instead:
-#   GODOT_BIN=<path-to-godot> ./runtest.sh -a ./test
-```
-
-- the headless run exits 0; the CI job gates on that exit code, and gdUnit4 repos also upload the JUnit XML report
+- `./verify.sh` passes.
 - every new script or scene lands with its mirrored `test_` file per [../recipes/add-a-unit-test.md](../recipes/add-a-unit-test.md)
 - scene tests free what they instantiate; the framework's orphan/auto-free reporting stays clean
 - signal contracts added via [../recipes/add-a-signal-contract.md](../recipes/add-a-signal-contract.md) have an emission assertion proving them
-- export presets exclude `test/` and the framework addon, verified by inspecting a CI-produced export per [../operations/ci-and-release.md](../operations/ci-and-release.md)
 
 Testing is done when the headless suite proves the behavior the change touched — logic below the tree, the scene's public contract, and the signals it emits — not when the editor panel turns green.

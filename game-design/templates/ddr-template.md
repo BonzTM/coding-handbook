@@ -10,7 +10,7 @@ Process: ../decisions/design-decision-records.md
 
 - **Status:** Proposed | Accepted | Superseded by NNNN | Deprecated
 - **Date:** YYYY-MM-DD
-- **Pillar(s) affected:** <PILLAR NAME(S)> — see the project's pillar doc, per [design-pillars-and-vision.md](../foundations/design-pillars-and-vision.md)
+- **Pillar(s) affected:** <PILLAR NAME(S)> — see the project's pillar doc, per [design-pillars-and-vision.md](<HANDBOOK_URL>/foundations/design-pillars-and-vision.md)
 
 ## Context
 
@@ -43,9 +43,9 @@ What becomes true once this is in effect.
 
 ## Playtest Evidence
 
-The evidence this decision rests on. Every entry names its source and its limits — telemetry says what players did, playtests say why (see [../operations/live-tuning-and-telemetry.md](../operations/live-tuning-and-telemetry.md)).
+The evidence this decision rests on. Every entry names its source and its limits — telemetry says what players did, playtests say why (see [operations/live-tuning-and-telemetry.md](<HANDBOOK_URL>/operations/live-tuning-and-telemetry.md)).
 
-- **Session(s):** link the playtest report(s) — [playtest-report.md](playtest-report.md) instances in the project repo, run per [../quality/playtesting.md](../quality/playtesting.md).
+- **Session(s):** link the playtest report(s) — [playtest-report.md](playtest-report.md) instances in the project repo, run per [quality/playtesting.md](<HANDBOOK_URL>/quality/playtesting.md).
 - **What was tested:** the prototype or build, the variant(s) compared, tester count and freshness (first-time testers or returning).
 - **What was observed:** the finding that discriminates between the alternatives above, quoted or measured — not a general "players liked it".
 - **Confidence and gaps:** sample size, tester bias, untested populations. If evidence is absent, write "None — accepted on design judgment" and keep Status at Proposed until a scheduled playtest confirms or kills it.
@@ -56,7 +56,7 @@ The evidence this decision rests on. Every entry names its source and its limits
 - **Superseded by:** NNNN, or leave absent until replaced.
 - Related DDRs, playtest reports, balance sheets, issues, or PRs.
 - Handbook references: record process in
-  [design-decision-records.md](../decisions/design-decision-records.md);
+  [design-decision-records.md](<HANDBOOK_URL>/decisions/design-decision-records.md);
   framework vocabulary this record uses in
-  [frameworks-and-models.md](../decisions/frameworks-and-models.md);
-  handoff context in [onboarding-and-handoff.md](../onboarding-and-handoff.md).
+  [frameworks-and-models.md](<HANDBOOK_URL>/decisions/frameworks-and-models.md);
+  handoff context in [onboarding-and-handoff.md](<HANDBOOK_URL>/onboarding-and-handoff.md).

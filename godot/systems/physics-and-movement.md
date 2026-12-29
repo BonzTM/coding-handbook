@@ -24,6 +24,10 @@ Frame/tick split, delta discipline, body type selection, and collision layer con
 - Acceleration, gravity applied to `velocity`, lerp-toward-target rates, and timers still need `delta` even on a `CharacterBody2D`/`CharacterBody3D`; the exemption covers only the final `move_and_slide()` call.
 - Never encode the tick rate as a literal (`velocity / 60.0`). Raising the physics tick in Project Settings must not change gameplay speed.
 
+### Physics Engine
+
+Set `physics/3d/physics_engine` to `Jolt Physics` in 3D projects. It is the default for projects that the Project Manager creates since Godot 4.6. A `project.godot` without the key gets `DEFAULT`, which is "currently equivalent to GodotPhysics3D" (`docs.godotengine.org/en/stable/classes/class_projectsettings.html`). A later change alters contacts, joints and soft bodies, so record it in an ADR. The setting does not affect 2D.
+
 ### Body Type Selection
 
 Choose by who controls the motion. 2D names shown; the 3D classes split identically (`docs.godotengine.org/en/stable/tutorials/physics/physics_introduction.html`).
@@ -68,7 +72,7 @@ Choose by who controls the motion. 2D names shown; the 3D classes split identica
 grep -rn --include="*.gd" -A 20 "func _process(" . | grep -nE "move_and_slide|move_and_collide|apply_force|apply_impulse"
 ```
 
-- Prove framerate independence by running the game at a forced frame rate and confirming identical traversal times: `godot --fixed-fps 30` and `--fixed-fps 120` ("Force a fixed number of frames per second," `docs.godotengine.org/en/stable/tutorials/editor/command_line_tutorial.html`). Distance covered per wall-clock second must not change.
+- Prove framerate independence: run the game with `godot --max-fps 30` and `--max-fps 120`. The distance per second must be equal. Do not use `--fixed-fps` for this. It "disables real-time synchronization" (`docs.godotengine.org/en/stable/tutorials/editor/command_line_tutorial.html`), so distance per wall-clock second has no meaning.
 - Movement and collision behavior that can be expressed as pure functions (speed curves, damage from overlap sets) is unit-tested per [../quality/testing.md](../quality/testing.md); scene-level movement gets headless scene-runner tests where the framework supports them.
 - On any layer/mask change: open Project Settings > Layer Names and confirm every used bit is named, and confirm the recorded layer table matches the scenes touched.
 - Route the change through [../AGENTS.md](../AGENTS.md) (## Change Routing) so the sync surface (scenes, layer table, tests) moves together.

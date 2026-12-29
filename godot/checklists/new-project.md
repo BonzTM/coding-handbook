@@ -1,42 +1,47 @@
 # New Project Checklist
 
-Bootstrap checklist for a brand-new Godot repo using this handbook, targeting the current 4.x stable line.
+Bootstrap a new Godot repository from [examplegame](../reference/examplegame/README.md).
 
-## Project Settings
+## Create The Repository
 
-- [ ] Is exactly one Godot 4.x stable version pinned, with the editor, export templates, and CI tooling all derived from that single pin ([../operations/ci-and-release.md](../operations/ci-and-release.md))?
-- [ ] Are `application/config/name` and the main scene set, so the project runs headless and not only from the editor's current tab?
-- [ ] Is the GDScript `UNTYPED_DECLARATION` warning enabled, per the typing policy in [../foundations/gdscript-style-and-typing.md](../foundations/gdscript-style-and-typing.md)?
-- [ ] Are the remaining baseline settings applied from [../templates/project-settings-conventions.md](../templates/project-settings-conventions.md), and is the physics tick rate still the default 60 unless [../systems/physics-and-movement.md](../systems/physics-and-movement.md) justified a change?
-- [ ] Do input bindings live in the InputMap as named actions rather than raw event checks in code ([../foundations/input-handling.md](../foundations/input-handling.md))?
-- [ ] Is the scripting-language decision (GDScript vs C#) made against the target platforms per [../foundations/gdscript-vs-csharp.md](../foundations/gdscript-vs-csharp.md) — remembering C# rules out web export?
+```bash
+export GODOT=<path to the pinned Godot editor>
+<handbook checkout>/godot/templates/new_project.sh <my_game> <new directory>
+cd <new directory>
+python3 -m venv .venv
+.venv/bin/pip install --require-hashes -r requirements-dev.txt
+PATH="$PWD/.venv/bin:$PATH" ./verify.sh
+```
 
-## Layout And Version Control
+The name uses lowercase letters, digits and underscores. `tools/pins.env` names the engine version. On Linux x86_64, `tools/install_godot.sh <directory>` installs it with the export templates. On other systems, install both from `godotengine.org/download/archive/`.
 
-- [ ] Does the directory tree group by feature per [../foundations/project-setup.md](../foundations/project-setup.md), with no `scenes/` + `scripts/` + `assets/` file-type split?
-- [ ] Are all folder and file names `snake_case` (C# scripts excepted), so paths resolve identically in the case-sensitive exported PCK?
-- [ ] Is the [gitignore template](../templates/gitignore.txt) copied in, with `.godot/` and `*.translation` ignored and `project.godot` committed?
-- [ ] Is Git LFS tracking every binary asset type via `.gitattributes` before the first commit of any binary?
-- [ ] Are scenes and resources committed in text formats (`.tscn`/`.tres`), with no binary `.scn`/`.res` tracked?
-- [ ] Is third-party content confined to `addons/`, vendored with its source and version recorded?
-- [ ] Is a `LICENSE` committed as a deliberate choice, not a reflex copy?
+- [ ] Does the last command print `verify: passed` before you change any code?
+- [ ] Is each `<PLACEHOLDER>` in `AGENTS.md` and `docs/project-settings.md` filled, or its row deleted?
 
-## Quality Gates
+## Decide
 
-- [ ] Is gdtoolkit pinned to the engine major (`pip3 install "gdtoolkit==4.*"`) and the [gdlintrc template](../templates/gdlintrc.txt) copied in, per [../quality/linting-and-formatting.md](../quality/linting-and-formatting.md)?
-- [ ] Do `gdformat --check <first-party dirs>` and `gdlint <first-party dirs>` pass on the initial commit, scoped to exclude `addons/` per [../quality/linting-and-formatting.md](../quality/linting-and-formatting.md)?
-- [ ] Is the test framework chosen per [../quality/testing.md](../quality/testing.md) (GUT for GDScript-only, gdUnit4 when C# or IDE test adapters matter), with `test/` scaffolded and one real test passing under `--headless`?
+- [ ] Is the design intake complete ([concept-intake.md](../../game-design/checklists/concept-intake.md)), with the design documents in `design/`?
+- [ ] Does ADR 0001 record the engine version, renderer, scripting language, platforms and test framework ([architecture-decision-records.md](../decisions/architecture-decision-records.md))?
+- [ ] Is C# ruled out or justified ([gdscript-vs-csharp.md](../foundations/gdscript-vs-csharp.md))? It rules out web export.
+- [ ] Does each value in `docs/project-settings.md` match `project.godot`, including the base window size and the renderer?
+- [ ] Is a `LICENSE` chosen on purpose?
+
+## Replace The Example
+
+- [ ] Is the first real scene in place ([add-a-scene.md](../recipes/add-a-scene.md)), and are the goblin files, their test and their workbook row deleted?
+- [ ] Does `main.gd` still print `<name> <version> ready` at start? The gate reads this line.
+- [ ] Do `game_state.gd` and `player_settings.gd` hold your fields? In a game that never shipped, set `VERSION` to 1 and delete the example migration with its fixture.
+- [ ] If the game has no balance workbook, are `tools/generate_balance.gd` and `design/balance/` deleted?
+- [ ] Are the accessibility settings and hooks in place before content ([accessibility.md](../systems/accessibility.md))?
 
 ## Export And CI
 
-- [ ] Is an export preset created for each shipping platform, with `export_presets.cfg` committed and no keystore, password, or other credential anywhere in the repo?
-- [ ] Is the [CI workflow template](../templates/github-workflows-ci.yml) copied in and wired per [../recipes/set-up-ci-export.md](../recipes/set-up-ci-export.md), running format, lint, headless tests, `--headless --import`, and per-preset export on every push and pull request?
-- [ ] Does each export job assert the artifact exists and has plausible size, rather than trusting job status alone?
-- [ ] Does the repo README link to [../AGENTS.md](../AGENTS.md) or its own equivalent fast-path contract?
+- [ ] Is there one export preset for each shipping platform ([set-up-ci-export.md](../recipes/set-up-ci-export.md))?
+- [ ] Is no key, password or certificate in the repository?
+- [ ] Is CI green on the first pull request, with the build uploaded?
 
 ## Proof
 
-- [ ] `godot --headless --import && godot --headless --export-release "<Preset>" build/<artifact>` succeeds from a clean checkout.
-- [ ] `git check-ignore .godot` succeeds and `git lfs track` lists every binary asset type present.
-- [ ] `git ls-files | grep -E '\.(scn|res|translation)$'` returns nothing.
-- [ ] CI is green on the first PR, including an uploaded export artifact per shipping preset.
+- [ ] `./verify.sh` passes from a second, clean clone.
+- [ ] `git lfs ls-files` lists each binary asset outside `addons/gut`.
+- [ ] `git ls-files | grep -E '\.(scn|res|translation)$'` prints nothing.

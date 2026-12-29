@@ -11,7 +11,8 @@ Every asset dropped into the project gets a `.import` sidecar file next to it; t
 - **`.import` files are committed, always.** The official import-process doc is explicit: commit them, "as these files contain important metadata" — while `.godot/` stays ignored (`docs.godotengine.org/en/stable/tutorials/assets_pipeline/import_process.html`).
 - **The asset's feature owner owns its import settings.** Assets live beside the scenes that use them per [project-setup.md](project-setup.md); whoever changes an import parameter commits the modified `.import` in the same change, or teammates and CI import the asset differently than the author saw it.
 - **Change settings through the Import dock, then Reimport** — selecting another file first discards the pending changes (`docs.godotengine.org/en/stable/tutorials/assets_pipeline/import_process.html`). Batch changes by multi-selecting files; the checkboxes apply only the checked parameters across the selection.
-- Directories that must never generate `.import` metadata (tooling, source art workfiles) get a `.gdignore`, per [project-setup.md](project-setup.md).
+- Directories without game content (`design/`, `docs/`, `decisions/`, `tools/`, source art) get a `.gdignore`, per [project-setup.md](project-setup.md).
+- Godot imports each `.csv` file as a translation. A `.csv` with other data is absent from the export. See [0003](../decisions/0003-balance-workbook-generates-resources.md).
 
 ### Texture Compression By Target
 
@@ -49,7 +50,7 @@ Per-type baselines are set once, before assets accumulate: the **Preset...** men
 
 ### Reimport In CI
 
-Because `.godot/` is never committed, a fresh clone or CI runner has a cold import cache; the import stage (`godot --headless --import`) rebuilds it before tests and exports run. The stage ordering, the exact command, and the "missing resource means cold cache" failure mode are owned by [../operations/ci-and-release.md](../operations/ci-and-release.md) — do not restate the pipeline here. The local corollary: a clean clone must import headless with no errors, or the repo is broken for everyone who is not the author's machine.
+Because `.godot/` is never committed, a fresh clone or CI runner has a cold import cache; the `import` stage of `./verify.sh` rebuilds it. A clean clone must import with no `ERROR:` line. The exit code does not show this: Godot exits 0 when an asset fails to import.
 
 ## Common Mistakes And Forbidden Patterns
 
@@ -68,7 +69,7 @@ Because `.godot/` is never committed, a fresh clone or CI runner has a cold impo
 git check-ignore .godot                                  # cache ignored
 git ls-files --others --exclude-standard '*.import'      # expect empty: no untracked sidecars
 git status --porcelain '*.import'                        # expect empty after a reimport: no drift
-godot --headless --import                                # clean clone imports without errors
+./verify.sh import                                       # clean clone imports without errors
 ```
 
 The pipeline is healthy when a fresh clone imports headless with zero errors, every imported asset has a committed `.import` sidecar and no sidecar is dirty after reimport, texture and audio choices match the tables above (spot-check `compress/mode` in `.import` diffs at review), and every customized 3D asset is an inherited scene rather than an edited import.

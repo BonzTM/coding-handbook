@@ -10,7 +10,7 @@ Performance discipline for Godot projects on the current 4.x stable line: measur
 | frame budget | 16.7 ms per frame at a 60 FPS target | game logic, physics, and rendering share it |
 | physics tick | fixed 60 Hz default | change only via Project Settings, with an ADR |
 | draw calls | shared materials, batching, `MultiMesh` for massive instance counts | fewest distinct materials wins |
-| shader stutter | engine pipeline precompilation (4.4+) plus Shader Baker on export (4.5+) | plus the scene-design rules below |
+| shader stutter | engine pipeline precompilation | plus the scene-design rules below |
 | object pooling | none | allowed only with profiler evidence and an ADR |
 
 The engine's own stance frames every rule here: "In the performance world, there are always tradeoffs" — Godot favors balanced algorithms over ones that are fast in narrow cases (`docs.godotengine.org/en/stable/tutorials/performance/index.html`). Do not import optimization habits from other engines without re-measuring in Godot.
@@ -42,14 +42,14 @@ The engine's own stance frames every rule here: "In the performance world, there
 
 ### Shader Compilation Stutter
 
-First-use pipeline compilation is the classic Godot hitch: the GPU driver converts the shader's intermediate format into pipelines on demand, and before 4.4 there was no mitigation — objects hitching as they first entered view was the infamous "shader stutter" (`docs.godotengine.org/en/stable/tutorials/performance/pipeline_compilations.html`).
+First-use pipeline compilation is the classic Godot hitch: the GPU driver converts the shader's intermediate format into pipelines on demand, so an object can hitch when it first enters the view (`docs.godotengine.org/en/stable/tutorials/performance/pipeline_compilations.html`).
 
-- Godot 4.4+ mitigates automatically with ubershaders (specialization constants swapped in the background) and load-time pipeline precompilation on mesh load and scene-node addition. Do not disable these; design so they can work:
+- The engine mitigates this automatically with ubershaders (specialization constants swapped in the background) and load-time pipeline precompilation on mesh load and scene-node addition. Do not disable these; design so they can work:
 - Enable every rendering feature you will use in a scene loaded as early as possible, before the majority of assets load, so precompilation covers the real pipeline set.
 - Instantiate gameplay-spawned effects (projectiles, explosions, pickups) once at load time as hidden nodes so their pipelines precompile before first spawn.
 - Never toggle rendering features mid-gameplay; that invalidates the precompiled pipeline set and reintroduces stutter.
 - Watch the pipeline-compilation monitor in the Godot debugger to find stutter sources; a full playthrough after load screens should show zero mid-gameplay compilations.
-- On Godot 4.5+, enable the Shader Baker export option so shipped builds skip shader compilation (final pipelines still compile on device). Export presets are owned by [ci-and-release.md](ci-and-release.md).
+- Enable the Shader Baker in a preset when the first load is too slow. It shortens the first start and "will generally not resolve existing stutters". It works for Forward+ and Mobile only, and a Linux runner bakes Vulkan shaders only ([ci-and-release.md](ci-and-release.md#per-platform-concerns)).
 
 ### Object Pooling Policy
 
@@ -75,6 +75,5 @@ First-use pipeline compilation is the classic Godot hitch: the GPU driver conver
 - a full playthrough with the debugger's pipeline-compilation monitor open shows zero mid-gameplay compilations
 - the target scene holds frame time under 16.7 ms on the minimum-spec device, not just the dev machine
 - any pool in the tree links to its ADR and the profiler evidence that justified it
-- exported release builds (4.5+) have Shader Baker enabled in the preset checked by [ci-and-release.md](ci-and-release.md)
 
 Related: [../systems/physics-and-movement.md](../systems/physics-and-movement.md), [../foundations/gdscript-style-and-typing.md](../foundations/gdscript-style-and-typing.md), [../foundations/scene-and-node-architecture.md](../foundations/scene-and-node-architecture.md), [ci-and-release.md](ci-and-release.md), [../decisions/architecture-decision-records.md](../decisions/architecture-decision-records.md).

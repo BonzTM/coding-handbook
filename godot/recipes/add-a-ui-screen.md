@@ -37,4 +37,5 @@ Use this when the game gains a menu, HUD panel, dialog, or any screen built from
 - switch to a second (or pseudolocalized) locale and confirm every string translates and longer text does not break the layout
 - `grep -n "theme_override" <screen_name>.tscn` — every hit is a justified one-off
 - a unit test instantiates the screen headless, asserts it reaches `_ready()` without errors, and asserts its signals fire on simulated activation
-- `gdformat --check` and `gdlint` pass on the new script
+- the name test from [accessibility.md](../systems/accessibility.md#verification-and-proof) passes for the screen
+- `./verify.sh` passes

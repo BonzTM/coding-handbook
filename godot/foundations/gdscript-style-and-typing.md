@@ -45,7 +45,7 @@ Every script declares its members in the order the style guide prescribes (`docs
 13. private methods
 14. inner classes
 
-`gdlint` enforces this mechanically via its `class-definitions-order` check (`github.com/Scony/godot-gdscript-toolkit/wiki/3.-Linter`), configured through the committed [../templates/gdlintrc.txt](../templates/gdlintrc.txt) and routed via [../quality/linting-and-formatting.md](../quality/linting-and-formatting.md). Do not reorder members to group "related" code; a reader locates any member by kind, not by feature.
+`gdlint` enforces this mechanically via its `class-definitions-order` check (`github.com/Scony/godot-gdscript-toolkit/wiki/3.-Linter`), configured through the shared [.gdlintrc](../reference/examplegame/.gdlintrc). Do not reorder members to group "related" code; a reader locates any member by kind, not by feature.
 
 ### Static Typing Enforcement
 
@@ -78,13 +78,6 @@ Enforcement is a project setting, not a review habit. Per the GDScript warning s
 
 ## Verification And Proof
 
-```bash
-gdformat --check .
-gdlint .
-godot --headless --check-only -s res://scripts/health_component.gd
-```
-
-- `gdformat --check` and `gdlint` are the batch gates and run in CI on every push; the exact invocation and configuration are owned by [../quality/linting-and-formatting.md](../quality/linting-and-formatting.md).
-- `--check-only` will "Only parse for errors and quit (use with `--script`)" (`docs.godotengine.org/en/stable/tutorials/editor/command_line_tutorial.html`). With `untyped_declaration` escalated to Error, an untyped declaration fails this parse — use it for a fast single-file check without opening the editor.
-- The headless test run in [../quality/testing.md](../quality/testing.md) loads every script under test, so a typing regression that slips past a spot check still fails CI per [../operations/ci-and-release.md](../operations/ci-and-release.md).
+- The `format`, `lint` and `scripts` stages of `./verify.sh` pass. The `scripts` stage loads every first-party script, so an untyped declaration fails even when no test uses the file.
+- For one file, run `gdlint <file>`. Do not use `godot --check-only`: it reports `Identifier not found` for a valid script that uses an autoload.
 - In review, confirm `project.godot` diffs never touch `debug/gdscript/warnings/*` without an ADR link in the PR.

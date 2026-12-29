@@ -40,9 +40,9 @@ Two access patterns, chosen by the shape of the input, never mixed for one actio
 - **Discrete events** (jump, interact, confirm): handle the `InputEvent` in `_unhandled_input()` with `event.is_action_pressed("jump")`, then consume it. Event handling fires exactly once per press regardless of frame rate; polling a discrete action in `_process()` can double-fire or drop presses across frame-rate changes.
 
 ```gdscript
-func _physics_process(delta: float) -> void:
-	if Input.is_action_pressed("move_left"):
-		_velocity.x = -_speed
+func _physics_process(_delta: float) -> void:
+	velocity.x = Input.get_axis("move_left", "move_right") * SPEED
+	move_and_slide()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -58,8 +58,9 @@ Do not poll from deep scene-tree leaves for state a parent already owns; inject 
 Rebinding is a default capability, not a stretch goal — the InputMap-only rule exists precisely so bindings can change without touching gameplay code. The `InputMap` singleton mutates actions at runtime: `action_erase_events()` clears an action's bindings, `action_add_event()` assigns a captured event, `action_get_events()` reads current bindings for the settings UI, and `has_action()` guards against typos (`docs.godotengine.org/en/stable/classes/class_inputmap.html`).
 
 - Capture the new binding in a dedicated settings screen using `_input()`, store the raw `InputEvent`, and call `set_input_as_handled()` so the captured press does not leak into the game.
-- Runtime InputMap changes are in-memory only; `InputMap.load_from_project_settings()` "Clears all InputEventAction in the InputMap and load it anew from ProjectSettings" (`docs.godotengine.org/en/stable/classes/class_inputmap.html`). Persist player bindings yourself — serialize per action, apply on boot, and reset to defaults by reloading from project settings. Storage format and location are owned by [../systems/save-and-load.md](../systems/save-and-load.md).
+- Runtime InputMap changes are in-memory only; `InputMap.load_from_project_settings()` "Clears all InputEventAction in the InputMap and load it anew from ProjectSettings" (`docs.godotengine.org/en/stable/classes/class_inputmap.html`). Persist player bindings yourself in the JSON settings file ([../systems/save-and-load.md](../systems/save-and-load.md)). Store the action, the event type and one number, for example `{"jump": [{"type": "key", "physical_keycode": 32}]}`. Build the `InputEvent` from these fields on load. Never store an `InputEvent` object. Reset to defaults by reloading from project settings.
 - Never rebind the UI-navigation actions (`ui_*`) from the same screen that gameplay rebinding uses; a broken `ui_accept` binding can lock the player out of the menu that fixes it.
+- Every gameplay action can be rebound, on keyboard, mouse and gamepad. A fixed action fails the [accessibility floor](../systems/accessibility.md).
 - Reject a capture that collides with an existing action's binding, or surface the conflict for explicit confirmation — silent duplicate bindings are a support-ticket generator.
 
 ## Common Mistakes And Forbidden Patterns
