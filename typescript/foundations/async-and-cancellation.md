@@ -1,32 +1,22 @@
 # Async And Cancellation
 
-Ownership, cancellation, concurrency, and shutdown rules for reliable Node.js processes.
+Ownership, cancellation, concurrency and shutdown of asynchronous work.
 
 ## Default Approach
 
-Every asynchronous operation has an owner, a bound, a cancellation path, and an observed outcome.
+Every asynchronous operation has an owner, a bound, a cancellation path and an observed outcome.
 
-### AbortSignal Is The Cancellation Contract
+### AbortSignal
 
-Accept `AbortSignal` as a named option on every I/O operation, long-running computation, retry loop, queue wait, and worker entry point. Pass the caller's signal through rather than creating an unrelated controller in each layer.
+- Take `signal: AbortSignal` as a named option in every I/O call, long computation, retry loop, queue wait and worker entry point.
+- Pass the caller's signal on. A new controller in each layer cuts the caller off.
+- Call `signal.throwIfAborted()` before expensive synchronous work and between its chunks.
+- If a dependency cannot be cancelled, stop waiting for it, bound its resources and document the limit.
+- Keep the abort reason. Classify cancellation apart from a timeout and from a dependency failure. Never retry it.
 
-```ts
-type LoadOptions = Readonly<{
-  signal: AbortSignal;
-}>;
+### Deadlines
 
-async function loadWidget(id: WidgetId, options: LoadOptions): Promise<Widget> {
-  return repository.get(id, { signal: options.signal });
-}
-```
-
-Check `signal.throwIfAborted()` before expensive synchronous work and between bounded chunks. APIs that support signals receive the same composed signal. Code that cannot cancel a dependency must still stop awaiting it, bound its resource use, and document the limitation.
-
-Cancellation is not failure noise. Preserve the abort reason where safe, classify it separately from timeout and dependency failure, and do not retry caller cancellation.
-
-### Deadlines And Timeouts
-
-Every external operation has a timeout chosen from the caller's remaining budget. Compose caller cancellation and a timeout signal with `AbortSignal.any`; create deadlines at the boundary that owns the service-level budget.
+Combine the caller's signal with a timeout inside the outbound adapter:
 
 ```ts
 const timeout = AbortSignal.timeout(config.dependencyTimeoutMs);
@@ -34,37 +24,35 @@ const signal = AbortSignal.any([requestSignal, timeout]);
 const response = await fetch(url, { signal });
 ```
 
-Keep the composition inside the outbound adapter. [fetch-json.ts](../reference/exampleservice/src/lib/http/fetch-json.ts) also bounds the response and refuses redirects.
+[fetch-json.ts](../reference/exampleservice/src/lib/http/fetch-json.ts) also bounds the response and refuses redirects.
 
-Do not layer independent timeouts that can exceed the top-level deadline. A timeout is an operational policy, not a magic constant hidden in an adapter. Record it in configuration, telemetry, and runbooks where operators need it.
-
-Clear manually created timers in `finally`. Prefer platform signal helpers because they bind timer and cancellation lifetime safely.
+- Take each timeout from the time that the caller has left. Nested timeouts must not exceed the top-level deadline.
+- Put timeouts in configuration, telemetry and the runbook, not in a hidden constant.
+- Prefer the platform helpers, because they release their timer. Clear a manual timer in `finally`.
 
 ### Promise Ownership
 
-Every promise is awaited, returned, or deliberately owned by a lifecycle object that observes rejection and can stop the work. Type-aware lint must reject floating promises.
+- Await, return or hand over every promise. Lint rejects a floating promise.
+- `void promise` is not ownership. Use it only at an adapter boundary that attaches a rejection handler and gives the work to a named supervisor.
+- An event handler that cannot return a promise passes its failure to the component or process that owns it.
+- Use `Promise.all` only when the fan-out is already bounded and one failure may end the whole group.
+- Use `Promise.allSettled` only for partial results. Classify every rejection.
+- State for each group whether one failure cancels the siblings and which error returns.
 
-`void promise` is not ownership. Use it only at an adapter boundary that attaches a rejection handler and transfers work to a documented supervisor. Event handlers that cannot return promises wrap async work and surface failure to the owning component or process.
+### Lifetimes
 
-Use `Promise.all` only when all work may start together, failure semantics are understood, and fan-out is already bounded. `Promise.allSettled` is for deliberate partial-result policy; every rejection still needs classification and action.
-
-### Structured Lifetimes
-
-Child work must not outlive its request, job, component, or process owner. The owner creates the controller, starts children, aborts them when its scope ends, and awaits their settlement before reporting completion.
-
-For React effects, create a controller inside the effect and abort it in cleanup. Prefer TanStack Query's supplied signal for query functions. Never use an `isMounted` boolean as a substitute for canceling the underlying operation.
-
-For services, the process lifecycle owns listeners, consumers, timers, pools, exporters, and worker threads. Avoid module-level background work that begins on import.
+- Child work ends before its request, job, component or process. The owner aborts it and awaits it before it reports completion.
+- The process owns listeners, consumers, timers, pools, exporters and worker threads. No work starts on import.
+- In React, use the signal of TanStack Query. For an effect, create the controller inside it and abort in the cleanup. An `isMounted` flag cancels nothing.
 
 ### Bounded Concurrency
 
-Never map an unbounded collection directly into `Promise.all`. Establish a maximum input count and a concurrency limit. Prefer a fixed worker pool or an existing owned limiter; adding a dependency requires the framework-selection review.
+WARNING: Never map an unbounded collection into `Promise.all`.
 
-Each queue has a capacity and an overload policy: wait within a deadline, reject, shed, or persist elsewhere. An unbounded in-memory queue is a memory leak with delayed symptoms.
-
-Batch size, page count, retry count, and worker count are explicit configuration with validated upper bounds. Pagination loops stop on a maximum page or item count even if a dependency returns a broken cursor.
-
-A fixed worker pool bounds input and active work:
+- Set a maximum input count and a concurrency limit. Use a fixed worker pool. A limiter library needs the [dependency review](../decisions/framework-selection.md).
+- Give each queue a capacity and an overload policy: wait within a deadline, reject, shed or persist elsewhere.
+- Put batch size, page count, retries and workers in configuration, with an upper bound.
+- Stop a pagination loop at a page limit, because a dependency can return a broken cursor.
 
 ```ts
 const MAX_BATCH = 1_000;
@@ -92,15 +80,11 @@ export async function runBounded(
 }
 ```
 
-The hard batch bound also bounds each worker loop. Add sibling cancellation when the work accepts a signal.
+Add sibling cancellation when the tasks accept a signal.
 
-### Error Propagation
+### Process Failures
 
-Awaited work preserves typed failures and `cause`. Do not catch merely to log and rethrow; log once at the boundary that can act. A task group defines whether one failure cancels siblings, whether partial results are permitted, and which error is returned.
-
-Attach process-level handlers for `uncaughtException` and `unhandledRejection` only to record a last-resort fatal event, initiate best-effort bounded shutdown where safe, and terminate. Continuing after an unknown process-level failure is forbidden.
-
-See [main.ts](../reference/exampleservice/src/main.ts) for the handlers.
+`uncaughtException` and `unhandledRejection` are fatal, because the process state is unknown. Record the event, stop within a bound and exit with a nonzero code. See [main.ts](../reference/exampleservice/src/main.ts).
 
 ### Graceful Shutdown And Drain
 
@@ -114,65 +98,56 @@ The [operations contract](../../platform/operations.md#deadlines) owns the order
 
 WARNING: A shutdown that aborts first turns each deploy into failed requests. It can also report a failure for a write that committed.
 
-- Use one signal for the process lifetime and another for accepted work. They end at different times.
 - Copy [shutdown.ts](../reference/exampleservice/src/lib/lifecycle/shutdown.ts). It takes the steps as functions, so fake timers can test it.
+- Use one signal for the process lifetime and another for accepted work. They end at different times.
 - A second stop call returns the first promise.
-- A fatal error skips the drain delay, because the process state is unknown.
-- When a resource does not close in time, exit with a nonzero code.
+- A fatal error skips the drain delay.
+- When the budget ends, record what remains, without payloads. Exit nonzero when a resource did not close.
+- Acknowledge a message only after its durable effect. Interrupted work stays eligible for redelivery.
 
-### Event-Loop Discipline
+### Event Loop
 
-The Node event loop must remain responsive. Avoid synchronous filesystem, crypto, compression, parsing, or child-process calls on request and consumer paths. Break CPU work into bounded chunks only when yielding preserves correctness and latency; otherwise isolate it.
-
-Measure event-loop delay for services where saturation is a material risk. High delay is a capacity or blocking-work signal, not something to hide with longer timeouts.
-
-Microtask chains can starve timers and I/O. Do not recursively schedule promises, `queueMicrotask`, `process.nextTick`, or zero-delay timers without a fixed iteration bound and cancellation check.
-
-Streams require backpressure. Await writes or pipeline completion, propagate abort, cap buffered bytes, and release resources on all paths. Do not convert an unbounded stream into one in-memory buffer.
+- Make no synchronous file, crypto, compression, parsing or child-process call on a request or consumer path.
+- Split CPU work into bounded chunks, or move it to a worker thread.
+- Measure event-loop delay where saturation is a risk. High delay means blocking work or missing capacity. A longer timeout only hides it.
+- Bound recursive promises, `queueMicrotask`, `process.nextTick` and zero-delay timers, and check the signal. They starve timers and I/O.
+- For streams, use `pipeline`, pass the signal and cap the buffered bytes. Never collect an unbounded stream in memory.
 
 ### Worker Threads
 
-Use `worker_threads` only for measured CPU-bound JavaScript that harms event-loop latency. They do not make I/O faster and do not remove the need for bounded queues or cancellation.
+Use `worker_threads` only for measured CPU work that delays the event loop. They do not make I/O faster.
 
-Define a small serializable message protocol, validate messages on both sides, cap worker count and queued jobs, and transfer large buffers when ownership permits. Never pass secrets or unbounded objects merely because structured clone accepts them.
+- Define a small message protocol and validate it on both sides.
+- Cap the workers and the queued jobs. Transfer large buffers.
+- Send no secret and no unbounded object.
+- Handle a failed start, an invalid message, a nonzero exit, a timeout, cancellation and replacement. Await termination within a bound.
+- State whether a crash fails or requeues its job.
 
-The owner handles worker startup failure, message validation failure, nonzero exit, timeout, cancellation, and replacement. Termination is awaited and bounded. A worker crash fails or requeues its owned job according to an explicit idempotency policy.
+### Child Processes
 
-### Child Processes And External Work
+Prefer a library to a command. When a command is necessary:
 
-Prefer library APIs to shell commands. When a subprocess is required, use argument arrays without a shell, constrain executable and working directory, bound output, pass a minimal environment, attach an abort signal, and await exit. Kill escalation and cleanup are part of the adapter contract.
-
-Network, database, broker, and subprocess operations all need cancellation, timeout, concurrency, and response-size bounds. Retrying does not remove those requirements.
-
-### Testing Async Behavior
-
-Use controlled promises, fake clocks, local servers, and explicit lifecycle hooks. Never use arbitrary sleep to wait for work. A test should observe the event that establishes completion: a returned promise, closed stream, acknowledged message, worker response, or shutdown result.
-
-Test pre-aborted signals, abort during work, timeout, sibling failure, partial completion policy, concurrency maximum, queue overflow, second shutdown signal, and drain expiry. Restore fake timers and global handlers after every test.
+- Pass an argument array without a shell. Fix the executable and the working directory.
+- Pass a minimal environment and a signal. Bound the output and the time.
+- Await the exit. Kill the process when it ignores the signal.
 
 ## Common Mistakes And Forbidden Patterns
 
-- Floating promises, `void` used as a lint escape, or `.catch(() => undefined)`.
-- `new Promise(async ...)`, async array callbacks whose results are ignored, or promise constructors around promise APIs.
-- Unbounded `Promise.all`, queues, retries, pages, streams, or worker creation.
-- A fresh `AbortController` that severs caller cancellation.
-- Retrying aborts, validation failures, authorization failures, or non-idempotent work.
-- Real sleeps in tests or production polling without a fixed bound and backoff.
-- Synchronous CPU or filesystem work on request and consumer paths.
-- Process handlers that log an unhandled failure and continue serving.
-- Shutdown that aborts accepted work before its budget ends, or closes the database before that work finishes.
-- Worker threads used for ordinary I/O or without a bounded job queue.
+- `.catch(() => undefined)`, or `void` to silence the linter.
+- `new Promise(async ...)`, or an async array callback whose result is ignored.
+- A retry after cancellation, a validation failure or a denied authorization, or of work that is not idempotent.
+- Production polling without a bound and a backoff.
+- A shutdown that aborts accepted work before its budget ends, or closes the database before that work finishes.
 
 ## Verification And Proof
 
-- Type-aware lint reports zero floating or misused promises.
-- Tests prove pre-abort, mid-operation abort, timeout classification, and resource cleanup.
-- Concurrency tests assert the observed maximum never exceeds configuration.
-- Load tests exercise queue capacity and overload policy without unbounded memory growth.
-- Shutdown smoke tests stop intake, drain owned work, close resources, and meet the orchestrator grace period.
-- A forced drain timeout terminates predictably and reports unfinished work safely.
-- Event-loop delay and worker-queue behavior are observable under representative CPU load.
-- Process-level uncaught failure tests or a controlled smoke harness prove nonzero termination.
-- Every long-lived task has one named owner and one awaited stop path.
+Use controlled promises, fake clocks and local servers. Wait for the event that ends the work, never for a sleep. Cover:
 
-Related: [time.md](time.md), [errors-and-logging.md](errors-and-logging.md), [../operations/resilience.md](../operations/resilience.md), and [../operations/deployment.md](../operations/deployment.md).
+- an aborted signal before the start and during the work, a timeout, and the release of resources
+- a failed sibling and the partial-result policy
+- the highest observed concurrency, and a full queue that keeps memory bounded
+- a stop that drains, a second stop signal, and an expired drain budget
+- a process failure that exits nonzero
+- event-loop delay and queue depth under representative CPU load, where worker threads exist
+
+Related: [time](time.md), [errors and logging](errors-and-logging.md), [resilience](../operations/resilience.md), and [deployment](../operations/deployment.md).

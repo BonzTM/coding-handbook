@@ -1,95 +1,64 @@
 # Errors And Logging
 
-Failure and structured-logging rules that preserve causes without leaking sensitive data.
+Typed failures and structured logs.
 
 ## Default Approach
 
-Model expected outcomes explicitly, throw typed errors for exceptional failures, and log once where action is possible.
+Model expected outcomes, throw typed errors for the rest, and log once where somebody can act.
 
-### Error Taxonomy
+### Errors
 
-Define a small repository-owned taxonomy such as validation, not-found, conflict, authorization, dependency, timeout, cancellation, and internal errors. Each type carries stable machine-readable identity, a safe message, and an optional `cause`.
-
-Use discriminated result unions for routine business alternatives a caller must handle. Use exceptions for infrastructure and invariant failures. Never require callers to parse message text.
-
-Catch values are `unknown`. Narrow with `instanceof Error` or a dedicated normalizer. Preserve `cause` when wrapping and keep the original stack available to internal telemetry.
-
-Use a typed base with a stable code and native cause chaining:
-
-```ts
-export type ErrorCode =
-  | "widget_not_found"
-  | "widget_conflict"
-  | "dependency_failed";
-
-export class AppError extends Error {
-  readonly code: ErrorCode;
-
-  constructor(code: ErrorCode, message: string, options?: ErrorOptions) {
-    super(message, options);
-    this.name = "AppError";
-    this.code = code;
-  }
-}
-
-export class DependencyError extends AppError {
-  constructor(message: string, cause: unknown) {
-    super("dependency_failed", message, { cause });
-    this.name = "DependencyError";
-  }
-}
-```
-
-Codes are closed, machine-readable vocabulary. Messages remain safe summaries and never carry secrets or raw dependency responses.
+- Keep one closed list of codes. Each `AppError` has a code, a safe message and an optional `cause`. See [errors.ts](../reference/exampleservice/src/core/errors.ts).
+- Return a discriminated union for a business alternative that every caller must handle. Throw for infrastructure and invariant failures.
+- Never make a caller parse the message text.
+- A caught value is `unknown`. Narrow it with `instanceof`.
+- Keep `cause` when you wrap an error.
+- A message carries no secret and no raw answer of a dependency.
 
 ### Boundary Mapping
 
-The [HTTP contract](../../platform/http-contract.md#errors) owns the error body, the codes and the status of each condition.
+The [HTTP contract](../../platform/http-contract.md#errors) owns the error body, the codes and the status of each condition. See [problems.ts](../reference/exampleservice/src/api/problems.ts).
 
 - Keep one table from code to status and title. `satisfies Record<ErrorCode, Definition>` makes the compiler reject a missing entry.
-- Core code throws an `AppError` with a code. It never names an HTTP status.
+- Core code throws a code. It never names an HTTP status.
 - Keep cancellation, deadline and dependency failure apart. Each has its own code.
-- An unknown error becomes a generic 500. Log it once.
+- An unknown error becomes a generic 500. Do not turn every exception into a 400, or a missing row into a 500.
+- Never send a stack, SQL, a dependency URL, a schema detail or the rejected input.
 
-See [problems.ts](../reference/exampleservice/src/api/problems.ts).
+### Logs
 
-### Pino Logging
+Copy [logger.ts](../reference/exampleservice/src/telemetry/logger.ts). It writes the fields of the [operations contract](../../platform/operations.md#logs).
 
-Copy [logger.ts](../reference/exampleservice/src/telemetry/logger.ts). It writes the fields that the [operations contract](../../platform/operations.md#logs) defines. [Observability](../operations/observability.md) explains the wiring.
-
-- Configure redaction when you create the logger. It is a second defense. Do not log requests, configuration or rows in the first place.
-- Core code accepts no Pino type. An adapter may accept `Logger`.
+- When you create the logger, configure redaction for authorization, cookies, tokens, passwords and connection strings. It is only a second defense. Do not log requests, headers, configuration, rows or payloads in the first place.
+- Core code accepts no Pino type. An adapter may take a `Logger`. A reusable module takes a small interface of its own.
 - Log `errorFields(error)`, not the error object.
+- Use a fixed message and put values in fields. IDs may go in logs and traces, not in metric attributes.
 
-### Log Once And Act
+### Log Once
 
-Log at the boundary that retries, translates, drops, or terminates. Lower layers return or throw with context and `cause`. Do not log and rethrow at every layer.
+- Log at the boundary that retries, translates, drops or ends the work. Lower layers add `cause` and throw.
+- Choose the level by the action of an operator:
 
-Choose levels by operator action: debug for bounded diagnostics, info for lifecycle and material business milestones, warn for handled degradation, and error for failed operations.
+| Level | Use |
+|---|---|
+| `debug` | bounded diagnostics |
+| `info` | lifecycle and business milestones |
+| `warn` | a degradation that the code handled |
+| `error` | a failed operation |
 
-Use a fixed message and structured fields. IDs may go in logs and traces; do not create high-cardinality metric attributes from them.
-
-### Process Failures
-
-Invalid startup configuration fails fast. `uncaughtException` and `unhandledRejection` are fatal: record a best-effort event, perform only bounded safe cleanup, and exit nonzero. Do not continue from an unknown process state.
+- Invalid configuration stops the start. A process-level failure is fatal. See [async and cancellation](async-and-cancellation.md#process-failures).
 
 ## Common Mistakes And Forbidden Patterns
 
-- Throwing strings, plain objects, or errors whose identity is only message text.
-- Catching and returning a default value without an explicit fallback contract.
-- Logging and rethrowing through multiple layers.
-- Raw request bodies, headers, environment objects, database rows, or errors serialized wholesale.
-- Dynamic log messages where a stable event and fields are required.
-- Client-visible stack traces or internal dependency details.
-- Continuing after an unhandled rejection or uncaught exception.
+- A thrown string or plain object.
+- A default value in a `catch` without a documented fallback.
+- A log and a rethrow in each layer.
 
 ## Verification And Proof
 
-- Mapping tests cover every public error type and safe unknown-error fallback.
-- Cause chains survive wrapping and are visible only in internal telemetry.
-- Tests capture logs and prove one event, correct level, stable fields, and redaction.
-- Problem-details responses contain no stack, SQL, secret, or raw rejected payload.
-- Cancellation and timeout produce distinct outcomes and telemetry.
-- A controlled fatal-error smoke test exits nonzero after bounded cleanup.
+- Mapping tests cover every public code and the unknown error. No body contains a stack, SQL, a secret or the rejected input.
+- `cause` survives each wrap and appears only in internal telemetry.
+- Log tests prove one record with the correct level, fields and redaction.
+- Cancellation and timeout give different results.
 
-Related: [async-and-cancellation.md](async-and-cancellation.md), [../services/http-services.md](../services/http-services.md), and [../operations/observability.md](../operations/observability.md).
+Related: [HTTP services](../services/http-services.md) and [observability](../operations/observability.md).

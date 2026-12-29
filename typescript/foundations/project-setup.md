@@ -1,24 +1,21 @@
 # Project Setup
 
-Standard repository shape for TypeScript services, workers, libraries, and React applications.
+Repository shape of a service, worker, library or React application.
 
 ## Default Approach
 
-Start with one npm package, one deployable, ESM, the newest Node.js line with LTS status, and current stable TypeScript. Two TypeScript packages are installed on purpose. See [ADR 0002](../decisions/0002-typescript-7-side-by-side.md).
+Start with one npm package, one deployable, ESM, the newest Node.js line with LTS status, and current stable TypeScript. The [checklist](../checklists/new-project.md) generates the repository. Two TypeScript packages are installed on purpose. See [ADR 0002](../decisions/0002-typescript-7-side-by-side.md).
 
-### Runtime And Package Contract
+### Runtime And Packages
 
-- Set `"type": "module"`. Set `engines.node` to the LTS line, for example `"26.x"`.
+- Set `"type": "module"`. Set `engines.node` to the LTS line, for example `"26.x"`. A Current line is not for production.
 - Pin the exact release in `.nvmrc`. CI reads that file. The Dockerfile uses the same release.
-- Commit `package-lock.json`; use `npm ci` in CI and release builds.
-- Pin direct tool dependencies in `devDependencies`; invoke them through npm scripts.
-- Do not introduce workspaces until multiple independently owned packages justify an ADR.
-
-Node's native TypeScript support strips erasable syntax only. It ignores `tsconfig.json` and performs no type checking. Use it only for bounded development commands; production backend artifacts come from `tsc`.
+- Commit one `package-lock.json`. CI and release builds use `npm ci`, and people review every lockfile change.
+- Pin tools in `devDependencies` and run them through npm scripts, never from a global installation.
+- Use no workspace, shared package or build orchestrator without an [ADR](../decisions/architecture-decision-records.md).
+- Node.js can run TypeScript, but it only removes the types. It ignores `tsconfig.json` and checks nothing. Use this for development commands only. Production runs the output of `tsc`.
 
 ### Source Layout
-
-Use the smallest layout matching the process:
 
 ```text
 src/
@@ -32,45 +29,35 @@ src/
   index.ts    # composition and shutdown order
 ```
 
-React applications use `src/app`, `src/components`, `src/features`, `src/routes`, and `src/lib`; keep feature code together until a proven shared seam exists. Tests live beside their subject or under a clearly scoped integration directory.
+- React uses `src/app`, `src/components`, `src/features`, `src/routes` and `src/lib`.
+- Tests are beside their subject, or in `src/integration`.
+- Business rules never live in `index.ts`, a route, a component or a database adapter.
 
-### Compiler Baseline
+### Compiler
 
-Enable `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitOverride`, `verbatimModuleSyntax`, `isolatedModules`, and `noFallthroughCasesInSwitch`. Keep `skipLibCheck: true` and source maps enabled.
+Copy [tsconfig.json](../templates/tsconfig.json) for a backend or [the frontend tsconfig](../reference/examplefrontend/tsconfig.json) for React.
 
-Backends use `module` and `moduleResolution` set to `NodeNext`. Frontends use bundler resolution and Vite-owned emit. `tsc --noEmit` remains the type gate for every shape.
-
-Copy [tsconfig.json](../templates/tsconfig.json) for a backend or [the frontend tsconfig](../reference/examplefrontend/tsconfig.json) for React. Set `types` explicitly: the compiler no longer includes every `@types` package by default. A backend build uses [tsconfig.build.json](../templates/tsconfig.build.json), which excludes tests from `dist/`.
+- Both enable `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noImplicitOverride`, `verbatimModuleSyntax`, `isolatedModules`, `noFallthroughCasesInSwitch`, `skipLibCheck` and source maps.
+- A backend uses `NodeNext` and builds with [tsconfig.build.json](../templates/tsconfig.build.json), which keeps tests out of `dist/`. A frontend uses bundler resolution, and Vite emits.
+- Set `types` explicitly. The compiler does not include every `@types` package by default.
 
 ### Scripts And Artifacts
 
-Copy the scripts from [package.json.txt](../templates/package.json.txt). `npm run verify` is canonical. The Makefile only forwards to it.
-
-Run `npm ci` before the gate. Do not put `npm ci` inside a script that runs from the installed tree.
-
-Emit backend JavaScript and source maps into `dist/`. Never execute source TypeScript as the production artifact. Exclude `dist`, coverage, local environment files, and editor state from version control.
-
-### Environment Separation
-
-Commit `.env.example` with names and safe placeholders, never real values. Parse configuration once at startup. Do not make source layout, compiler settings, or dependency resolution depend on a developer's global tools.
+- Copy the scripts from [package.json.txt](../templates/package.json.txt). `npm run verify` is canonical. The Makefile only forwards to it.
+- Run `npm ci` before the gate. Do not put it inside a script that runs from the installed tree.
+- Ignore `dist/`, coverage, local environment files and editor state in Git.
 
 ## Common Mistakes And Forbidden Patterns
 
-- CommonJS in a new package, mixed module modes, or extensionless NodeNext imports that fail after emit.
-- Floating Node, npm, or TypeScript versions across local, CI, and container builds.
-- Treating native type stripping as type checking or as the production backend build.
-- Multiple lockfiles, install with `npm install` in CI, or unreviewed lockfile rewrites.
-- Path aliases that compile but cannot resolve at runtime.
-- A premature monorepo, shared package, or build orchestrator without an ADR.
-- Business rules in `index.ts`, route modules, React components, or persistence adapters.
+- CommonJS in a new package, or an import without an extension that fails after the build.
+- A different Node.js, npm or TypeScript version in local, CI and container builds.
+- `npm install` in CI.
 
 ## Verification And Proof
 
-- A clean checkout succeeds with `npm ci` on the pinned Node release.
-- `npm run typecheck` reports zero diagnostics under the strict baseline.
-- The backend artifact runs from `dist/`; the frontend production bundle loads directly.
-- `npm run verify` performs format check, lint, typecheck, Vitest, audit policy, and build.
-- The lockfile, `.nvmrc`, `engines`, CI image, and container builder agree.
-- No ignored local state or secret appears in the committed tree or artifact.
+- In a clean checkout, `npm ci` and `npm run verify` pass on the pinned release.
+- The backend starts from `dist/`. The production bundle of the frontend loads.
+- `.nvmrc`, `engines`, the lockfile, CI and the Dockerfile agree.
+- The tree and the artifact contain no secret and no local file.
 
-Related: [module-design.md](module-design.md), [../quality/linting.md](../quality/linting.md), and [../operations/ci-and-release.md](../operations/ci-and-release.md). Platform anchors: [TypeScript download](https://www.typescriptlang.org/download/), [Node.js releases](https://nodejs.org/en/about/previous-releases), and [Node.js TypeScript support](https://nodejs.org/docs/latest/api/typescript.html).
+Related: [module design](module-design.md), [configuration](configuration.md), [CI and release](../operations/ci-and-release.md), [Node.js releases](https://nodejs.org/en/about/previous-releases), and [Node.js TypeScript support](https://nodejs.org/docs/latest/api/typescript.html).
