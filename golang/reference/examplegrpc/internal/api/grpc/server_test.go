@@ -1,6 +1,7 @@
 package grpc_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -70,16 +71,19 @@ func start(t *testing.T, cfg config.GRPCConfig, creds credentials.TransportCrede
 	f := &fixture{logs: &testutil.Lines{}}
 	deps := grpcapi.Deps{
 		Widgets:  core.NewService(&db.Memory{}, testutil.NewClock().Now, func() string { return uuid.NewV7().String() }),
-		Verifier: knownCallers,
-		Logger:   telemetry.NewLogger(f.logs, id, slog.LevelInfo),
-		Audit:    telemetry.NewAuditLogger(f.logs, id),
-		Tracer:   sdktrace.NewTracerProvider(),
-		Meter:    sdkmetric.NewMeterProvider(),
+		Verifier: knownCallers, Readiness: telemetry.NewReadiness(),
+		Logger: telemetry.NewLogger(f.logs, id, slog.LevelInfo),
+		Audit:  telemetry.NewAuditLogger(f.logs, id),
+		Tracer: sdktrace.NewTracerProvider(),
+		Meter:  sdkmetric.NewMeterProvider(),
 	}
+	deps.Readiness.Started()
 	if change != nil {
 		change(&deps)
 	}
-	cfg.CallTimeout, cfg.MaxMessageBytes = 200*time.Millisecond, 1<<20
+	cfg.CallTimeout = cmp.Or(cfg.CallTimeout, 200*time.Millisecond)
+	cfg.MaxConcurrentCalls = cmp.Or(cfg.MaxConcurrentCalls, 10)
+	cfg.MaxMessageBytes = 1 << 20
 	server, _, err := grpcapi.New(cfg, deps)
 	if err != nil {
 		t.Fatal(err)

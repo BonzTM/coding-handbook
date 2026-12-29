@@ -128,7 +128,7 @@ spec:
     kind: Deployment
     name: <app>
   minReplicas: 3
-  # maxReplicas x DATABASE_POOL_SIZE must stay below the PostgreSQL connection limit.
+  # maxReplicas x (DATABASE_POOL_SIZE + 1) must stay below the PostgreSQL connection limit.
   maxReplicas: 10
   metrics:
     - type: Resource

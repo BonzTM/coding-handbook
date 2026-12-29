@@ -49,7 +49,7 @@ Loops are repeatable systems that players master. Arcs are content that players 
 
 ### The Loop Diagram
 
-Each concept has a loop diagram of one page. It shows how player actions feed each other. It is not a detailed spec. It belongs on the [one-page design](../templates/one-page-gdd.md).
+From loop design on, each game has a loop diagram of one page. At intake, one sentence is enough. The diagram shows how player actions feed each other. It is not a detailed spec. It belongs on the [one-page design](../templates/one-page-gdd.md).
 
 ```text
         +--> fight enemies --> collect loot --+
@@ -60,7 +60,7 @@ Each concept has a loop diagram of one page. It shows how player actions feed ea
 ```
 
 - Nodes are player verbs. Edges are what flows between them: resources, unlocks, information. Label or delete an edge without a label.
-- If the game has a real meta loop, draw one diagram for each frequency, and the arrows that connect them.
+- Draw the moment loop, the session loop and the arrows that connect them. Draw the meta loop only if the game has a real one. Otherwise write "no meta loop".
 - Resource flows on the diagram agree with the economy model.
 - [design-a-core-loop.md](../recipes/design-a-core-loop.md) has the steps, with the paper-first fidelity check.
 

@@ -17,6 +17,8 @@ Never invent an answer that is not in the pitch, from the requester or in the ta
 
 ## Sections By Shape
 
+If the pitch does not show the shape, use "Premium release".
+
 | Section | Jam or experiment | Premium release | Live-service |
 |---|---|---|---|
 | Experience Goals | yes | yes | yes |
@@ -63,9 +65,10 @@ Anything that is not in this table has no silent default. It comes from the pitc
 
 | Decision | Default | Record as |
 |---|---|---|
-| Audience | players of the comparable titles, with the motivations that those titles serve | one-pager |
+| Comparable titles, team size, budget, target date | "unknown", with an owner, under Open risks. Then continue | one-pager |
+| Audience | players of the comparable titles, with the motivations that those titles serve. Without titles, the motivations behind the experience goals | one-pager |
 | Platform and input | the usual platform of the team. Without any signal, PC with full keyboard, mouse and gamepad support | one-pager |
-| Session length | the median session shape of the comparable titles | one-pager |
+| Session length | the median session shape of the comparable titles. Without titles, "unknown", as above | one-pager |
 | Accessibility | the four items of the minimum bar, more tiers later | one-pager |
 | Age, regions and stores | none. Ask, or list it as an open risk with an owner | one-pager |
 | Single-player or multiplayer | single-player | DDR, and at the top of the one-pager |

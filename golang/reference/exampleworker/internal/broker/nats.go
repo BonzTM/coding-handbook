@@ -103,10 +103,11 @@ func (n *NATS) Subscribe(ctx context.Context) error {
 	return nil
 }
 
-// Ready returns an error while the connection is down.
-func (n *NATS) Ready(context.Context) error {
-	if status := n.conn.Status(); status != nats.CONNECTED {
-		return fmt.Errorf("broker connection is %s", status)
+// Ready returns an error while the worker cannot receive. It asks for the consumer,
+// because the client notices a silent broker only after minutes.
+func (n *NATS) Ready(ctx context.Context) error {
+	if _, err := n.consumer.Info(ctx); err != nil {
+		return fmt.Errorf("ask for the consumer: %w", err)
 	}
 	return nil
 }
@@ -129,11 +130,7 @@ func (n *NATS) Close(context.Context) error {
 // Publish implements messaging.Publisher.
 func (n *NATS) Publish(ctx context.Context, m messaging.Message) error {
 	msg := &nats.Msg{Subject: m.Topic, Data: m.Body, Header: nats.Header{"Content-Type": {events.ContentType}}}
-	var options []jetstream.PublishOpt
-	if m.ID != "" {
-		options = append(options, jetstream.WithMsgID(m.ID))
-	}
-	if _, err := n.js.PublishMsg(ctx, msg, options...); err != nil {
+	if _, err := n.js.PublishMsg(ctx, msg, jetstream.WithMsgID(m.ID)); err != nil {
 		return fmt.Errorf("publish to %s: %w", m.Topic, err)
 	}
 	return nil

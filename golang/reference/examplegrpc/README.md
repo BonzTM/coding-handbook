@@ -44,7 +44,8 @@ make api-breaking BASE=origin/main
 ## Points To Copy
 
 - One `layer` serves unary calls and streams. A new stream cannot miss authentication, the access log or recovery.
-- Only the health service skips authentication.
+- Only the health service skips authentication. It gives the same answer as `/readyz`.
+- The server refuses a call above its limit, and ends a stream at its own deadline.
 - The stub generators stay in the application `go.mod`, so the stubs always match the linked protobuf runtime. `buf` is in `tools/go.mod`.
 
 ## Not Included

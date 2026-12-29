@@ -54,5 +54,4 @@ export interface WidgetRepository {
   ): Promise<void>;
   /** Deletes at most `limit` expired records and returns the count. */
   purgeExpiredRecords(now: Date, limit: number): Promise<number>;
-  ping(): Promise<void>;
 }

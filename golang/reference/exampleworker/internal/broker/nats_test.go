@@ -2,11 +2,17 @@ package broker_test
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
@@ -47,6 +53,12 @@ func connect(t *testing.T) (*broker.NATS, *server.Server) {
 func provisioned(t *testing.T) *broker.NATS {
 	t.Helper()
 	client, _ := connect(t)
+	provision(t, client)
+	return client
+}
+
+func provision(t *testing.T, client *broker.NATS) {
+	t.Helper()
 	for range 2 { // a second migration must not fail
 		if err := client.Provision(t.Context()); err != nil {
 			t.Fatal(err)
@@ -55,7 +67,6 @@ func provisioned(t *testing.T) *broker.NATS {
 	if err := client.Subscribe(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	return client
 }
 
 func receive(t *testing.T, client *broker.NATS, wait time.Duration) messaging.Delivery {
@@ -69,16 +80,16 @@ func receive(t *testing.T, client *broker.NATS, wait time.Duration) messaging.De
 	return d
 }
 
-func publish(t *testing.T, client *broker.NATS, id, body string) {
+func publish(t *testing.T, client *broker.NATS, id string) {
 	t.Helper()
-	if err := client.Publish(t.Context(), messaging.Message{ID: id, Topic: topic, Body: []byte(body)}); err != nil {
+	if err := client.Publish(t.Context(), messaging.Message{ID: id, Topic: topic, Body: []byte("a")}); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestRetryDeliversAgainAndAckEndsIt(t *testing.T) {
 	client := provisioned(t)
-	publish(t, client, "1", "a")
+	publish(t, client, "1")
 	for attempt := 1; attempt <= 7; attempt++ { // more than the consumer allows, so the broker must not stop earlier
 		d := receive(t, client, 5*time.Second)
 		if d == nil || d.Topic() != topic || string(d.Body()) != "a" {
@@ -121,7 +132,7 @@ func TestAgeOfTheOldestWaitingMessage(t *testing.T) {
 	if got := age(); got != 0 {
 		t.Errorf("age of an empty stream = %v", got)
 	}
-	publish(t, client, "1", "a")
+	publish(t, client, "1")
 	d := receive(t, client, 5*time.Second)
 	if d == nil {
 		t.Fatal("no delivery")
@@ -139,10 +150,9 @@ func TestAgeOfTheOldestWaitingMessage(t *testing.T) {
 
 func TestPublishDropsASecondCopy(t *testing.T) {
 	client := provisioned(t)
-	publish(t, client, "1", "a")
-	publish(t, client, "1", "a")
-	publish(t, client, "", "redriven")
-	publish(t, client, "", "redriven")
+	publish(t, client, "1")
+	publish(t, client, "1")
+	publish(t, client, "2")
 	var got int
 	for d := receive(t, client, 5*time.Second); d != nil; d = receive(t, client, 300*time.Millisecond) {
 		got++
@@ -150,8 +160,8 @@ func TestPublishDropsASecondCopy(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got != 3 {
-		t.Errorf("%d deliveries, want one for the ID and two without an ID", got)
+	if got != 2 {
+		t.Errorf("%d deliveries, want one for each ID", got)
 	}
 }
 
@@ -162,17 +172,57 @@ func TestSubscribeNeedsTheMigration(t *testing.T) {
 	}
 }
 
-func TestReadyFollowsTheConnection(t *testing.T) {
-	client, srv := connect(t)
-	if err := client.Ready(t.Context()); err != nil {
-		t.Errorf("connected: %v", err)
+// The connection is up in the second case, and the worker still gets no message.
+func TestReadyNeedsAWorkingConsumer(t *testing.T) {
+	for name, stop := range map[string]func(*server.Server) error{
+		"no broker": func(srv *server.Server) error { srv.Shutdown(); srv.WaitForShutdown(); return nil },
+		"no consumer": func(srv *server.Server) error {
+			conn, err := nats.Connect(srv.ClientURL())
+			if err != nil {
+				return err
+			}
+			defer conn.Close()
+			js, err := jetstream.New(conn)
+			if err != nil {
+				return err
+			}
+			return js.DeleteConsumer(t.Context(), "EVENTS", "test")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, srv := connect(t)
+			provision(t, client)
+			if err := client.Ready(t.Context()); err != nil {
+				t.Fatalf("a working consumer: %v", err)
+			}
+			if err := stop(srv); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			if client.Ready(ctx) == nil {
+				t.Error("still ready")
+			}
+		})
 	}
-	srv.Shutdown()
-	srv.WaitForShutdown()
-	for deadline := time.Now().Add(5 * time.Second); client.Ready(t.Context()) == nil; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("still ready without a broker")
-		}
+}
+
+func TestAnUnknownCertificateIsRefused(t *testing.T) {
+	certificates := httptest.NewTLSServer(http.NotFoundHandler())
+	defer certificates.Close()
+	srv, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: server.RANDOM_PORT, NoSigs: true, TLS: true, TLSConfig: certificates.TLS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.Start()
+	defer srv.WaitForShutdown()
+	defer srv.Shutdown()
+	if !srv.ReadyForConnections(5 * time.Second) {
+		t.Fatal("the test broker did not start")
+	}
+	_, err = broker.Connect(config.BrokerConfig{URL: "tls://" + srv.Addr().String()}, "test", slog.New(slog.DiscardHandler))
+	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); !ok {
+		t.Errorf("Connect() error = %v, want a refused certificate", err)
 	}
 }
 

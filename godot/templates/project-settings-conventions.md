@@ -47,7 +47,7 @@ The engine already changes to full screen with `Alt+Enter`, as `ui_toggle_fullsc
 |---|---|---|---|
 | `<move_left>` | `<A / Left>` | `<left stick -X>` | <pair with move_right> |
 | `<jump>` | `<Space>` | `<bottom face button>` | |
-| `<pause>` | `<Escape>` | `<start>` | |
+| `pause` | Escape | Start | `PauseService` reads it |
 | `<ACTION>` | `<BINDING>` | `<BINDING, or "none" with the reason>` | |
 
 ## Physics
@@ -68,6 +68,7 @@ A change needs an ADR.
 | Setting | Value | Reason |
 |---|---|---|
 | `debug/gdscript/warnings/untyped_declaration` | Error | The engine default is Ignore. As an error, an untyped declaration does not compile. |
+| `debug/gdscript/warnings/unsafe_property_access` | Error | The engine default is Ignore. As an error, a wrong property or signal name on a typed node does not compile. |
 | `debug/gdscript/warnings/inferred_declaration` | Ignore | `:=` is allowed for [obvious local variables](<HANDBOOK_URL>/foundations/gdscript-style-and-typing.md#types). |
 
 ## Translation

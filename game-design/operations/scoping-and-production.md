@@ -36,8 +36,9 @@ The names follow Ask a Game Dev, ["Game Dev Glossary: Prototype, Vertical Slice,
 
 - Keep a ranked cut list from the first milestone. This is a convention of this handbook. It holds each feature and content batch, ordered by their distance from the pillars. Under time pressure, cut from the top. Without the list, cuts land on whatever is unfinished.
 - Cut [arcs before loops](../foundations/core-loops.md#loops-and-arcs). Cutting an arc makes the game smaller. Cutting a loop makes it a different game.
-- A cut that touches a pillar is a change of the vision. It needs a pillar revision with its DDR, not an entry in the cut list.
-- Record each executed cut as a DDR with the reason and the expected saving. The next owner then knows what was removed on purpose and what was never built.
+- Write a DDR when the cut removes a system or a loop, or when a pillar depends on it. If it touches a pillar, it is a change of the vision and also needs a pillar revision.
+- Any other executed cut, such as a content batch, gets a dated line in the cut list, with the reason and the expected saving.
+- With these records, the next owner knows what was removed on purpose and what was never built.
 - After a cut, check the loop diagram, the [economy flows](../disciplines/economy-and-progression.md) and the [difficulty curve](../disciplines/difficulty-and-balance.md). A cut that leaves a loose faucet, sink or difficulty spike is only half done.
 
 ### Content And Systems Budget
@@ -58,6 +59,6 @@ The names follow Ask a Game Dev, ["Game Dev Glossary: Prototype, Vertical Slice,
 - Each milestone had its entry and exit criteria before it started. The current build is checked against them, not against the date.
 - A [playtest report](../templates/playtest-report.md) has the answer to "should we make this" from before any slice work was scheduled.
 - The slice or its documented alternative meets the agreed exit criteria. For a playable slice, link the [session report](../templates/playtest-report.md) showing unaided traversal by a fresh tester.
-- The cut list is ranked against the pillars. Each executed cut has a DDR.
+- The cut list is ranked against the pillars. Each executed cut has a dated line there or, where the rule above asks for it, a DDR.
 - The systems roster in production matches the approved pre-production roster, or DDRs cover the difference.
 - The one-page scope statement of each milestone is current and matches the build that a reviewer can play.

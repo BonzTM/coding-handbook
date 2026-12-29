@@ -33,6 +33,11 @@ type GRPCConfig struct {
 	Addr string
 	// CallTimeout is the deadline of a call whose client sends none or a longer one.
 	CallTimeout time.Duration
+	// MaxConcurrentCalls limits the calls in progress. Above it, the server refuses a
+	// call at once.
+	MaxConcurrentCalls int
+	// MaxConnections limits the open connections. Above it, a new one waits.
+	MaxConnections int
 	// MaxMessageBytes limits one received message.
 	MaxMessageBytes int
 	// TrustedProxies are the networks whose x-forwarded-for the audit trail
@@ -103,6 +108,7 @@ func Port() (int, error) {
 const (
 	defaultHTTPPort = 8080
 	defaultGRPCPort = 9090
+	maxCalls        = 1_000_000
 )
 
 // Load reads the environment and validates the result.
@@ -114,10 +120,12 @@ func Load() (Config, error) {
 		LogLevel:    env.level("LOG_LEVEL", slog.LevelInfo),
 		ProbeAddr:   env.address(host, "HTTP_PORT", defaultHTTPPort),
 		GRPC: GRPCConfig{
-			Addr:            env.address(host, "GRPC_PORT", defaultGRPCPort),
-			CallTimeout:     env.duration("GRPC_CALL_TIMEOUT", 10*time.Second),
-			MaxMessageBytes: env.number("GRPC_MAX_MESSAGE_BYTES", 1<<20),
-			TrustedProxies:  env.networks("HTTP_TRUSTED_PROXIES"),
+			Addr:               env.address(host, "GRPC_PORT", defaultGRPCPort),
+			CallTimeout:        env.duration("GRPC_CALL_TIMEOUT", 10*time.Second),
+			MaxConcurrentCalls: env.number("GRPC_MAX_CONCURRENT_CALLS", 1000),
+			MaxConnections:     env.number("GRPC_MAX_CONNECTIONS", 1000),
+			MaxMessageBytes:    env.number("GRPC_MAX_MESSAGE_BYTES", 1<<20),
+			TrustedProxies:     env.networks("HTTP_TRUSTED_PROXIES"),
 			TLS: TLSConfig{
 				CertFile:           env.text("GRPC_TLS_CERT_FILE", ""),
 				KeyFile:            env.text("GRPC_TLS_KEY_FILE", ""),
@@ -159,6 +167,8 @@ func (c Config) validate() []error {
 	fail(!c.relaxed(), "this reference keeps its data in memory, so APP_ENV must be development or test, not %q", c.Environment)
 
 	fail(c.GRPC.CallTimeout <= 0, "GRPC_CALL_TIMEOUT must be positive")
+	fail(c.GRPC.MaxConcurrentCalls <= 0 || c.GRPC.MaxConcurrentCalls > maxCalls, "GRPC_MAX_CONCURRENT_CALLS must be from 1 to %d", maxCalls)
+	fail(c.GRPC.MaxConnections <= 0, "GRPC_MAX_CONNECTIONS must be positive")
 	fail(c.GRPC.MaxMessageBytes <= 0, "GRPC_MAX_MESSAGE_BYTES must be positive")
 	fail(c.Shutdown.DrainDelay < 0, "SHUTDOWN_DRAIN_DELAY must not be negative")
 	fail(c.Shutdown.Grace <= 0, "SHUTDOWN_GRACE must be positive")

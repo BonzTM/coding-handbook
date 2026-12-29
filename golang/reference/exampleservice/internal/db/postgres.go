@@ -31,9 +31,6 @@ var (
 // NewPostgres returns a store on a pool from Open.
 func NewPostgres(pool *sql.DB) *Postgres { return &Postgres{pool: pool} }
 
-// Ping reports whether the database answers.
-func (p *Postgres) Ping(ctx context.Context) error { return mapError(p.pool.PingContext(ctx)) }
-
 // Get implements core.Reader.
 func (p *Postgres) Get(ctx context.Context, tenantID, id string) (core.Widget, error) {
 	row, err := sqlcgen.New(p.pool).GetWidget(ctx, sqlcgen.GetWidgetParams{TenantID: tenantID, ID: id})

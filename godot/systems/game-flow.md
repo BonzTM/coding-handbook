@@ -11,7 +11,7 @@ The tree has one current scene and a few autoloads. The scene dies at a transiti
 - Use `get_tree().change_scene_to_packed(scene)`. Use `change_scene_to_file(path)` only where a pause for loading is acceptable. It reads from the disk at that moment.
 - Check the returned [`Error`](https://docs.godotengine.org/en/stable/classes/class_scenetree.html). Otherwise a failed transition is a black screen.
 - After the call, the outgoing scene is already outside the tree. Its `get_tree()` is null, and `current_scene` is null too, until the new scene arrives at the end of the frame. Do nothing with the tree after the call.
-- Set `get_tree().paused = false` in each transition. The value belongs to the tree, so the next scene would start frozen.
+- Call `PauseService.set_paused(false)` in each transition. The pause belongs to the tree, so the next scene would start frozen.
 - Never give a node of the old scene to the new one. State crosses in an autoload or a `Resource`.
 
 Swap scenes yourself only when something must stay visible during the change, such as a fade or a permanent HUD. Then one transition autoload is the only code that replaces the scene, and the others ask it. Follow the [official example](https://docs.godotengine.org/en/stable/tutorials/scripting/singletons_autoload.html):
@@ -24,13 +24,40 @@ You can also [hide a scene or detach it](https://docs.godotengine.org/en/stable/
 
 ### What Survives
 
-Autoloads exist before the main scene and are always loaded. Keep this set small: the [music player](audio.md), the transition overlay (a `CanvasLayer` above every scene) and the [save service](save-and-load.md). "It must survive a transition" justifies an [autoload](../foundations/scene-and-node-architecture.md#autoloads). "It is convenient" does not. Never free one.
+Autoloads exist before the main scene and are always loaded. Keep this set small: the [music player](audio.md), the transition overlay (a `CanvasLayer` above every scene), the pause owner and the [save service](save-and-load.md). "It must survive a transition" justifies an [autoload](../foundations/scene-and-node-architecture.md#autoloads). "It is convenient" does not. Never free one.
 
 ### Pause
 
-- One place sets `get_tree().paused`: a pause autoload or the pause menu. Physics and the callbacks of paused nodes [stop](https://docs.godotengine.org/en/stable/tutorials/scripting/pausing_games.html). Signals still work.
-- The pause menu has `PROCESS_MODE_WHEN_PAUSED`. With the default mode, it freezes itself, and the game is stuck.
-- Gameplay keeps the default mode. `PROCESS_MODE_ALWAYS` is only for music and the overlay. On a gameplay node it hides a bug, and the node gets no physics anyway.
+One autoload owns the pause. It has `PROCESS_MODE_ALWAYS`, because the same action pauses and resumes, and no other mode gets input in both states. Copy [pause_service.gd](../reference/examplegame/autoload/pause_service.gd):
+
+```gdscript
+extends Node
+## The only code that pauses the game. It works while the game runs and while it is paused.
+
+signal paused_changed(is_paused: bool)
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("pause"):
+		set_paused(not get_tree().paused)
+		get_viewport().set_input_as_handled()
+
+
+func set_paused(is_paused: bool) -> void:
+	if get_tree().paused == is_paused:
+		return
+	get_tree().paused = is_paused
+	paused_changed.emit(is_paused)
+```
+
+- The pause menu has `PROCESS_MODE_WHEN_PAUSED`. It shows itself on `paused_changed` and focuses its first button. **Resume** calls `PauseService.set_paused(false)`. With the default mode, the menu freezes itself.
+- Gameplay keeps the default mode. While the game is paused, physics and the callbacks of these nodes [stop](https://docs.godotengine.org/en/stable/tutorials/scripting/pausing_games.html). Signals still work.
+- Besides the pause owner, only music and the transition overlay have `PROCESS_MODE_ALWAYS`. On a gameplay node it hides a bug, and the node gets no physics anyway.
+- Where a pause makes no sense, such as the title screen, call `PauseService.set_process_unhandled_input(false)`.
 
 ### Loading
 
@@ -83,7 +110,7 @@ func _fail_to_menu() -> void:
 ## Verification And Proof
 
 - Transition: hold a `weakref()` to the old scene, change the scene and wait one frame. The old scene is freed, the new one is `current_scene`, `paused` is false, and each autoload is still there. An invalid `PackedScene` returns its error to the caller.
-- Pause: a gameplay node stops, and the menu still gets input.
+- Pause: the same action pauses and resumes, a gameplay node stops, and a button of the menu resumes. See [test_pause_service.gd](../reference/examplegame/test/integration/autoload/test_pause_service.gd).
 - Loading: poll a real scene, and fail the test after a fixed number of frames. A wrong path takes the failure branch.
 - Quit: send `NOTIFICATION_WM_CLOSE_REQUEST`. The save file changes before the exit.
 

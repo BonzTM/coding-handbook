@@ -85,8 +85,22 @@ stage_lint() {
   first_party_scripts | xargs -0 gdlint
 }
 
+translations_missing() {
+  local file
+  while IFS= read -r file; do
+    [[ -f "$file" ]] || return 0
+  done < <(grep -oE 'res://[^"]+\.translation' project.godot | sed 's|^res://||')
+  return 1
+}
+
 stage_import() {
   local missing
+  # Git ignores *.translation. In a new clone, the import that creates them also reports that
+  # they are missing. So this first import fails only on an asset, and the second on any error.
+  if translations_missing; then
+    "$GODOT" --headless --import </dev/null >"$work/log" 2>&1 || fail_with_log "the first import failed"
+    if grep -q 'Error importing' "$work/log"; then fail_with_log "an asset does not import"; fi
+  fi
   run_logged "$GODOT" --headless --import
   git rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
   missing="$(git ls-files --others --exclude-standard -- '*.uid' '*.import')"
@@ -97,8 +111,14 @@ stage_scripts() {
   run_logged "$GODOT" --headless -s res://tools/check_scripts.gd
 }
 
+# Each further Resource class has its own tools/generate_<name>.gd, which also supports --check.
 stage_balance() {
+  local generator
   run_logged "$GODOT" --headless -s res://tools/generate_balance.gd -- --check
+  for generator in tools/generate_*.gd; do
+    [[ "$generator" == tools/generate_balance.gd ]] ||
+      run_logged "$GODOT" --headless -s "res://$generator" -- --check
+  done
 }
 
 stage_test() {

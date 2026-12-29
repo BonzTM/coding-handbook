@@ -1,6 +1,8 @@
 export type DeadLetterClass = "invalid" | "permanent" | "exhausted";
 
 export type DeadLetter = Readonly<{
+  /** Undefined for an outbox message that the broker refused. */
+  consumer: string | undefined;
   messageId: string;
   body: string;
   class: DeadLetterClass;
@@ -10,7 +12,7 @@ export type DeadLetter = Readonly<{
 }>;
 
 export interface DeadLetterStore {
-  /** Keeps one letter when the same message arrives again. */
+  /** Keeps one letter for each consumer when the same message arrives again. */
   add(letter: DeadLetter): Promise<void>;
 }
 
@@ -19,7 +21,8 @@ export class MemoryDeadLetterStore implements DeadLetterStore {
 
   add(letter: DeadLetter): Promise<void> {
     const known = this.letters.some(
-      ({ messageId }) => messageId === letter.messageId,
+      ({ consumer, messageId }) =>
+        consumer === letter.consumer && messageId === letter.messageId,
     );
     if (!known) this.letters.push(letter);
     return Promise.resolve();

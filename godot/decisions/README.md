@@ -25,5 +25,6 @@ A game keeps its engineering records in its own `decisions/` directory, and its 
 | [0002-every-save-field-bumps-the-version.md](0002-every-save-field-bumps-the-version.md) | each new save field raises the version |
 | [0003-balance-workbook-generates-resources.md](0003-balance-workbook-generates-resources.md) | the workbook owns tuning numbers and generates `.tres` files |
 | [0004-one-gate-script-and-checksummed-engine.md](0004-one-gate-script-and-checksummed-engine.md) | `verify.sh` is the gate, and engine downloads are checked |
+| [0005-unsafe-property-access-is-an-error.md](0005-unsafe-property-access-is-an-error.md) | a wrong property or signal name on a typed node does not compile |
 
 Choices that apply to every handbook are in the [platform records](../../platform/decisions/README.md).

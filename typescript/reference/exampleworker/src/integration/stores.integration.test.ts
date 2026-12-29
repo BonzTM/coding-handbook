@@ -13,6 +13,7 @@ import { PostgresProjection } from "../db/postgres-projection.js";
 import { FakeClock } from "../testutil/fake-clock.js";
 import { WidgetProjector } from "../core/projector.js";
 import type { WidgetProjection } from "../core/widget-projection.js";
+import { DatabaseCheck } from "../db/database-check.js";
 import { createPool } from "../db/pool.js";
 import { PostgresInbox } from "../db/postgres-inbox.js";
 import { addToOutbox, PostgresOutbox } from "../db/postgres-outbox.js";
@@ -24,6 +25,7 @@ import { Instruments } from "../telemetry/instruments.js";
 import { createLogger } from "../telemetry/logger.js";
 import { WIDGET_ID } from "../testutil/events.js";
 import { LogCapture } from "../testutil/log-capture.js";
+import { DatabaseProxy } from "../testutil/database-proxy.js";
 import { startPostgres, type TestDatabase } from "../testutil/postgres.js";
 
 const clock = new SystemClock();
@@ -41,6 +43,7 @@ const created = {
 let database: TestDatabase;
 let pool: Pool;
 let admin: Pool;
+let check: DatabaseCheck;
 
 const connect = (timeoutMs: number): Pool =>
   createPool({
@@ -54,11 +57,16 @@ const connect = (timeoutMs: number): Pool =>
 beforeAll(async () => {
   database = await startPostgres();
   pool = connect(3_000);
+  check = new DatabaseCheck({
+    url: database.applicationUrl,
+    applicationName: "integration-check",
+    onIdleError: () => undefined,
+  });
   admin = new Pool({ connectionString: database.adminUrl, max: 1 });
 });
 
 afterAll(async () => {
-  await Promise.all([pool.end(), admin.end()]);
+  await Promise.all([pool.end(), admin.end(), check.close()]);
   await database.stop();
 });
 
@@ -78,12 +86,50 @@ const outbox = async () => {
   return rows.map(({ event_id, refusals }) => [event_id, refusals]);
 };
 
+const createInbox = () => new PostgresInbox(pool, clock, () => check.run());
+
+describe("DatabaseCheck", () => {
+  it("answers while every connection of the pool is in use", async () => {
+    const clients = await Promise.all(
+      Array.from({ length: 4 }, () => pool.connect()),
+    );
+    const waiting = pool.query("SELECT 1");
+    const started = performance.now();
+    await createInbox().check();
+    const elapsedMs = performance.now() - started;
+    for (const client of clients) client.release();
+    await waiting;
+
+    expect(elapsedMs).toBeLessThan(500);
+  });
+
+  it.each(["refuse", "silence"] as const)(
+    "rejects when the database stops: %s",
+    async (failure) => {
+      const proxy = await DatabaseProxy.start(database.applicationUrl);
+      const own = new DatabaseCheck({
+        url: proxy.url,
+        applicationName: "check",
+        onIdleError: () => undefined,
+      });
+      await own.run();
+      proxy[failure]();
+      await expect(own.run()).rejects.toThrow();
+      proxy.restore();
+      await vi.waitFor(() => own.run(), 5_000);
+      await own.close();
+      proxy.stop();
+    },
+    10_000,
+  );
+});
+
 describe("PostgresInbox", () => {
   const project = (projection: WidgetProjection) =>
     new WidgetProjector().process(created, projection, signal);
 
   it("counts attempts until the event is applied", async () => {
-    const inbox = new PostgresInbox(pool, clock);
+    const inbox = createInbox();
     expect(await inbox.beginAttempt(key)).toBe(1);
     expect(await inbox.beginAttempt(key)).toBe(2);
     await inbox.takeBackAttempt(key);
@@ -95,7 +141,7 @@ describe("PostgresInbox", () => {
   });
 
   it("undoes the effect together with the mark", async () => {
-    const inbox = new PostgresInbox(pool, clock);
+    const inbox = createInbox();
     await inbox.beginAttempt(key);
     const failing = inbox.applyOnce(
       key,
@@ -114,7 +160,7 @@ describe("PostgresInbox", () => {
   });
 
   it("applies two deliveries at the same time once", async () => {
-    const inbox = new PostgresInbox(pool, clock);
+    const inbox = createInbox();
     await inbox.beginAttempt(key);
     const effect = vi.fn(project);
     const outcomes = await Promise.all([
@@ -156,7 +202,7 @@ describe("PostgresInbox", () => {
   });
 
   it("keeps a newer version when an older event arrives late", async () => {
-    const inbox = new PostgresInbox(pool, clock);
+    const inbox = createInbox();
     const projector = new WidgetProjector();
     for (const [id, version] of [
       ["new", 5],
@@ -180,7 +226,13 @@ describe("PostgresOutbox", () => {
   const add = (...ids: readonly string[]) =>
     inTransaction(pool, signal, async (client) => {
       for (const id of ids) {
-        const message = { id, type: "test", subject: "widget-1", body: id };
+        const message = {
+          messageId: id,
+          id,
+          type: "test",
+          subject: "widget-1",
+          body: id,
+        };
         await addToOutbox(client, message);
       }
     });

@@ -32,7 +32,7 @@ The defaults are 5 seconds of drain delay, 15 seconds for accepted requests and 
 - Leave memory for buffers, native packages and bursts. The Python heap is not the whole process.
 - Scale on a signal that follows load. A new replica must not overload the database.
 - If memory grows without end, find the cause. A restart after a number of requests is a temporary measure with an owner.
-- `maxReplicas` times `DATABASE_POOL_SIZE` must fit the database.
+- `maxReplicas` times (`DATABASE_POOL_SIZE` + 1) must fit the database. The extra connection is for the readiness check.
 
 ### Migrations
 

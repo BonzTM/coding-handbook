@@ -57,7 +57,7 @@ Flush telemetry last. Give the flush two seconds, then continue. A collector out
 
 ### Probes
 
-Use [readiness.ts](../reference/exampleservice/src/lib/lifecycle/readiness.ts). It bounds the check, caches it, and returns false during the start and the drain. An optional dependency does not make a service unready. The answer contains no configuration and no address.
+Use [readiness.ts](../reference/exampleservice/src/lib/lifecycle/readiness.ts) with [database-check.ts](../reference/exampleservice/src/db/database-check.ts). The check has a connection of its own. The [operations contract](../../platform/operations.md#probes) gives the reason. It bounds the check, caches it, and returns false during the start and the drain. An optional dependency does not make a service unready. The answer contains no configuration and no address.
 
 ## Common Mistakes And Forbidden Patterns
 
@@ -73,7 +73,7 @@ Use [readiness.ts](../reference/exampleservice/src/lib/lifecycle/readiness.ts). 
 - Compare a real access record with [the fixture](../../platform/fixtures/README.md).
 - Run the built artifact against a local OTLP receiver. Confirm a trace, the request metric and its route. Send a query string and cause a database error with a marked value. Confirm that no log and no span contains them.
 - Test the trace context in and out, and a span for an error, a timeout and a cancellation.
-- Test the probes during the start, the drain and a database outage.
+- Test the probes during the start and the drain. Fill the pool, and confirm 200. Then stop the database under the same load, and confirm 503. [database-proxy.ts](../reference/exampleservice/src/testutil/database-proxy.ts) cuts the line in a test.
 - Stop the collector. Confirm that requests and shutdown stay inside their budgets.
 - Set `LOG_LEVEL=error`. Confirm that audit records still appear.
 

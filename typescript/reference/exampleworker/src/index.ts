@@ -2,6 +2,7 @@ import type { Logger } from "pino";
 import type { Config } from "./config/index.js";
 import { SystemClock, type Clock } from "./core/clock.js";
 import { WidgetProjector } from "./core/projector.js";
+import { DatabaseCheck } from "./db/database-check.js";
 import { createPool } from "./db/pool.js";
 import { PostgresDeadLetterStore } from "./db/postgres-dead-letters.js";
 import { PostgresInbox } from "./db/postgres-inbox.js";
@@ -10,6 +11,7 @@ import { buildHealthApp } from "./health/app.js";
 import { Readiness } from "./lib/lifecycle/readiness.js";
 import { shutDown } from "./lib/lifecycle/shutdown.js";
 import { settlesWithin } from "./lib/lifecycle/timing.js";
+import { CONSUMER_NAME } from "./messaging/consumer-name.js";
 import { Consumer } from "./messaging/consumer.js";
 import {
   MemoryDeadLetterStore,
@@ -28,8 +30,6 @@ import type { Telemetry } from "./telemetry/sdk.js";
 
 const TELEMETRY_FLUSH_MS = 2_000;
 const DATABASE_TIMEOUT_MS = 3_000;
-/** A part of the inbox key. Never change it. */
-const CONSUMER_NAME = "widget-projector";
 
 export type Application = Readonly<{
   start(): Promise<void>;
@@ -62,7 +62,11 @@ export function buildApplication(options: ApplicationOptions): Application {
   const attempts = new AbortController();
   const readiness = new Readiness({
     clock,
-    check: () => Promise.resolve(broker.isHealthy() && consumer.isAvailable()),
+    check: async () => {
+      // Ask the database itself. Without messages, the consumer would not notice.
+      await stores.inbox.check();
+      return broker.isHealthy() && consumer.isAvailable();
+    },
   });
   const health = buildHealthApp(readiness);
   let tasks: Promise<unknown> = Promise.resolve();
@@ -123,21 +127,27 @@ function createStores(config: Config, clock: Clock, logger: Logger): Stores {
       close: () => Promise.resolve(),
     };
   }
-  const pool = createPool({
+  const connection = {
     url: config.databaseUrl,
     applicationName: config.serviceName,
+    onIdleError: (error: Error) => {
+      logger.warn(errorFields(error), "idle database connection closed");
+    },
+  };
+  const pool = createPool({
+    ...connection,
     // One client for each attempt, its attempt count and the relay.
     poolSize: config.consumerConcurrency + 2,
     timeoutMs: DATABASE_TIMEOUT_MS,
-    onIdleError: (error) => {
-      logger.warn(errorFields(error), "idle database connection closed");
-    },
   });
+  const check = new DatabaseCheck(connection);
   return {
-    inbox: new PostgresInbox(pool, clock),
+    inbox: new PostgresInbox(pool, clock, () => check.run()),
     outbox: new PostgresOutbox(pool, clock),
     deadLetters: new PostgresDeadLetterStore(pool),
-    close: () => pool.end(),
+    close: async () => {
+      await Promise.all([pool.end(), check.close()]);
+    },
   };
 }
 

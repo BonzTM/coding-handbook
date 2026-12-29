@@ -74,7 +74,7 @@ Migration caveat: <forward-only/expand-contract recovery>.
 <drain or rollout command>
 ```
 
-Limit: `maxReplicas` x `DATABASE_POOL_SIZE` must stay below the PostgreSQL connection limit. Shutdown takes at most 25 seconds.
+Limit: `maxReplicas` x (`DATABASE_POOL_SIZE` + 1) must stay below the PostgreSQL connection limit. Shutdown takes at most 25 seconds.
 
 ## Dependencies And Failure Modes
 

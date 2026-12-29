@@ -12,6 +12,7 @@ Copy [pool.ts](../reference/exampleservice/src/db/pool.ts). Composition creates 
 
 - Set a bounded size and the connection, statement, lock and idle-transaction timeouts from the configuration. `pg` cannot cancel a running statement, so the statement timeout must be shorter than the request deadline.
 - Take a client as late as possible. Release it in `finally`.
+- The readiness check uses its own pool with one connection. See [probes](../operations/observability.md#probes).
 
 WARNING: Attach an `error` listener to the pool **and** to each client that you check out. Without one, a database restart ends the process, because Node.js treats the event as an uncaught error. The pool listens only to its idle clients. See [node-postgres](https://node-postgres.com/apis/pool#error).
 

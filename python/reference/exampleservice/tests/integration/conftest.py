@@ -8,6 +8,7 @@ import pytest
 import pytest_asyncio
 from alembic import command
 from alembic.config import Config
+from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 from testcontainers.community.postgres import PostgresContainer
@@ -78,3 +79,10 @@ async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
 def sessions(engine: AsyncEngine) -> Sessions:
     """Return the production session factory."""
     return create_sessions(engine)
+
+
+@pytest.fixture
+def instrumentor() -> Iterator[None]:
+    """Undo the instrumentation. The library accepts one engine for each process."""
+    yield
+    SQLAlchemyInstrumentor().uninstrument()
