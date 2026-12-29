@@ -1,55 +1,66 @@
 # Eventing and Messaging
 
-How a C# service consumes and publishes events. The envelope, the retry schedule and the dead-letter classes belong to the [event contract](../../platform/events.md). [exampleworker](../reference/exampleworker/README.md) is the compiled version of every rule here.
+How a C# service consumes and publishes events. The envelope, the retry schedule, the outage rule and the dead-letter classes belong to the [event contract](../../platform/events.md). [exampleworker](../reference/exampleworker/README.md) is the compiled version of this page.
 
 ## Default Approach
 
 - Keep the broker behind two small ports in Core: `IMessageSource` and `IEventPublisher`. One adapter in Infrastructure knows the client library.
 - Use NATS JetStream when the specification names no broker. Record the choice in an ADR.
 - Use no message framework by default. A framework that owns the topology, the format and the retries needs an ADR. Check its license too: MassTransit 9 is a [commercial release](https://masstransit.massient.com/introduction/v9-announcement).
+- Expect at least one delivery, never exactly one. Make the consumer idempotent before you add retries.
 - Store the inbox, the outbox and the dead letters in the database of the service.
 
 ### Contract Source And Envelope
 
-`CloudEvent` holds the attributes. `CloudEvent.Parse` rejects an incomplete envelope and ignores unknown members. Put the schema of each payload in `contracts/events/`. A test compares it with the type.
+- `CloudEvent` holds the attributes. `CloudEvent.Parse` rejects an incomplete envelope and ignores unknown members.
+- Reject control characters in the attributes. PostgreSQL refuses NUL, so every write for that event would fail, which looks like an outage.
+- Put the schema of each payload in `contracts/events/`. A test writes it from the type and compares both. Its description states the [order rule](../../platform/events.md#ordering).
+- Add a property to extend an event. Never change the meaning of one. A breaking change is a new type with the next major number.
 
 ### Consumer Rules
 
-```csharp
-db.InboxMessages.Add(new InboxMessage { Source = received.Source, EventId = received.Id, ProcessedAt = now });
-db.Shipments.Add(shipment);
-db.OutboxMessages.Add(outgoing);
-await db.SaveChangesAsync(cancellationToken); // one transaction
-```
+`DeliveryHandler` does these steps for each delivery:
 
-- Store the inbox entry, the change and the outgoing event in one `SaveChangesAsync`. A unique violation on the inbox is a duplicate.
-- After a unique violation, read the inbox again. If the event is there, it is a duplicate. If not, a domain rule failed.
+1. Parse. A broken message is a dead letter at once.
+2. Count the attempt in the inbox row, in its own short transaction. The answer also shows a duplicate and a message that used all attempts.
+3. Begin a transaction. Mark the inbox row as processed. If it already is, stop: another replica was faster.
+4. Store the change and the outgoing events. Commit.
+5. Acknowledge.
+
 - Give each delivery its own DI scope and an attempt timeout.
-- Give the handler no shutdown token. The attempt timeout bounds it, so a stopping worker finishes the event that it holds.
-- Take one message at a time from the broker. A worker that buffers messages uses up their attempts when it stops.
+- Give the handler no shutdown token. Its timeouts bound it, so a stopping worker finishes the event that it holds.
+- Take one message at a time from the broker. A worker that buffers messages holds them when it stops.
 - Restart the read loop after a broker error. A loop that ended looks healthy from outside.
 
 ### Ordering And Concurrency
 
-JetStream redelivers a message after its delay, and other messages can overtake it. `MaxAckPending = 1` keeps the order of the consumer over all replicas. It also limits the throughput to one event at a time. Raise it when order does not matter. When it does, split the subject into partitions.
+JetStream redelivers a message after its delay, and other messages can overtake it. `MaxAckPending = 1` holds all later events until the failed one is settled, over all replicas. It also limits the throughput to one event at a time.
 
-### Retries And Dead-Letter Behavior
+- Raise it only when the events carry the entity `version` and the consumer applies only a newer one, or when order does not matter.
+- For more throughput with order, split the subject into partitions with one consumer each.
+- Do not start parallel work for two events of one subject.
 
+### Retries, Outages And Dead Letters
+
+- Count attempts in PostgreSQL. The delivery counter of JetStream also rises when a message comes back after an outage.
 - Ask the broker for the next attempt with a delay. `RetryPolicy` holds the schedule.
-- Let the broker count the attempts, and let the handler end them. Set `MaxDeliver` to unlimited, because JetStream otherwise stops without a dead letter.
+- After a failed attempt, call `IsAvailableAsync` once. If it fails, it is an outage. The exception alone cannot tell: a timeout can come from this event or from a database that is gone.
+- In an outage, return the message, fail readiness and stop fetching. `EventConsumerService` checks with growing waits, takes the count back, and continues.
+- Set `MaxDeliver` to unlimited. JetStream would otherwise drop the message without a dead letter.
 - Set `AckWait` above the attempt timeout plus the settlement.
 - Store the complete body, the class, the reason and the attempts.
-- When the dead-letter write fails, ask for redelivery.
-- Ship a redrive command. Apply the stored event in this service only, because the other consumers already have it.
+- Ship a redrive command. Apply the stored event in this service only, because the other consumers already have it. An operator starts it. Never redrive in a loop.
+- Write into the runbook what lands there, who gets the alert, and how the redrive works.
 
 ### Outbox And Relay
 
-- Write the outbox row in the transaction of the change. Never publish from a request handler.
+- Write the outbox row in the transaction of the change. Never publish from a request handler: the commit or the publish can fail alone.
 - Let one relay run at a time. `OutboxRelay` holds an advisory lock for each pass.
 
 WARNING: `FOR UPDATE SKIP LOCKED` prevents a double claim, but it does not keep the order. Two relays can publish two events of one entity in the wrong order.
 
 - Stop the pass at the first failure. Mark the rows that were sent.
+- A crash after the publish sends the row again. The inbox of the consumer handles that, so the relay needs no more logic.
 - Send the event ID as `Nats-Msg-Id`. The broker then drops a quick duplicate.
 - Two transactions that change the same entity must lock its row first. The outbox order is then the commit order.
 
@@ -60,24 +71,27 @@ Delete sent outbox rows and old inbox rows on a schedule. Keep the inbox longer 
 ### Observability
 
 - Continue the trace of `traceparent` in a consumer span. Put the active span into each outgoing event.
-- Measure the messages that wait, the age of the oldest outbox row, the dead letters and the duration for each outcome.
-- Alert on the outbox age and on the dead letters.
+- `WorkerMetrics` emits the [metrics of a consumer](../../platform/operations.md#metrics), the outbox age and the outage state. The age rises also while no measurement succeeds.
+- Alert on an outage, on the age of the oldest event, on the outbox age and on dead letters. The age is the first sign that a consumer falls behind.
+- Log each retry, dead letter and outage once.
 - Never use an event ID, a subject or a tenant as a metric attribute.
 
 ## Common Mistakes And Forbidden Patterns
 
 - An acknowledgement before the commit.
-- An inbox entry in its own transaction.
 - `Task.Delay` between two attempts while the message stays unsettled.
 - An in-memory broker or store outside tests.
 - An anonymous broker connection outside Development and Test.
-- A strict parser that rejects an added property.
+- Every storage error treated as an outage. One bad event then stops the consumer forever.
+- A broker type in Core.
+- An event schema that exists only in code.
 
 ## Verification And Proof
 
 - Parse the [event fixture](../../platform/fixtures/README.md), also with an unknown member.
-- Test each settlement with a fake delivery and `FakeTimeProvider`: applied, duplicate, invalid, rejected, failed, timed out, and a dead-letter store that fails.
-- Test on PostgreSQL: parallel duplicates, a lost commit, and two relays at the same time.
-- Test on the real broker: delayed redelivery with the next attempt number, and the complete path.
+- Test each result with a fake delivery and `FakeTimeProvider`: applied, duplicate, invalid, rejected, failed, timed out, and an event whose process died five times.
+- Keep the store down for longer than the retry schedule while events arrive. Confirm no dead letter, one fetched message, and every event processed afterwards.
+- On PostgreSQL: parallel duplicates, a lost commit, two relays at the same time, and an event that a constraint always refuses. That one ends as `exhausted`, and the next one is applied.
+- On the real broker: delayed redelivery before any other event, and the complete path.
 - Stop the worker during an event. The event completes, and the next one stays in the broker.
 - Run `pwsh ./verify.ps1 -Integration`.

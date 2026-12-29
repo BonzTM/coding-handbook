@@ -23,11 +23,16 @@ The [CI workflow](../templates/github-workflows-ci.yml) has four jobs:
 - `contract` compares the OpenAPI document with the base branch and fails on a breaking change.
 - `image` builds the image.
 
+- CI adds no command that `verify.ps1` does not have. Keep the table and the script in step.
+- Do not drop a system from the matrix because production is Linux. The other two keep the machines of the developers working.
+- The SDK comes from `global.json` everywhere.
+- A build framework such as Nuke or Cake needs a reason that a script cannot meet.
+
 ## Release Defaults
 
 - The tag is the version: `v1.2.3`, or `<service>/v1.2.3` in a [suite](../../platform/suite.md#ci-and-release). No file repeats it.
 - The workflow removes the prefix and passes `1.2.3` to the build. An assembly or a package cannot have a `v`.
-- Tag a commit of `main`. The workflow refuses another one, and it runs the gate again.
+- Tag a commit of `main` whose CI run is green. The workflow refuses a commit of another branch, and it runs the gate again.
 
 ### Release Pipeline
 
@@ -49,6 +54,7 @@ gh attestation verify oci://ghcr.io/<org>/<repo>@<digest> --repo <org>/<repo>
 
 - The `package` job packs with `-p:Version`, attests the files and pushes them.
 - It uses [trusted publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing). nuget.org gives the workflow a key for one hour, and the repository stores none.
+- A package has a license, a repository URL and a README. It also has symbols (`.snupkg`) and SourceLink, so that a consumer can step into it. The project file of the `library` shape sets them.
 - `EnablePackageValidation` compares the public API with `PackageValidationBaselineVersion`. Set it after the first release.
 - Follow [release-library-version.md](../recipes/release-library-version.md).
 
@@ -56,7 +62,9 @@ gh attestation verify oci://ghcr.io/<org>/<repo>@<digest> --repo <org>/<repo>
 
 - [dependabot.yml](../templates/dependabot.yml) covers packages, the SDK, the images, the compose file and the actions. Renovate is an alternative.
 - Its cooldown delays a new version by a week. A security update has no delay.
-- Read the changes of `packages.lock.json`. They show the indirect updates.
+- Each update runs the complete gate. There is no short path for a robot.
+- Read the changes of `packages.lock.json`. They show the indirect updates, which are the real change. Do not merge because the check is green.
+- Minor and patch updates come in one pull request. A major update comes alone. Read its changelog, and write the reason down.
 - Move `global.json` and the SDK image together. The image build fails when they differ.
 - Follow [bump-dependency.md](../recipes/bump-dependency.md).
 
@@ -64,12 +72,14 @@ gh attestation verify oci://ghcr.io/<org>/<repo>@<digest> --repo <org>/<repo>
 
 - Keep `CHANGELOG.md` in the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 - Add an entry in the pull request that an operator or a client will notice: a key, a migration, a port, a default or a contract.
-- At a release, rename `Unreleased` to the version and the date.
+- Use only the six section names: Added, Changed, Deprecated, Removed, Fixed, Security.
+- At a release, rename `Unreleased` to the version and the date, and open an empty one. The heading has no `v`, the tag has one.
 
 ## Compatibility And Rollback
 
 - Deploy in the [platform order](../../platform/suite.md#deploy-order). Each step can stop and go back.
 - Roll back to the previous digest. The schema stays, because the previous version runs against it.
+- Name in the changelog what an operator must do: keys, migrations, ports, timeouts. For an event, also say what happens to old events and to a mixed rollout.
 - For a contract change, follow [contracts-and-compatibility.md](../foundations/contracts-and-compatibility.md).
 
 ## Common Mistakes And Forbidden Patterns

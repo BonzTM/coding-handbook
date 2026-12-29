@@ -15,9 +15,10 @@ Use this to turn events of another service into a durable change. The rules are 
 
 1. Take the payload schema from the producer. Write the payload type and its `Parse` method.
 2. Write the use case. Throw `InvalidEventException` for a broken payload and `RejectedEventException` for a domain rule. Every other exception is retried.
-3. Write the store with one `SaveChangesAsync` for the inbox entry, the change and the outgoing events.
-4. Add the event type to the consumer. For a second type, select the use case by `CloudEvent.Type`.
-5. Write down in the runbook who repairs a dead letter, and how to redrive it.
+3. Write the store with one transaction: mark the inbox row, store the change, store the outgoing events. Copy `ShipmentStore`.
+4. Read the order rule in the schema. Keep `Broker:MaxInFlight` at 1, or apply only a newer `version`.
+5. Add the event type to the filter of the consumer. For a second type, select the use case by `CloudEvent.Type`. An unknown type is `invalid`.
+6. Write down in the runbook who repairs a dead letter, and how to redrive it.
 
 ## Invariants To Preserve
 
@@ -30,4 +31,6 @@ Use this to turn events of another service into a durable change. The rules are 
 - The same event twice, also in parallel: one effect.
 - An invalid event: one dead letter and no retry.
 - A failed first attempt: the second one applies the change.
+- An event that the database always refuses: `exhausted` after five attempts, and the next event is applied.
+- The metrics and the log show the retry and the dead letter.
 - `pwsh ./verify.ps1 -Integration`

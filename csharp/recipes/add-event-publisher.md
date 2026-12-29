@@ -14,9 +14,9 @@ Use this when another service must learn about a change. The rules are in [event
 ## Steps
 
 1. Name the event after the fact, with the [type format](../../platform/events.md#envelope) of the platform.
-2. Write the payload type. Add it to the JSON context. Run the tests with `UPDATE_GOLDEN=1` to write the schema.
+2. Write the payload type from domain values, not from an entity or an HTTP type. State the [order rule](../../platform/events.md#ordering) in its description. Add it to the JSON context. Run the tests with `UPDATE_GOLDEN=1` to write the schema.
 3. Build the `CloudEvent` in the use case. Use the entity ID as the subject, the tenant of the caller, and the active `traceparent`.
-4. Add the outbox row to the same `SaveChangesAsync` as the change.
+4. Add the outbox row to the same `SaveChangesAsync` as the change. When losing the event is acceptable, the specification must say so.
 5. Register the relay. Add the gauges for waiting rows and their age.
 
 ## Invariants To Preserve
