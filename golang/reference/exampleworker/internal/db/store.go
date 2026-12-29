@@ -36,6 +36,7 @@ var (
 	_ messaging.Inbox       = (*Postgres)(nil)
 	_ messaging.Outbox      = (*Postgres)(nil)
 	_ messaging.DeadLetters = (*Postgres)(nil)
+	_ messaging.Redriver    = (*Postgres)(nil)
 )
 
 // NewPostgres returns a store on a pool from Open. consumer is the name of the
@@ -225,34 +226,49 @@ func text(s string) string {
 	return strings.ReplaceAll(strings.ToValidUTF8(s, "?"), "\x00", "?")
 }
 
-// Redrive publishes up to limit dead letters again and deletes them. Each one
-// has its own transaction, so a failure keeps the rest.
-func (p *Postgres) Redrive(ctx context.Context, limit int, publish func(context.Context, messaging.Message) error) (int, error) {
-	for sent := range limit {
-		found := false
-		err := p.inPublishTx(ctx, func(q *sqlcgen.Queries) error {
-			rows, err := q.NextDeadLetters(ctx, 1)
-			if err != nil {
-				return failed("read the dead letters", err)
-			}
-			if len(rows) == 0 {
-				return nil
-			}
-			found = true
-			// A new ID: with the ID of the event, the broker drops this as a duplicate.
-			if err := publish(ctx, messaging.Message{ID: uuid.NewV7().String(), Topic: rows[0].Topic, Body: rows[0].Body}); err != nil {
-				return err
-			}
-			if err := q.DeleteDeadLetter(ctx, rows[0].Position); err != nil {
-				return failed("delete the dead letter", err)
-			}
-			return nil
-		})
-		if err != nil || !found {
-			return sent, err
+// Redrive implements messaging.Redriver. Each dead letter has its own transaction, so
+// a failure keeps the rest.
+func (p *Postgres) Redrive(ctx context.Context, limit int, publish func(context.Context, messaging.Message) error) (messaging.Redriven, error) {
+	var done messaging.Redriven
+	for after := int64(0); done.Sent < limit; {
+		position, err := p.redriveAfter(ctx, after, publish)
+		switch {
+		case errors.Is(err, messaging.ErrRefused):
+			done.Kept++
+		case err != nil || position == 0:
+			return done, err
+		default:
+			done.Sent++
 		}
+		after = position
 	}
-	return limit, nil
+	return done, nil
+}
+
+// redriveAfter publishes the first dead letter behind a position. It returns the
+// position of that one, or 0 when there is none.
+func (p *Postgres) redriveAfter(ctx context.Context, after int64, publish func(context.Context, messaging.Message) error) (int64, error) {
+	var position int64
+	err := p.inPublishTx(ctx, func(q *sqlcgen.Queries) error {
+		rows, err := q.NextDeadLetters(ctx, after)
+		if err != nil {
+			return failed("read the dead letters", err)
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		position = rows[0].Position
+		// A new ID: with the ID of the event, the broker drops this as a duplicate.
+		m := messaging.Message{ID: uuid.NewV7().String(), Topic: rows[0].Topic, Body: rows[0].Body, DeadLetter: position}
+		if err := publish(ctx, m); err != nil {
+			return err
+		}
+		if err := q.DeleteDeadLetter(ctx, position); err != nil {
+			return failed("delete the dead letter", err)
+		}
+		return nil
+	})
+	return position, err
 }
 
 // PurgeInbox deletes old inbox records in batches.

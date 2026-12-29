@@ -69,6 +69,9 @@ Acknowledge a page in <15 minutes>. Observe for <one hour> after a fix. Write th
 1. Read the class and the reason of the messages in `dead_letters`.
 2. Fix the cause.
 3. Run `/app -redrive 100` in the image of the current release.
+4. If the exit code is not 0, read the log of the command:
+   - `the broker refuses a dead letter; it stays`: the others are sent. The record names the message with `event_id` and `dead_letter`, its position in the table. Correct the cause in `error_message`, for example the size limit of the broker, and run the command again.
+   - No such record: the broker or the database does not answer. Restore it and run the command again. No message is lost.
 
 ## Dependencies
 
