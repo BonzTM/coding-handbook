@@ -112,20 +112,36 @@ impl AsyncWrite for Admitted {
 
 #[cfg(test)]
 mod tests {
-    use std::pin::pin;
-
-    use tokio::io::AsyncReadExt;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        time::timeout,
+    };
 
     use super::*;
 
-    #[tokio::test(start_paused = true)]
-    async fn silent_clients_are_disconnected() {
+    async fn connect() -> (TcpStream, Admitted) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
-        let mut incoming = pin!(admit(listener, 1));
-        let _silent = TcpStream::connect(addr).await.unwrap();
-        let mut admitted = incoming.next().await.unwrap().unwrap();
-        let error = admitted.read(&mut [0; 8]).await.unwrap_err();
+        let mut incoming = Box::pin(admit(listener, 1));
+        let (client, server) = tokio::join!(TcpStream::connect(addr), incoming.next());
+        (client.unwrap(), server.unwrap().unwrap())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn silent_clients_are_disconnected() {
+        let (_silent, mut server) = connect().await;
+        let read = timeout(FIRST_BYTES * 2, server.read_u8()).await;
+        let error = read.expect("the limit must end the read").unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+
+    /// Keep-alive pings find a client that is silent later.
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_has_spoken_may_pause() {
+        let (mut client, mut server) = connect().await;
+        client.write_u8(1).await.unwrap();
+        server.read_u8().await.unwrap();
+        let read = timeout(FIRST_BYTES * 2, server.read_u8()).await;
+        assert!(read.is_err(), "the connection must stay open");
     }
 }
