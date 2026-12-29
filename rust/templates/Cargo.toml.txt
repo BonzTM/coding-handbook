@@ -18,7 +18,7 @@ publish = false
 
 # Every version lives here. Members opt in with `name.workspace = true`.
 [workspace.dependencies]
-app-core = { path = "crates/core" }
+"<app>-core" = { path = "crates/core" }
 
 anyhow = "1.0.105"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "http2", "json", "macros", "matched-path", "query", "tokio"] }

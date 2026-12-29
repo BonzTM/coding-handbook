@@ -1,7 +1,7 @@
 # Domain crate. Destination: crates/core/Cargo.toml
 
 [package]
-name = "app-core"
+name = "<app>-core"
 description = "<WHAT THE DOMAIN DOES>"
 version.workspace = true
 edition.workspace = true

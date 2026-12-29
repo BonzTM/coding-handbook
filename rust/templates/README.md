@@ -8,7 +8,7 @@ For code, copy a whole [reference project](../reference/) instead. It compiles a
 
 1. Copy the reference that matches your shape.
 2. Copy the files you need from the table below to their destinations.
-3. Replace every `<placeholder>` and the name `app`.
+3. Replace every `<placeholder>`. `<app>` is the name of the service crate.
 4. Run `make fmt`. New names change the order of imports.
 5. Run `make verify`.
 

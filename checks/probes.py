@@ -1,6 +1,7 @@
 """Exercise the real language tools against isolated invalid inputs."""
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -140,6 +141,36 @@ def check_python(domain: Path) -> None:
         probe(root, command)
         (root / "exampleservice/core/forbidden.py").write_text("import exampleservice.db\n")
         probe(root, command, "Core does not import adapters BROKEN")
+
+
+def check_rust(domain: Path) -> None:
+    """Break the core crate and its manifest in the ways that the policy must reject."""
+    target = os.environ.get("CARGO_TARGET_DIR", str(domain / "target"))
+    tools = Path(os.environ.get("TOOLS_DIR", str(domain / ".tools")))
+    deny = next(tools.glob("cargo-deny-*/bin/cargo-deny"))
+    clippy = ("cargo", "clippy", "--offline", "--package", "exampleservice-core")
+    policy = (str(deny), "--offline", "check", "bans")
+    clock = "fn read() -> Timestamp {\n    Timestamp::now()\n}\n"
+    unused = "\n[target.'cfg(unix)'.dependencies]\nserde.workspace = true\n"
+    with TemporaryDirectory() as scratch:
+        root = Path(scratch) / "service"
+        ignored = shutil.ignore_patterns("target", ".tools")
+        shutil.copytree(domain / "reference/exampleservice", root, ignore=ignored)
+        source, manifest = (root / "crates/core" / name for name in ("src/clock.rs", "Cargo.toml"))
+        original = {file: file.read_text() for file in (source, manifest, root / "Cargo.lock")}
+        for file, change, failure, command in (
+            (source, "", "", clippy),
+            (source, "use axum::Router;\n", "unresolved import `axum`", clippy),
+            (source, clock, "disallowed method `jiff::Timestamp::now`", clippy),
+            (manifest, unused, "unused dependency `serde`", clippy),
+            (manifest, "", "", policy),
+            (manifest, unused.replace("serde", "axum"), "is explicitly banned", policy),
+        ):
+            for path, text in original.items():
+                path.write_text(text)
+            file.write_text(original[file] + change)
+            settings = [f"CARGO_TARGET_DIR={target}", "CARGO_BUILD_WARNINGS=deny"]
+            probe(root, ["env", *settings, *command], failure)
 
 
 def check_godot(domain: Path) -> None:

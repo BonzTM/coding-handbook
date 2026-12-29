@@ -24,7 +24,7 @@ CARGO_SQLX = PATH="$(dir $(SQLX)):$$PATH" cargo sqlx
 export CARGO_BUILD_WARNINGS := deny
 export RUSTDOCFLAGS := -D warnings
 
-.PHONY: help lock-check fmt fmt-check lint test doc deny build verify run test-db migration sqlx-prepare sqlx-check cover
+.PHONY: help lock-check fmt fmt-check lint test doc deny build verify run test-db test-integration migration sqlx-prepare sqlx-check cover
 
 help: ## Show this help.
 	@grep -hE '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -63,6 +63,8 @@ run: ## Serve locally with in-memory storage and no authentication.
 test-db: ## Run the PostgreSQL tests. Needs DATABASE_URL.
 	@: $${DATABASE_URL:?set DATABASE_URL to a disposable PostgreSQL server}
 	cargo test --locked --workspace --all-features -- --ignored
+
+test-integration: sqlx-check test-db ## Check the queries and the storage behavior. Needs DATABASE_URL.
 
 migration: $(SQLX) ## Create a migration: make migration NAME=add_colour
 	@: $${NAME:?set NAME, for example NAME=add_colour}

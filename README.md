@@ -4,10 +4,10 @@ This repository is a centralized engineering handbook for language- and stack-sp
 
 ## Start Here
 
-- Humans: start with the README of the handbook matching your language or domain — `golang/README.md`, `csharp/README.md`, `python/README.md`, `typescript/README.md`, `game-design/README.md`, or `godot/README.md`
+- Humans: start with the README of the handbook matching your language or domain — `golang/README.md`, `csharp/README.md`, `python/README.md`, `typescript/README.md`, `rust/README.md`, `game-design/README.md`, or `godot/README.md`
 - Agents: start with `AGENTS.md`
 - Writers of handbook pages: read [CONTRIBUTING.md](CONTRIBUTING.md) first. Pages are complete and short
-- Maintainers routing changes inside a handbook: use the Change Routing table in that handbook's `AGENTS.md` (`golang/AGENTS.md`, `csharp/AGENTS.md`, `python/AGENTS.md`, `typescript/AGENTS.md`, `game-design/AGENTS.md`, `godot/AGENTS.md`)
+- Maintainers routing changes inside a handbook: use the Change Routing table in that handbook's `AGENTS.md` (`golang/AGENTS.md`, `csharp/AGENTS.md`, `python/AGENTS.md`, `typescript/AGENTS.md`, `rust/AGENTS.md`, `game-design/AGENTS.md`, `godot/AGENTS.md`)
 
 ## Current Handbooks
 
@@ -16,6 +16,7 @@ This repository is a centralized engineering handbook for language- and stack-sp
 - `csharp/` - production-oriented guidance for new C#/.NET services, workers, CLIs, and libraries, developed and verified across Windows, Linux, and macOS
 - `python/` - production-oriented guidance for Python services, workers, CLIs, and libraries
 - `typescript/` - production-oriented guidance for new Node.js services, workers, CLIs, libraries, and React applications
+- `rust/` - production-oriented guidance for new Rust services, workers, CLIs, and libraries, with compiler-enforced boundaries and compile-time checked SQL
 - `game-design/` - engine-agnostic design guidance for new game projects: design pillars, core loops, one-page system docs, and playtest-proven design decisions
 - `godot/` - production-oriented guidance for new Godot games and interactive tools, covering scene architecture, typed GDScript, data handling, and headless verification
 
@@ -42,11 +43,12 @@ Run `./verify all` for the full reference suite, or select one row below. These 
 | `./verify python` | uv from [the service pin](python/reference/exampleservice/pyproject.toml) | Import Linter must reject a Core import of the database adapter. Every YAML file must parse |
 | `./verify csharp` | .NET SDK from [global.json](csharp/templates/global.json), and PowerShell | The API must compile without Infrastructure and reject an endpoint using its concrete type |
 | `./verify typescript` | Node.js from [.nvmrc](typescript/templates/.nvmrc) and npm | A valid inward import passes. Nested, aliased, dynamic, cyclic and ambient process examples must fail |
+| `./verify rust` | Rust from [rust-toolchain.toml](rust/templates/rust-toolchain.toml), which rustup installs, and a C compiler | Undeclared adapter imports, clock reads in the core crate, unused dependencies and a declared adapter dependency must each fail |
 | `./verify godot` | Godot from [pins.env](godot/reference/examplegame/tools/pins.env) in `GODOT` or on `PATH`, its export templates, Git LFS and [gdtoolkit](godot/reference/examplegame/requirements-dev.txt) | Ten broken copies of the example must fail, and a missing Godot must stop the gate. A new project must pass and build its release files |
 
 Each language command, except `godot`, then copies `exampleservice` to a temporary folder and installs the templates over it. The result must pass the language gate, and the source templates must compile.
 
-Run `./verify <language> --integration` for the database suites only. They need Docker. The Go suite also needs `TEST_DATABASE_DSN`. [CI](.github/workflows/verify.yml) shows a working database.
+Run `./verify <language> --integration` for the database suites only. They need Docker. The Go suite also needs `TEST_DATABASE_DSN`, and the Rust suite needs `DATABASE_URL`. [CI](.github/workflows/verify.yml) shows a working database.
 
 CI runs the fast gate, each language and each integration suite. It also runs every week to find new advisories. Platform exports, playtests and manual reviews retain their separate evidence requirements.
 

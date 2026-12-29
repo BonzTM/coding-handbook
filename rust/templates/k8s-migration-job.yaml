@@ -4,14 +4,14 @@
 # is created, so give it a new name with each release:
 #
 #   kubectl apply -f k8s/migration-job.yaml
-#   kubectl wait --for=condition=complete --timeout=15m job/app-migrate-v1-2-3
+#   kubectl wait --for=condition=complete --timeout=15m job/<app>-migrate-v1-2-3
 #   kubectl apply -f k8s/deployment.yaml
 #
 # Contract: rust/operations/deployment.md. Not needed without a database.
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: app-migrate-v1-2-3
+  name: <app>-migrate-v1-2-3
 spec:
   # A migration that fails twice needs a person.
   backoffLimit: 1
@@ -27,7 +27,7 @@ spec:
       containers:
         - name: migrate
           # Use the same image as the Deployment.
-          image: ghcr.io/org/repo:v1.2.3
+          image: ghcr.io/<org>/<repo>:v1.2.3
           args: ["migrate"]
           securityContext:
             allowPrivilegeEscalation: false
@@ -39,5 +39,5 @@ spec:
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: app-database
+                  name: <app>-database
                   key: migration-url

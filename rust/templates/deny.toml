@@ -37,9 +37,9 @@ deny = [
   { crate = "openssl-sys", use-instead = "rustls" },
   { crate = "ring", use-instead = "aws-lc-rs" },
   # Adapters stay out of the core crate.
-  { crate = "axum", wrappers = ["app"] },
-  { crate = "reqwest", wrappers = ["app", "opentelemetry-http", "opentelemetry-otlp"] },
-  { crate = "sqlx", wrappers = ["app", "jiff-sqlx"] },
+  { crate = "axum", wrappers = ["<app>"] },
+  { crate = "reqwest", wrappers = ["<app>", "opentelemetry-http", "opentelemetry-otlp"] },
+  { crate = "sqlx", wrappers = ["<app>", "jiff-sqlx"] },
 ]
 
 [sources]

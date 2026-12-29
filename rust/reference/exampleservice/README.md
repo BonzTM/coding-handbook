@@ -22,7 +22,7 @@ With PostgreSQL:
 
 ```bash
 docker run -d --name widgets-db -p 127.0.0.1:5432:5432 \
-  -e POSTGRES_USER=app -e POSTGRES_PASSWORD=app -e POSTGRES_DB=app postgres:19-alpine
+  -e POSTGRES_USER=app -e POSTGRES_PASSWORD=app -e POSTGRES_DB=app postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
 export DATABASE_URL='postgres://app:app@localhost:5432/app?sslmode=disable'
 cargo run -- migrate
 AUTH_MODE=local-dev cargo run

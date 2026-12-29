@@ -2,7 +2,7 @@
 
 [package]
 autotests = false
-name = "app"
+name = "<app>"
 description = "<WHAT THE SERVICE DOES>"
 version.workspace = true
 edition.workspace = true
@@ -14,7 +14,7 @@ publish.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true
-app-core.workspace = true
+"<app>-core".workspace = true
 hyper-util.workspace = true
 jiff.workspace = true
 jiff-sqlx.workspace = true

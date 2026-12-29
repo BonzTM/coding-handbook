@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [golang, python, csharp, typescript, godot]
+        language: [golang, python, csharp, typescript, rust, godot]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [golang, csharp, typescript]
+        language: [golang, csharp, typescript, rust]
     services:
       # This image is the home of the PostgreSQL version. ./verify compares every other copy.
       # Suites that use Testcontainers start their own database from the same image.
@@ -69,6 +69,7 @@ jobs:
           --health-retries 20
     env:
       TEST_DATABASE_DSN: postgres://app:app@localhost:5432/app?sslmode=disable
+      DATABASE_URL: postgres://app:app@localhost:5432/app?sslmode=disable
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -45,5 +45,5 @@ What becomes true once this is in effect.
 - **Superseded by:** NNNN, or leave absent until replaced.
 - Related ADRs, issues, PRs, or specs.
 - Handbook references: framework default this deviates from in
-  [framework-selection.md](../decisions/framework-selection.md) (the de-facto first record);
-  handoff context in [onboarding-and-handoff.md](../onboarding-and-handoff.md).
+  [framework-selection.md](<HANDBOOK_URL>/decisions/framework-selection.md) (the de-facto first record);
+  handoff context in [onboarding-and-handoff.md](<HANDBOOK_URL>/onboarding-and-handoff.md).

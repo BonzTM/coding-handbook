@@ -17,9 +17,10 @@ from checks.languages import LANGUAGES
 
 def references(domain: Path) -> None:
     language = LANGUAGES[domain.name]
+    defaults = language.environment(domain)
     for package in projects(domain):
         for command in (*language.install, language.gate):
-            run(package, command)
+            run(package, command, defaults=defaults)
     if language.probe:
         logging.info("[%s] architecture fixtures", domain.name)
         language.probe(domain)
@@ -39,7 +40,7 @@ def integration(domain: Path) -> None:
         raise ValueError(f"set {suite.variable}, or the {domain.name} suite skips its tests")
     for package in packages:
         for command in (*language.install, suite.command):
-            run(package, command)
+            run(package, command, defaults=language.environment(domain))
 
 
 def check_own_code(python: Path) -> None:

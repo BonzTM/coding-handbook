@@ -7,6 +7,7 @@ templates replace its tool files, and then its entrypoint.
 import re
 import shutil
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -45,28 +46,30 @@ def install(templates: Path, project: Path, language: Language, *, source: bool)
     return installed
 
 
-def attempt(project: Path, commands: tuple[str, ...], label: str) -> str:
+def attempt(
+    project: Path, commands: tuple[str, ...], label: str, defaults: Mapping[str, str]
+) -> str:
     try:
         for command in commands:
-            run(project, command, label)
+            run(project, command, label, defaults)
     except (OSError, subprocess.SubprocessError) as error:
         return f"{label}: {error}"
     return ""
 
 
 def check_templates(domain: Path, language: Language) -> None:
-    templates = domain / "templates"
+    templates, defaults = domain / "templates", language.environment(domain)
     with TemporaryDirectory() as scratch:
         project = Path(scratch).resolve() / "exampleservice"
         shutil.copytree(domain / "reference/exampleservice", project, ignore=BUILD_OUTPUT)
         run(project, "git init --quiet")
         tools = install(templates, project, language, source=False)
         gate = (*language.relock, *language.install, language.gate)
-        errors = [attempt(project, gate, f"{domain.name} tool templates")]
+        errors = [attempt(project, gate, f"{domain.name} tool templates", defaults)]
         if source := install(templates, project, language, source=True):
             label = f"{domain.name} source templates"
             build = tuple(c.replace("{sources}", " ".join(source)) for c in language.compile)
-            errors.append(attempt(project, build, label))
+            errors.append(attempt(project, build, label, defaults))
         if not tools or not source:
             errors.append(f"{domain.name}: the Template Index lists no tool or source template")
     if failures := [error for error in errors if error]:
