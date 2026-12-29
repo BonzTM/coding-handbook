@@ -9,7 +9,10 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
+	"unicode"
 	"uuid"
 
 	"go.opentelemetry.io/otel/propagation"
@@ -62,35 +65,48 @@ func Parse(raw []byte) (Event, error) {
 	if e.SpecVersion != specVersion {
 		return e, fmt.Errorf("%w: specversion %q is not supported", ErrInvalid, e.SpecVersion)
 	}
-	if e.ID == "" || e.Source == "" || e.Type == "" || e.Subject == "" || e.TenantID == "" || e.Time.IsZero() {
-		return e, fmt.Errorf("%w: a required attribute is missing", ErrInvalid)
+	for name, value := range map[string]string{
+		"id": e.ID, "source": e.Source, "type": e.Type, "subject": e.Subject, "tenantid": e.TenantID,
+	} {
+		if !storable(value) {
+			return Event{}, fmt.Errorf("%w: attribute %s is missing or not valid", ErrInvalid, name)
+		}
+	}
+	if e.Time.IsZero() {
+		return e, fmt.Errorf("%w: attribute time is missing", ErrInvalid)
 	}
 	return e, nil
 }
 
+const maxAttributeBytes = 255
+
+// storable reports whether the inbox can hold the value. A value that the
+// database refuses would look like an outage and stop the consumer.
+func storable(value string) bool {
+	return value != "" && len(value) <= maxAttributeBytes && !strings.ContainsFunc(value, unicode.IsControl)
+}
+
 type widgetData struct {
-	Name *string `json:"name"`
+	Name    string `json:"name"`
+	Version int64  `json:"version"`
 }
 
 // Decode returns the domain change of the event.
 func (e Event) Decode() (core.Change, error) {
-	change := core.Change{TenantID: e.TenantID, WidgetID: e.Subject, At: e.Time}
-	switch e.Type {
-	case typeWidgetCreated:
-		var data widgetData
-		if err := json.Unmarshal(e.Data, &data); err != nil {
-			return core.Change{}, fmt.Errorf("%w: data: %w", ErrInvalid, err)
-		}
-		if data.Name == nil {
-			return core.Change{}, fmt.Errorf("%w: data.name is missing", ErrInvalid)
-		}
-		change.Name = *data.Name
-	case typeWidgetDeleted:
-		change.Deleted = true
-	default:
+	if !slices.Contains(Consumed, e.Type) {
 		return core.Change{}, fmt.Errorf("%w: type %q is not known", ErrInvalid, e.Type)
 	}
-	return change, nil
+	var data widgetData
+	if err := json.Unmarshal(e.Data, &data); err != nil {
+		return core.Change{}, fmt.Errorf("%w: data: %w", ErrInvalid, err)
+	}
+	if data.Version < 1 {
+		return core.Change{}, fmt.Errorf("%w: data.version is missing", ErrInvalid)
+	}
+	return core.Change{
+		TenantID: e.TenantID, WidgetID: e.Subject, Version: data.Version,
+		Name: data.Name, Deleted: e.Type == typeWidgetDeleted,
+	}, nil
 }
 
 // Context returns ctx with the trace of the producer.
@@ -107,12 +123,13 @@ type Encoded struct {
 
 type entryData struct {
 	WidgetID string `json:"widgetId"`
+	Version  int64  `json:"version"`
 	Name     string `json:"name,omitzero"`
 }
 
 // Encode returns the event that announces a fact. It carries the active trace.
 func Encode(ctx context.Context, f core.Fact, now time.Time) (Encoded, error) {
-	data, err := json.Marshal(entryData{WidgetID: f.WidgetID, Name: f.Name})
+	data, err := json.Marshal(entryData{WidgetID: f.WidgetID, Version: f.Version, Name: f.Name})
 	if err != nil {
 		return Encoded{}, fmt.Errorf("encode the event data: %w", err)
 	}

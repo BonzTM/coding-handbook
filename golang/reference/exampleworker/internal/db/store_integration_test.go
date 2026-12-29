@@ -4,12 +4,14 @@ package db_test
 
 import (
 	"context"
-	"crypto/rand"
+	cryptorand "crypto/rand"
 	"database/sql"
 	"errors"
+	"math/rand/v2"
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -36,7 +38,7 @@ func open(t *testing.T) (*db.Postgres, *sql.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	schema := "test_" + strings.ToLower(rand.Text())
+	schema := "test_" + strings.ToLower(cryptorand.Text())
 	if _, err = admin.ExecContext(t.Context(), `CREATE SCHEMA "`+schema+`"`); err != nil {
 		t.Fatal(err)
 	}
@@ -82,15 +84,15 @@ func apply(c core.Change) func(context.Context, core.Tx) error {
 	return func(ctx context.Context, tx core.Tx) error { return core.Apply(ctx, tx, c) }
 }
 
-func change(name string, at time.Time) core.Change {
-	return core.Change{TenantID: "t1", WidgetID: "w1", Name: name, At: at}
+func change(name string, version int64) core.Change {
+	return core.Change{TenantID: "t1", WidgetID: "w1", Name: name, Version: version}
 }
 
 func TestAFailedChangeKeepsTheEventForTheNextDelivery(t *testing.T) {
 	store, pool := open(t)
 	failure := errors.New("crash after the write")
 	_, err := store.ProcessOnce(t.Context(), "/widgets", "1", func(ctx context.Context, tx core.Tx) error {
-		if err := core.Apply(ctx, tx, change("a", time.Unix(1, 0))); err != nil {
+		if err := core.Apply(ctx, tx, change("a", 1)); err != nil {
 			t.Fatal(err)
 		}
 		return failure
@@ -103,7 +105,7 @@ func TestAFailedChangeKeepsTheEventForTheNextDelivery(t *testing.T) {
 			t.Errorf("%s has %d rows after the rollback", table, n)
 		}
 	}
-	duplicate, err := store.ProcessOnce(t.Context(), "/widgets", "1", apply(change("a", time.Unix(1, 0))))
+	duplicate, err := store.ProcessOnce(t.Context(), "/widgets", "1", apply(change("a", 1)))
 	if err != nil || duplicate || count(t, pool, "catalog_entries") != 1 || count(t, pool, "outbox_events") != 1 {
 		t.Errorf("the next delivery: duplicate=%v, %v", duplicate, err)
 	}
@@ -116,7 +118,7 @@ func TestConcurrentDeliveriesHaveOneEffect(t *testing.T) {
 	var group sync.WaitGroup
 	for range 6 {
 		group.Go(func() {
-			duplicate, err := store.ProcessOnce(t.Context(), "/widgets", "1", apply(change("a", time.Unix(1, 0))))
+			duplicate, err := store.ProcessOnce(t.Context(), "/widgets", "1", apply(change("a", 1)))
 			if err != nil {
 				t.Error(err)
 			}
@@ -131,27 +133,84 @@ func TestConcurrentDeliveriesHaveOneEffect(t *testing.T) {
 	if duplicates != 5 || count(t, pool, "outbox_events") != 1 {
 		t.Errorf("%d duplicates and %d announcements, want 5 and 1", duplicates, count(t, pool, "outbox_events"))
 	}
-	if duplicate, err := store.ProcessOnce(t.Context(), "/other", "1", apply(change("b", time.Unix(2, 0)))); err != nil || duplicate {
+	if duplicate, err := store.ProcessOnce(t.Context(), "/other", "1", apply(change("b", 2))); err != nil || duplicate {
 		t.Errorf("the same ID from another source: duplicate=%v, %v", duplicate, err)
 	}
 }
 
-func TestAnOlderChangeHasNoEffect(t *testing.T) {
+// Eight workers get the versions of one widget in a random order. The highest
+// version wins, and the announcements have the order of the versions.
+func TestTheNewestVersionWins(t *testing.T) {
 	store, pool := open(t)
-	deleted := change("", time.Unix(5, 0))
-	deleted.Deleted = true
-	for id, c := range []core.Change{deleted, change("late", time.Unix(1, 0))} {
-		if _, err := store.ProcessOnce(t.Context(), "/widgets", string(rune('a'+id)), apply(c)); err != nil {
-			t.Fatal(err)
+	const last = 30
+	changes := make(chan core.Change, last)
+	for _, i := range rand.Perm(last) {
+		c := change("name", int64(i+1))
+		c.Deleted = c.Version == last
+		changes <- c
+	}
+	close(changes)
+	var group sync.WaitGroup
+	for range 8 {
+		group.Go(func() {
+			for c := range changes {
+				if _, err := store.ProcessOnce(t.Context(), "/widgets", strconv.FormatInt(c.Version, 10), apply(c)); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	group.Wait()
+	var version int64
+	var deleted bool
+	if err := pool.QueryRowContext(t.Context(), "SELECT version, deleted FROM catalog_entries").Scan(&version, &deleted); err != nil {
+		t.Fatal(err)
+	}
+	if version != last || !deleted {
+		t.Errorf("version %d, deleted %v, want %d and true", version, deleted, last)
+	}
+	var disordered int
+	if err := pool.QueryRowContext(t.Context(), `SELECT count(*) FROM (
+		SELECT v <= lag(v) OVER (ORDER BY position) AS wrong
+		FROM (SELECT position, (convert_from(body, 'UTF8')::json->'data'->>'version')::int AS v FROM outbox_events) AS o
+	) AS w WHERE wrong`).Scan(&disordered); err != nil || disordered != 0 {
+		t.Errorf("%d announcements are out of order, %v", disordered, err)
+	}
+}
+
+func TestAttempts(t *testing.T) {
+	store, _ := open(t)
+	expect := func(step string, want int, wantProcessed bool) {
+		t.Helper()
+		got, processed, err := store.Count(t.Context(), "/widgets", "1")
+		if err != nil || got != want || processed != wantProcessed {
+			t.Errorf("%s: Count() = %d, %v, %v, want %d, %v", step, got, processed, err, want, wantProcessed)
 		}
 	}
-	var isDeleted bool
-	if err := pool.QueryRowContext(t.Context(), "SELECT deleted FROM catalog_entries").Scan(&isDeleted); err != nil || !isDeleted {
-		t.Errorf("deleted = %v, %v", isDeleted, err)
+	expect("first", 1, false)
+	expect("second", 2, false)
+	if err := store.TakeBack(t.Context(), "/widgets", "1"); err != nil {
+		t.Fatal(err)
 	}
-	if n := count(t, pool, "outbox_events"); n != 1 {
-		t.Errorf("%d announcements, want 1", n)
+	expect("after an outage", 2, false)
+	// PostgreSQL refuses a NUL in a text, and it answers. This is not an outage.
+	if _, err := store.ProcessOnce(t.Context(), "/widgets", "1", apply(change("a\x00b", 1))); err == nil {
+		t.Fatal("the database accepted a NUL")
 	}
+	if err := store.Ping(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	expect("after a refused change", 3, false)
+	// An empty message without a body must fit into the table too.
+	letter := messaging.DeadLetter{Source: "/widgets", ID: "1", Topic: "topic", Class: messaging.ClassExhausted, Reason: "bad \x00 \xff", Attempts: 5}
+	if err := store.Store(t.Context(), letter); err != nil {
+		t.Fatalf("Store() with a broken reason: %v", err)
+	}
+	expect("after a redrive", 1, false)
+	if _, err := store.ProcessOnce(t.Context(), "/widgets", "1", apply(change("ab", 1))); err != nil {
+		t.Fatal(err)
+	}
+	expect("after the success", 2, true)
 }
 
 func fillOutbox(t *testing.T, pool *sql.DB, ids ...string) {
@@ -249,7 +308,7 @@ func TestPurgeKeepsRecentEvents(t *testing.T) {
 	store, pool := open(t)
 	now := testutil.NewClock().Now()
 	for id, at := range map[string]time.Time{"old": now.Add(-31 * 24 * time.Hour), "recent": now.Add(-29 * 24 * time.Hour)} {
-		if _, err := pool.ExecContext(t.Context(), "INSERT INTO inbox_events (source, id, processed_at) VALUES ('/w', $1, $2)", id, at); err != nil {
+		if _, err := pool.ExecContext(t.Context(), "INSERT INTO inbox_events (source, id, attempts, seen_at) VALUES ('/w', $1, 1, $2)", id, at); err != nil {
 			t.Fatal(err)
 		}
 	}

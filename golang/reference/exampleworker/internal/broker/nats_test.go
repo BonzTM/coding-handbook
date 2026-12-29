@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"github.com/example/exampleworker/internal/broker"
 	"github.com/example/exampleworker/internal/config"
@@ -79,10 +81,10 @@ func TestRetryDeliversAgainAndAckEndsIt(t *testing.T) {
 	publish(t, client, "1", "a")
 	for attempt := 1; attempt <= 7; attempt++ { // more than the consumer allows, so the broker must not stop earlier
 		d := receive(t, client, 5*time.Second)
-		if d == nil || d.Attempt() != attempt || d.Topic() != topic || string(d.Body()) != "a" {
+		if d == nil || d.Topic() != topic || string(d.Body()) != "a" {
 			t.Fatalf("delivery %d = %+v", attempt, d)
 		}
-		if err := d.Retry(0); err != nil {
+		if err := d.Return(0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -95,6 +97,43 @@ func TestRetryDeliversAgainAndAckEndsIt(t *testing.T) {
 	}
 	if again := receive(t, client, 300*time.Millisecond); again != nil {
 		t.Errorf("delivery after the acknowledgement: %+v", again)
+	}
+}
+
+func TestAgeOfTheOldestWaitingMessage(t *testing.T) {
+	client := provisioned(t)
+	reader := sdkmetric.NewManualReader()
+	if err := client.ObserveAge(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))); err != nil {
+		t.Fatal(err)
+	}
+	age := func() float64 {
+		t.Helper()
+		var got metricdata.ResourceMetrics
+		if err := reader.Collect(t.Context(), &got); err != nil {
+			t.Fatal(err)
+		}
+		gauge, ok := got.ScopeMetrics[0].Metrics[0].Data.(metricdata.Gauge[float64])
+		if !ok {
+			t.Fatalf("metrics = %+v", got)
+		}
+		return gauge.DataPoints[0].Value
+	}
+	if got := age(); got != 0 {
+		t.Errorf("age of an empty stream = %v", got)
+	}
+	publish(t, client, "1", "a")
+	d := receive(t, client, 5*time.Second)
+	if d == nil {
+		t.Fatal("no delivery")
+	}
+	if got := age(); got <= 0 {
+		t.Errorf("age while a message is in progress = %v", got)
+	}
+	if err := d.Ack(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := age(); got != 0 {
+		t.Errorf("age after the acknowledgement = %v", got)
 	}
 }
 

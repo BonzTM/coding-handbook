@@ -6,6 +6,9 @@ import (
 	"log/slog"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
+
 	"github.com/example/exampleworker/internal/telemetry"
 )
 
@@ -42,11 +45,16 @@ type Relay struct {
 	publisher Publisher
 	interval  time.Duration
 	logger    *slog.Logger
+	published metric.Int64Counter
 }
 
 // NewRelay returns a Relay that looks for messages at each interval.
-func NewRelay(outbox Outbox, publisher Publisher, interval time.Duration, logger *slog.Logger) *Relay {
-	return &Relay{outbox: outbox, publisher: publisher, interval: interval, logger: logger}
+func NewRelay(outbox Outbox, publisher Publisher, interval time.Duration, logger *slog.Logger, meters metric.MeterProvider) (*Relay, error) {
+	published, err := meters.Meter(instrumentation).Int64Counter("catalog.event.published", metric.WithUnit("{event}"))
+	if err != nil {
+		return nil, fmt.Errorf("register the relay metric: %w", err)
+	}
+	return &Relay{outbox: outbox, publisher: publisher, interval: interval, logger: logger, published: published}, nil
 }
 
 // Run publishes until ctx ends. Messages that remain then go out after the next
@@ -70,7 +78,7 @@ func (r *Relay) Run(ctx context.Context) error {
 func (r *Relay) drain(ctx context.Context) error {
 	for {
 		batch, cancel := context.WithTimeout(ctx, relayTimeout)
-		sent, err := r.outbox.Drain(batch, relayBatch, r.publisher.Publish)
+		sent, err := r.outbox.Drain(batch, relayBatch, r.publish)
 		cancel()
 		if err != nil {
 			return fmt.Errorf("drain the outbox: %w", err)
@@ -79,4 +87,15 @@ func (r *Relay) drain(ctx context.Context) error {
 			return nil
 		}
 	}
+}
+
+func (r *Relay) publish(ctx context.Context, m Message) error {
+	outcome := "sent"
+	err := r.publisher.Publish(ctx, m)
+	if err != nil {
+		outcome = "failed"
+	}
+	r.published.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("messaging.destination.name", m.Topic), attribute.String("outcome", outcome)))
+	return err //nolint:wrapcheck // the publisher names the topic
 }

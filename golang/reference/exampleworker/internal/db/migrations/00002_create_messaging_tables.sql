@@ -1,12 +1,15 @@
 -- +goose Up
--- One row per processed event. It commits with the change of the event.
+-- One row per event. attempts is written before the work. processed_at is
+-- written in the transaction of the work.
 CREATE TABLE inbox_events (
     source       TEXT        NOT NULL,
     id           TEXT        NOT NULL,
-    processed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    attempts     INTEGER     NOT NULL,
+    seen_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    processed_at TIMESTAMPTZ,
     PRIMARY KEY (source, id)
 );
-CREATE INDEX inbox_events_processed_at_idx ON inbox_events (processed_at);
+CREATE INDEX inbox_events_seen_at_idx ON inbox_events (seen_at);
 
 -- One row per event that waits for its publish. The relay deletes sent rows.
 CREATE TABLE outbox_events (

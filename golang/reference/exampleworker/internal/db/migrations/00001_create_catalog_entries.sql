@@ -1,11 +1,12 @@
 -- +goose Up
--- A deleted widget keeps its row, so an older event cannot create it again.
+-- A deleted widget keeps its row and its version, so an older event cannot
+-- create it again.
 CREATE TABLE catalog_entries (
-    tenant_id  TEXT        NOT NULL,
-    widget_id  TEXT        NOT NULL,
-    name       TEXT        NOT NULL,
-    deleted    BOOLEAN     NOT NULL,
-    changed_at TIMESTAMPTZ NOT NULL,
+    tenant_id TEXT    NOT NULL,
+    widget_id TEXT    NOT NULL,
+    version   BIGINT  NOT NULL,
+    name      TEXT    NOT NULL,
+    deleted   BOOLEAN NOT NULL,
     PRIMARY KEY (tenant_id, widget_id)
 );
 

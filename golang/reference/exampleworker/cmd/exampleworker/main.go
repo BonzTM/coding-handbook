@@ -167,7 +167,11 @@ func consume(ctx context.Context, stdout io.Writer, id telemetry.Identity) error
 	if err != nil {
 		return err
 	}
-	if err = errors.Join(queue.Subscribe(ctx), db.ObservePool(signals.Meter, pool), store.ObserveBacklog(signals.Meter)); err != nil {
+	if err = errors.Join(queue.Subscribe(ctx), db.ObservePool(signals.Meter, pool), store.ObserveBacklog(signals.Meter), queue.ObserveAge(signals.Meter)); err != nil {
+		return err
+	}
+	relay, err := messaging.NewRelay(store, queue, cfg.RelayInterval, logger, signals.Meter)
+	if err != nil {
 		return err
 	}
 	consumer, err := messaging.NewConsumer(messaging.ConsumerDeps{
@@ -189,7 +193,7 @@ func consume(ctx context.Context, stdout io.Writer, id telemetry.Identity) error
 			runtime.HTTP(&http.Server{Handler: runtime.Probes(readiness), ReadHeaderTimeout: readHeaderTimeout}, probes),
 		},
 		Tasks: []runtime.Task{
-			messaging.NewRelay(store, queue, cfg.RelayInterval, logger).Run,
+			relay.Run,
 			runtime.Every(purgeInterval, "purge the inbox", store.PurgeInbox, logger),
 		},
 		Closers: []runtime.Closer{

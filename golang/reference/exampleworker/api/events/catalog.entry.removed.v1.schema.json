@@ -1,15 +1,21 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "catalog.entry.removed.v1",
-  "description": "The data of the event. A consumer ignores unknown properties.",
+  "description": "The data of the event. A consumer ignores unknown properties. Order rule: apply the event only when `version` is higher than the version that you have for this subject. A retry can deliver an older event later.",
   "type": "object",
   "properties": {
     "widgetId": {
       "type": "string",
       "format": "uuid"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Version of the widget."
     }
   },
   "required": [
-    "widgetId"
+    "widgetId",
+    "version"
   ]
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -129,6 +130,8 @@ func (c Config) validate(attemptTimeout time.Duration) []error {
 	}
 	relaxed := c.Environment == envDevelopment || c.Environment == envTest
 	fail(c.Database.URL == "", "DATABASE_URL is required")
+	fail(c.Database.URL != "" && !relaxed && !verifiesServer(c.Database.URL),
+		"DATABASE_URL must be a URL with sslmode=verify-full when APP_ENV is %q", c.Environment)
 	fail(c.Broker.URL == "", "NATS_URL is required")
 	fail(c.Broker.URL != "" && !relaxed && !strings.HasPrefix(c.Broker.URL, "tls://"), "NATS_URL must be a tls:// URL when APP_ENV is %q", c.Environment)
 	fail(c.Broker.Stream == "" || c.Broker.Consumer == "", "NATS_STREAM and NATS_CONSUMER must not be empty")
@@ -144,6 +147,13 @@ func (c Config) validate(attemptTimeout time.Duration) []error {
 	fail(c.Shutdown.Grace <= attemptTimeout, "SHUTDOWN_GRACE must be longer than one attempt (%s)", attemptTimeout)
 	fail(c.Shutdown.Close <= 0, "SHUTDOWN_CLOSE_TIMEOUT must be positive")
 	return errs
+}
+
+// verifiesServer reports whether the driver must check the certificate of the
+// server. The default of pgx is "prefer", and it can fall back to plaintext.
+func verifiesServer(databaseURL string) bool {
+	u, err := url.Parse(databaseURL)
+	return err == nil && u.Query().Get("sslmode") == "verify-full"
 }
 
 // reader collects parse errors, so one failed start reports every bad key. An

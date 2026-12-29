@@ -43,6 +43,8 @@ func TestParseRejects(t *testing.T) {
 		"other version":   strings.Replace(fixture, `"1.0"`, `"0.3"`, 1),
 		"no tenant":       strings.Replace(fixture, `"tenantid"`, `"tenant"`, 1),
 		"no id":           strings.Replace(fixture, `"id"`, `"identifier"`, 1),
+		"id with a NUL":   strings.Replace(fixture, `"id": "`, `"id": "\u0000`, 1),
+		"long subject":    strings.Replace(fixture, `"subject": "`, `"subject": "`+strings.Repeat("s", 256), 1),
 		"time is no time": strings.Replace(fixture, "2026-12-29T18:00:00Z", "yesterday", 1),
 	} {
 		if _, err := events.Parse([]byte(raw)); !errors.Is(err, events.ErrInvalid) {
@@ -52,28 +54,28 @@ func TestParseRejects(t *testing.T) {
 }
 
 func TestDecode(t *testing.T) {
-	event := events.Event{Type: "widgets.widget.created.v1", TenantID: "t", Subject: "w", Data: []byte(`{"name":"a","colour":"red"}`)}
-	if got, err := event.Decode(); err != nil || got.Name != "a" || got.WidgetID != "w" || got.Deleted {
-		t.Errorf("created = %+v, %v", got, err)
-	}
-	event.Type = "widgets.widget.deleted.v1"
-	if got, err := event.Decode(); err != nil || !got.Deleted {
-		t.Errorf("deleted = %+v, %v", got, err)
-	}
-	event.Type = "widgets.widget.created.v2"
-	if _, err := event.Decode(); !errors.Is(err, events.ErrInvalid) {
-		t.Errorf("unknown type: %v", err)
-	}
-	broken := events.Event{Type: "widgets.widget.created.v1", Data: []byte(`{"name":7}`)}
-	if _, err := broken.Decode(); !errors.Is(err, events.ErrInvalid) {
-		t.Errorf("wrong data: %v", err)
+	for name, tc := range map[string]struct {
+		kind, data string
+		want       core.Change
+		invalid    bool
+	}{
+		"created":         {"widgets.widget.created.v1", `{"name":"a","version":1,"colour":"red"}`, core.Change{Name: "a", Version: 1}, false},
+		"deleted":         {"widgets.widget.deleted.v1", `{"version":2}`, core.Change{Version: 2, Deleted: true}, false},
+		"unknown type":    {"widgets.widget.created.v2", `{"name":"a","version":1}`, core.Change{}, true},
+		"wrong data":      {"widgets.widget.created.v1", `{"name":7,"version":1}`, core.Change{}, true},
+		"without version": {"widgets.widget.created.v1", `{"name":"a"}`, core.Change{}, true},
+	} {
+		got, err := events.Event{Type: tc.kind, Data: []byte(tc.data)}.Decode()
+		if got != tc.want || errors.Is(err, events.ErrInvalid) != tc.invalid {
+			t.Errorf("%s: Decode() = %+v, %v", name, got, err)
+		}
 	}
 }
 
 // The schema files are the published contract, so they must name exactly the
 // members that Encode writes.
 func TestEncodedDataMatchesItsSchema(t *testing.T) {
-	for _, fact := range []core.Fact{{WidgetID: "w", Name: "a"}, {WidgetID: "w", Removed: true}} {
+	for _, fact := range []core.Fact{{WidgetID: "w", Version: 1, Name: "a"}, {WidgetID: "w", Version: 2, Removed: true}} {
 		encoded, err := events.Encode(t.Context(), fact, testutil.NewClock().Now())
 		if err != nil {
 			t.Fatal(err)

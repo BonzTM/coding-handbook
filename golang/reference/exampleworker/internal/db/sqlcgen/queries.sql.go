@@ -66,6 +66,29 @@ func (q *Queries) Backlog(ctx context.Context) (BacklogRow, error) {
 	return i, err
 }
 
+const countAttempt = `-- name: CountAttempt :one
+INSERT INTO inbox_events (source, id, attempts) VALUES ($1, $2, 1)
+ON CONFLICT (source, id) DO UPDATE SET attempts = inbox_events.attempts + 1
+RETURNING attempts, (processed_at IS NOT NULL)::boolean AS processed
+`
+
+type CountAttemptParams struct {
+	Source string
+	ID     string
+}
+
+type CountAttemptRow struct {
+	Attempts  int32
+	Processed bool
+}
+
+func (q *Queries) CountAttempt(ctx context.Context, arg CountAttemptParams) (CountAttemptRow, error) {
+	row := q.db.QueryRowContext(ctx, countAttempt, arg.Source, arg.ID)
+	var i CountAttemptRow
+	err := row.Scan(&i.Attempts, &i.Processed)
+	return i, err
+}
+
 const deleteDeadLetter = `-- name: DeleteDeadLetter :exec
 DELETE FROM dead_letters WHERE position = $1
 `
@@ -84,28 +107,26 @@ func (q *Queries) DeleteFromOutbox(ctx context.Context, position int64) error {
 	return err
 }
 
-const getEntry = `-- name: GetEntry :one
-SELECT tenant_id, widget_id, name, deleted, changed_at
-FROM catalog_entries
-WHERE tenant_id = $1 AND widget_id = $2
+const markProcessed = `-- name: MarkProcessed :execrows
+INSERT INTO inbox_events (source, id, attempts, processed_at) VALUES ($1, $2, 0, now())
+ON CONFLICT (source, id) DO UPDATE SET processed_at = now()
+WHERE inbox_events.processed_at IS NULL
 `
 
-type GetEntryParams struct {
-	TenantID string
-	WidgetID string
+type MarkProcessedParams struct {
+	Source string
+	ID     string
 }
 
-func (q *Queries) GetEntry(ctx context.Context, arg GetEntryParams) (CatalogEntry, error) {
-	row := q.db.QueryRowContext(ctx, getEntry, arg.TenantID, arg.WidgetID)
-	var i CatalogEntry
-	err := row.Scan(
-		&i.TenantID,
-		&i.WidgetID,
-		&i.Name,
-		&i.Deleted,
-		&i.ChangedAt,
-	)
-	return i, err
+// A second delivery that runs at the same time waits here for the first one.
+// The insert covers an event without a count, so it is never taken for a
+// duplicate.
+func (q *Queries) MarkProcessed(ctx context.Context, arg MarkProcessedParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, markProcessed, arg.Source, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const nextDeadLetters = `-- name: NextDeadLetters :many
@@ -183,17 +204,17 @@ func (q *Queries) NextInOutbox(ctx context.Context, limit int32) ([]NextInOutbox
 const purgeInbox = `-- name: PurgeInbox :execrows
 DELETE FROM inbox_events
 WHERE (source, id) IN (
-    SELECT i.source, i.id FROM inbox_events AS i WHERE i.processed_at < $1 ORDER BY i.processed_at LIMIT $2
+    SELECT i.source, i.id FROM inbox_events AS i WHERE i.seen_at < $1 ORDER BY i.seen_at LIMIT $2
 )
 `
 
 type PurgeInboxParams struct {
-	ProcessedAt time.Time
-	Limit       int32
+	SeenAt time.Time
+	Limit  int32
 }
 
 func (q *Queries) PurgeInbox(ctx context.Context, arg PurgeInboxParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, purgeInbox, arg.ProcessedAt, arg.Limit)
+	result, err := q.db.ExecContext(ctx, purgeInbox, arg.SeenAt, arg.Limit)
 	if err != nil {
 		return 0, err
 	}
@@ -201,28 +222,28 @@ func (q *Queries) PurgeInbox(ctx context.Context, arg PurgeInboxParams) (int64, 
 }
 
 const putEntry = `-- name: PutEntry :execrows
-INSERT INTO catalog_entries (tenant_id, widget_id, name, deleted, changed_at)
+INSERT INTO catalog_entries (tenant_id, widget_id, version, name, deleted)
 VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (tenant_id, widget_id) DO UPDATE
-SET name = EXCLUDED.name, deleted = EXCLUDED.deleted, changed_at = EXCLUDED.changed_at
-WHERE catalog_entries.changed_at < EXCLUDED.changed_at
+SET version = EXCLUDED.version, name = EXCLUDED.name, deleted = EXCLUDED.deleted
+WHERE catalog_entries.version < EXCLUDED.version
 `
 
 type PutEntryParams struct {
-	TenantID  string
-	WidgetID  string
-	Name      string
-	Deleted   bool
-	ChangedAt time.Time
+	TenantID string
+	WidgetID string
+	Version  int64
+	Name     string
+	Deleted  bool
 }
 
 func (q *Queries) PutEntry(ctx context.Context, arg PutEntryParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, putEntry,
 		arg.TenantID,
 		arg.WidgetID,
+		arg.Version,
 		arg.Name,
 		arg.Deleted,
-		arg.ChangedAt,
 	)
 	if err != nil {
 		return 0, err
@@ -230,21 +251,33 @@ func (q *Queries) PutEntry(ctx context.Context, arg PutEntryParams) (int64, erro
 	return result.RowsAffected()
 }
 
-const recordEvent = `-- name: RecordEvent :execrows
-INSERT INTO inbox_events (source, id) VALUES ($1, $2) ON CONFLICT DO NOTHING
+const resetAttempts = `-- name: ResetAttempts :exec
+UPDATE inbox_events SET attempts = 0 WHERE source = $1 AND id = $2
 `
 
-type RecordEventParams struct {
+type ResetAttemptsParams struct {
 	Source string
 	ID     string
 }
 
-func (q *Queries) RecordEvent(ctx context.Context, arg RecordEventParams) (int64, error) {
-	result, err := q.db.ExecContext(ctx, recordEvent, arg.Source, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected()
+func (q *Queries) ResetAttempts(ctx context.Context, arg ResetAttemptsParams) error {
+	_, err := q.db.ExecContext(ctx, resetAttempts, arg.Source, arg.ID)
+	return err
+}
+
+const takeBackAttempt = `-- name: TakeBackAttempt :exec
+UPDATE inbox_events SET attempts = attempts - 1
+WHERE source = $1 AND id = $2 AND attempts > 0 AND processed_at IS NULL
+`
+
+type TakeBackAttemptParams struct {
+	Source string
+	ID     string
+}
+
+func (q *Queries) TakeBackAttempt(ctx context.Context, arg TakeBackAttemptParams) error {
+	_, err := q.db.ExecContext(ctx, takeBackAttempt, arg.Source, arg.ID)
+	return err
 }
 
 const tryLockRelay = `-- name: TryLockRelay :one

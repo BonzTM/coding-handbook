@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/example/exampleworker/internal/core"
@@ -63,16 +64,32 @@ func (p *Postgres) inTx(ctx context.Context, work func(*sqlcgen.Queries) error) 
 	return nil
 }
 
-// ProcessOnce implements messaging.Inbox. A second delivery that runs at the
-// same time waits in RecordEvent until the first transaction ends.
+// Count implements messaging.Inbox.
+func (p *Postgres) Count(ctx context.Context, source, id string) (int, bool, error) {
+	row, err := sqlcgen.New(p.pool).CountAttempt(ctx, sqlcgen.CountAttemptParams{Source: source, ID: id})
+	if err != nil {
+		return 0, false, fmt.Errorf("count the attempt: %w", err)
+	}
+	return int(row.Attempts), row.Processed, nil
+}
+
+// TakeBack implements messaging.Inbox.
+func (p *Postgres) TakeBack(ctx context.Context, source, id string) error {
+	if err := sqlcgen.New(p.pool).TakeBackAttempt(ctx, sqlcgen.TakeBackAttemptParams{Source: source, ID: id}); err != nil {
+		return fmt.Errorf("take the attempt back: %w", err)
+	}
+	return nil
+}
+
+// ProcessOnce implements messaging.Inbox.
 func (p *Postgres) ProcessOnce(ctx context.Context, source, id string, apply func(context.Context, core.Tx) error) (bool, error) {
 	duplicate := false
 	err := p.inTx(ctx, func(q *sqlcgen.Queries) error {
-		added, err := q.RecordEvent(ctx, sqlcgen.RecordEventParams{Source: source, ID: id})
+		marked, err := q.MarkProcessed(ctx, sqlcgen.MarkProcessedParams{Source: source, ID: id})
 		if err != nil {
-			return fmt.Errorf("record the event: %w", err)
+			return fmt.Errorf("mark the event: %w", err)
 		}
-		if added == 0 {
+		if marked == 0 {
 			duplicate = true
 			return nil
 		}
@@ -89,7 +106,7 @@ type transaction struct {
 
 func (t transaction) PutEntry(ctx context.Context, c core.Change) (bool, error) {
 	changed, err := t.queries.PutEntry(ctx, sqlcgen.PutEntryParams{
-		TenantID: c.TenantID, WidgetID: c.WidgetID, Name: c.Name, Deleted: c.Deleted, ChangedAt: c.At,
+		TenantID: c.TenantID, WidgetID: c.WidgetID, Version: c.Version, Name: c.Name, Deleted: c.Deleted,
 	})
 	if err != nil {
 		return false, fmt.Errorf("write the entry: %w", err)
@@ -138,16 +155,28 @@ func (p *Postgres) Drain(ctx context.Context, limit int, publish func(context.Co
 	return sent, errors.Join(publishErr, err)
 }
 
-// Store implements messaging.DeadLetters.
+// Store implements messaging.DeadLetters. It also resets the attempts, so the
+// message has all of them again after a redrive.
 func (p *Postgres) Store(ctx context.Context, d messaging.DeadLetter) error {
-	err := sqlcgen.New(p.pool).AddDeadLetter(ctx, sqlcgen.AddDeadLetterParams{
-		Topic: d.Topic, Body: d.Body, Class: d.Class, Reason: d.Reason,
-		Attempts: int32(d.Attempts), //nolint:gosec // at most the attempt limit
+	return p.inTx(ctx, func(q *sqlcgen.Queries) error {
+		if err := q.ResetAttempts(ctx, sqlcgen.ResetAttemptsParams{Source: d.Source, ID: d.ID}); err != nil {
+			return fmt.Errorf("reset the attempts: %w", err)
+		}
+		err := q.AddDeadLetter(ctx, sqlcgen.AddDeadLetterParams{
+			Topic: d.Topic, Body: append([]byte{}, d.Body...), // an empty message is not NULL
+			Class: d.Class, Reason: text(d.Reason),
+			Attempts: int32(d.Attempts), //nolint:gosec // at most the attempt limit
+		})
+		if err != nil {
+			return fmt.Errorf("write the dead letter: %w", err)
+		}
+		return nil
 	})
-	if err != nil {
-		return fmt.Errorf("write the dead letter: %w", err)
-	}
-	return nil
+}
+
+// text removes what a TEXT column refuses. An error can quote a broken message.
+func text(s string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(s, "?"), "\x00", "?")
 }
 
 // Redrive publishes up to limit dead letters again and deletes them. Each one
@@ -178,7 +207,7 @@ func (p *Postgres) Redrive(ctx context.Context, limit int, publish func(context.
 func (p *Postgres) PurgeInbox(ctx context.Context) error {
 	for {
 		deleted, err := sqlcgen.New(p.pool).PurgeInbox(ctx, sqlcgen.PurgeInboxParams{
-			ProcessedAt: p.now().Add(-inboxRetention), Limit: purgeBatch,
+			SeenAt: p.now().Add(-inboxRetention), Limit: purgeBatch,
 		})
 		if err != nil {
 			return fmt.Errorf("purge the inbox: %w", err)

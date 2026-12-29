@@ -5,15 +5,16 @@
 package sqlcgen
 
 import (
+	"database/sql"
 	"time"
 )
 
 type CatalogEntry struct {
-	TenantID  string
-	WidgetID  string
-	Name      string
-	Deleted   bool
-	ChangedAt time.Time
+	TenantID string
+	WidgetID string
+	Version  int64
+	Name     string
+	Deleted  bool
 }
 
 type DeadLetter struct {
@@ -29,7 +30,9 @@ type DeadLetter struct {
 type InboxEvent struct {
 	Source      string
 	ID          string
-	ProcessedAt time.Time
+	Attempts    int32
+	SeenAt      time.Time
+	ProcessedAt sql.NullTime
 }
 
 type OutboxEvent struct {

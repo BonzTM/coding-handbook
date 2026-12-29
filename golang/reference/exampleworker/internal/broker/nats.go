@@ -11,6 +11,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/example/exampleworker/internal/config"
 	"github.com/example/exampleworker/internal/events"
@@ -20,8 +21,9 @@ import (
 
 const (
 	connectTimeout = 5 * time.Second
-	// settleMargin gives the consumer time to settle after an attempt timed out.
-	settleMargin = 20 * time.Second
+	// ackWait covers a wait for the attempt before it on the same subject, its
+	// own attempt, and the calls to the store around both.
+	ackWait = 2*messaging.AttemptTimeout + 20*time.Second
 )
 
 // NATS receives from one durable consumer and publishes to JetStream.
@@ -79,9 +81,10 @@ func (n *NATS) Provision(ctx context.Context) error {
 	}
 	_, err = n.js.CreateOrUpdateConsumer(ctx, n.stream, jetstream.ConsumerConfig{
 		Durable: n.durable, AckPolicy: jetstream.AckExplicitPolicy, FilterSubjects: events.Consumed,
-		AckWait: messaging.AttemptTimeout + settleMargin,
+		AckWait: ackWait,
 		// The consumer counts the attempts and stores the dead letter. A limit in
-		// the broker would drop the message without a record.
+		// the broker would drop the message without a record. It would also count
+		// the messages that the consumer returned in an outage.
 		MaxDeliver: -1,
 	})
 	if err != nil {
@@ -137,22 +140,57 @@ func (n *NATS) Receive(ctx context.Context) (messaging.Delivery, error) {
 		if err != nil {
 			return nil, fmt.Errorf("wait for a message: %w", err)
 		}
-		meta, err := msg.Metadata()
-		if err != nil {
-			return nil, fmt.Errorf("read the message metadata: %w", err)
-		}
-		return delivery{msg: msg, attempt: int(meta.NumDelivered)}, nil //nolint:gosec // a small counter
+		return delivery{msg}, nil
 	}
 }
 
-type delivery struct {
-	msg     jetstream.Msg
-	attempt int
+// oldestWaiting returns the age of the oldest message that this consumer did
+// not finish. It grows as soon as the worker falls behind or stops.
+func (n *NATS) oldestWaiting(ctx context.Context) (time.Duration, error) {
+	info, err := n.consumer.Info(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("read the consumer state: %w", err)
+	}
+	stream, err := n.js.Stream(ctx, n.stream)
+	if err != nil {
+		return 0, fmt.Errorf("find the stream: %w", err)
+	}
+	var oldest time.Duration
+	for _, topic := range events.Consumed {
+		msg, err := stream.GetMsg(ctx, info.AckFloor.Stream+1, jetstream.WithGetMsgSubject(topic))
+		if errors.Is(err, jetstream.ErrMsgNotFound) {
+			continue
+		}
+		if err != nil {
+			return 0, fmt.Errorf("read the oldest message: %w", err)
+		}
+		oldest = max(oldest, time.Since(msg.Time))
+	}
+	return oldest, nil
 }
+
+// ObserveAge publishes the age of the oldest waiting message.
+func (n *NATS) ObserveAge(meters metric.MeterProvider) error {
+	_, err := meters.Meter("github.com/example/exampleworker/internal/broker").Float64ObservableGauge(
+		"catalog.message.age", metric.WithUnit("s"),
+		metric.WithFloat64Callback(func(ctx context.Context, o metric.Float64Observer) error {
+			age, err := n.oldestWaiting(ctx)
+			if err != nil {
+				return err
+			}
+			o.Observe(age.Seconds())
+			return nil
+		}))
+	if err != nil {
+		return fmt.Errorf("register the age metric: %w", err)
+	}
+	return nil
+}
+
+type delivery struct{ msg jetstream.Msg }
 
 func (d delivery) Topic() string { return d.msg.Subject() }
 func (d delivery) Body() []byte  { return d.msg.Data() }
-func (d delivery) Attempt() int  { return d.attempt }
 
 func (d delivery) Ack(ctx context.Context) error {
 	if err := d.msg.DoubleAck(ctx); err != nil {
@@ -161,7 +199,7 @@ func (d delivery) Ack(ctx context.Context) error {
 	return nil
 }
 
-func (d delivery) Retry(delay time.Duration) error {
+func (d delivery) Return(delay time.Duration) error {
 	if err := d.msg.NakWithDelay(delay); err != nil {
 		return fmt.Errorf("ask for a redelivery: %w", err)
 	}

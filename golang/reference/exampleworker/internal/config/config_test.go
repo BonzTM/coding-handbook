@@ -12,7 +12,7 @@ const attemptTimeout = 10 * time.Second
 
 func valid() map[string]string {
 	return map[string]string{
-		"APP_ENV": "production", "DATABASE_URL": "postgres://db.example.com/app", "NATS_URL": "tls://nats.example.com",
+		"APP_ENV": "production", "DATABASE_URL": "postgres://db.example.com/app?sslmode=verify-full", "NATS_URL": "tls://nats.example.com",
 	}
 }
 
@@ -37,6 +37,7 @@ func TestLoadInProduction(t *testing.T) {
 func TestLoadRejects(t *testing.T) {
 	for name, tc := range map[string]struct{ key, value, want string }{
 		"no database":                  {"DATABASE_URL", "", "DATABASE_URL is required"},
+		"database without TLS":         {"DATABASE_URL", "postgres://db.example.com/app?sslmode=prefer", "sslmode=verify-full"},
 		"no broker":                    {"NATS_URL", "", "NATS_URL is required"},
 		"plaintext broker":             {"NATS_URL", "nats://nats.example.com", "must be a tls:// URL"},
 		"too few connections":          {"DATABASE_MAX_OPEN_CONNS", "5", "at least WORKER_CONCURRENCY + 2"},

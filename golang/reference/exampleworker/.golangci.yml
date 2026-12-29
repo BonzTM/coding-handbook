@@ -49,8 +49,10 @@ linters:
 
   settings:
     depguard:
+      # One rule for each package of the map in
+      # <HANDBOOK_URL>/foundations/package-design.md. The longest match wins, so
+      # `allow` opens single packages below the denied `internal`.
       rules:
-        # The domain knows the standard library and nothing else.
         core:
           list-mode: strict
           files: ["**/internal/core/**", "!$test"]
@@ -60,18 +62,122 @@ linters:
             - {pkg: net/http$, desc: "core must not know a transport"}
             - {pkg: database/sql$, desc: "core must not know the storage"}
             - {pkg: database/sql/driver$, desc: "core must not know the storage"}
-        # Transports call core. They do not query the database.
-        transport:
+        api:
+          list-mode: lax
           files: ["**/internal/api/**", "!$test"]
+          allow:
+            - github.com/example/exampleworker/internal/api
+            - github.com/example/exampleworker/internal/auth
+            - github.com/example/exampleworker/internal/config
+            - github.com/example/exampleworker/internal/core
+            - github.com/example/exampleworker/internal/telemetry
           deny:
-            - {pkg: database/sql, desc: "call a core method"}
-            - {pkg: github.com/jackc/pgx, desc: "call a core method"}
-            - {pkg: github.com/example/exampleworker/internal/db, desc: "call a core method"}
-        storage:
+            - {pkg: github.com/example/exampleworker/internal, desc: "a transport calls core"}
+            - {pkg: database/sql, desc: "only internal/db talks to the database"}
+        auth:
+          list-mode: lax
+          files: ["**/internal/auth/**", "!$test"]
+          allow:
+            - github.com/example/exampleworker/internal/auth
+            - github.com/example/exampleworker/internal/config
+            - github.com/example/exampleworker/internal/core
+            - github.com/example/exampleworker/internal/telemetry
+          deny:
+            - {pkg: github.com/example/exampleworker/internal, desc: "auth knows only the caller"}
+            - {pkg: database/sql, desc: "only internal/db talks to the database"}
+        db:
+          list-mode: lax
           files: ["**/internal/db/**", "!$test"]
+          allow:
+            - github.com/example/exampleworker/internal/db
+            - github.com/example/exampleworker/internal/config
+            - github.com/example/exampleworker/internal/core
+            - github.com/example/exampleworker/internal/events
+            - github.com/example/exampleworker/internal/messaging
+            - github.com/example/exampleworker/internal/telemetry
           deny:
+            - {pkg: github.com/example/exampleworker/internal, desc: "storage must not know another adapter"}
             - {pkg: net/http, desc: "storage must not know a transport"}
-            - {pkg: github.com/example/exampleworker/internal/api, desc: "storage must not know a transport"}
+        broker:
+          list-mode: lax
+          files: ["**/internal/broker/**", "!$test"]
+          allow:
+            - github.com/example/exampleworker/internal/broker
+            - github.com/example/exampleworker/internal/config
+            - github.com/example/exampleworker/internal/core
+            - github.com/example/exampleworker/internal/events
+            - github.com/example/exampleworker/internal/messaging
+            - github.com/example/exampleworker/internal/telemetry
+          deny:
+            - {pkg: github.com/example/exampleworker/internal, desc: "a broker adapter must not know another adapter"}
+            - {pkg: database/sql, desc: "only internal/db talks to the database"}
+        client:
+          list-mode: lax
+          files: ["**/internal/client/**", "!$test"]
+          allow:
+            - github.com/example/exampleworker/internal/client
+            - github.com/example/exampleworker/internal/config
+            - github.com/example/exampleworker/internal/core
+            - github.com/example/exampleworker/internal/telemetry
+          deny:
+            - {pkg: github.com/example/exampleworker/internal, desc: "a client must not know another adapter"}
+            - {pkg: database/sql, desc: "only internal/db talks to the database"}
+        messaging:
+          list-mode: lax
+          files: ["**/internal/messaging/**", "!$test"]
+          allow:
+            - github.com/example/exampleworker/internal/messaging
+            - github.com/example/exampleworker/internal/core
+            - github.com/example/exampleworker/internal/events
+            - github.com/example/exampleworker/internal/telemetry
+          deny:
+            - {pkg: github.com/example/exampleworker/internal, desc: "messaging uses interfaces for storage and broker"}
+            - {pkg: database/sql, desc: "only internal/db talks to the database"}
+        events:
+          list-mode: lax
+          files: ["**/internal/events/**", "!$test"]
+          allow:
+            - github.com/example/exampleworker/internal/events
+            - github.com/example/exampleworker/internal/core
+          deny:
+            - {pkg: github.com/example/exampleworker/internal, desc: "the wire format knows only core"}
+            - {pkg: database/sql, desc: "only internal/db talks to the database"}
+        runtime:
+          list-mode: lax
+          files: ["**/internal/runtime/**", "!$test"]
+          allow:
+            - github.com/example/exampleworker/internal/runtime
+            - github.com/example/exampleworker/internal/config
+            - github.com/example/exampleworker/internal/telemetry
+          deny:
+            - {pkg: github.com/example/exampleworker/internal, desc: "runtime does not know what it runs"}
+            - {pkg: database/sql, desc: "only internal/db talks to the database"}
+        config:
+          list-mode: lax
+          files: ["**/internal/config/**", "!$test"]
+          allow:
+            - github.com/example/exampleworker/internal/config
+          deny:
+            - {pkg: github.com/example/exampleworker/internal, desc: "config is a leaf"}
+        telemetry:
+          list-mode: lax
+          files: ["**/internal/telemetry/**", "!$test"]
+          allow:
+            - github.com/example/exampleworker/internal/telemetry
+          deny:
+            - {pkg: github.com/example/exampleworker/internal, desc: "telemetry is a leaf"}
+        # A driver has one home. Tests may use it to look at the result.
+        database-driver:
+          list-mode: lax
+          files: ["$all", "!**/internal/db/**", "!$test"]
+          deny:
+            - {pkg: github.com/jackc/pgx, desc: "only internal/db imports the driver"}
+            - {pkg: github.com/pressly/goose, desc: "only internal/db runs migrations"}
+        broker-client:
+          list-mode: lax
+          files: ["$all", "!**/internal/broker/**", "!$test"]
+          deny:
+            - {pkg: github.com/nats-io, desc: "only internal/broker imports the client"}
     errcheck:
       # An ignored error is a decision; force it to be explicit.
       check-type-assertions: true
