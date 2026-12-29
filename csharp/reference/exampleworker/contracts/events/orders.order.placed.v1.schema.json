@@ -1,0 +1,30 @@
+{
+  "type": [
+    "object",
+    "null"
+  ],
+  "properties": {
+    "orderId": {
+      "type": "string"
+    },
+    "total": {
+      "type": "object",
+      "properties": {
+        "amountMinor": {
+          "type": "integer"
+        },
+        "currency": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "amountMinor",
+        "currency"
+      ]
+    }
+  },
+  "required": [
+    "orderId",
+    "total"
+  ]
+}

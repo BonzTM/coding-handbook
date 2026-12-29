@@ -23,22 +23,25 @@
     <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
   </PropertyGroup>
 
-  <!-- ======================================================================
-       Runtime building blocks for the class libraries. The host gets these
-       from the ASP.NET Core shared framework; Orders.Worker.Infrastructure is
-       a plain library and references them explicitly.
-       ====================================================================== -->
+  <!-- Class libraries. The host gets most of these from the shared framework. -->
   <ItemGroup>
-    <!-- OptionsBuilder.BindConfiguration for class libraries (Infrastructure
-         binds its own options; the ASP.NET shared framework is not referenced
-         there). .NET runtime release train. -->
-    <PackageVersion Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="11.0.1" />
-    <!-- OptionsBuilder.ValidateDataAnnotations for the same class libraries. -->
-    <PackageVersion Include="Microsoft.Extensions.Options.DataAnnotations" Version="11.0.1" />
-    <!-- AddHealthChecks().AddCheck<T>() so Infrastructure can register the
-         broker readiness check it owns (../operations/observability.md).
-         ASP.NET Core release train, same 11.0.x line as the framework. -->
     <PackageVersion Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Options.DataAnnotations" Version="11.0.1" />
+  </ItemGroup>
+
+  <!-- PostgreSQL holds the inbox, the outbox and the dead letters. -->
+  <ItemGroup>
+    <PackageVersion Include="EFCore.NamingConventions" Version="11.0.0" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.1" />
+    <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />
+  </ItemGroup>
+
+  <!-- The broker (../services/eventing-and-messaging.md, Broker). -->
+  <ItemGroup>
+    <PackageVersion Include="NATS.Client.JetStream" Version="3.4.1" />
   </ItemGroup>
 
   <!-- ======================================================================
@@ -64,6 +67,11 @@
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.1" />
     <!-- FakeTimeProvider - deterministic time in tests (../foundations/time.md). -->
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
+    <!-- MetricCollector - asserts on one meter (../recipes/add-metric.md). -->
+    <PackageVersion Include="Microsoft.Extensions.Diagnostics.Testing" Version="11.1.0" />
+    <!-- Disposable PostgreSQL and NATS for the integration tests. -->
+    <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0" />
+    <PackageVersion Include="Testcontainers.Nats" Version="4.17.0" />
   </ItemGroup>
 
 </Project>

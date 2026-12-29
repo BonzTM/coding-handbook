@@ -1,0 +1,18 @@
+{
+  "type": [
+    "object",
+    "null"
+  ],
+  "properties": {
+    "shipmentId": {
+      "type": "string"
+    },
+    "orderId": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "shipmentId",
+    "orderId"
+  ]
+}

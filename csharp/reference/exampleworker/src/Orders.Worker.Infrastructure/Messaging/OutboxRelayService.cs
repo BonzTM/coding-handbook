@@ -1,70 +1,55 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 
 namespace Orders.Worker.Infrastructure.Messaging;
 
-/// <summary>
-/// The publisher-side BackgroundService: scans the outbox on a TimeProvider-
-/// driven PeriodicTimer and drains one batch per tick through
-/// <see cref="OutboxRelay"/>. On shutdown it performs one FINAL flush on a
-/// detached, PollInterval-bounded token, so a record enqueued just before the
-/// drain still publishes within the shutdown budget - the relay-service test
-/// proves it (csharp/services/eventing-and-messaging.md).
-/// </summary>
+/// <summary>Runs the relay until the shutdown. A full batch starts the next pass at once.</summary>
 internal sealed partial class OutboxRelayService(
-    OutboxRelay relay,
-    TimeProvider time,
-    IOptions<OutboxOptions> options,
-    ILogger<OutboxRelayService> logger) : BackgroundService
+    IServiceScopeFactory scopes, TimeProvider time, ILogger<OutboxRelayService> logger) : BackgroundService
 {
+    private static readonly TimeSpan _pollInterval = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan _passTimeout = TimeSpan.FromSeconds(10);
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var interval = options.Value.PollInterval;
-        Log.Started(logger, interval);
-        try
+        while (!stoppingToken.IsCancellationRequested)
         {
-            using var timer = new PeriodicTimer(interval, time);
-            while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
+            int sent = await RunPassAsync().ConfigureAwait(false);
+            if (sent < OutboxRelay.BatchSize)
             {
-                await relay.FlushAsync(stoppingToken).ConfigureAwait(false);
+                await Task.Delay(_pollInterval, time, stoppingToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             }
         }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-            // Orderly shutdown; fall through to the final flush.
-        }
 
-        await FinalFlushAsync(interval).ConfigureAwait(false);
-        Log.Stopped(logger);
+        await RunPassAsync().ConfigureAwait(false); // the events of the last message
     }
 
-    /// <summary>One last drain on a fresh, bounded token - the stopping token
-    /// is already cancelled and must not abort work we still owe the outbox.</summary>
-    private async Task FinalFlushAsync(TimeSpan budget)
+    /// <summary>The timeout bounds the pass. The shutdown does not cancel it, so no row is sent twice for that reason.</summary>
+    private async Task<int> RunPassAsync()
     {
-        using var cts = new CancellationTokenSource(budget, time);
         try
         {
-            await relay.FlushAsync(cts.Token).ConfigureAwait(false);
+            using var timeout = new CancellationTokenSource(_passTimeout, time);
+            await using var scope = scopes.CreateAsyncScope();
+            var relay = scope.ServiceProvider.GetRequiredService<OutboxRelay>();
+            var result = await relay.PublishPendingAsync(timeout.Token).ConfigureAwait(false);
+            if (result.Failure is not null)
+            {
+                LogRelayFailed(result.Failure);
+            }
+
+            return result.Sent;
         }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+#pragma warning disable CA1031 // The loop is the boundary. The rows stay pending for the next pass.
+        catch (Exception exception)
+#pragma warning restore CA1031
         {
-            Log.FinalFlushIncomplete(logger, budget);
+            LogRelayFailed(exception);
+            return 0;
         }
     }
 
-    private static partial class Log
-    {
-        [LoggerMessage(Level = LogLevel.Information,
-            Message = "Outbox relay started, poll interval {PollInterval}")]
-        public static partial void Started(ILogger logger, TimeSpan pollInterval);
-
-        [LoggerMessage(Level = LogLevel.Warning,
-            Message = "Final outbox flush exceeded its budget ({Budget}); remaining records stay pending")]
-        public static partial void FinalFlushIncomplete(ILogger logger, TimeSpan budget);
-
-        [LoggerMessage(Level = LogLevel.Information, Message = "Outbox relay stopped")]
-        public static partial void Stopped(ILogger logger);
-    }
+    [LoggerMessage(Level = LogLevel.Error, Message = "outbox relay failed")]
+    private partial void LogRelayFailed(Exception exception);
 }

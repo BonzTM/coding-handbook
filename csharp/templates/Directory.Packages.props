@@ -91,6 +91,8 @@
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.1" />
     <!-- FakeTimeProvider - deterministic time in tests (../foundations/time.md). -->
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
+    <!-- MetricCollector - asserts on one meter (../recipes/add-metric.md). -->
+    <PackageVersion Include="Microsoft.Extensions.Diagnostics.Testing" Version="11.1.0" />
     <!-- Mocking fallback when a hand-rolled fake is too costly. Moq and
          FluentAssertions are forbidden (../quality/testing.md). -->
     <PackageVersion Include="NSubstitute" Version="6.2.0" />

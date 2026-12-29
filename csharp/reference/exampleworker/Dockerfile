@@ -1,7 +1,5 @@
-# Multi-stage build for the handbook event worker. Contract:
+# Multi-stage build for the event worker. Contract:
 # csharp/operations/deployment.md
-# Adapted from the keystone exampleservice Dockerfile with the project names
-# substituted (Orders.Api -> Orders.Worker).
 
 # ---- build stage ----------------------------------------------------------
 # Full SDK image; never ships. The SDK inside must satisfy the committed

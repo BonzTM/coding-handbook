@@ -1,25 +1,26 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Adapter project: the in-memory broker + stores implementing the Core
-       ports, the delivery pipeline (consume loop, bounded retry, DLQ), the
-       outbox relay, and the worker's metrics/health wiring. References Core;
-       never referenced by Core. The host references this project only from
-       its composition root (csharp/foundations/solution-and-project-design.md). -->
+  <!-- PostgreSQL (inbox, outbox, dead letters) and NATS JetStream behind the
+       ports of Core, and the services that move messages between them. -->
 
   <ItemGroup>
     <ProjectReference Include="../Orders.Worker.Core/Orders.Worker.Core.csproj" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- AddHealthChecks().AddCheck for the /readyz "broker" health check. -->
+    <PackageReference Include="EFCore.NamingConventions" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="NATS.Client.JetStream" />
     <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks" />
-    <!-- OptionsBuilder.BindConfiguration + ValidateOnStart wiring. -->
     <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
     <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" />
   </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="Orders.Worker.UnitTests" />
+    <InternalsVisibleTo Include="Orders.Worker.IntegrationTests" />
   </ItemGroup>
 
 </Project>

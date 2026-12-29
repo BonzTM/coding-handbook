@@ -1,92 +1,58 @@
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 
+using Orders.Worker.Core.Events;
+
 namespace Orders.Worker.Infrastructure.Telemetry;
 
-/// <summary>Telemetry identity: one place for the source names, or they
-/// silently export nothing.</summary>
-public static class WorkerTelemetry
-{
-    public const string ServiceName = "orders-worker";
-    public const string ActivitySourceName = "Orders.Worker";
-
-    /// <summary>Consumer-side spans (receive -> handle -> settle), per
-    /// csharp/services/eventing-and-messaging.md (Observability). Static and
-    /// never disposed on purpose: it lives exactly as long as the process.</summary>
-    public static readonly ActivitySource ActivitySource = new(ActivitySourceName);
-}
-
 /// <summary>
-/// The worker's domain instruments. Created through IMeterFactory (never a
-/// static Meter) so tests get isolated meters (csharp/operations/observability.md).
-/// Every tag is deliberately low-cardinality (event type, outcome class):
-/// message ids, correlation ids, and tenants belong in logs and traces, never
-/// in metric labels (csharp/services/eventing-and-messaging.md).
+/// The signals of a consumer: how fast it works, how much waits, and how much
+/// needs an operator (csharp/services/eventing-and-messaging.md, Observability).
 /// </summary>
-public sealed class WorkerMetrics
+internal sealed class WorkerMetrics
 {
-    public const string MeterName = "Orders.Worker";
+    private readonly Histogram<double> _duration;
 
-    /// <summary>Consume outcomes, matching the pipeline's terminal decisions.</summary>
-    public static class Outcomes
-    {
-        public const string Ack = "ack";
-        public const string Retry = "retry";
-        public const string DroppedDuplicate = "dropped_duplicate";
-        public const string DeadLettered = "dead_lettered";
-    }
-
-    private readonly Meter _meter;
-    private readonly Counter<long> _consumed;
-    private readonly Counter<long> _published;
+    private QueueSnapshot _queues = new(0, 0, TimeSpan.Zero, 0);
 
     public WorkerMetrics(IMeterFactory meterFactory)
     {
         ArgumentNullException.ThrowIfNull(meterFactory);
-        // The factory owns the Meter it hands out: it caches instances and
-        // disposes them with the container, so disposing here would break
-        // other holders of the same cached Meter.
-#pragma warning disable CA2000 // Dispose objects before losing scope
-        _meter = meterFactory.Create(MeterName);
+#pragma warning disable CA2000 // The factory owns the meter and disposes it.
+        var meter = meterFactory.Create(WorkerTelemetry.Name);
 #pragma warning restore CA2000
-        _consumed = _meter.CreateCounter<long>(
-            "orders.worker.messages.consumed", unit: "{message}",
-            description: "Consumed messages by event type and outcome.");
-        _published = _meter.CreateCounter<long>(
-            "orders.worker.messages.published", unit: "{message}",
-            description: "Messages published by the outbox relay, by event type.");
+        _duration = meter.CreateHistogram<double>(
+            "messaging.process.duration", "s", "Time to handle and settle one message.");
+        meter.CreateObservableGauge(
+            "orders.event.pending", () => _queues.Pending, "{message}", "Messages that wait for this consumer.");
+        meter.CreateObservableGauge(
+            "orders.outbox.pending", () => _queues.Outbox, "{message}", "Outbox rows that the relay has not sent.");
+        meter.CreateObservableGauge(
+            "orders.outbox.age", () => _queues.OldestOutboxAge.TotalSeconds, "s", "Age of the oldest waiting outbox row.");
+        meter.CreateObservableGauge(
+            "orders.dead_letter.pending", () => _queues.DeadLetters, "{message}", "Dead letters that need an operator.");
     }
 
-    public void Consumed(string eventType, string outcome)
-        => _consumed.Add(1,
-            new KeyValuePair<string, object?>("event.type", eventType),
-            new KeyValuePair<string, object?>("outcome", outcome));
+    public void MessageHandled(string outcome, TimeSpan duration)
+        => _duration.Record(duration.TotalSeconds, new KeyValuePair<string, object?>("outcome", outcome));
 
-    public void Published(string eventType)
-        => _published.Add(1, new KeyValuePair<string, object?>("event.type", eventType));
+    public void QueuesObserved(QueueSnapshot snapshot) => Volatile.Write(ref _queues, snapshot);
+}
 
-    /// <summary>
-    /// Registers the queue-depth gauges. Called once from the composition root
-    /// with callbacks into the in-memory broker and stores; a production
-    /// deployment derives consumer lag from the broker's own metrics and DLQ /
-    /// outbox depth from monitored queries - the gauge NAMES are the contract,
-    /// the callbacks are this module's in-memory stand-in. Consumer lag is the
-    /// earliest signal a consumer is losing; alert on it, not on the eventual
-    /// timeout storm (csharp/services/eventing-and-messaging.md).
-    /// </summary>
-    public void RegisterQueueGauges(Func<long> consumerLag, Func<long> dlqDepth, Func<long> outboxPending)
+/// <summary>What waits at one moment.</summary>
+internal sealed record QueueSnapshot(long Pending, long Outbox, TimeSpan OldestOutboxAge, long DeadLetters);
+
+/// <summary>The one name of the meter and of the trace source. The host registers it.</summary>
+public static class WorkerTelemetry
+{
+    public const string Name = "Orders.Worker";
+
+    private static readonly ActivitySource _source = new(Name);
+
+    /// <summary>Continues the trace of the producer.</summary>
+    internal static Activity? StartProcess(CloudEvent received)
     {
-        ArgumentNullException.ThrowIfNull(consumerLag);
-        ArgumentNullException.ThrowIfNull(dlqDepth);
-        ArgumentNullException.ThrowIfNull(outboxPending);
-        _meter.CreateObservableGauge(
-            "orders.worker.consumer.lag", consumerLag, unit: "{message}",
-            description: "Messages waiting on the subscribed topic (backlog).");
-        _meter.CreateObservableGauge(
-            "orders.worker.dlq.depth", dlqDepth, unit: "{message}",
-            description: "Messages parked in the dead-letter store.");
-        _meter.CreateObservableGauge(
-            "orders.worker.outbox.pending", outboxPending, unit: "{message}",
-            description: "Outbox records not yet relayed to the broker.");
+        ActivityContext.TryParse(received.TraceParent, traceState: null, isRemote: true, out var parent);
+        return _source.StartActivity($"process {received.Type}", ActivityKind.Consumer, parent);
     }
 }

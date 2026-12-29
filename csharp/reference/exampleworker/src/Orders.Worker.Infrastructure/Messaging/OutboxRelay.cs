@@ -1,91 +1,80 @@
-using System.Text;
+using Microsoft.EntityFrameworkCore;
 
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
-
-using Orders.Worker.Core.Events;
 using Orders.Worker.Core.Messaging;
-using Orders.Worker.Infrastructure.Telemetry;
+using Orders.Worker.Infrastructure.Data;
 
 namespace Orders.Worker.Infrastructure.Messaging;
 
+/// <summary>The result of one pass. The failure stopped the pass after <see cref="Sent"/> messages.</summary>
+internal sealed record RelayResult(int Sent, Exception? Failure);
+
 /// <summary>
-/// The transactional-outbox relay's drainable unit: publish one batch of
-/// pending records through the <see cref="IEventPublisher"/> port and mark
-/// each sent only AFTER a successful publish - reliable publish without a dual
-/// write (csharp/services/eventing-and-messaging.md, Outbox And Inbox
-/// Patterns). A publish failure stops the batch (preserving order) and leaves
-/// the rest pending for the next scan; that deliberate leave-and-retry is why
-/// the failure is logged here rather than thrown - this relay IS the caller
-/// that can act on it. A crash between publish and mark-sent produces one
-/// duplicate, which the consumer's inbox absorbs.
-///
-/// Separated from the BackgroundService loop so tests drive one deterministic
-/// flush at a time.
+/// Publishes the waiting outbox rows in order (platform/events.md, Publish). One
+/// transaction holds an advisory lock for the pass, so only one relay runs at a
+/// time. SELECT ... FOR UPDATE SKIP LOCKED would also prevent a double claim, but
+/// two relays could then publish two events of one entity in the wrong order.
 /// </summary>
-internal sealed partial class OutboxRelay(
-    IOutboxStore outbox,
-    IEventPublisher publisher,
-    TimeProvider time,
-    IOptions<OutboxOptions> options,
-    WorkerMetrics metrics,
-    ILogger<OutboxRelay> logger)
+internal sealed class OutboxRelay(WorkerDbContext db, IEventPublisher publisher, TimeProvider time)
 {
-    /// <summary>Publishes up to one batch of pending records, returning how
-    /// many were published and marked sent.</summary>
-    public async Task<int> FlushAsync(CancellationToken cancellationToken)
+    public const int BatchSize = 100;
+
+    /// <summary>
+    /// A crash after a publish and before the commit publishes the row again. The
+    /// inbox of the consumer handles that.
+    /// </summary>
+    public Task<RelayResult> PublishPendingAsync(CancellationToken cancellationToken)
+        => db.Database.CreateExecutionStrategy().ExecuteAsync(PublishBatchAsync, cancellationToken);
+
+    private async Task<RelayResult> PublishBatchAsync(CancellationToken cancellationToken)
     {
-        var pending = await outbox
-            .GetPendingAsync(options.Value.BatchSize, cancellationToken).ConfigureAwait(false);
-        int published = 0;
-        foreach (var record in pending)
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        bool isLeader = await db.Database
+            .SqlQuery<bool>($"""SELECT pg_try_advisory_xact_lock(hashtextextended('outbox-relay', 0)) AS "Value" """)
+            .SingleAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (!isLeader)
         {
-            if (!await PublishOneAsync(record, cancellationToken).ConfigureAwait(false))
+            return new RelayResult(0, null);
+        }
+
+        var pending = await db.OutboxMessages
+            .Where(m => m.SentAt == null)
+            .OrderBy(m => m.Sequence)
+            .Take(BatchSize)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        var (sent, failure) = await PublishInOrderAsync(pending, cancellationToken).ConfigureAwait(false);
+        var now = time.GetUtcNow();
+        await db.OutboxMessages
+            .Where(m => sent.Contains(m.Sequence))
+            .ExecuteUpdateAsync(row => row.SetProperty(m => m.SentAt, now), cancellationToken)
+            .ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return new RelayResult(sent.Count, failure);
+    }
+
+    /// <summary>Stops at the first failure, because a later event must not overtake.</summary>
+    private async Task<(List<long> Sent, Exception? Failure)> PublishInOrderAsync(
+        List<OutboxMessage> pending, CancellationToken cancellationToken)
+    {
+        var sent = new List<long>(pending.Count);
+        foreach (var message in pending)
+        {
+            try
             {
-                break;
+                await publisher.PublishAsync(message.EventId, message.EventType, message.Body, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+#pragma warning disable CA1031 // The caller reports it, after the rows that were sent are marked.
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+#pragma warning restore CA1031
+            {
+                return (sent, exception);
             }
 
-            published++;
+            sent.Add(message.Sequence);
         }
 
-        return published;
-    }
-
-    private async Task<bool> PublishOneAsync(OutboxRecord record, CancellationToken cancellationToken)
-    {
-        var envelope = new EventEnvelope(
-            Id: record.Id,
-            Type: record.Type,
-            Source: WorkerTelemetry.ServiceName,
-            Time: record.OccurredAt,
-            Subject: record.Subject,
-            DataContentType: "application/json",
-            Data: Encoding.UTF8.GetBytes(record.Payload));
-        try
-        {
-            await publisher.PublishAsync(envelope, cancellationToken).ConfigureAwait(false);
-            await outbox.MarkSentAsync(record.Id, time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw; // Shutdown bounds the final flush; the record stays pending.
-        }
-#pragma warning disable CA1031 // The relay is the boundary that converts a publish failure into retry-next-scan.
-        catch (Exception ex)
-#pragma warning restore CA1031
-        {
-            Log.PublishFailed(logger, record.Id, record.Type, ex);
-            return false;
-        }
-
-        metrics.Published(record.Type);
-        return true;
-    }
-
-    private static partial class Log
-    {
-        [LoggerMessage(Level = LogLevel.Warning,
-            Message = "Outbox publish failed for record {RecordId} ({EventType}); left pending for the next scan")]
-        public static partial void PublishFailed(ILogger logger, Guid recordId, string eventType, Exception exception);
+        return (sent, null);
     }
 }
