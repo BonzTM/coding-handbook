@@ -33,6 +33,9 @@ Write one JSON object per line to standard output.
 - Database pools use `db.client.connection.*` from the same conventions.
 - Name a custom metric `<domain>.<noun>.<measure>`, with a UCUM unit.
 - Never use an identifier, email address or raw path as an attribute.
+- Set histogram boundaries for every duration in seconds. The SDK defaults suit milliseconds and put almost every request into one bucket. Start with the boundaries that the semantic conventions give for HTTP. Add the threshold of each latency objective as a boundary, or the objective cannot be measured.
+- A metric name and its attributes are a contract with dashboards and alerts. To rename one, publish both for one release.
+- An event consumer emits processed messages by outcome, processing duration, retries, dead letters, and the age of the oldest waiting message. An outbound client emits calls, duration and retries for each dependency.
 
 ### Traces
 
@@ -100,7 +103,18 @@ Stop in this order:
 ### Data
 
 - Tables and columns use `snake_case`. Table names are plural.
-- Migrations are expand, migrate, contract. The previous application version must run against the new schema.
+- The connection to the database uses TLS and verifies the server (`sslmode=verify-full`) outside development. Several drivers fall back to plaintext without an error, so the service refuses to start with a weaker mode.
+- The previous application version must run against the new schema. The migration runs before the new code, and old instances still serve during the rollout.
+- Spread a breaking schema change over four releases:
+
+  | Release | Schema change, runs first | Code |
+  |---|---|---|
+  | 1 expand | add the new shape, nullable or with a default | write both, read the old |
+  | 2 switch | copy the old rows in batches; repeatable | write both, read the new |
+  | 3 stop | none | use only the new |
+  | 4 contract | drop the old shape | no change |
+
+  A drop in release 3 breaks the instances of release 2 that still write the old shape. After release 4, recovery is a restore, not a down migration.
 - Test a restore on a schedule. An untested backup does not count.
 
 ### Release Evidence

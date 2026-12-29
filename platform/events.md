@@ -64,7 +64,8 @@ Separate a failure of one message from an outage.
 
 ### Ordering
 
-Promise order only for one `subject`. Do not promise global order.
+- Promise order only for one `subject`. Do not promise global order.
+- Process one message of a `subject` at a time. More workers on one stream reorder it, and so does a retry. Partition the work by `subject`, or make the change independent of order, for example with a version check.
 
 ### Broker
 

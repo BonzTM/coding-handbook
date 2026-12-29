@@ -65,8 +65,8 @@ Validate all of these. Reject the token if one fails.
 ### Audit
 
 - Record authentication failures, authorization denials and changes to data, permissions or configuration.
-- Add the fields `actor`, `tenant`, `action`, `resource`, `result` (`success`, `failure`, `denied`).
-- Write the records to standard output in the [log format](operations.md#logs) with `"stream": "audit"`. The platform routes them by that field.
+- Add the fields `source` (client address, or service name for an event), `actor`, `tenant`, `action`, `resource`, `result` (`success`, `failure`, `denied`).
+- Write the records to standard output in the [log format](operations.md#logs) with `"stream": "audit"`. The platform routes them by that field to a store with its own retention and access control. The operators of the application cannot change it.
 - Use a logger that the application log level does not affect.
 
 ## Common Mistakes And Forbidden Patterns
