@@ -1,50 +1,29 @@
 <!--
-Template: downstream CONTRIBUTING.md for a repo built on the C# handbook.
-Copy to the repo root as CONTRIBUTING.md and replace every <PLACEHOLDER>.
-Keep it short — it routes contributors to the handbook; it does not restate it.
+Destination: CONTRIBUTING.md at the repository root.
 -->
 
-# Contributing To <PROJECT_NAME>
+# Contributing To <project-name>
 
-Thanks for contributing. This repo follows the [C# Project Handbook](<HANDBOOK_URL>); this file is the local entry point and points at the handbook for the detail. When in doubt, the handbook is the contract.
+The rules are in the [C# handbook](<HANDBOOK_URL>/README.md). [AGENTS.md](AGENTS.md) says which page each change needs.
 
-## Setup
+## Set Up
 
-```bash
-git clone <REPO_URL>
-cd <REPO_DIR>
-pwsh ./verify.ps1
-```
+1. Install PowerShell 7, Docker, and the .NET SDK that [global.json](global.json) names.
+2. Clone the repository.
+3. Run `pwsh ./verify.ps1`.
 
-`pwsh ./verify.ps1` is the single gate: it runs restore (locked), format-check, build (warnings-as-errors), test, and the vulnerability audit. It must be green before you open a PR. The integration suite is a separate `pwsh ./verify.ps1 -Integration` (requires Docker for Testcontainers). Requires the .NET SDK pinned in `global.json` and PowerShell 7 (`pwsh`) — the only blessed script runtime, one script on all three OSes.
+## Change Something
 
-A complete worked example of the layout and proof style lives in <REFERENCE_SERVICE_PATH_OR_LINK>.
+1. Create a branch from `main`: `feature/`, `fix/`, `chore/` or `bug/`, and a short name.
+2. Make one change. Add a test that fails without it.
+3. Run `pwsh ./verify.ps1`. Run it with `-Integration` when the change touches the database, the broker or the host.
+4. Update the configuration table of the [README](README.md) and the [changelog](CHANGELOG.md) when an operator must know.
+5. Open a pull request. Its title is a [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) subject, because the squash merge uses it.
 
-## Branches, Commits, And PRs
+A pull request needs a green CI run. When the project has a second maintainer, it also needs an approval from someone who did not write it.
 
-Follow [foundations/git-workflow.md](<HANDBOOK_URL>/foundations/git-workflow.md):
+## Report Something
 
-- Trunk-based: branch off `main`, keep the branch short-lived, delete it after merge. `main` is protected.
-- Keep PRs small and single-purpose (guideline: under ~400 lines of human-authored diff). Split refactors from behavior changes.
-- Write the PR title as a [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) subject — `type(scope): description`, imperative mood — because we **squash-merge** and that title becomes the commit on `main` and feeds the CHANGELOG and SemVer bump.
-- Put the WHY in the commit/PR body. Link the issue or ADR for architectural changes.
-- A PR merges only after CI `pwsh ./verify.ps1` is green on the full OS matrix and at least one non-author approval. Fill in the PR template at <PR_TEMPLATE_PATH>.
-
-## Definition Of Done
-
-A change is not done until it clears the project's done bar — see [checklists/feature-definition-of-done.md](<HANDBOOK_URL>/checklists/feature-definition-of-done.md). In short:
-
-- Behavior is implemented at the right boundary and covered by tests that fail without the change; DB and external boundaries have real integration tests.
-- Contracts, config keys, and public API surface are documented; backward-incompatible changes carry a deprecation plan.
-- `pwsh ./verify.ps1` is green from a clean tree; coverage did not regress on mandatory paths.
-- Operator-visible changes (new config keys, migrations, ports, contract changes) have a `CHANGELOG.md` entry — see <CHANGELOG_PATH>.
-
-## Where To File Issues
-
-- Bugs and feature requests: <ISSUE_TRACKER_URL>
-- Security reports: do **not** open a public issue — follow <SECURITY_POLICY_PATH> (`SECURITY.md`).
-- Proposing a change to an architectural decision: open an ADR per <ADR_PROCESS_PATH> before the implementing PR.
-
-## Maintainers
-
-Code ownership and review routing: <CODEOWNERS_PATH>. Questions: <CONTACT_CHANNEL>.
+- Bugs and ideas: <issue tracker>
+- Security: do not open an issue. Follow the [security policy](.github/SECURITY.md).
+- A change of an architecture decision: write an [ADR](<HANDBOOK_URL>/decisions/architecture-decision-records.md) first.

@@ -31,7 +31,11 @@ builder.Services.AddOptions<HttpServerOptions>()
     .ValidateOnStart();
 var server = builder.Configuration.GetSection(HttpServerOptions.SectionName).Get<HttpServerOptions>()
     ?? new HttpServerOptions();
-builder.WebHost.ConfigureKestrel(kestrel => kestrel.Limits.MaxRequestBodySize = server.MaxRequestBodyBytes);
+builder.WebHost.ConfigureKestrel(kestrel =>
+{
+    kestrel.AddServerHeader = false;
+    kestrel.Limits.MaxRequestBodySize = server.MaxRequestBodyBytes;
+});
 builder.Services.AddRequestTimeouts(options =>
     options.DefaultPolicy = new RequestTimeoutPolicy { Timeout = server.RequestTimeout });
 builder.AddLifecycle(server);

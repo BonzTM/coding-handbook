@@ -1,74 +1,65 @@
 <!--
-TEMPLATE -> repo root AGENTS.md
-Fill every <PLACEHOLDER>. This is the per-PROJECT fast path. It mirrors the C#
-handbook's AGENTS.md two-speed model but is scoped to one repo and points back to
-the handbook for the full rules. Keep it short; do not restate handbook prose here.
+Destination: AGENTS.md at the repository root. It holds only what is specific to
+this project. When you copy it by hand, delete the regions that the project does
+not need, and the region comments.
 -->
 
 # AGENTS.md - <project-name> Contract
 
-Fast-path contract for autonomous agents and reviewers working in this repository.
-Read this file first. It is scoped to this project; the full engineering rules live
-in the C# handbook (`<link or path to the C# handbook AGENTS.md>`). Where this file
-is silent, the handbook governs. This file may add constraints but never weakens it.
+Read this file first. The rules live in the [C# handbook](<HANDBOOK_URL>/AGENTS.md). This file can add a rule, but it cannot weaken one.
 
 ## Purpose
 
-- This project is a <service | worker | CLI | library>: <one-line purpose>.
-- Use this file for project-specific invariants, change routing, and the verification bar.
-- Use [README.md](README.md) for project shape, config keys, and how to run it.
-- Use the C# handbook for the complete, cross-project rules and rationale.
+<One sentence: what this project does, and for whom.>
 
 ## Repo-Wide Invariants
 
-- **Single solution**: `<App>.slnx` at the root; SDK pinned by `global.json` (`rollForward: latestFeature`).
-- **Layout**: `src/` + `tests/` per the handbook; projects are `<App>.Api`, `<App>.Core`, `<App>.Infrastructure` plus their test projects.
-- **Thin Program.cs**: `src/<App>.Api/Program.cs` is the composition root — config, DI, telemetry, endpoint mapping, shutdown. No business logic.
-- **Boundaries by project reference**: `Core` references no app-level project and no ASP.NET/EF packages; `Api` and `Infrastructure` reference `Core`; `Api` touches `Infrastructure` types only in the composition root. `InternalsVisibleTo` only for the matching test project.
-- **Nullable + warnings**: `<Nullable>enable</Nullable>` everywhere, `TreatWarningsAsErrors=true`, `AnalysisLevel=latest-all` (set once in `Directory.Build.props`; never disabled per-project).
-- **Async discipline**: a `CancellationToken` flows through every I/O path; no `.Result`/`.Wait()`/`GetAwaiter().GetResult()` on async work.
-- **Errors**: exceptions cross boundaries as RFC 9457 `ProblemDetails` on the wire; log once, via `ILogger<T>` + `[LoggerMessage]`, at the boundary that can act.
-- **Config**: options pattern with `ValidateDataAnnotations` + `ValidateOnStart`, fail-fast at startup; every key documented in the [README.md](README.md) table.
-- **Persistence**: EF Core + Npgsql in `Infrastructure/Data/`; migrations applied only by the explicit `--migrate` step, never on normal startup; real integration tests (Testcontainers) at the DB boundary.
-- **Time**: inject `TimeProvider`; never `DateTime.Now`.
-- **Testing**: xUnit v3, plain `Assert`; hand-rolled fakes first, NSubstitute when a fake is too costly; Moq and FluentAssertions are forbidden. Every behavior change ships with a test.
-- **Dependencies**: versions live only in `Directory.Packages.props` (Central Package Management); lock files committed; explicit rationale per non-trivial dependency.
-- **Project-specific**: <invariants unique to this repo — domain rules, external system, SLAs — or "none beyond the above".>
+- `<App>.Api` is the host. `Program.cs` wires the process and holds no business rules.
+<!-- region service -->
+- Only `Program.cs` refers to `<App>.Infrastructure`. `verify.ps1` compiles the API without it.
+- `<App>.Core` checks the role and takes the tenant from the caller. A resource of another tenant is "not found".
+<!-- endregion -->
+<!-- region http -->
+- Errors, lists, money, enum values and idempotent writes follow the [HTTP contract](<HANDBOOK_URL>/../platform/http-contract.md). `api/openapi.json` is the contract of this service.
+<!-- endregion -->
+<!-- region worker -->
+- The inbox entry, the change and the outgoing event share one transaction. Events follow the [event contract](<HANDBOOK_URL>/../platform/events.md).
+<!-- endregion -->
+<!-- region database -->
+- Only `--migrate` changes the schema. The previous version of the application must run against the new schema.
+<!-- endregion -->
+- <A rule that only this project has. Delete the line if there is none.>
 
 ## Change Routing
 
-Route the change; do not guess where code belongs. Owners per area: [CODEOWNERS](.github/CODEOWNERS).
-
-| If you are changing... | Start in | Read first |
+| If you change... | Start in | Read first |
 |---|---|---|
-| process startup, wiring, shutdown | `src/<App>.Api/Program.cs` | handbook `foundations/project-setup.md` |
-| domain logic or rules | `src/<App>.Core/` | handbook `foundations/solution-and-project-design.md` |
-| HTTP endpoints, filters, routes | `src/<App>.Api/Endpoints/` | handbook `services/http-services.md` |
-| gRPC methods, protos, interceptors | `src/<App>.Api/`, `api/` | handbook `services/grpc-services.md` |
-| queries, schema, migrations | `src/<App>.Infrastructure/Data/` | handbook `services/database.md` |
-| outbound HTTP clients | `src/<App>.Infrastructure/Clients/` | handbook `recipes/add-external-client.md` |
-| config keys or startup defaults | options classes, `appsettings.json`, [README.md](README.md) | handbook `foundations/configuration.md` |
-| logging, metrics, traces, health | `src/<App>.Api/Telemetry/` | handbook `operations/observability.md` |
-| auth, secrets, input boundaries | the boundary project | handbook `operations/security.md` |
-| CI, build, release, containers | `.github/workflows/`, `verify.ps1`, `Dockerfile` | handbook `operations/ci-and-release.md` |
-| a new dependency or framework | `Directory.Packages.props` + the consuming project | handbook `decisions/framework-selection.md` |
-| <project-specific area> | `<path>` | `<doc>` |
+| start, wiring, stop | the `Program.cs` of `<App>.Api` | [project-setup.md](<HANDBOOK_URL>/foundations/project-setup.md) |
+<!-- region http -->
+| an endpoint or a wire type | `src/<App>.Api/Endpoints/`, `Contracts/`, `api/` | [add-http-endpoint.md](<HANDBOOK_URL>/recipes/add-http-endpoint.md) |
+<!-- endregion -->
+<!-- region grpc -->
+| an RPC or a message | `api/`, `src/<App>.Api/Grpc/` | [add-grpc-method.md](<HANDBOOK_URL>/recipes/add-grpc-method.md) |
+<!-- endregion -->
+<!-- region worker -->
+| an event | `contracts/events/`, `src/<App>.Core/Events/` | [add-event-consumer.md](<HANDBOOK_URL>/recipes/add-event-consumer.md) |
+<!-- endregion -->
+<!-- region database -->
+| a table or a query | `src/<App>.Infrastructure/Data/` | [add-migration.md](<HANDBOOK_URL>/recipes/add-migration.md) |
+<!-- endregion -->
+<!-- region package -->
+| the public API | `src/<App>/` | [release-library-version.md](<HANDBOOK_URL>/recipes/release-library-version.md) |
+<!-- endregion -->
+| a configuration key | the options class, `appsettings.json`, [README.md](README.md) | [add-config-key.md](<HANDBOOK_URL>/recipes/add-config-key.md) |
+| a dependency | `Directory.Packages.props` | [bump-dependency.md](<HANDBOOK_URL>/recipes/bump-dependency.md) |
 
-## Working Norms
-
-- Prefer small, reviewable changes; match the repo's current shape, do not invent new architecture.
-- Do not bypass boundaries: endpoints do not query the DbContext, repositories carry no transport logic, `Program.cs` holds no business rules.
-- When adding a dependency, document why the BCL or an existing dependency is insufficient.
-- Write the proving test before claiming success whenever practical.
-- If verification fails, fix it or report it clearly. Do not claim the change is done.
+For every other change, use the routing table of the handbook.
 
 ## Baseline Verification
 
 ```powershell
-pwsh ./verify.ps1
+pwsh ./verify.ps1                # offline
+pwsh ./verify.ps1 -Integration   # with real dependencies; needs Docker
 ```
 
-`pwsh ./verify.ps1` is the single ordered gate: restore (locked), format-check,
-build (warnings-as-errors), test, audit. CI runs the same script on an
-ubuntu/windows/macos matrix. Run the narrowest meaningful tests first, then this
-gate. A change is not done until `pwsh ./verify.ps1` passes locally and in CI.
+A change is done when both pass.

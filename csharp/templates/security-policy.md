@@ -1,11 +1,10 @@
 <!--
-Destination: SECURITY.md at repo root, or .github/SECURITY.md (GitHub renders either as the
-"Security policy" tab; .github/ keeps the root clean).
+Destination: .github/SECURITY.md
 
 Contract:
 - Every externally-facing service and every published library ships this file.
   Internal-only services may use a trimmed version but MUST still name an owner and a private
-  report path (see csharp/operations/security.md, Vulnerability Disclosure).
+  report path (see <HANDBOOK_URL>/operations/security.md, Vulnerability Disclosure).
 - It exists so a reporter never has to open a PUBLIC issue for an unpatched vulnerability.
 - Keep the supported-versions table current with what you actually patch; a stale table is a defect.
 - Replace every <PLACEHOLDER>. Delete rows/sections that genuinely do not apply.

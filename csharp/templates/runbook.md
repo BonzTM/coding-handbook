@@ -6,7 +6,7 @@ Operational runbook for <SERVICE_NAME>. Contract:
 - A new on-call engineer must be able to resolve any alert below using ONLY this file,
   without paging the owner. If they cannot, the runbook has a gap — fix it.
 - Update this file in the SAME change that alters deploy, rollback, alerts, SLOs, or behavior.
-- See csharp/operations/operability.md for the SLO/alerting contract this template implements.
+- See <HANDBOOK_URL>/operations/operability.md for the SLO/alerting contract this template implements.
 - Replace every <PLACEHOLDER>. Delete sections that genuinely do not apply, and say why.
 -->
 
@@ -52,7 +52,7 @@ Each alert is a SYMPTOM tied to an SLO burn rate, not a cause. Diagnose from sig
 ### Runtime Deep-Dive Tools
 
 When dashboards do not explain the symptom, go to the process (see
-csharp/operations/observability.md):
+<HANDBOOK_URL>/operations/observability.md):
 
 - **Live counters:** `dotnet-counters monitor --process-id <PID>` — CPU, GC pause/heap, ThreadPool queue length, Kestrel connections/requests. First stop for latency and memory alerts.
 - **Dump capture:** `dotnet-dump collect -p <PID>` then `dotnet-dump analyze <dump>` (`clrstack`, `dumpheap -stat`) — hangs, leaks, deadlocks.
@@ -94,14 +94,14 @@ csharp/operations/observability.md):
 <DEPLOY COMMAND OR PIPELINE TRIGGER>
 ```
 
-- Release tagging: `v<MAJOR>.<MINOR>.<PATCH>` (v prefix required). Triggered by <WHO/WHAT>.
+- Release tagging: `v<MAJOR>.<MINOR>.<PATCH>`. Triggered by <WHO/WHAT>.
 - Pre-deploy gate: `pwsh ./verify.ps1` must pass (the release workflow re-runs it on the tag). Post-deploy: <SMOKE CHECK / READINESS CONFIRMATION>.
-- Migrations run as the explicit pre-rollout Job (`--migrate`) — confirm it completed before the Deployment rolls.
+- Create the migration Job first and wait for it. Do not roll out while it runs.
 
 ### Rollback
 
 ```bash
-<ROLLBACK COMMAND — redeploy previous tag, revert, or feature-flag off>
+<ROLLBACK COMMAND — deploy the previous digest>
 ```
 
 - Previous good version: <HOW TO IDENTIFY>. Expected recovery time: <RTO>.
@@ -113,7 +113,7 @@ csharp/operations/observability.md):
 <SCALE COMMAND — replicas / pool size / consumer count>
 ```
 
-- Safe bounds: <MIN..MAX>. Connection-pool limits: <SEE csharp/services/database.md GUIDANCE; MAX POOL SIZE = ?>.
+- Safe bounds: <MIN..MAX>. Connection-pool limits: <SEE <HANDBOOK_URL>/services/database.md GUIDANCE; MAX POOL SIZE = ?>.
 
 ### Drain
 
@@ -121,7 +121,7 @@ csharp/operations/observability.md):
 <DRAIN / GRACEFUL-SHUTDOWN STEP>
 ```
 
-- The service drains in-flight work on SIGTERM (`IHostApplicationLifetime`; Kestrel stops accepting, in-flight requests finish). Drain timeout: `HostOptions.ShutdownTimeout` = <SECONDS>, which must stay under the platform's `terminationGracePeriodSeconds`.
+- On SIGTERM, `/readyz` returns 503 for the drain delay while the listener still accepts. Then accepted work finishes. The sum of the budgets stays below `terminationGracePeriodSeconds`.
 - For workers: <STOP CONSUMING (`stoppingToken`), FINISH IN-FLIGHT, ACK/NACK BEHAVIOR>.
 
 ## Dependencies And Failure Modes
@@ -139,7 +139,7 @@ csharp/operations/observability.md):
 - **Config source:** `appsettings.json` (committed, no secrets) + environment-variable overrides; options validated fail-fast at startup (`ValidateOnStart`). Required keys: <LIST OR LINK the README config table>.
 - **Where config lives:** <DEPLOY CONFIG LOCATION>.
 - **Where secrets live:** <SECRET STORE + PATHS + SCOPE>. Access granted by <WHO>. Local dev uses `dotnet user-secrets` only.
-- **Rotation:** <PROCEDURE PER SECRET, WHO OWNS IT>. See csharp/operations/security.md.
+- **Rotation:** <PROCEDURE PER SECRET, WHO OWNS IT>. See <HANDBOOK_URL>/operations/security.md.
 
 ## Recovery Procedures
 
@@ -151,8 +151,8 @@ csharp/operations/observability.md):
 
 ## Related
 
-- Operational contract this runbook implements: csharp/operations/operability.md
-- Signals behind the SLIs: csharp/operations/observability.md
-- Failure handling: csharp/operations/resilience.md
-- Deploy/rollback packaging: csharp/operations/deployment.md
-- Taking over operations: csharp/onboarding-and-handoff.md
+- Operational contract this runbook implements: <HANDBOOK_URL>/operations/operability.md
+- Signals behind the SLIs: <HANDBOOK_URL>/operations/observability.md
+- Failure handling: <HANDBOOK_URL>/operations/resilience.md
+- Deploy/rollback packaging: <HANDBOOK_URL>/operations/deployment.md
+- Taking over operations: <HANDBOOK_URL>/onboarding-and-handoff.md

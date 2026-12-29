@@ -25,8 +25,9 @@
 # Logging, metrics, tracing, health wiring.
 /src/<App>.Api/Telemetry/           <@org/team-observability>
 
-# Published wire contracts (.proto, OpenAPI). Contract changes need extra scrutiny.
+# Published wire contracts (.proto, OpenAPI, events). Contract changes need extra scrutiny.
 /api/                               <@org/team-api>
+/contracts/                         <@org/team-api>
 
 # Build, CI, release automation, and the single verification gate.
 /.github/                           <@org/team-platform>
