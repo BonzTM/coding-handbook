@@ -6,6 +6,7 @@ This repository is a centralized engineering handbook for language- and stack-sp
 
 - Humans: start with the README of the handbook matching your language or domain — `golang/README.md`, `csharp/README.md`, `python/README.md`, `typescript/README.md`, `game-design/README.md`, or `godot/README.md`
 - Agents: start with `AGENTS.md`
+- Writers of handbook pages: read [CONTRIBUTING.md](CONTRIBUTING.md) first. Pages are complete and short
 - Maintainers routing changes inside a handbook: use the Change Routing table in that handbook's `AGENTS.md` (`golang/AGENTS.md`, `csharp/AGENTS.md`, `python/AGENTS.md`, `typescript/AGENTS.md`, `game-design/AGENTS.md`, `godot/AGENTS.md`)
 
 ## Current Handbooks
