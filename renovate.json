@@ -1,0 +1,80 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:best-practices",
+    "helpers:pinGitHubActionDigestsToSemver",
+    ":semanticCommits",
+    "schedule:weekly"
+  ],
+  "ignorePaths": ["**/node_modules/**", "**/.venv/**"],
+  "github-actions": {
+    "managerFilePatterns": ["/(^|/)templates/github-workflows-.+\\.ya?ml$/"]
+  },
+  "pyenv": {
+    "managerFilePatterns": ["/(^|/)templates/python-version$/"]
+  },
+  "packageRules": [
+    {
+      "description": "Template and reference pins must match, so each language moves in one pull request.",
+      "matchFileNames": ["golang/**", "go.work"],
+      "groupName": "golang"
+    },
+    { "matchFileNames": ["csharp/**"], "groupName": "csharp" },
+    { "matchFileNames": ["python/**"], "groupName": "python" },
+    { "matchFileNames": ["typescript/**"], "groupName": "typescript" },
+    {
+      "description": "These appear in every language. They override the language groups.",
+      "matchManagers": ["github-actions"],
+      "groupName": "github actions"
+    },
+    { "matchPackageNames": ["postgres"], "groupName": "postgres" }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "PostgreSQL image in test source and examples",
+      "managerFilePatterns": ["/\\.(cs|go|md|py|rs|ts)$/"],
+      "matchStrings": ["[\"'`](?<depName>postgres):(?<currentValue>\\d[\\w.-]*)(?:@(?<currentDigest>sha256:[a-f0-9]+))?[\"'`]"],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "npm pins in the starter manifest, which the npm manager skips by name",
+      "managerFilePatterns": ["/(^|/)templates/package\\.json\\.txt$/"],
+      "matchStrings": ["\"(?<depName>(?:@[a-z0-9-]+/)?[a-z0-9.-]+)\": \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\""],
+      "datasourceTemplate": "npm"
+    },
+    {
+      "customType": "regex",
+      "description": "npm alias pins, such as npm:typescript@7.1.2",
+      "managerFilePatterns": ["/(^|/)templates/package\\.json\\.txt$/"],
+      "matchStrings": ["\"npm:(?<depName>(?:@[a-z0-9-]+/)?[a-z0-9.-]+)@(?<currentValue>\\d+\\.\\d+\\.\\d+)\""],
+      "datasourceTemplate": "npm"
+    },
+    {
+      "customType": "regex",
+      "description": "Go workspace version",
+      "managerFilePatterns": ["/(^|/)go\\.work$/"],
+      "matchStrings": ["(^|\\n)go (?<currentValue>\\d+\\.\\d+\\.\\d+)"],
+      "depNameTemplate": "go",
+      "datasourceTemplate": "golang-version"
+    },
+    {
+      "customType": "regex",
+      "description": "Godot engine version",
+      "managerFilePatterns": ["/(^|/)templates/github-workflows-.+\\.ya?ml$/"],
+      "matchStrings": ["GODOT_VERSION: \"(?<currentValue>[\\d.]+)\""],
+      "depNameTemplate": "godotengine/godot",
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^(?<version>[\\d.]+)-stable$"
+    },
+    {
+      "customType": "regex",
+      "description": "uv version that a project requires",
+      "managerFilePatterns": ["/(^|/)pyproject\\.toml$/"],
+      "matchStrings": ["required-version = \"==(?<currentValue>[^\"]+)\""],
+      "depNameTemplate": "uv",
+      "datasourceTemplate": "pypi"
+    }
+  ]
+}
