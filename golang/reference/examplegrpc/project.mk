@@ -16,4 +16,6 @@ buf-lint: ## Lint the protobuf contracts.
 	$(TOOL) buf lint
 
 api-breaking: ## Fail on a breaking change to the protobuf contracts since BASE.
-	$(TOOL) buf breaking --against "$$(git rev-parse --show-toplevel)/.git#ref=$(BASE),subdir=$$(git rev-parse --show-prefix)"
+	@git rev-parse --verify --quiet $(BASE) >/dev/null || { echo "unknown revision $(BASE)"; exit 1; }; \
+	if ! git cat-file -e $(BASE):./api 2>/dev/null; then echo "$(BASE) has no contract"; exit 0; fi; \
+	git archive $(BASE) . | $(TOOL) buf breaking --against '-#format=tar'
