@@ -44,6 +44,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     });
 ```
 
+- Authentication is on by default. The service refuses to start with it off outside Development and Test ([secure start](../../platform/security.md#secure-start)).
 - Always set and validate the audience; a token minted for another API must not work here.
 - `RequireHttpsMetadata` stays at its secure default outside local development.
 - Service-to-service callers use short-lived tokens (client credentials), never shared static API keys.
@@ -123,6 +124,7 @@ Decide HOW a vulnerability reaches you before one does, so a reporter never has 
 - `.env` files used outside local development, or a real `.env` committed (commit `.env.example` only); `dotnet user-secrets` treated as a production mechanism
 - endpoints that skip the fallback policy silently — `AllowAnonymous` without a review-visible justification
 - token validation with audience or issuer checks disabled "to make it work"
+- `Auth:Enabled=false` in `appsettings.json`, or a warning in place of a refused start
 - auth logic mixed into unrelated helper classes instead of policies and authorization handlers
 - path handling that assumes `Path.Combine` alone makes untrusted input safe
 - homegrown crypto or token code when Data Protection or `System.Security.Cryptography` already solves it
@@ -137,6 +139,7 @@ Decide HOW a vulnerability reaches you before one does, so a reporter never has 
 ## Verification And Proof
 
 - run `pwsh ./verify.ps1` — restore (locked), format-check, build (warnings-as-errors), test, audit; the audit stage fails on high/critical advisories
+- a startup test that Production with authentication off fails
 - targeted negative tests for auth (missing/expired/wrong-audience token → 401, missing role → 403), validation, path traversal, and outbound-client restrictions
 - release build audit showing no local paths or secret material embedded in the artifact
 - image and log scan confirming no secret values appear in any layer, build arg, or emitted log line

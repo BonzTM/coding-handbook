@@ -6,7 +6,9 @@ Configuration loading and validation rules for repos that should fail early inst
 
 - Compose configuration in one place: `Program.cs` via `WebApplication.CreateBuilder(args)`. Nothing outside the composition root touches `IConfiguration`; everything else consumes typed options.
 - Use the default provider stack and its precedence deliberately: `appsettings.json` → `appsettings.{Environment}.json` → user secrets (Development only) → environment variables → command-line args, last one wins. Env vars overriding committed JSON is the deployment contract.
-- `appsettings.json` is committed and secret-free. It documents every supported key with a safe default; secrets arrive only through env vars or mounted files at runtime (see [../operations/security.md](../operations/security.md)).
+- `appsettings.json` is committed, secret-free and loaded in **every** environment. Each value in it must be safe in Production. Leave a required value empty, so that startup fails until the deployment sets it.
+- `appsettings.Development.json` holds workstation values: the local connection string and the authentication opt-out. ASP.NET Core loads it only in Development.
+- A setting that relaxes security needs a validator that takes `IHostEnvironment` and rejects it outside Development and Test. See `AuthOptionsValidator` in [../reference/exampleservice/](../reference/exampleservice/) and the [secure start rules](../../platform/security.md#secure-start).
 - Bind every section to a sealed options class with `ValidateDataAnnotations()` plus `ValidateOnStart()`, so a missing or malformed value kills the process at startup — before listeners open — with an error naming the section and field.
 - Env-var mapping uses double underscores: `Payments__BaseAddress` overrides `Payments:BaseAddress`. This is the `.env`-file counterpart: local, CI, and production all override through the same mechanism, so there is no separate loader and no environment-specific code path.
 - Adding a key follows [../recipes/add-config-key.md](../recipes/add-config-key.md).
@@ -90,7 +92,7 @@ public sealed class FeatureFlags
 
 ### Documentation Expectations
 
-- The committed `appsettings.json` plays the `.env.example` role: every supported key present, with values safe and realistic enough to exercise the startup path.
+- The committed `appsettings.json` lists every supported key.
 - `dotnet user-secrets` is for local development only. The `UserSecretsId` in the `.csproj` is safe to commit; the secrets themselves never are, and user secrets are never a production mechanism.
 - Document every supported key — and its env-var override form — in the repo README or operator docs.
 - Never commit real secrets, `appsettings.Production.json` with credentials, or environment-specific override files.
@@ -99,8 +101,9 @@ public sealed class FeatureFlags
 
 - `IConfiguration` injected into endpoints, repositories, or workers for lazy lookups.
 - Silent fallback when a required value is missing or malformed — options bound without `ValidateOnStart()`.
-- Committed secrets: connection strings or API keys in any `appsettings*.json`.
-- Hidden defaults that differ between local dev, CI, and production, usually via a sprawling `appsettings.Development.json`.
+- Committed secrets in any `appsettings*.json`.
+- A development opt-out in `appsettings.json`. The container image ships that file, so the opt-out becomes the production default.
+- An `appsettings.Development.json` that grows beyond workstation values.
 - Raw `Environment.GetEnvironmentVariable` calls scattered through handlers and workers instead of one bound options class.
 - `IOptionsSnapshot<T>` injected into a singleton (captive-dependency crash), or `IOptionsMonitor<T>` used everywhere "just in case".
 - A flag system (or external flag service) introduced to dodge a restart that a static config value plus a deploy would handle.
@@ -110,6 +113,7 @@ public sealed class FeatureFlags
 ## Verification And Proof
 
 - Unit tests for successful binding, missing required values, malformed values, and precedence rules — build an in-memory `IConfiguration` (`AddInMemoryCollection` layered under env-var-shaped overrides) and assert on the bound options.
+- Boot the host with `UseEnvironment("Production")` and the committed files, once with authentication off and once without an issuer. Both must fail.
 - Startup smoke test with a required variable removed: the process must die at startup with an `OptionsValidationException` naming the section and field, not at first use.
 - Review `appsettings.json` and deployment docs whenever new keys are added.
 - For dynamic flags: a test that a malformed reload is rejected and the last good snapshot is retained, and a stress test that reads through the accessor while reloads swap the snapshot.

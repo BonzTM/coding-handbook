@@ -1,0 +1,63 @@
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Options;
+
+using Xunit;
+
+namespace Orders.Grpc.UnitTests.Transport;
+
+/// <summary>
+/// The service refuses to start without authentication outside Development and
+/// Test (platform/security.md, Secure Start). Each case boots the real host
+/// with the committed settings files.
+/// </summary>
+public sealed class SecureStartTests
+{
+
+    [Theory]
+    [InlineData("Production")]
+    [InlineData("Staging")]
+    public void AuthenticationOff_OutsideDevelopment_FailsStartup(string environment)
+    {
+        using var factory = new EnvironmentFactory(environment, ("Auth:Enabled", "false"), ("Tls:AllowPlaintext", "true"));
+
+        var error = Assert.Throws<OptionsValidationException>(factory.CreateClient);
+
+        Assert.Contains("Auth:Enabled is false", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CommittedSettings_InProduction_RequireAToken()
+    {
+        using var factory = new EnvironmentFactory("Production", ("Tls:AllowPlaintext", "true"));
+
+        var error = Assert.Throws<OptionsValidationException>(factory.CreateClient);
+
+        Assert.Contains("Auth:BearerToken must be", error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Development")]
+    [InlineData("Test")]
+    public void AuthenticationOff_InDevelopmentAndTest_Starts(string environment)
+    {
+        using var factory = new EnvironmentFactory(environment, ("Auth:Enabled", "false"), ("Tls:AllowPlaintext", "true"));
+
+        using HttpClient client = factory.CreateClient();
+
+        Assert.NotNull(client);
+    }
+
+    private sealed class EnvironmentFactory(string environment, params (string Key, string Value)[] settings)
+        : OrdersGrpcFactory
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.UseEnvironment(environment);
+            foreach (var (key, value) in settings)
+            {
+                builder.UseSetting(key, value);
+            }
+        }
+    }
+}

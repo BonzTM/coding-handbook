@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Hosting.Internal;
+
 using Orders.Grpc.Api.Auth;
 using Orders.Grpc.Api.Tls;
 
@@ -13,13 +15,19 @@ namespace Orders.Grpc.UnitTests.Tls;
 /// </summary>
 public sealed class OptionsValidationTests
 {
-    private readonly TlsOptionsValidator _tls = new();
-    private readonly AuthOptionsValidator _auth = new();
+    private readonly TlsOptionsValidator _tls = new(new HostingEnvironment { EnvironmentName = "Production" });
+    private readonly AuthOptionsValidator _auth = new(new HostingEnvironment { EnvironmentName = "Development" });
 
     [Fact]
-    public void Tls_AllEmpty_IsValidPlaintextLocalDev()
+    public void Tls_AllEmpty_FailsInProduction()
     {
-        Assert.True(_tls.Validate(null, new TlsOptions()).Succeeded);
+        Assert.True(_tls.Validate(null, new TlsOptions()).Failed);
+    }
+
+    [Fact]
+    public void Tls_AllowPlaintext_IsAnExplicitChoiceInProduction()
+    {
+        Assert.True(_tls.Validate(null, new TlsOptions { AllowPlaintext = true }).Succeeded);
     }
 
     [Fact]

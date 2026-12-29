@@ -35,8 +35,9 @@ The build also compiles the API without Program.cs or the Infrastructure project
   pinned issuer/audience, algorithm allowlist), deny-by-default authorization
   (fallback policy + `orders.reader` / `orders.writer` role policies), and
   tenant scoping from the token's claims — a cross-tenant read is a 404, never
-  another tenant's data. `Auth:Enabled=false` (the committed local default)
-  swaps in a synthetic local-dev principal so the service boots offline.
+  another tenant's data. `appsettings.Development.json` sets
+  `Auth:Enabled=false`, which swaps in a synthetic local principal. The service
+  refuses to start with that setting outside Development and Test.
 - **Idempotency-Key on POST /orders** with single-transaction durability: the
   claim is a unique-constraint insert, and the domain write plus the captured
   response commit in ONE database transaction, so a replay can only exist if
@@ -73,7 +74,7 @@ dotnet run --project src/Orders.Api -- --migrate   # apply schema, exit
 dotnet run --project src/Orders.Api                # serve
 ```
 
-Then (local-dev mode — `Auth:Enabled=false` — needs no token):
+Then (Development needs no token):
 
 ```bash
 curl -s localhost:8080/livez
@@ -99,11 +100,10 @@ curl -s -XPUT localhost:8080/orders/<orderId> \
   -d '{"quantity":5,"status":"Confirmed","version":<version-from-read>}'
 ```
 
-With `Auth__Enabled=true` (plus `Auth__Authority` and `Auth__Audience`) every
-request must carry `Authorization: Bearer <jwt>`; roles and the tenant come
+In every other environment, set `Auth__Authority` and `Auth__Audience`. Every
+request must then carry `Authorization: Bearer <jwt>`; roles and the tenant come
 from the token. Configuration keys are documented in
-[appsettings.json](src/Orders.Api/appsettings.json) (committed, secret-free —
-it doubles as the `.env.example`); environment variables override it
+[appsettings.json](src/Orders.Api/appsettings.json) (committed, secret-free, safe in every environment); environment variables override it
 (`Section__Key`).
 
 ## Verify

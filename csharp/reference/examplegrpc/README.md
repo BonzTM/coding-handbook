@@ -137,8 +137,9 @@ TLS is **config-gated** (`Tls` section, validated at startup):
   verifies the client certificate against that CA bundle and ONLY that bundle
   (`CustomRootTrust` - the machine root store is ignored). mTLS is the default
   posture for internal service-to-service traffic unless a mesh terminates TLS.
-- Neither set ⇒ an **insecure** plaintext listener for **local/dev only**; the
-  process logs a loud warning at startup. **Production requires TLS.**
+- Neither set ⇒ a plaintext listener. Outside Development and Test this fails
+  startup unless `Tls:AllowPlaintext=true`, which is only for a mesh that
+  encrypts the traffic.
 
 A configured-but-unloadable key pair is **fail-fast** at startup (never a
 silent downgrade to plaintext). Cert and key must be set together, and a

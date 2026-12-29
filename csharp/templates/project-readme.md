@@ -51,6 +51,9 @@ in the same change as any key you add or change.
 | `ASPNETCORE_URLS` | string | no | `http://+:8080` (container image default) | no | Listen URLs for Kestrel. |
 | `Logging__LogLevel__Default` | string | no | `Information` | no | Minimum log level: `Debug`, `Information`, `Warning`, `Error`. |
 | `ConnectionStrings__Default` | string | yes | — | yes | Connection string for the primary database. |
+| `Auth__Enabled` | bool | no | `true` | no | The service refuses to start when this is `false` outside `Development` and `Test`. |
+| `Auth__Authority` | URL | yes | — | no | OpenID Connect issuer. |
+| `Auth__Audience` | string | yes | — | no | Audience that names this service. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | string | no | — | no | OTLP endpoint for traces/metrics/logs; telemetry export is off when unset. |
 | `HostOptions__ShutdownTimeout` | timespan | no | `<set in Program.cs, e.g. 00:00:15>` | no | Grace period for draining in-flight work on SIGTERM; must stay under the platform's termination grace. |
 | `<Key__Path>` | `<type>` | `<yes/no>` | `<default>` | `<yes/no>` | `<what it controls; describe failure mode if unset>` |

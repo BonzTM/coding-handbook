@@ -3,12 +3,10 @@ using Microsoft.Extensions.Options;
 namespace Orders.Grpc.Api.Auth;
 
 /// <summary>
-/// Authentication configuration. The SECURE default is enabled: an absent
-/// `Auth` section fails startup because the bearer token is then required.
-/// The committed appsettings.json opts local development out explicitly
-/// (`Auth:Enabled=false`), which wires the synthetic local-dev principal so
-/// the service boots offline - the same gating pattern as the keystone
-/// module's JWT authentication (csharp/operations/security.md).
+/// Authentication configuration. Authentication is on by default, in code and
+/// in the committed appsettings.json. Only appsettings.Development.json turns
+/// it off, and <see cref="AuthOptionsValidator"/> refuses that setting outside
+/// Development and Test (platform/security.md, Secure Start).
 /// </summary>
 internal sealed class AuthOptions
 {
@@ -35,7 +33,7 @@ internal sealed class AuthOptions
 /// enabled, a non-trivial bearer token and a tenant are mandatory. Runs at
 /// startup via ValidateOnStart (csharp/foundations/configuration.md).
 /// </summary>
-internal sealed class AuthOptionsValidator : IValidateOptions<AuthOptions>
+internal sealed class AuthOptionsValidator(IHostEnvironment environment) : IValidateOptions<AuthOptions>
 {
     private const int MinTokenLength = 16;
 
@@ -44,7 +42,10 @@ internal sealed class AuthOptionsValidator : IValidateOptions<AuthOptions>
         ArgumentNullException.ThrowIfNull(options);
         if (!options.Enabled)
         {
-            return ValidateOptionsResult.Success;
+            return environment.IsDevelopment() || environment.IsEnvironment("Test")
+                ? ValidateOptionsResult.Success
+                : ValidateOptionsResult.Fail(
+                    $"Auth:Enabled is false in environment '{environment.EnvironmentName}'. Only Development and Test may disable authentication.");
         }
 
         var failures = new List<string>(capacity: 2);

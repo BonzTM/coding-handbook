@@ -109,8 +109,8 @@ var app = builder.Build();
 
 if (!tls.HasServerTls)
 {
-    // The Go reference logs the same loud warning: plaintext is for local/dev
-    // only; production requires TLS (csharp/services/grpc-services.md).
+    // Development, Test, or an explicit Tls:AllowPlaintext behind a mesh;
+    // TlsOptionsValidator refuses every other case.
     StartupLog.PlaintextListener(app.Logger, server.GrpcPort);
 }
 
@@ -138,7 +138,7 @@ await app.RunAsync();
 internal static partial class StartupLog
 {
     [LoggerMessage(Level = LogLevel.Warning,
-        Message = "serving PLAINTEXT gRPC on port {GrpcPort} - local/dev only; production requires TLS (set Tls:CertPath/Tls:KeyPath)")]
+        Message = "serving PLAINTEXT gRPC on port {GrpcPort}")]
     public static partial void PlaintextListener(ILogger logger, int grpcPort);
 }
 

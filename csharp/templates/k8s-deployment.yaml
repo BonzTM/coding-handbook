@@ -120,6 +120,12 @@ spec:
             # explicit beats implicit in a manifest.)
             - name: ASPNETCORE_ENVIRONMENT
               value: "Production"
+            # Startup fails without an issuer and an audience. Authentication is
+            # on by default and cannot be switched off in Production.
+            - name: Auth__Authority
+              value: "<OIDC_ISSUER_URL>"
+            - name: Auth__Audience
+              value: "orders"
             # Where telemetry goes; see ../operations/observability.md.
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: "http://otel-collector.observability:4317"
