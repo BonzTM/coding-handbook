@@ -15,7 +15,7 @@ Safe Rust rules out memory corruption and data races in your code. It does not c
 - **Every claim is required.** `jsonwebtoken` checks `exp` by default, but not `nbf`. It does not demand `iss` or `aud` unless `set_required_spec_claims` lists them.
 - **One task owns every refresh of the keys.** A known key never waits, an issuer that hangs stalls nobody, and a client that disconnects cannot abort a refresh.
 - **An unknown key id starts at most one refresh per minute.** It cannot flood the issuer.
-- **Withdrawn keys expire within an hour. An outage does not reject known callers at once.** Old keys work for up to 24 hours. After that, `/readyz` fails.
+- **Withdrawn keys expire within an hour. An outage does not reject known callers at once.** Old keys work for up to 24 hours. This also bounds the trust in a key that was revoked during the outage. After that, `/readyz` fails.
 - **Keys come from the issuer over TLS.** The discovery document must name the configured issuer.
 - **The answer never says which check failed.** The log has one of a few fixed reasons.
 

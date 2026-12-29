@@ -15,6 +15,7 @@ How a Rust service produces logs, metrics, traces, and probes. The [operations c
 
 - The formatter of `tracing-subscriber` nests the fields of a span and writes the level in upper case. The layer in `json.rs` writes the shape of the platform.
 - A field with a dot, such as `http.route`, belongs to the trace. The layer leaves it out of the log. The log has its own names, such as `http_route`.
+- Log the lifecycle too: listening, stop requested, draining.
 - Set the level with `LOG_LEVEL`. It also accepts directives for one module: `info,exampleservice::db=debug`.
 - Spans and audit records pass the level filter. Otherwise `LOG_LEVEL=error` would drop evidence, and the request id with it.
 - Rules for fields and errors are in [errors-and-logging.md](../foundations/errors-and-logging.md#structured-logging).
@@ -47,7 +48,7 @@ A client that disconnects drops the request future. Code after `.await` does not
 
 ### Probes
 
-`/livez` checks nothing. `/readyz` returns 503 while the process drains, while no signing key is loaded, and while storage does not answer.
+`/livez` checks nothing, or a database outage would restart every replica. `/readyz` returns 503 while the process drains, while no signing key is loaded, and while storage does not answer.
 
 - The check of storage has a limit of one second, and its answer is used for one second.
 - A pool whose connections are all in use counts as ready. Otherwise the load of a busy replica moves to the others, and they fail next.

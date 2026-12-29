@@ -32,6 +32,7 @@ Start from [`exampleworker`](../reference/exampleworker/README.md). It has a NAT
 | succeeds | the event is at fault | `give_back` with a delay, or a dead letter after the last attempt |
 
 - Never retry inside the loop. The broker holds the message between attempts.
+- The broker takes a message back when the consumer holds it for too long. Set its acknowledgement timeout above the limit of one attempt and the calls to storage around it. For Kafka, that is `max.poll.interval.ms`.
 - Turn off the delivery limit of the broker. It also counts returned messages, and it drops a message without a record.
 - Limit the length and the characters of each value that becomes a key, before the first write. A key that storage refuses cannot be counted.
 - `park` also marks the event as finished. A failed acknowledgement then does not park it twice.
@@ -40,6 +41,8 @@ Start from [`exampleworker`](../reference/exampleworker/README.md). It has a NAT
 ### Keep The Order Of A Widget
 
 The loop handles one message at a time. Another replica and a delayed retry can still change the order. `decide` in `core` compares the version of the event with the stored one and ignores an older event. `apply` takes a transaction lock on the widget, because a new widget has no row to lock.
+
+To go faster, add replicas. Within one process, route each subject to its own worker, because two events of one widget must not run at the same time.
 
 If every event must be applied, such as an amount to add, a version check is not enough. Store the later events of that subject until the failed one is settled, and state this in the event schema.
 
@@ -76,12 +79,15 @@ Alert on these. A consumer that waits for storage reports no failure, so the age
 | NATS JetStream | `async-nats` with `aws-lc-rs` | the default when the platform has no broker. Its default features bring in `ring`, which `deny.toml` rejects |
 | Kafka | `rdkafka` | wraps the C library `librdkafka`. It has no delayed redelivery: keep the waiting messages in a table |
 | RabbitMQ | `lapin` | use quorum queues, and turn off `delivery-limit` |
+| none, PostgreSQL only | `sqlx` | a job table that workers read with `FOR UPDATE SKIP LOCKED`. It suits a modest volume of work whose order does not matter |
 
 Implement `Broker` and `Delivery` for another client. Record the choice in a decision record.
 
 ## Common Mistakes And Forbidden Patterns
 
 - An acknowledgement before the commit, or after a failed dead-letter write.
+- "Exactly once" as a requirement for the broker. The inbox gives that effect.
+- An unbounded queue in memory between receiving and processing.
 - An unlimited retry of a storage error. One bad event then stops the consumer.
 - A dead letter for a message that failed only because storage was down.
 - `sleep` while the consumer holds a message.

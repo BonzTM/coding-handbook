@@ -81,6 +81,7 @@ Acknowledge a page in <15 minutes>. Observe for <one hour> after a fix. Write th
 
 ## Recovery
 
+- **Does not start:** run `<binary> check-config` with the same environment. It names the flag or the variable.
 - **Secrets:** <where they are, who can read them, how to rotate each one>
 - **Backup:** <location, retention>. Last tested restore: <date and duration>.
 - **Restore:** <steps>

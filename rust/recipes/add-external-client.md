@@ -20,6 +20,7 @@ Use this when the service calls another system over HTTP. The [security contract
        .connect_timeout(Duration::from_secs(1))
        .timeout(ATTEMPT_LIMIT)
        .redirect(Policy::none())
+       .user_agent(concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION")))
        .build()?;
    ```
 
