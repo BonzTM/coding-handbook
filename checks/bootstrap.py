@@ -4,7 +4,6 @@ The reference service supplies the code that a new project writes for itself. Th
 templates replace its tool files, and then its entrypoint.
 """
 
-import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -12,8 +11,8 @@ from tempfile import TemporaryDirectory
 
 from checks.commands import run
 from checks.languages import Language
+from checks.links import template_index
 
-INDEX_ROW = re.compile(r"^\| \[[^\]]+\]\(([^)]+)\) \| `([^`]+)`", re.MULTILINE)
 SOURCE_ROOTS = ("src/", "cmd/", "crates/")
 BUILD_OUTPUT = shutil.ignore_patterns(
     ".venv", "node_modules", "bin", "obj", "dist", "target", ".tools", "coverage*", "artifacts"
@@ -22,10 +21,9 @@ BUILD_OUTPUT = shutil.ignore_patterns(
 
 def destinations(templates: Path, language: Language) -> dict[Path, str]:
     """Read where each template goes from the Template Index. Numbered records are optional."""
-    index = (templates / "README.md").read_text(encoding="utf-8")
     return {
-        templates / name: language.fill(target)
-        for name, target in INDEX_ROW.findall(index)
+        template: language.fill(target)
+        for template, target in template_index(templates).items()
         if "NNNN" not in target
     }
 

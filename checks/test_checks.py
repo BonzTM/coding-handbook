@@ -55,6 +55,11 @@ class LinkTests(Scratch):
         good = "[a](<HANDBOOK_URL>) [b](<HANDBOOK_URL>/quality/testing.md#testing)\n"
         shared = "[c](<HANDBOOK_URL>/../platform/events.md) [d](<REPO_URL>/issues)\n"
         self.assertEqual(self.problems(good + shared, name), [])
+        self.write("golang/templates/env", "KEY=value\n")
+        index = "| [env](env) | `.env.example` | doc |\n"
+        self.write("golang/templates/README.md", index)
+        self.assertEqual(self.problems("[a](.env.example)", name), [])
+        self.assertIn("missing", self.problems("[a](.env)", name)[0])
         self.assertIn("dead", self.problems("[a](../quality/testing.md)", name)[0])
         self.assertIn("missing", self.problems("[a](<HANDBOOK_URL>/quality/x.md)", name)[0])
         self.assertIn("must be", self.problems("See `<handbook-url>`.", name)[0])

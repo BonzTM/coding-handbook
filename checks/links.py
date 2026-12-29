@@ -10,6 +10,7 @@ INLINE_HANDBOOK = re.compile(rf"\]\(({HANDBOOK_URL}[^\s)]*)")
 DEFINITION = re.compile(r"^ {0,3}\[([^\]]+)\]: +(\S+)", re.MULTILINE)
 REFERENCE = re.compile(r"(?<!\\)\[[^\[\]]+\]\[([^\[\]]*)\]")
 HTML = re.compile(r"<(?:a|img)\s[^>]*(?:href|src)=[\"']([^\"']+)[\"']", re.IGNORECASE)
+INDEX_ROW = re.compile(r"^\| \[[^\]]+\]\(([^)]+)\) \| `([^`]+)`", re.MULTILINE)
 OTHER_SPELLING = re.compile(
     r"<(?!HANDBOOK_URL>)(?=[^<>\n]*(?:url|path))[^<>\n]*handbook[^<>\n]*>", re.IGNORECASE
 )
@@ -40,15 +41,19 @@ def is_template(page: Path) -> bool:
     return page.parent.name == "templates" and page.name != "README.md"
 
 
+def template_index(templates: Path) -> dict[Path, str]:
+    """Read where each template goes in a new project."""
+    index = templates / "README.md"
+    rows = INDEX_ROW.findall(index.read_text(encoding="utf-8")) if index.is_file() else []
+    return {templates / name: target for name, target in rows}
+
+
 def installed(page: Path, path: str) -> Path | None:
     """Find the template that a project-relative link reaches after installation."""
-    names = {"AGENTS.md": "project-agents.md", "README.md": "project-readme.md"}
-    names[".github/CODEOWNERS"] = "codeowners.md"
-    if path in names:
-        return page.parent / names[path]
     if path == "decisions/":
         return page.parent.parent / "decisions"
-    return None
+    targets = {target: template for template, target in template_index(page.parent).items()}
+    return targets.get(path)
 
 
 def destination(page: Path, path: str) -> Path:
