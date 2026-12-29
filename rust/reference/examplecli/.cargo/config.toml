@@ -1,0 +1,3 @@
+# Ignore crate versions published in the last week unless Cargo.lock already names them.
+[registry]
+global-min-publish-age = "7 days"

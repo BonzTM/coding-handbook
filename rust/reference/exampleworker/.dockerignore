@@ -1,0 +1,7 @@
+# Send only what the build reads.
+*
+!.cargo
+!Cargo.lock
+!Cargo.toml
+!crates
+crates/*/tests

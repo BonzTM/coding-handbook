@@ -1,0 +1,8 @@
+# Lint levels live in Cargo.toml. This file only tunes thresholds and test allowances.
+allow-dbg-in-tests = true
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-panic-in-tests = true
+allow-unwrap-in-tests = true
+excessive-nesting-threshold = 5
+too-many-lines-threshold = 60

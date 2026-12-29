@@ -1,0 +1,51 @@
+[package]
+autotests = false
+name = "exampleservice"
+description = "HTTP and PostgreSQL reference service for the Rust handbook"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+exampleservice-core.workspace = true
+hyper-util.workspace = true
+jiff.workspace = true
+jiff-sqlx.workspace = true
+jsonwebtoken.workspace = true
+opentelemetry.workspace = true
+opentelemetry-http.workspace = true
+opentelemetry-otlp.workspace = true
+opentelemetry_sdk.workspace = true
+prometheus-client.workspace = true
+reqwest.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-opentelemetry.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+# One integration test binary links once instead of once per file.
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[dev-dependencies]
+http-body-util.workspace = true
+rcgen.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["io-util", "test-util"] }
+tower.workspace = true
+
+[lints]
+workspace = true
