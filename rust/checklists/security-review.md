@@ -25,7 +25,7 @@ Review checklist for a change to a boundary, authentication, secrets, an outboun
 - [ ] Each secret is a `SecretString` and is exposed in one place.
 - [ ] `--help`, `Debug` output, errors, and logs do not show it. A test proves it.
 - [ ] Rotation works and is in the runbook.
-- [ ] Personal data is classified. See [../operations/data-handling.md](../operations/data-handling.md).
+- [ ] Personal data is classified. See [data-handling.md](../../platform/process/data-handling.md).
 
 ## Dependencies
 

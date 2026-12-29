@@ -52,7 +52,7 @@ For `exampleservice`, also run `make sqlx-check` and `make test-db`.
 
 ### Changing An Invariant
 
-Record the decision first. Use [templates/adr-template.md](templates/adr-template.md) and the process in [decisions/architecture-decision-records.md](decisions/architecture-decision-records.md). Then change every document that states the rule.
+Record the decision first. Use [templates/adr-template.md](templates/adr-template.md) and the process in [decision-records.md](../platform/process/decision-records.md). Then change every document that states the rule.
 
 ## Common Mistakes And Forbidden Patterns
 
@@ -66,4 +66,4 @@ Record the decision first. Use [templates/adr-template.md](templates/adr-templat
 
 - `./verify` passes at the root. It checks links, headings, routing rows, and indexes.
 - `./verify rust` passes.
-- The pull request follows [foundations/git-workflow.md](foundations/git-workflow.md).
+- The pull request follows [git-workflow.md](../platform/process/git-workflow.md).

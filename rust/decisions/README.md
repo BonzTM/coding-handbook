@@ -6,12 +6,12 @@ This directory holds the handbook-level decision *process and defaults*. Project
 
 ## Contents
 
-- [architecture-decision-records.md](architecture-decision-records.md) - the ADR process and when a decision requires one before it merges. Use it whenever a change is non-obvious or hard to reverse.
+- [architecture-decision-records.md](../../platform/process/decision-records.md) - the ADR process and when a decision requires one before it merges. Use it whenever a change is non-obvious or hard to reverse.
 - [framework-selection.md](framework-selection.md) - the default dependency and framework choices, and the bar a new dependency must clear. Use it before adding any third-party library.
 
 ## Recording A Decision
 
-Project ADRs use [../templates/adr-template.md](../templates/adr-template.md). Copy it into the project's `decisions/` directory, fill in status, alternatives, and consequences, and follow the process in [architecture-decision-records.md](architecture-decision-records.md).
+Project ADRs use [../templates/adr-template.md](../templates/adr-template.md). Copy it into the project's `decisions/` directory, fill in status, alternatives, and consequences, and follow the process in [architecture-decision-records.md](../../platform/process/decision-records.md).
 
 ## Where To Go Next
 

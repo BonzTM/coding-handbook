@@ -52,7 +52,7 @@ Use Redis or Valkey only when several replicas must share entries, or when a col
 - Treat every cache failure as a miss. The service must work without it.
 - Store a versioned type. Treat an entry that does not decode as a miss.
 - Add a random amount to each expiry, so entries do not expire together.
-- It is an external system that holds customer data. Apply [../operations/data-handling.md](../operations/data-handling.md).
+- It is an external system that holds customer data. Apply [data-handling.md](../../platform/process/data-handling.md).
 
 ### Invalidation
 

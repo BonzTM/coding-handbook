@@ -1,68 +1,43 @@
-<!--
-TEMPLATE -> repo root README.md
-Fill in every <PLACEHOLDER>. Delete sections that do not apply.
--->
+<!-- Fill each <placeholder> and delete what does not apply. Then delete this comment. -->
 
-# <project-name>
+# <app>
 
 <One sentence: what it does and who uses it.>
 
-## Project Shape
+- **Shape:** <HTTP service, gRPC service, worker, command line tool or library>
+- **Listens on:** <HTTP 8080, gRPC 9090, or nothing>
+- **Depends on:** <PostgreSQL, a broker, other services>
+- **Owner:** <person or team>
+- **Runbook:** [docs/runbook.md](docs/runbook.md)
 
-- **Shape**: <HTTP service | gRPC service | worker | command line tool | library>
-- **Listens on**: <HTTP :8080 | gRPC :9090 and probes :8080 | nothing>
-- **Depends on**: <PostgreSQL, a broker, other services>
-- **Toolchain**: pinned in `rust-toolchain.toml`; `rustup` installs it on first use
-
-## Quickstart
+## Run
 
 ```bash
-git clone https://github.com/<org>/<repo>.git
-cd <repo>
-make verify     # lock file, format, lints, tests, docs, dependency policy, build
 make run        # local mode with no external dependency
+```
+
+`docker compose up --build --wait` starts the same binary with its database.
+
+## Verify
+
+```bash
+make verify             # the full gate, without a database
+make test-integration   # needs DATABASE_URL for a disposable PostgreSQL server
 ```
 
 ## Configuration
 
-Run `<binary> --help` for every setting, its default, and its environment variable. `.env.example` lists the same keys. A flag overrides the variable. The program refuses to start when a value is missing or invalid.
-
-| Key | Required | Secret | Meaning |
-|---|---|---|---|
-| `DATABASE_URL` | yes | yes | PostgreSQL URL; use `sslmode=verify-full` in production |
-| `AUTH_ISSUER`, `AUTH_AUDIENCE`, `AUTH_JWKS_URL` | yes | no | token verification |
-| `<KEY>` | <yes/no> | <yes/no> | <what it controls> |
-
-`<binary> check-config` validates an environment without starting the service.
+`<binary> --help` lists every setting with its default and its variable. `.env.example` has the same keys. A flag overrides the variable. The program refuses to start when a value is missing or invalid. `<binary> check-config` validates an environment without starting the service.
 
 ## Architecture
 
-<Two or three sentences: how a request or event flows, and what it crosses.>
+<Two or three sentences: the path of one request or message, and the systems that it touches.>
 
-- `crates/core`: domain rules and the traits they need. No I/O.
-- `crates/service`: adapters, configuration, and the binary.
-- `api/`: published contracts, if any.
-
-Rules for changing the code: [AGENTS.md](AGENTS.md). Decisions and their reasons: [decisions/](decisions/).
-
-## Testing
-
-```bash
-make test       # needs nothing external
-make test-db    # needs DATABASE_URL for a disposable PostgreSQL server
-make cover      # needs cargo-llvm-cov
-```
+`crates/core` holds the domain rules and does no I/O. `crates/service` holds the adapters, the configuration, and the binary. `api/` holds the published contracts. [AGENTS.md](AGENTS.md) says where each kind of change belongs. [decisions/](decisions/) records why.
 
 ## Deploy
 
-- **Artifact**: <container image | binary | crate>
-- **Migrations**: `<binary> migrate` runs as a job before the rollout.
-- **Release**: tag `v<major>.<minor>.<patch>`.
-- **Health**: `/livez`, `/readyz`, `/metrics`.
-- **Rollback**: deploy the previous image. <Say when that is not safe.>
-
-## Ownership And Support
-
-- **Owners**: [CODEOWNERS](.github/CODEOWNERS)
-- **Contact**: <team, channel, or alias>
-- **On call**: <runbook link and pager, or "best effort">
+- **Artifact:** <image digest, binary or crate>
+- **Migrations:** `<binary> migrate` runs as a job before the rollout.
+- **Release:** push a tag `vMAJOR.MINOR.PATCH` on a commit of `main`.
+- **Roll back:** <deploy the previous digest; say how>

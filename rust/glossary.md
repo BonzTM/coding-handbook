@@ -8,7 +8,7 @@ Each term has one meaning in this handbook. The linked document owns the rule.
 A module in the `service` crate that connects `core` to something outside: HTTP, gRPC, a database, or a broker. See [foundations/crate-and-module-design.md](foundations/crate-and-module-design.md).
 
 ## ADR (architecture decision record)
-A short document with one decision, its reasons, and its consequences. See [decisions/architecture-decision-records.md](decisions/architecture-decision-records.md).
+A short document with one decision, its reasons, and its consequences. See [decision-records.md](../platform/process/decision-records.md).
 
 ## Audit record
 Evidence of who did what, kept apart from logs. See [operations/security.md](operations/security.md#audit-logging).

@@ -81,7 +81,7 @@ What remains is what production needs early: identity, limits, clean shutdown, s
 - `checklists/`: gates for projects, reviews, and releases
 - `templates/`: files to copy
 - `reference/`: four projects that compile and pass the gate
-- [glossary.md](glossary.md), [onboarding-and-handoff.md](onboarding-and-handoff.md), [CONTRIBUTING.md](CONTRIBUTING.md)
+- [glossary.md](glossary.md), [handoff.md](../platform/process/handoff.md), [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## Prerequisites
 

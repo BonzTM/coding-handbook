@@ -18,7 +18,7 @@ Answer these in the pull request before you add a crate:
 6. Does it appear in a public API? Then its major versions become yours.
 7. How would you remove it?
 
-A crate outside the table, or an escalation in it, needs a decision record. See [architecture-decision-records.md](architecture-decision-records.md).
+A crate outside the table, or an escalation in it, needs a decision record. See [architecture-decision-records.md](../../platform/process/decision-records.md).
 
 ## Default Choices By Concern
 
@@ -33,13 +33,13 @@ Exact versions live in the manifests of the [references](../reference/). They co
 | HTTP client | `reqwest` with `rustls` | `hyper` for a proxy | a client without timeouts |
 | gRPC | `tonic`, `prost`, `protox` | `buf` for linting contracts | committed generated code |
 | JSON | `serde`, `serde_json` | `simd-json` after a benchmark | `serde_json::Value` as a domain type |
-| database | `sqlx` with PostgreSQL | `diesel` when a team prefers a typed query builder; `sea-orm` for mostly create-read-update-delete work | hand-built SQL strings |
+| database | `sqlx` with PostgreSQL and compile-time checked queries | `diesel` when a team prefers a typed query builder; `sea-orm` for mostly create-read-update-delete work | hand-built SQL strings |
 | migrations | `sqlx` migrations | none | schema changes by hand |
 | configuration | `clap` with the `env` feature | `figment` or `config` when operators need layered files | reading variables across the code |
 | request validation | checked constructors in `core` | `garde` for very large forms | validation attributes as the only domain rules |
 | templates | `askama` | `minijinja` when templates load at run time | `format!` |
 | sessions | `tower-sessions` with a SQL store | none | your own cookie format |
-| OpenAPI | none until outside clients need it | `utoipa` | a specification maintained by hand beside the code |
+| OpenAPI | `utoipa` | none | a specification maintained by hand beside the code |
 | in-process cache | `moka` | none | an unbounded map |
 | shared cache | none | `redis` or `fred` | a cache the service cannot run without |
 | rate limit | the gateway | `governor` | an unbounded map of keys |
@@ -56,7 +56,7 @@ Exact versions live in the manifests of the [references](../reference/). They co
 | application errors | `anyhow` | `eyre`, `miette` for rich terminal reports | mixing two of them |
 | logs and spans | `tracing`, `tracing-subscriber` | none | `log` macros in new code; `println!` |
 | traces | `opentelemetry`, `tracing-opentelemetry` | none | vendor agents without a decision |
-| metrics | `prometheus-client` | OpenTelemetry metrics when the platform collects OTLP | a global recorder |
+| metrics | `opentelemetry` with OTLP | none; the platform decides | a global meter, a `/metrics` endpoint |
 | time | `jiff`, `jiff-sqlx` | `chrono` or `time` where the code already uses it | two time crates in one crate |
 | identifiers | `uuid` version 7 | `ulid` for an existing format | random version 4 as a primary key |
 | money | integer minor units | `rust_decimal` for rates | floats |

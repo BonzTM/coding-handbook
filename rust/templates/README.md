@@ -28,7 +28,7 @@ For code, copy a whole [reference project](../reference/) instead. It compiles a
 | [deny.toml](deny.toml) | `deny.toml` | [operations/security.md](../operations/security.md) |
 | [env.example](env.example) | `.env.example` | [foundations/configuration.md](../foundations/configuration.md) |
 | [.editorconfig](.editorconfig) | `.editorconfig` | [foundations/style-and-review.md](../foundations/style-and-review.md) |
-| [gitignore](gitignore) | `.gitignore` | [foundations/git-workflow.md](../foundations/git-workflow.md) |
+| [gitignore](gitignore) | `.gitignore` | [git-workflow.md](../../platform/process/git-workflow.md) |
 | [Dockerfile](Dockerfile) | `Dockerfile` | [operations/deployment.md](../operations/deployment.md) |
 | [.dockerignore](.dockerignore) | `.dockerignore` | [operations/deployment.md](../operations/deployment.md) |
 | [docker-compose.yml](docker-compose.yml) | `docker-compose.yml` | [operations/deployment.md](../operations/deployment.md) |
@@ -40,12 +40,12 @@ For code, copy a whole [reference project](../reference/) instead. It compiles a
 | [dependabot.yml](dependabot.yml) | `.github/dependabot.yml` | [operations/ci-and-release.md](../operations/ci-and-release.md) |
 | [project-readme.md](project-readme.md) | `README.md` | [README.md](../README.md) |
 | [project-agents.md](project-agents.md) | `AGENTS.md` | [AGENTS.md](../AGENTS.md) |
-| [project-contributing.md](project-contributing.md) | `CONTRIBUTING.md` | [foundations/git-workflow.md](../foundations/git-workflow.md) |
+| [project-contributing.md](project-contributing.md) | `CONTRIBUTING.md` | [git-workflow.md](../../platform/process/git-workflow.md) |
 | [codeowners.md](codeowners.md) | `.github/CODEOWNERS` | [AGENTS.md](../AGENTS.md#change-routing) |
 | [pull_request_template.md](pull_request_template.md) | `.github/pull_request_template.md` | [checklists/pr-review.md](../checklists/pr-review.md) |
 | [changelog.md](changelog.md) | `CHANGELOG.md` | [operations/ci-and-release.md](../operations/ci-and-release.md) |
-| [adr-template.md](adr-template.md) | `decisions/NNNN-<slug>.md` | [decisions/architecture-decision-records.md](../decisions/architecture-decision-records.md) |
-| [runbook.md](runbook.md) | `docs/runbook.md` | [operations/operability.md](../operations/operability.md) |
+| [adr-template.md](adr-template.md) | `decisions/NNNN-<slug>.md` | [decision-records.md](../../platform/process/decision-records.md) |
+| [runbook.md](runbook.md) | `docs/runbook.md` | [operability.md](../../platform/process/operability.md) |
 | [security-policy.md](security-policy.md) | `.github/SECURITY.md` | [operations/security.md](../operations/security.md) |
 
 Names ending in `.txt` keep Cargo and editors from treating a template as a real package.

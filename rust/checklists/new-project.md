@@ -4,7 +4,7 @@ Bootstrap checklist for a new Rust repository.
 
 ## Before You Start
 
-- [ ] [spec-intake.md](spec-intake.md) is complete.
+- [ ] [spec-intake.md](../../platform/process/spec-intake.md) is complete.
 - [ ] The shape is chosen: HTTP service, gRPC service, worker, command line tool, or library.
 
 ## Repository

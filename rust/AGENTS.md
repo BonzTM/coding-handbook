@@ -21,7 +21,7 @@ The fast-path contract for people and agents who work in a Rust repository built
 
 ## Fast Path
 
-1. Find the project shape in [README.md](README.md). For a new project, complete [checklists/spec-intake.md](checklists/spec-intake.md) first.
+1. Find the project shape in [README.md](README.md). For a new project, complete [spec-intake.md](../platform/process/spec-intake.md) first.
 2. Find the change in [Change Routing](#change-routing).
 3. Read the document in the "Start Here" column.
 4. Make the change with the defaults. A departure needs a decision record.
@@ -52,7 +52,7 @@ Start Here is what you read and change first. Also Update is what usually moves 
 | Change Type | Start Here | Also Update | Verify Or Confirm |
 |---|---|---|---|
 | New repository | [reference/](reference/), [checklists/new-project.md](checklists/new-project.md), [templates/](templates/) | governance files, CI, `deny.toml` | `make verify` from a clean clone |
-| Scope and requirements before a build | [checklists/spec-intake.md](checklists/spec-intake.md) | open questions, decision records | each question is answered, asked, or given a stated default |
+| Scope and requirements before a build | [spec-intake.md](../platform/process/spec-intake.md) | open questions, decision records | each question is answered, asked, or given a stated default |
 | Toolchain, edition, workspace layout, profiles | `rust-toolchain.toml`, `Cargo.toml`, [foundations/project-setup.md](foundations/project-setup.md) | `rust-version`, `Dockerfile` | `make verify` |
 | Crate boundary, module layout, traits, visibility | [foundations/crate-and-module-design.md](foundations/crate-and-module-design.md), [recipes/add-workspace-crate.md](recipes/add-workspace-crate.md) | `deny.toml`, `CODEOWNERS` | `make lint`, `make deny`, `cargo tree -p <crate> --depth 1` |
 | Borrowing, cloning, sharing, function signatures | [foundations/ownership-and-api-design.md](foundations/ownership-and-api-design.md) | callers, documentation examples | `make lint`, `make test` |
@@ -80,7 +80,7 @@ Start Here is what you read and change first. Also Update is what usually moves 
 | Metric | `metrics.rs`, [recipes/add-metric.md](recipes/add-metric.md) | dashboard or alert | test of the encoded series |
 | Identity, secrets, input limits, cryptography | [operations/security.md](operations/security.md) | [checklists/security-review.md](checklists/security-review.md), runbook | negative tests, `make deny` |
 | Audit records | `http/audit.rs`, [operations/security.md](operations/security.md#audit-logging) | retention, access to the store | process test of the audit stream |
-| Personal data, retention, deletion | [operations/data-handling.md](operations/data-handling.md) | inventory, deletion paths | redaction and deletion tests |
+| Personal data, retention, deletion | [data-handling.md](../platform/process/data-handling.md) | inventory, deletion paths | redaction and deletion tests |
 | `unsafe` or a C library | [foundations/unsafe-and-ffi.md](foundations/unsafe-and-ffi.md) | decision record, own crate, `CODEOWNERS` | Miri |
 | Speed or memory | [quality/performance.md](quality/performance.md) | benchmark | results before and after |
 | New, updated, or removed crate | [decisions/framework-selection.md](decisions/framework-selection.md), [recipes/bump-dependency.md](recipes/bump-dependency.md) | `Cargo.lock`, `deny.toml` | `make deny`, answers to the approval questions |
@@ -91,10 +91,10 @@ Start Here is what you read and change first. Also Update is what usually moves 
 | Container, manifests, rollout | [operations/deployment.md](operations/deployment.md), [templates/Dockerfile](templates/Dockerfile) | grace periods, resources | image runs, stops with 0 |
 | CI, gate, release automation | [operations/ci-and-release.md](operations/ci-and-release.md) | `Makefile`, workflows | a deliberate failure is rejected |
 | Library release | [recipes/release-library-version.md](recipes/release-library-version.md), [checklists/release.md](checklists/release.md) | changelog, tag | `cargo semver-checks`, `make msrv` |
-| Objectives, alerts, runbooks | [operations/operability.md](operations/operability.md), [templates/runbook.md](templates/runbook.md) | dashboards | each alert has a runbook entry |
-| Decision that is hard to reverse | [decisions/architecture-decision-records.md](decisions/architecture-decision-records.md) | the project's `decisions/` | record accepted before the merge |
-| Commits, branches, changelog | [foundations/git-workflow.md](foundations/git-workflow.md) | `CHANGELOG.md` | review |
-| Ownership transfer | [onboarding-and-handoff.md](onboarding-and-handoff.md), [checklists/handoff.md](checklists/handoff.md) | `CODEOWNERS`, access | the new owner runs the gate alone |
+| Objectives, alerts, runbooks | [operability.md](../platform/process/operability.md), [templates/runbook.md](templates/runbook.md) | dashboards | each alert has a runbook entry |
+| Decision that is hard to reverse | [decision-records.md](../platform/process/decision-records.md) | the project's `decisions/` | record accepted before the merge |
+| Commits, branches, changelog | [git-workflow.md](../platform/process/git-workflow.md) | `CHANGELOG.md` | review |
+| Ownership transfer | [handoff.md](../platform/process/handoff.md), [handoff.md](../platform/process/handoff.md) | `CODEOWNERS`, access | the new owner runs the gate alone |
 
 ## High-Value Boundaries
 

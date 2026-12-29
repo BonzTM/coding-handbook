@@ -49,7 +49,7 @@ Skip a question only when the shape makes it meaningless.
 | Published contracts, with owner and compatibility period | the files in [suite.md](../suite.md#repository), owned by the provider. Remove an old version as [http-contract.md](../http-contract.md#versions-and-compatibility) says | note |
 | Synchronous or asynchronous, for each boundary | synchronous when the caller needs the answer. Otherwise a [side effect](#integration) | note |
 | Browser client | none, so no CORS. If there is one, use the [browser rules](../security.md#browsers) | note |
-| User interface | server-rendered: `services/web-apps.md` of [Go](../../golang/services/web-apps.md), [C#](../../csharp/services/web-apps.md) or [Python](../../python/services/web-apps.md). Browser application: [React](../../typescript/services/react-applications.md). Define keyboard use, focus, and the loading, empty, error and success states of each screen | note |
+| User interface | server-rendered: `services/web-apps.md` of [Go](../../golang/services/web-apps.md), [C#](../../csharp/services/web-apps.md), [Python](../../python/services/web-apps.md) or [Rust](../../rust/services/web-apps.md). Browser application: [React](../../typescript/services/react-applications.md). Define keyboard use, focus, and the loading, empty, error and success states of each screen | note |
 
 ### Identity And Tenancy
 
@@ -67,7 +67,7 @@ Skip a question only when the shape makes it meaningless.
 | Question | Default | Record |
 |---|---|---|
 | Fields, keys and states | only fields that an acceptance criterion or the [API rules](../http-contract.md#json) use. A state only when a criterion changes it. The server creates the key. A record about a person holds the ID that the caller gives this person, for example `customerId`, and only the contact fields that a criterion uses | note |
-| Primary database | PostgreSQL. The framework page of the language names the access library: [Go](../../golang/decisions/framework-selection.md), [C#](../../csharp/decisions/framework-selection.md), [Python](../../python/decisions/framework-selection.md), [TypeScript](../../typescript/decisions/framework-selection.md). A CLI uses files, or SQLite when it needs queries | note |
+| Primary database | PostgreSQL. The framework page of the language names the access library: [Go](../../golang/decisions/framework-selection.md), [C#](../../csharp/decisions/framework-selection.md), [Python](../../python/decisions/framework-selection.md), [TypeScript](../../typescript/decisions/framework-selection.md), [Rust](../../rust/decisions/framework-selection.md). A CLI uses files, or SQLite when it needs queries | note |
 | Other stores: cache, search, objects | none | ADR for each |
 | Class, purpose and owner of each field | the [classification rules](data-handling.md#classification) | note |
 | Retention, deletion, export and legal basis | the [retention table](data-handling.md#retention-and-deletion). The basis is the contract with the person when that person asked for the record. Any other basis is a missing choice | note |
