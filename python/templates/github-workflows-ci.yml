@@ -1,5 +1,5 @@
 # Destination: .github/workflows/ci.yml. Jobs call the committed Makefile.
-# A CLI or library keeps `verify` and `floor`, and deletes the other jobs.
+# A library keeps `verify` and `floor`. A CLI keeps only `verify`. Delete the other jobs.
 name: ci
 
 on:

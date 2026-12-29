@@ -86,6 +86,7 @@ def test_weaker_database_tls_stops_the_start_outside_development(
     with pytest.raises(ValidationError, match="sslmode=verify-full") as refused:
         load()
     assert "secret" not in "".join(describe_errors(refused.value))
+    assert "secret" not in str(refused.value)  # a migration job prints the exception itself
 
     environment.setenv("APP_ENV", "development")
     load()

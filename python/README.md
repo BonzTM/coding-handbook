@@ -60,12 +60,13 @@ Everyone reads [project setup](foundations/project-setup.md), [package design](f
 
 ## Map
 
-- `foundations/` - setup, package design, settings, errors, asyncio, types, time, data, contracts, git
+- `foundations/` - setup, package design, settings, errors, asyncio, types, time, data, contracts
 - `services/` - HTTP, gRPC, web pages, events, database, cache
-- `operations/` - observability, security, resilience, deployment, operability, data handling, CI and release
+- `operations/` - observability, security, resilience, deployment, CI and release
+- [platform process pages](../platform/README.md) - spec intake, data handling, git, ADRs, objectives and alerts, rollout, incidents, handoff
 - `quality/` - tests, lint and type policy
 - `decisions/` ([index](decisions/README.md)) - default stack and handbook ADRs
 - `recipes/` ([index](recipes/README.md)) and `checklists/` ([index](checklists/README.md)) - procedures and review gates
 - `templates/` ([index](templates/README.md)) - files that a project copies
 - `reference/` - [exampleservice](reference/exampleservice/)
-- [glossary.md](glossary.md), [onboarding-and-handoff.md](onboarding-and-handoff.md), [CONTRIBUTING.md](CONTRIBUTING.md)
+- [glossary.md](glossary.md), [handoff.md](../platform/process/handoff.md), [CONTRIBUTING.md](CONTRIBUTING.md)

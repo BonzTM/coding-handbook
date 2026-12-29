@@ -92,10 +92,11 @@ Send the `code` of [the HTTP contract](../../platform/http-contract.md#errors) a
 | `InvalidTokenError` | `UNAUTHENTICATED` |
 | `ForbiddenError` | `PERMISSION_DENIED` |
 | `OrderNotFoundError` | `NOT_FOUND` |
-| `IdempotencyInProgressError` | `ABORTED` |
+| `IdempotencyInProgressError`, a version conflict | `ABORTED` |
 | `IdempotencyMismatchError`, a broken domain rule | `FAILED_PRECONDITION` |
 | capacity limit | `RESOURCE_EXHAUSTED` |
-| `DependencyUnavailableError` | `UNAVAILABLE` |
+| an expired limit | `DEADLINE_EXCEEDED` |
+| `DependencyUnavailableError` | `UNAVAILABLE`, but only when the caller can safely repeat the call. Clients retry this status. After a write with an unknown result, use `INTERNAL`. |
 | anything else | `INTERNAL`, with fixed text |
 
 If a client needs the failed fields, send the standard [error details](https://grpc.io/docs/guides/error/), not a private format.
@@ -115,7 +116,13 @@ async def intercept_service[Request, Response](
 ) -> grpc.RpcMethodHandler[Request, Response] | None: ...
 ```
 
-Return a handler that aborts with `UNAUTHENTICATED` when the token is invalid. Its kind, unary or streaming, must match the method. Add interceptors for the request ID, the access record and unexpected errors. They do the same work as [the HTTP middleware](http-services.md#middleware). An interceptor does not log a payload or read a request stream, because the servicer then misses the messages.
+Return a handler that aborts with `UNAUTHENTICATED` when the token is invalid. Its kind, unary or streaming, must match the method. Put these interceptors outside it, because FastAPI sees and measures HTTP only:
+
+- `aio_server_interceptor(tracer_provider=...)` of `opentelemetry-instrumentation-grpc` for spans. The package ships no types, so the call needs a narrow suppression.
+- your own interceptor for one histogram, [`rpc.server.call.duration`](https://opentelemetry.io/docs/specs/semconv/rpc/rpc-metrics/) in seconds, with only `rpc.system.name`, `rpc.method` and `rpc.status_code`. Wrap `handler.unary_unary`, and read `context.code()` after the call. The stubs type this handler as synchronous, so annotate it as `Any`.
+- the request ID, the access record and unexpected errors.
+
+They do the same work as [the HTTP middleware](http-services.md#middleware). An interceptor does not log a payload or read a request stream, because the servicer then misses the messages.
 
 ### Server Limits And Deadlines
 
@@ -130,7 +137,7 @@ The mesh or the edge owns TLS. A server that callers reach directly uses server 
 
 ### Health And Shutdown
 
-Register `grpc.health.v1.Health`. Set `NOT_SERVING` at start and when the drain begins, wait for the drain delay, then call `server.stop(grace)` with [the in-flight budget](../../platform/operations.md#deadlines). Kubernetes has a native gRPC probe.
+Register `grpc.health.v1.Health`. Set `SERVING` only while the checks of `Readiness` pass, as `/readyz` does. Set `NOT_SERVING` at start, in an outage and when the drain begins. Then wait for the drain delay, then call `server.stop(grace)` with [the in-flight budget](../../platform/operations.md#deadlines). Kubernetes has a native gRPC probe.
 
 Enable reflection only on a listener that untrusted callers cannot reach.
 
@@ -150,6 +157,6 @@ uv run pytest tests/unit/api/grpc
 make verify
 ```
 
-Start the real server on `127.0.0.1:0` and call it through a channel. Test success, not found, another tenant, no token, a missing role, a deadline and cancellation. Call the built image once with `grpcurl`.
+Start the real server on `127.0.0.1:0` and call it through a channel. Test success, not found, another tenant, no token, a missing role, an outage, a deadline and cancellation. Call the built image once with `grpcurl`.
 
 Related: [contracts and compatibility](../foundations/contracts-and-compatibility.md), [add gRPC method](../recipes/add-grpc-method.md).

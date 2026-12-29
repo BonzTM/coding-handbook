@@ -4,7 +4,7 @@ Bootstrap for a new Python repository. Every shape starts from the verified refe
 
 ## Decide
 
-- [ ] Run [spec intake](spec-intake.md). Record the shape, the first features, the defaults and the required ADRs.
+- [ ] Run [spec intake](../../platform/process/spec-intake.md). Record the shape, the first features, the defaults and the required ADRs.
 - [ ] Choose the handbook ref. See [Point A Project At This Handbook](../../platform/README.md#point-a-project-at-this-handbook).
 - [ ] If this is the second service of a product, follow [the suite layout](../../platform/suite.md).
 

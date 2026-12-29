@@ -29,7 +29,7 @@ _MAX_DOCUMENT_BYTES = 256 * 1024
 
 
 class _Discovery(BaseModel):
-    model_config = ConfigDict(extra="ignore", strict=True)
+    model_config = ConfigDict(extra="ignore", strict=True, hide_input_in_errors=True)
 
     issuer: str
     jwks_uri: str
@@ -38,7 +38,7 @@ class _Discovery(BaseModel):
 class _Claims(BaseModel):
     """The claims that this service uses. Tokens may carry more."""
 
-    model_config = ConfigDict(extra="ignore", strict=True)
+    model_config = ConfigDict(extra="ignore", strict=True, hide_input_in_errors=True)
 
     sub: str = Field(min_length=1)
     tenant_id: str = Field(min_length=1)

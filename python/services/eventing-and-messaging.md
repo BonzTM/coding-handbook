@@ -25,17 +25,20 @@ Broker types never enter `core`. Choose the client library in an ADR.
 | Record | Contains |
 |---|---|
 | outbox row | the complete serialized event, its subject, creation time and sent time |
-| inbox row | `source`, `id` and receive time |
-| attempt row | `source`, `id` and the count. The attempt writes it in its own short transaction before the work. |
+| inbox row | [the consumer name](../../platform/events.md#consume), `source`, `id` and receive time. The first three are the primary key. |
+| attempt row | the consumer name, `source`, `id` and the count. The attempt writes it in its own short transaction before the work. |
 | dead letter | the original message, its destination, receive time, attempts, class and a safe reason. No stack trace, and no secret. |
 
 Before you enable a dead-letter store, name its owner, its retention time, who may read it, and the redrive command.
 
 ### Publish
 
-1. The repository writes the change and the outbox row in one `transaction()`.
-2. A relay pass claims one bounded batch with `FOR UPDATE SKIP LOCKED`, publishes them and marks them sent.
-3. The relay runs in [the polling worker](../recipes/add-background-worker.md).
+[The contract](../../platform/events.md#publish) owns the order and the end of a refused row.
+
+1. The repository locks the row of the entity, then writes the change and the outbox row in one `transaction()`.
+2. A relay pass takes `pg_try_advisory_xact_lock`, so that one replica publishes at a time. If it gets no lock, the pass ends. It reads one bounded batch in insert order, publishes it and marks the rows as sent.
+3. Publishing inside this transaction is the one exception to the rule in [database](database.md#sessions-and-transactions). Keep the batch and its timeout below `idle_in_transaction_session_timeout`, or PostgreSQL ends the transaction.
+4. The relay runs in [the polling worker](../recipes/add-background-worker.md).
 
 ### Consume
 
@@ -45,7 +48,7 @@ Before you enable a dead-letter store, name its owner, its retention time, who m
 - Settle after the commit. Return a decision from the handler: acknowledge, retry later, or dead-letter.
 - [Count the attempt](../../platform/events.md#retry-and-dead-letters) in PostgreSQL before the work, not with the delivery count of the broker. A crash then counts too. If the count cannot be written, it is an outage.
 - Separate [an outage from a failed message](../../platform/events.md#retry-and-dead-letters). The exception class does not tell, because `DependencyUnavailableError` also covers a deadlock and a statement timeout. After a failed attempt, call `ping()` once. If it fails, take the count back, stop fetching, return the held messages, fail `/readyz`, and call `ping()` again with waits up to 60 seconds, without a limit.
-- At shutdown, stop fetching, finish the current messages inside the budget and settle them. Then cancel the rest and close the broker. When a task is cancelled, do not settle. The broker delivers the message again.
+- At shutdown, stop fetching, finish the current messages inside the budget and settle them. Then cancel the rest and close the broker. When a task is cancelled, do not settle, and take the count back before the pool closes. [A shutdown is not an attempt](../../platform/events.md#retry-and-dead-letters). The broker delivers the message again.
 
 ### Order
 
@@ -57,13 +60,13 @@ An operator starts a replay. It has a filter, a rate limit, a dry run, a stop sw
 
 ### Telemetry
 
-Log connect, receive, retry, dead-letter and stop events. Give publish, process and settle their own spans. Record received, succeeded, retried and dead-lettered messages, the handling time, the age of the oldest message and the age of the oldest outbox row. Mark replayed messages, so that they do not look like a delay. The message ID goes into logs, not into metric attributes.
+Log connect, receive, retry, dead-letter and stop events. Give publish, process and settle their own spans. Record received, succeeded, retried and dead-lettered messages, duplicates, failed acknowledgements, the handling time, the age of the oldest message and the age of the oldest outbox row. Mark replayed messages, so that they do not look like a delay. The message ID goes into logs, not into metric attributes.
 
 ## Common Mistakes And Forbidden Patterns
 
 - A publish after the commit without an outbox row. A crash between them loses the event.
 - A strict model for a consumed event.
-- A set in memory as the inbox.
+- A set in memory as the inbox, or an inbox key without the consumer name.
 - A task for each message without a limit.
 - A dead letter, or a counted attempt, while the database is down.
 - `asyncio.sleep()` as the retry delay. It holds the message and its slot.

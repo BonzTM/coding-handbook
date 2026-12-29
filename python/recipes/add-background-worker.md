@@ -15,10 +15,10 @@ This handbook has no broker consumer to copy. For messages, read [eventing and m
 
 1. Write the pass. It does one batch or claims one item, commits, and returns `True` if more work is waiting.
 2. Make a repeated pass safe. A crash can happen after the commit.
-3. Claim rows with `FOR UPDATE SKIP LOCKED`, because every replica runs the loop.
+3. Every replica runs the loop. For independent items, claim rows with `FOR UPDATE SKIP LOCKED`. If the order matters or only one replica may work, take `pg_try_advisory_xact_lock` at the start of the pass, and end the pass without it.
 4. Count an attempt with the item, in a short transaction before the work. After [five attempts](../../platform/events.md#retry-and-dead-letters), store the item as failed. Otherwise one bad item blocks every later one.
 5. If the work fails, call `ping()` once. If it fails too, take the count back and raise. Otherwise an outage turns every item into a failed one.
-6. Give the pass a timeout that is shorter than [the in-flight budget](../../platform/operations.md#deadlines).
+6. Give the pass a timeout that is shorter than [the in-flight budget](../../platform/operations.md#deadlines). At shutdown, `_worker_budget()` gives a pass the drain delay plus that budget, counted from the signal.
 7. Give `PollingWorker` the check of the dependency that every pass needs. The loop uses it to report an outage as `outage` and a defect as `failure` with a stack trace.
 8. Add the worker to the `workers` list. The lifespan starts each one with `supervise()` and stops all of them with `finish_within()`.
 

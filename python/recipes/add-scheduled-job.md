@@ -7,7 +7,8 @@ Use this for work that runs at an interval or at a calendar time.
 | Need | Use |
 |---|---|
 | a fixed interval, safe on every replica | [a polling worker](add-background-worker.md) |
-| a calendar time, or exactly one run | a Kubernetes `CronJob` that runs a command of the same image |
+| a fixed interval, on one replica at a time | a polling worker that takes `pg_try_advisory_xact_lock` at the start of the pass, and ends the pass without it |
+| a calendar time | a Kubernetes `CronJob` that runs a command of the same image. It [can start twice or not at all](https://kubernetes.io/docs/concepts/workloads/controllers/cron-jobs/), so the run stays idempotent. |
 
 ## Files To Touch
 

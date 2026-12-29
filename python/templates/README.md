@@ -19,13 +19,13 @@ Follow [the new-project checklist](../checklists/new-project.md) for the command
 | [k8s-migrate-job.yaml](k8s-migrate-job.yaml) | `k8s/migrate-job.yaml` | with a database | [deployment](../operations/deployment.md) |
 | [project-readme.md](project-readme.md) | `README.md` | all | [Python handbook](../README.md) |
 | [project-agents.md](project-agents.md) | `AGENTS.md` | all | [agent contract](../AGENTS.md) |
-| [project-contributing.md](project-contributing.md) | `CONTRIBUTING.md` | all | [git workflow](../foundations/git-workflow.md) |
-| [codeowners.md](codeowners.md) | `.github/CODEOWNERS` | all | [git workflow](../foundations/git-workflow.md) |
+| [project-contributing.md](project-contributing.md) | `CONTRIBUTING.md` | all | [git workflow](../../platform/process/git-workflow.md) |
+| [codeowners.md](codeowners.md) | `.github/CODEOWNERS` | all | [git workflow](../../platform/process/git-workflow.md) |
 | [pull_request_template.md](pull_request_template.md) | `.github/pull_request_template.md` | all | [PR review](../checklists/pr-review.md) |
 | [security-policy.md](security-policy.md) | `.github/SECURITY.md` | all | [security](../operations/security.md) |
-| [adr-template.md](adr-template.md) | `decisions/NNNN-<slug>.md` | all | [ADRs](../decisions/architecture-decision-records.md) |
+| [adr-template.md](adr-template.md) | `decisions/NNNN-<slug>.md` | all | [ADRs](../../platform/process/decision-records.md) |
 | [changelog.md](changelog.md) | `CHANGELOG.md` | all | [CI and release](../operations/ci-and-release.md) |
-| [runbook.md](runbook.md) | `docs/runbook.md` | service, worker | [operability](../operations/operability.md) |
+| [runbook.md](runbook.md) | `docs/runbook.md` | service, worker | [operability](../../platform/process/operability.md) |
 
 ## Version Homes
 

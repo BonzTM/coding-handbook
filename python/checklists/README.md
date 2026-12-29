@@ -6,16 +6,16 @@ For change obligations, use the Change Routing table in [../AGENTS.md](../AGENTS
 
 ## Lifecycle
 
-- [spec-intake.md](spec-intake.md) - resolves the WHAT decisions before code: shape, identity, tenancy, data, integrations, runtime, compliance, and SLOs.
+- [spec-intake.md](../../platform/process/spec-intake.md) - resolves the WHAT decisions before code: shape, identity, tenancy, data, integrations, runtime, compliance, and SLOs.
 - [new-project.md](new-project.md) - starts a service, worker, CLI or library that passes its gate before any code changes.
 - [pr-review.md](pr-review.md) - reviews behavior, boundaries, typing, async ownership, and operational safety before merge.
 - [release.md](release.md) - cuts a versioned package or container release with verified artifacts.
-- [handoff.md](handoff.md) - transfers access, operations, decisions, and proof to a new owner.
+- [handoff.md](../../platform/process/handoff.md) - transfers access, operations, decisions, and proof to a new owner.
 
 ## Operations
 
-- [incident-response.md](incident-response.md) - works an active incident from acknowledgement through postmortem.
-- [rollout-and-slo-readiness.md](rollout-and-slo-readiness.md) - proves an artifact is safe to place in front of traffic.
+- [incident-response.md](../../platform/process/incident-response.md) - works an active incident from acknowledgement through postmortem.
+- [rollout-readiness.md](../../platform/process/rollout-readiness.md) - proves an artifact is safe to place in front of traffic.
 - [dependency-upgrade.md](dependency-upgrade.md) - upgrades Python, packages, and tools with an understood lock diff.
 
 ## Quality And Security
