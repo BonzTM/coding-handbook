@@ -15,11 +15,12 @@ Use this for a `POST` that creates something or starts work. The [HTTP contract]
 2. Hash the parsed body. Two requests with the same key and different hashes are a conflict.
 3. Begin a transaction. Take the advisory lock on tenant, subject, operation and key.
 4. If the lock is taken, answer 409 with `Retry-After`.
-5. Read the stored record. If it exists and is not expired, return its status and body with `Idempotency-Replayed: true`.
+5. Read the stored record. If it exists and is not expired, send its status and its text as they are, with `Idempotency-Replayed: true`. Do not parse the text with the current schema. A new required property would break the replay of an older record.
 6. Do the write. Build the response from the result. Store the status and body in the same transaction.
 7. Check the caller's signal, then commit.
 8. Write the audit event only for a new result, not for a replay.
 9. Delete expired records in batches with a background task.
+10. Count each outcome: `new`, `replayed`, `in_progress` or `key_reused`. A replay has the status 201, so the HTTP metric cannot show a client that retries without end. See [instruments.ts](../reference/exampleservice/src/telemetry/instruments.ts).
 
 ```bash
 npm test -- src/api
@@ -38,5 +39,5 @@ npm run verify
 ## Proof
 
 - PostgreSQL tests cover the first request, a replay, a concurrent duplicate, a reused key, a failed write, a cancelled request and an expired record.
-- An HTTP test replays after an update and after a delete.
+- An HTTP test replays after an update and after a delete, and replays a record that the current schema would refuse.
 - `npm run verify` is green.

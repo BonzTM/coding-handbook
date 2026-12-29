@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import rateLimit from "@fastify/rate-limit";
-import type { FastifyRequest } from "fastify";
+import type { FastifyReply, FastifyRequest } from "fastify";
 import type {
   FastifyPluginAsyncZod,
   FastifyPluginCallbackZod,
@@ -8,10 +8,12 @@ import type {
 import { z } from "zod";
 import { decodeCursor, encodeCursor } from "../core/cursor.js";
 import { AppError } from "../core/errors.js";
+import type { StoredResponse } from "../core/widget-repository.js";
 import type { WidgetService } from "../core/widget-service.js";
 import { parseWidgetId } from "../core/widget-id.js";
 import type { Authenticator } from "../lib/auth/token-authenticator.js";
 import type { AuditEvent, AuditSink } from "../telemetry/audit.js";
+import type { Instruments } from "../telemetry/instruments.js";
 import {
   createWidgetBodySchema,
   createWidgetHeadersSchema,
@@ -22,16 +24,13 @@ import {
   widgetPageResponseSchema,
   widgetResponseSchema,
 } from "./schemas.js";
-import {
-  createdResponse,
-  decodeStoredWidget,
-  encodeWidget,
-} from "./serialization.js";
+import { createdResponse, encodeWidget } from "./serialization.js";
 
 export type WidgetRoutesOptions = Readonly<{
   widgets: WidgetService;
   authenticator: Authenticator;
   audit: AuditSink;
+  instruments: Instruments;
   rateLimitPerMinute: number;
   /** Aborts when the shutdown budget for running requests ends. */
   cancelSignal: AbortSignal;
@@ -78,11 +77,8 @@ const createRoute: WidgetPlugin = (app, options, done) => {
         idempotencyKey: request.headers["idempotency-key"],
         fingerprint: fingerprint(request.body),
       };
-      const result = await audited(
-        options,
-        request,
-        "widget.create",
-        async () => {
+      const result = await options.instruments.idempotentWrite(() =>
+        audited(options, request, "widget.create", async () => {
           const value = await options.widgets.create(
             request.principal,
             command,
@@ -90,16 +86,24 @@ const createRoute: WidgetPlugin = (app, options, done) => {
             operation(request, options),
           );
           return { value, changed: value.created?.id };
-        },
+        }),
       );
       if (result.created === undefined) {
         void reply.header("idempotency-replayed", "true");
       }
-      return reply.code(201).send(decodeStoredWidget(result.response));
+      return sendStored(reply, result.response);
     },
   );
   done();
 };
+
+/**
+ * Sends the stored text without a parse. The current schema can require a
+ * property that an older record does not have.
+ */
+function sendStored(reply: FastifyReply, { status, body }: StoredResponse) {
+  return reply.code(status).type("application/json; charset=utf-8").send(body);
+}
 
 const readRoutes: WidgetPlugin = (app, options, done) => {
   app.get(

@@ -184,6 +184,39 @@ describe("widget API", () => {
     ]);
   });
 
+  it("replays a record that the current schema would refuse", async () => {
+    const { create, repository } = await setUp();
+    const body = '{"id":"old","name":"Meter"}';
+    vi.spyOn(repository, "create").mockResolvedValueOnce({
+      created: undefined,
+      response: { status: 201, body },
+    });
+    const response = await create("key-1");
+
+    expect(response.statusCode).toBe(201);
+    expect(response.body).toBe(body);
+    expect(response.headers).toMatchObject({
+      "content-type": "application/json; charset=utf-8",
+      "idempotency-replayed": "true",
+    });
+  });
+
+  it("never returns more than 100 items", async () => {
+    const { app, create } = await setUp();
+    for (let index = 0; index <= 100; index += 1) {
+      await create(`key-${String(index)}`, { name: `W${String(index)}` });
+    }
+    const response = await app.inject({
+      method: "GET",
+      url: "/widgets?pageSize=5000",
+      headers: writer,
+    });
+    const page = response.json<{ items: unknown[]; nextCursor: unknown }>();
+
+    expect(page.items).toHaveLength(100);
+    expect(page.nextCursor).toEqual(expect.any(String));
+  });
+
   it("audits a write whose result was lost as unknown", async () => {
     const { app, create, audit, repository } = await setUp();
     const { id } = (await create("key-1")).json<{ id: string }>();

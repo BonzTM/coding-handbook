@@ -10,6 +10,7 @@ import { WidgetService } from "../core/widget-service.js";
 import type { Authenticator } from "../lib/auth/token-authenticator.js";
 import { Readiness } from "../lib/lifecycle/readiness.js";
 import type { AuditEvent } from "../telemetry/audit.js";
+import { Instruments } from "../telemetry/instruments.js";
 import { createLogger } from "../telemetry/logger.js";
 import { FakeClock } from "./fake-clock.js";
 import { InMemoryWidgetRepository } from "./in-memory-widget-repository.js";
@@ -81,6 +82,7 @@ export async function buildTestApp(
       createId: () => parseWidgetId(randomUUIDv7()),
     }),
     authenticator: fakeAuthenticator,
+    instruments: new Instruments(),
     audit: { emit: (event) => audit.push(event) },
     readiness,
     cancelSignal: requests.signal,

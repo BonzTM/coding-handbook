@@ -21,6 +21,7 @@ import { repeat } from "./lib/lifecycle/repeat.js";
 import { shutDown } from "./lib/lifecycle/shutdown.js";
 import { settlesWithin } from "./lib/lifecycle/timing.js";
 import { LogAuditSink } from "./telemetry/audit.js";
+import { Instruments } from "./telemetry/instruments.js";
 import { errorFields, type LogIdentity } from "./telemetry/logger.js";
 import type { Telemetry } from "./telemetry/sdk.js";
 
@@ -84,6 +85,7 @@ export async function buildApplication(
       createId: () => parseWidgetId(randomUUIDv7()),
     }),
     audit: new LogAuditSink(options.identity),
+    instruments: new Instruments(),
     cancelSignal: requests.signal,
     requestTimeoutMs: config.http.requestTimeoutMs,
     concurrency: config.http.concurrency,
@@ -190,8 +192,14 @@ function purgeExpiredRecords(
   background: Background,
 ): Promise<void> {
   return repeat(
-    async () => {
-      await repository.purgeExpiredRecords(clock.now(), PURGE_BATCH);
+    async (signal) => {
+      let deleted = PURGE_BATCH;
+      while (deleted === PURGE_BATCH && !signal.aborted) {
+        deleted = await repository.purgeExpiredRecords(
+          clock.now(),
+          PURGE_BATCH,
+        );
+      }
     },
     {
       intervalMs: PURGE_INTERVAL_MS,
