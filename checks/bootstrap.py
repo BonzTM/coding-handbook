@@ -67,7 +67,7 @@ def check_templates(domain: Path, language: Language) -> None:
         if source := install(templates, project, language, source=True):
             label = f"{domain.name} source templates"
             build = tuple(c.replace("{sources}", " ".join(source)) for c in language.compile)
-            errors.append(attempt(project, (*language.relock, *build), label))
+            errors.append(attempt(project, build, label))
         if not tools or not source:
             errors.append(f"{domain.name}: the Template Index lists no tool or source template")
     if failures := [error for error in errors if error]:
