@@ -1,12 +1,20 @@
 """Exercise both sides of the handbook's verification rules."""
 
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
-from checks.handbook import check_links, check_routes, projects, same_file, verify_makefile
+from checks.handbook import (
+    check_links,
+    check_routes,
+    projects,
+    same_file,
+    verify_makefile,
+    verify_rust,
+)
 
 
 class DocumentationTests(unittest.TestCase):
@@ -80,3 +88,56 @@ class FormatterTests(unittest.TestCase):
                             timeout=10,
                         )
                         self.assertEqual(result.returncode == 0, case == "clean", result.stderr)
+
+
+class RustContractTests(unittest.TestCase):
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        root = Path(scratch.name)
+        handbook = Path(__file__).resolve().parents[1] / "rust"
+        self.templates, self.package = root / "templates", root / "exampleservice"
+        shutil.copytree(handbook / "templates", self.templates)
+        ignored = shutil.ignore_patterns("target", ".tools", "src", "tests")
+        shutil.copytree(handbook / "reference/exampleservice", self.package, ignore=ignored)
+
+    def replace(self, name: str, old: str, new: str) -> None:
+        file = self.package / name
+        text = file.read_text()
+        self.assertIn(old, text)
+        file.write_text(text.replace(old, new, 1))
+
+    def test_accepts_the_committed_package(self) -> None:
+        verify_makefile(self.package, "rust")
+        verify_rust(self.templates, self.package)
+
+    def test_rejects_policy_that_differs_from_the_template(self) -> None:
+        for name, old, new in [
+            ("Cargo.toml", 'unsafe_code = "forbid"', 'unsafe_code = "warn"'),
+            ("clippy.toml", "too-many-lines-threshold = 60", "too-many-lines-threshold = 600"),
+            ("rust-toolchain.toml", 'channel = "', 'channel = "1.0.0" # "'),
+            ("crates/core/clippy.toml", "jiff::Timestamp::now", "jiff::Timestamp::then"),
+            ("crates/core/Cargo.toml", "[lints]\nworkspace = true", "[lints]\nworkspace = false"),
+            ("Dockerfile", "FROM rust:", "FROM rust:0"),
+        ]:
+            with self.subTest(name=name):
+                original = (self.package / name).read_text()
+                self.replace(name, old, new)
+                with self.assertRaises(ValueError):
+                    verify_rust(self.templates, self.package)
+                (self.package / name).write_text(original)
+
+    def test_rejects_a_gate_that_skips_a_stage_or_allows_warnings(self) -> None:
+        for old, new in [
+            (
+                "verify: lock-check fmt-check lint test doc deny",
+                "verify: lock-check fmt-check test doc deny",
+            ),
+            ("CARGO_BUILD_WARNINGS := deny", "CARGO_BUILD_WARNINGS := warn"),
+        ]:
+            with self.subTest(change=new):
+                original = (self.package / "Makefile").read_text()
+                self.replace("Makefile", old, new)
+                with self.assertRaises(ValueError):
+                    verify_makefile(self.package, "rust")
+                (self.package / "Makefile").write_text(original)

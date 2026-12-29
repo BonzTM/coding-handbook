@@ -1,0 +1,61 @@
+[package]
+name = "examplecli"
+description = "Checks and lists widget records stored as JSON lines"
+version = "0.1.0"
+edition = "2024"
+# Oldest supported toolchain. `make msrv` proves it.
+rust-version = "1.89"
+license = "MIT"
+repository = "https://github.com/org/repo"
+keywords = ["cli", "jsonl", "widgets"]
+categories = ["command-line-utilities"]
+# Remove this line to release the crate.
+publish = false
+
+[dependencies]
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+
+[dev-dependencies]
+proptest = "1.12.0"
+tempfile = "3.27.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+redundant_lifetimes = "warn"
+trivial_numeric_casts = "warn"
+unreachable_pub = "warn"
+unused_lifetimes = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+# In-memory implementations of async traits have nothing to await.
+unused_async_trait_impl = "allow"
+# Failure must be explicit.
+expect_used = "warn"
+indexing_slicing = "warn"
+let_underscore_must_use = "warn"
+map_err_ignore = "warn"
+panic = "warn"
+string_slice = "warn"
+todo = "warn"
+unimplemented = "warn"
+unwrap_used = "warn"
+# Output goes through one writer that reports failures.
+dbg_macro = "warn"
+print_stderr = "warn"
+print_stdout = "warn"
+# Suppressions are narrow, justified, and removed when stale.
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+
+# Set CARGO_PROFILE_RELEASE_TRIM_PATHS=object in a release job. The key is not
+# in this file because Cargo versions before 1.101 reject it.
+[profile.release]
+lto = "thin"
+strip = "debuginfo"

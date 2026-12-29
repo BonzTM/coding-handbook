@@ -1,0 +1,43 @@
+# Local stack: the service and its database. Destination: docker-compose.yml
+#
+# Start: docker compose up --build
+# Stop and delete the data: docker compose down --volumes
+# Production settings are in k8s-deployment.yaml.
+
+services:
+  postgres:
+    image: postgres:19-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: app
+    ports:
+      # Loopback only. The credentials are public.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      # Images from version 18 on keep data in a subfolder of this path.
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d app"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  service:
+    build:
+      context: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      STORAGE: postgres
+      DATABASE_URL: postgres://app:app@postgres:5432/app?sslmode=disable
+      DB_MIGRATE_ON_STARTUP: "true"
+      # Accepts every request. Never use this value outside a local stack.
+      AUTH_MODE: local-dev
+      LOG_FORMAT: text
+    ports:
+      - "127.0.0.1:8080:8080"
+
+volumes:
+  pgdata:

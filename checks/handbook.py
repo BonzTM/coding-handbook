@@ -13,6 +13,7 @@ GATES = {
     "python": "make verify",
     "csharp": "pwsh ./verify.ps1",
     "typescript": "npm run verify",
+    "rust": "make verify",
 }
 
 
@@ -111,6 +112,7 @@ def verify_makefile(source: Path, language: str) -> None:
     required = {
         "python": "lock-check sync format-check lint imports types test audit",
         "golang": "tidy-check fmt-check lint vet test race vuln build",
+        "rust": "lock-check fmt-check lint test doc deny build",
     }[language].split()
     if [stage for stage in stages if stage in required] != required:
         raise ValueError(f"{source} missing or reordered verify stages")
@@ -118,6 +120,8 @@ def verify_makefile(source: Path, language: str) -> None:
         tool = tomllib.loads((source / "pyproject.toml").read_text())["tool"]
         if not tool["importlinter"]["contracts"] or "\tuv run lint-imports" not in makefile:
             raise ValueError(f"{source} missing import contracts")
+    if language == "rust" and "\nexport CARGO_BUILD_WARNINGS := deny\n" not in makefile:
+        raise ValueError(f"{source} does not deny warnings")
 
 
 def verify_typescript(templates: Path, folder: Path) -> None:
@@ -141,14 +145,39 @@ def verify_typescript(templates: Path, folder: Path) -> None:
     same_file(folder, templates, ".nvmrc")
 
 
+def lint_table(manifest: Path) -> dict[str, object]:
+    settings = tomllib.loads(manifest.read_text())
+    table: dict[str, object] = settings.get("workspace", settings)["lints"]
+    return table
+
+
+def verify_rust(templates: Path, folder: Path) -> None:
+    for name in ("clippy.toml", "rust-toolchain.toml"):
+        same_file(folder, templates, name)
+    if lint_table(folder / "Cargo.toml") != lint_table(templates / "Cargo.toml.txt"):
+        raise ValueError(f"{folder} lints differ from the template")
+    policy = tomllib.loads((templates / "core-clippy.toml").read_text())
+    for core in folder.glob("crates/core"):
+        if tomllib.loads((core / "clippy.toml").read_text()) != policy:
+            raise ValueError(f"{core} clippy policy differs from the template")
+        if not tomllib.loads((core / "Cargo.toml").read_text())["lints"]["workspace"]:
+            raise ValueError(f"{core} does not inherit the workspace lints")
+    channel = tomllib.loads((templates / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
+    for image in (templates / "Dockerfile", folder / "Dockerfile"):
+        if image.is_file() and f"FROM rust:{channel}-" not in image.read_text():
+            raise ValueError(f"{image} does not build with Rust {channel}")
+
+
 def verify_project(domain: Path, folder: Path) -> None:
     name = domain.name
     templates = domain / "templates"
-    if name in ("golang", "python"):
+    if name in ("golang", "python", "rust"):
         for source in (templates, folder):
             verify_makefile(source, name)
     if name == "typescript":
         verify_typescript(templates, folder)
+    if name == "rust":
+        verify_rust(templates, folder)
     if name == "csharp":
         same_file(folder, templates, "verify.ps1")
         if list(folder.glob("src/*/*.Api.csproj")):

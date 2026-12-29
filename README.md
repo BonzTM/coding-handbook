@@ -4,9 +4,9 @@ This repository is a centralized engineering handbook for language- and stack-sp
 
 ## Start Here
 
-- Humans: start with the README of the handbook matching your language or domain — `golang/README.md`, `csharp/README.md`, `python/README.md`, `typescript/README.md`, `game-design/README.md`, or `godot/README.md`
+- Humans: start with the README of the handbook matching your language or domain — `golang/README.md`, `csharp/README.md`, `python/README.md`, `typescript/README.md`, `rust/README.md`, `game-design/README.md`, or `godot/README.md`
 - Agents: start with `AGENTS.md`
-- Maintainers routing changes inside a handbook: use the Change Routing table in that handbook's `AGENTS.md` (`golang/AGENTS.md`, `csharp/AGENTS.md`, `python/AGENTS.md`, `typescript/AGENTS.md`, `game-design/AGENTS.md`, `godot/AGENTS.md`)
+- Maintainers routing changes inside a handbook: use the Change Routing table in that handbook's `AGENTS.md` (`golang/AGENTS.md`, `csharp/AGENTS.md`, `python/AGENTS.md`, `typescript/AGENTS.md`, `rust/AGENTS.md`, `game-design/AGENTS.md`, `godot/AGENTS.md`)
 
 ## Current Handbooks
 
@@ -14,6 +14,7 @@ This repository is a centralized engineering handbook for language- and stack-sp
 - `csharp/` - production-oriented guidance for new C#/.NET services, workers, CLIs, and libraries, developed and verified across Windows, Linux, and macOS
 - `python/` - production-oriented guidance for Python 3.11+ services, workers, CLIs, and libraries
 - `typescript/` - production-oriented guidance for new Node.js services, workers, CLIs, libraries, and React applications
+- `rust/` - production-oriented guidance for new Rust services, workers, CLIs, and libraries, with compiler-enforced boundaries and compile-time checked SQL
 - `game-design/` - engine-agnostic design guidance for new game projects: design pillars, core loops, one-page system docs, and playtest-proven design decisions
 - `godot/` - production-oriented guidance for new Godot 4.x games and interactive tools, covering scene architecture, typed GDScript, data handling, and headless verification
 
@@ -31,6 +32,7 @@ Run `./verify all` for the full reference suite, or select one row below. These 
 | `./verify python` | uv matching [the service pin](python/reference/exampleservice/pyproject.toml) | Import Linter must reject a Core import of the database adapter |
 | `./verify csharp` | .NET 10 SDK and PowerShell 7 | The API must compile without Infrastructure and reject an endpoint using its concrete type |
 | `./verify typescript` | Node from [.nvmrc](typescript/templates/.nvmrc) and npm | A valid inward import passes. Nested, aliased, dynamic, cyclic and ambient process examples must fail |
+| `./verify rust` | rustup and a C compiler; `rust-toolchain.toml` in each package selects the version | Undeclared adapter imports, clock reads in the core crate, unused dependencies and a declared adapter dependency must each fail |
 
 [CI](.github/workflows/verify.yml) runs the fast gate and each language independently. These checks cover the default package gates. Database integration, platform exports, playtests and manual reviews retain their separate evidence requirements.
 

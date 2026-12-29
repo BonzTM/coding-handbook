@@ -2,6 +2,9 @@ excalidraw.log
 .acm/
 node_modules/
 
+# Tools that rust/templates/Makefile installs
+.tools/
+
 __pycache__/
 .mypy_cache/
 .ruff_cache/

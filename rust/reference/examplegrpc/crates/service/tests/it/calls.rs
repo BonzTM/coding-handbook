@@ -1,0 +1,225 @@
+//! Widget methods, status mapping, deadlines, and draining.
+
+use std::{sync::Arc, time::Duration};
+
+use examplegrpc_api::widget_v1::{GetWidgetRequest, ListWidgetsRequest};
+use examplegrpc_core::MemoryStore;
+use tokio::{sync::Notify, time::timeout};
+use tonic::{Code, Request, transport::Endpoint};
+use tonic_health::pb::{HealthCheckRequest, health_client::HealthClient};
+use tonic_types::StatusExt;
+
+use crate::support::{FaultyStore, create, start, start_local};
+
+const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+const PATIENCE: Duration = Duration::from_secs(10);
+
+fn get(id: &str) -> GetWidgetRequest {
+    GetWidgetRequest { id: id.to_owned() }
+}
+
+#[tokio::test]
+async fn created_widget_can_be_read_back() {
+    let mut client = start_local(MemoryStore::default(), &[])
+        .await
+        .client()
+        .await;
+    let created = client.create_widget(create("w1", "One")).await.unwrap();
+    assert!(created.metadata().contains_key("x-request-id"));
+
+    let widget = created.into_inner().widget.unwrap();
+    assert_eq!(widget.created_at.unwrap().seconds, 1_767_323_045);
+    let fetched = client.get_widget(get("w1")).await.unwrap().into_inner();
+    assert_eq!(fetched.widget.unwrap(), widget);
+}
+
+#[tokio::test]
+async fn domain_failures_map_to_status_codes() {
+    let mut client = start_local(MemoryStore::default(), &[])
+        .await
+        .client()
+        .await;
+    client.create_widget(create("w1", "One")).await.unwrap();
+
+    let duplicate = client.create_widget(create("w1", "One")).await.unwrap_err();
+    assert_eq!(duplicate.code(), Code::AlreadyExists);
+    let missing = client.get_widget(get("w2")).await.unwrap_err();
+    assert_eq!(missing.code(), Code::NotFound);
+}
+
+#[tokio::test]
+async fn validation_failures_carry_one_violation_per_field() {
+    let mut client = start_local(MemoryStore::default(), &[])
+        .await
+        .client()
+        .await;
+    let status = client
+        .create_widget(create("bad id", ""))
+        .await
+        .unwrap_err();
+    assert_eq!(status.code(), Code::InvalidArgument);
+
+    let details = status.get_error_details();
+    let violations = &details.bad_request().unwrap().field_violations;
+    let fields: Vec<_> = violations
+        .iter()
+        .map(|violation| violation.field.as_str())
+        .collect();
+    assert_eq!(fields, ["id", "name"]);
+
+    let bad_token = ListWidgetsRequest {
+        page_size: 1,
+        page_token: "!".to_owned(),
+    };
+    let status = client.list_widgets(bad_token).await.unwrap_err();
+    let details = status.get_error_details();
+    let violations = &details.bad_request().unwrap().field_violations;
+    assert_eq!(violations.first().unwrap().field, "page_token");
+}
+
+#[tokio::test]
+async fn pages_continue_from_the_token() {
+    let mut client = start_local(MemoryStore::default(), &[])
+        .await
+        .client()
+        .await;
+    for id in ["a", "b", "c"] {
+        client.create_widget(create(id, "n")).await.unwrap();
+    }
+    let mut seen = Vec::new();
+    let mut page_token = String::new();
+    loop {
+        let request = ListWidgetsRequest {
+            page_size: 2,
+            page_token,
+        };
+        let page = client.list_widgets(request).await.unwrap().into_inner();
+        seen.extend(page.widgets.into_iter().map(|widget| widget.id));
+        page_token = page.next_page_token;
+        if page_token.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(seen, ["a", "b", "c"]);
+}
+
+#[tokio::test]
+async fn token_mode_rejects_missing_and_wrong_tokens() {
+    let auth = format!("--auth-token={TOKEN}");
+    let flags = ["--tls-mode=plaintext", &auth];
+    let server = start(MemoryStore::default(), &flags).await.unwrap();
+    let mut client = server.client().await;
+    let valid = format!("Bearer {TOKEN}");
+    for (token, expected) in [
+        (None, Code::Unauthenticated),
+        (Some("Bearer "), Code::Unauthenticated),
+        (Some("Bearer wrong"), Code::Unauthenticated),
+        (Some(valid.as_str()), Code::NotFound),
+    ] {
+        let mut request = Request::new(get("w1"));
+        if let Some(token) = token {
+            request
+                .metadata_mut()
+                .insert("authorization", token.parse().unwrap());
+        }
+        let status = client.get_widget(request).await.unwrap_err();
+        assert_eq!(status.code(), expected, "{token:?}");
+    }
+}
+
+#[tokio::test]
+async fn server_faults_stay_opaque() {
+    for (store, code) in [
+        (FaultyStore::Unavailable, Code::Unavailable),
+        (FaultyStore::Panics, Code::Internal),
+    ] {
+        let mut client = start_local(store.clone(), &[]).await.client().await;
+        let status = client.get_widget(get("w1")).await.unwrap_err();
+        assert_eq!(status.code(), code, "{store:?}");
+        assert!(!status.message().contains("hunter2"));
+    }
+}
+
+#[tokio::test]
+async fn calls_that_time_out_are_still_counted() {
+    let server = start_local(FaultyStore::Hangs, &["--grpc-call-timeout=50ms"]).await;
+    let status = server
+        .client()
+        .await
+        .get_widget(get("w1"))
+        .await
+        .unwrap_err();
+    // tonic reports its own timeout as CANCELLED, not DEADLINE_EXCEEDED.
+    assert_eq!(status.code(), Code::Cancelled);
+
+    let labels = r#"{method="widget.v1.WidgetService/GetWidget",code="Cancelled"}"#;
+    let count = format!("rpc_server_call_duration_seconds_count{labels} 1");
+    let metrics = server.metrics.encode().unwrap();
+    assert!(metrics.contains(&count), "{metrics}");
+}
+
+#[tokio::test]
+async fn stopping_waits_for_running_calls() {
+    let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let store = FaultyStore::Held(Arc::clone(&started), Arc::clone(&release));
+    let server = start_local(store, &[]).await;
+    let mut client = server.client().await;
+    let call = tokio::spawn(async move { client.get_widget(get("w1")).await });
+    timeout(PATIENCE, started.notified()).await.unwrap();
+
+    server.stop.cancel();
+    tokio::task::yield_now().await;
+    assert!(!server.serving.is_finished());
+    release.notify_one();
+    // The call got its answer instead of losing its connection.
+    let status = call.await.unwrap().unwrap_err();
+    assert_eq!(status.code(), Code::Unavailable);
+    assert_eq!(status.message(), "try again later");
+    timeout(PATIENCE, server.serving)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn stopping_ends_open_health_watches() {
+    let server = start_local(MemoryStore::default(), &[]).await;
+    let endpoint = Endpoint::from_shared(format!("http://{}", server.addr)).unwrap();
+    let mut health = HealthClient::new(endpoint.connect().await.unwrap());
+    let request = HealthCheckRequest {
+        service: "widget.v1.WidgetService".to_owned(),
+    };
+    let mut updates = health.watch(request).await.unwrap().into_inner();
+    let serving = updates.message().await.unwrap().unwrap();
+    assert_eq!(serving.status, 1);
+
+    server.stop.cancel();
+    timeout(PATIENCE, server.serving)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn undeclared_methods_share_one_label() {
+    let auth = format!("--auth-token={TOKEN}");
+    let flags = ["--tls-mode=plaintext", &auth];
+    let server = start(MemoryStore::default(), &flags).await.unwrap();
+    let endpoint = Endpoint::from_shared(format!("http://{}", server.addr)).unwrap();
+    let mut client = tonic::client::Grpc::new(endpoint.connect().await.unwrap());
+    // The authentication interceptor answers these before routing fails.
+    for path in [
+        "/widget.v1.WidgetService/Junk1",
+        "/widget.v1.WidgetService/Junk2",
+    ] {
+        client.ready().await.unwrap();
+        let codec = tonic_prost::ProstCodec::<GetWidgetRequest, GetWidgetRequest>::default();
+        let call = client.unary(Request::new(get("w1")), path.parse().unwrap(), codec);
+        assert_eq!(call.await.unwrap_err().code(), Code::Unauthenticated);
+    }
+    let metrics = server.metrics.encode().unwrap();
+    assert!(!metrics.contains("Junk"), "{metrics}");
+    assert!(metrics.contains(r#"method="unknown""#), "{metrics}");
+}

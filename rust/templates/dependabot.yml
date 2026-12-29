@@ -1,0 +1,50 @@
+# Dependency updates. Destination: .github/dependabot.yml
+#
+# Every update PR runs the same `make verify` gate as any other change.
+# Contract: rust/operations/ci-and-release.md
+# Reviewing an update: rust/recipes/bump-dependency.md
+
+version: 2
+updates:
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    # Matches global-min-publish-age in .cargo/config.toml. Dependabot ignores
+    # this delay for security updates, but Cargo may still hold one back. See
+    # rust/recipes/bump-dependency.md.
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      cargo-minor-patch:
+        applies-to: version-updates
+        update-types: ["minor", "patch"]
+
+  # Raises the pin in rust-toolchain.toml.
+  - package-ecosystem: "rust-toolchain"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(toolchain)"
+
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    ignore:
+      # Change this image by hand in the toolchain pull request, so that the
+      # container and CI always use the same compiler.
+      - dependency-name: "rust"
+    commit-message:
+      prefix: "chore(docker)"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(ci)"

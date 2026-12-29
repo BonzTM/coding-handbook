@@ -1,0 +1,40 @@
+# Image release. Destination: .github/workflows/release.yml
+#
+# Runs when a version tag is pushed. The registry is a spec-intake decision;
+# ghcr.io is the placeholder. Contract: rust/operations/ci-and-release.md
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Check that the tag matches Cargo.toml
+        run: |
+          manifest="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
+          test "v${manifest}" = "${GITHUB_REF_NAME}"
+      - run: make verify
+      - name: Build and push
+        env:
+          IMAGE: ghcr.io/<org>/<repo>
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "${TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          docker build \
+            --build-arg VERSION="${GITHUB_REF_NAME}" \
+            --build-arg COMMIT="${GITHUB_SHA}" \
+            -t "${IMAGE}:${GITHUB_REF_NAME}" .
+          docker push "${IMAGE}:${GITHUB_REF_NAME}"

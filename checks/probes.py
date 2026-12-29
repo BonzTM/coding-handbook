@@ -114,3 +114,33 @@ def check_python(domain: Path) -> None:
         probe(root, command)
         (root / "exampleservice/core/forbidden.py").write_text("import exampleservice.db\n")
         probe(root, command, "Core does not import adapters BROKEN")
+
+
+def check_rust(domain: Path) -> None:
+    service = domain / "reference/exampleservice"
+    with TemporaryDirectory() as scratch:
+        root = Path(scratch) / "service"
+        shutil.copytree(service, root, ignore=shutil.ignore_patterns("target", ".tools"))
+        core = root / "crates/core"
+        source, manifest = core / "src/clock.rs", core / "Cargo.toml"
+        original = {path: path.read_text() for path in (source, manifest, root / "Cargo.lock")}
+
+        def attempt(path: Path, change: str, failure: str, *command: str) -> None:
+            for file, text in original.items():
+                file.write_text(text)
+            path.write_text(original[path] + change)
+            settings = [f"CARGO_TARGET_DIR={service / 'target'}", "CARGO_BUILD_WARNINGS=deny"]
+            probe(root, ["env", *settings, *command], failure)
+
+        clippy = ("cargo", "clippy", "--offline", "--package", "exampleservice-core")
+        attempt(source, "", "", *clippy)
+        attempt(source, "use axum::Router;\n", "unresolved import `axum`", *clippy)
+        clock = "fn read() -> Timestamp {\n    Timestamp::now()\n}\n"
+        attempt(source, clock, "disallowed method `jiff::Timestamp::now`", *clippy)
+        unused = "\n[target.'cfg(unix)'.dependencies]\nserde.workspace = true\n"
+        attempt(manifest, unused, "unused dependency `serde`", *clippy)
+        adapter = unused.replace("serde", "axum")
+        deny = next((domain / ".tools").glob("cargo-deny-*/bin/cargo-deny"))
+        policy = (str(deny), "--offline", "check", "bans")
+        attempt(manifest, "", "", *policy)
+        attempt(manifest, adapter, "is explicitly banned", *policy)

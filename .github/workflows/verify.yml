@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [golang, python, csharp, typescript]
+        language: [golang, python, csharp, typescript, rust]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -48,4 +48,8 @@ jobs:
         with:
           node-version-file: typescript/templates/.nvmrc
           package-manager-cache: false
+      # rustup is preinstalled. Each package's rust-toolchain.toml selects the version.
+      - run: rustup toolchain install
+        if: matrix.language == 'rust'
+        working-directory: rust/templates
       - run: ./verify ${{ matrix.language }}

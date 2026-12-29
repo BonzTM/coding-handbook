@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO idempotency_keys (tenant_id, key, fingerprint, widget_id, expires_at)\n         VALUES ($1, $2, $3, $4, $5)\n         ON CONFLICT (tenant_id, key) DO UPDATE\n           SET fingerprint = EXCLUDED.fingerprint,\n               widget_id = EXCLUDED.widget_id,\n               expires_at = EXCLUDED.expires_at\n           WHERE idempotency_keys.expires_at <= $6",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Bytea",
+        "Text",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d3c62f66283ff400e13e9a9df442714af89ae98e3a1dcb769f76e46fda1f2e3f"
+}

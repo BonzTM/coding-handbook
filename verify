@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from checks.handbook import GATES, projects, verify_docs
-from checks.probes import check_csharp, check_python, check_typescript
+from checks.probes import check_csharp, check_python, check_rust, check_typescript
 
 
 def run(folder: Path, *args: str) -> None:
@@ -17,6 +17,9 @@ def run(folder: Path, *args: str) -> None:
     env = os.environ.copy()
     if folder.parent.parent.name == "golang":
         env["GOWORK"] = "off"
+    if folder.parent.parent.name == "rust":
+        # Build the pinned tools once for all packages.
+        env["TOOLS_DIR"] = str(folder.parent.parent / ".tools")
     # Commands come from fixed package gates. No shell or user-provided flags.
     subprocess.run(args, cwd=folder, env=env, check=True, timeout=900)  # noqa: S603 -- fixed argument lists above
 
@@ -26,7 +29,12 @@ def references(domain: Path) -> None:
         if domain.name == "typescript":
             run(package, "npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
         run(package, *GATES[domain.name].split())
-    probes = {"typescript": check_typescript, "csharp": check_csharp, "python": check_python}
+    probes = {
+        "typescript": check_typescript,
+        "csharp": check_csharp,
+        "python": check_python,
+        "rust": check_rust,
+    }
     if domain.name in probes:
         logging.info("[%s] architecture fixtures", domain.name)
         probes[domain.name](domain)
