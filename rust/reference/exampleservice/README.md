@@ -56,7 +56,7 @@ make openapi-breaking    # compares api/openapi.json with BASE, needs Docker
 
 ## Design Notes
 
-- **Authorization is in `core`.** Every use case takes the caller first. A route cannot forget the check.
+- **Authorization is in `core`.** Every use case takes the caller first. The route checks the role before that, so a caller without it gets 403 even for an invalid body.
 - **Another tenant's widget is "not found".** "Forbidden" would confirm that it exists.
 - **The idempotency key and the reply commit with the widget.** A crash cannot separate them. See [add-idempotent-write.md](../../recipes/add-idempotent-write.md).
 - **Requests are recorded when they are dropped.** A client that disconnects still appears, with status 499.

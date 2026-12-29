@@ -10,10 +10,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+use exampleservice::config::KeySource;
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 
-use crate::contract::{fixture, shape};
+use crate::{
+    contract::{fixture, shape},
+    issuer::{Issuer, PATIENCE},
+};
 
 pub(crate) struct Service {
     child: Child,
@@ -139,6 +143,44 @@ async fn requests_are_logged_and_writes_are_audited_until_sigterm() {
     assert_eq!(record["request_id"], "req-1");
     let logs = json!(exit.logs).to_string();
     assert!(!logs.contains("Private name") && !logs.contains("secret"));
+}
+
+/// The role decides before the body does. The denial is one audit record.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reader_who_sends_an_invalid_body_is_denied_and_audited_once() {
+    let issuer = Issuer::start().await;
+    let config = &issuer.config;
+    let KeySource::Discovery(discovery) = &config.keys else {
+        panic!("the test issuer publishes a discovery document");
+    };
+    let service = Service::start(&[
+        ("AUTH_ENABLED", "true"),
+        ("AUTH_ISSUER", &config.issuer),
+        ("AUTH_AUDIENCE", &config.audience),
+        ("AUTH_JWKS_URL", discovery.join("keys").unwrap().as_str()),
+    ]);
+    let client = Client::new();
+    let ready = format!("{}/readyz", service.url);
+    let loaded = async {
+        while client.get(&ready).send().await.unwrap().status() != StatusCode::OK {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    tokio::time::timeout(PATIENCE, loaded).await.unwrap();
+
+    let write = client.post(format!("{}/widgets", service.url));
+    let write = write.bearer_auth(issuer.token(&Issuer::claims()));
+    let answer = write.body("not JSON").send().await.unwrap();
+    assert_eq!(answer.status(), StatusCode::FORBIDDEN);
+
+    let exit = service.stop();
+    let [record] = exit.with_message("audit event")[..] else {
+        panic!("one denial is one record: {:?}", exit.logs);
+    };
+    assert_eq!(record["result"], "denied");
+    assert_eq!(record["actor"], "user-1");
+    assert_eq!(record["tenant"], "t1");
+    assert_eq!(record["action"], "POST /widgets");
 }
 
 #[test]

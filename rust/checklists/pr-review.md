@@ -27,7 +27,7 @@ Review checklist for Rust changes that affect behavior, boundaries, or operation
 
 ## Security
 
-- [ ] The use case authorizes its caller, and every query filters by tenant.
+- [ ] The role is checked before the request is read, and again in the use case. Every query filters by tenant.
 - [ ] Input is limited, parsed, and validated at the boundary.
 - [ ] No secret or personal data appears in logs, errors, or `Debug` output.
 - [ ] A sensitive change has a completed [security-review.md](security-review.md).

@@ -24,6 +24,7 @@ Compare secrets in constant time with `subtle::ConstantTimeEq`. A normal `==` re
 ### Authorization
 
 - Authorize in `core`, at the start of each use case. The caller is a required argument, so no transport can skip the check.
+- Check the role in the transport too, before it reads the body. A caller without the role must not learn whether its request is valid. HTTP uses [`authorize.rs`](../reference/exampleservice/crates/service/src/http/authorize.rs), and gRPC starts each method with `permitted`. Both call `Principal::require`, so the rule has one home.
 - Scope every query by tenant. A resource of another tenant is "not found", because "forbidden" confirms that it exists.
 - An unknown role grants nothing.
 
@@ -80,7 +81,7 @@ Every build script and procedural macro runs code on your machine and in CI. Tre
 
 [`http/audit.rs`](../reference/exampleservice/crates/service/src/http/audit.rs) derives a record from the response: one for each write, each denial, and each request without a valid token. A new route is covered without code in its handler. In gRPC, a method is audited unless the contract marks it with `NO_SIDE_EFFECTS`.
 
-A worker writes one record for each event that changes data. The producer of the event is the `source` and the `actor`. An attempt that was cut off gets the result `unknown`. See [`consumer.rs`](../reference/exampleworker/crates/service/src/messaging/consumer.rs).
+A worker writes a record only for a change that it [decides itself](../../platform/security.md#audit). `exampleworker` decides none, because its catalog follows from events. It therefore writes no record.
 
 - The record is written in `Drop`. A write that a timeout or a disconnect cuts short therefore gets the result `unknown`. It may have committed.
 - `LOG_LEVEL` does not affect it.
@@ -105,6 +106,7 @@ A worker writes one record for each event that changes data. The producer of the
 - `{error:?}` in a response body.
 - An `ignore` entry in `deny.toml` without a reason.
 - An authorization check in a handler and none in `core`.
+- An extractor that reads the body or a header before the role check.
 - `rand::rng()` output shortened to a six-digit code with no limit on attempts.
 
 ## Verification And Proof

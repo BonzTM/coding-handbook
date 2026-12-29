@@ -19,6 +19,7 @@ http/
   observe.rs        # request id, span, access log, latency
   protect.rs        # security headers, limit of requests in progress
   authenticate.rs   # resolves the caller
+  authorize.rs      # checks the role before the request is read
   audit.rs          # records denied requests and writes
   openapi.rs        # the published contract
   probes.rs         # /livez, /readyz
@@ -30,7 +31,7 @@ http/
 ```rust
 pub(crate) async fn get_one<S: WidgetStore>(
     State(state): State<AppState<S>>,
-    Extension(caller): Extension<Principal>,
+    Reader(caller): Reader,
     Path(id): Path<String>,
 ) -> Result<Json<WidgetResponse>, ApiError> {
     // No widget has a malformed id.
@@ -42,7 +43,8 @@ pub(crate) async fn get_one<S: WidgetStore>(
 
 - Return `Result<_, ApiError>`. `?` converts each `core` error through one `From` implementation.
 - Wrap extractors whose default rejection is plain text. See `ApiJson` in [`body.rs`](../reference/exampleservice/crates/service/src/http/body.rs).
-- Pass the caller to the use case first. `core` authorizes it, so no route can skip the check.
+- Take the caller from `Reader` or `Writer` in [`authorize.rs`](../reference/exampleservice/crates/service/src/http/authorize.rs), as the first extractor of the request. Extractors run in the order of the arguments, so a caller without the role gets 403 before the service reads its body. No other extractor gives the caller, so a route cannot forget the check.
+- Pass the caller to the use case first. `core` checks the role again.
 - Write path parameters as `{id}`. The older `:id` form panics at startup in `axum` 0.8.
 - If a handler does not compile and the message is unclear, add `#[axum::debug_handler]` while you work.
 
