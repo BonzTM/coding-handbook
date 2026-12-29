@@ -44,7 +44,7 @@ Copy [transaction.ts](../reference/exampleservice/src/db/transaction.ts). A tran
 
 ### Migrations
 
-`node-pg-migrate` runs as its own deployment step, never at application start. Write SQL in `migrations/`. Create a file with `npm run migrate:create -- <name>`. Follow [the recipe](../recipes/add-migration.md).
+`node-pg-migrate` runs as its own deployment step, through [migrate.mjs](../templates/migrate.mjs), never at application start, and with [its own user](../operations/deployment.md#database-users). Write SQL in `migrations/`. Create a file with `npm run migrate:create -- <name>`. Follow [the recipe](../recipes/add-migration.md).
 
 - Spread a breaking change over the four releases of the [operations contract](../../platform/operations.md#data). Copy old rows in bounded, repeatable batches, apart from the migration.
 - A destructive change or a long lock needs a measurement with production-size data, a time window, monitoring and a restore plan. A down migration does not bring data back.

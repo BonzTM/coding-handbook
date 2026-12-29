@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import rateLimit from "@fastify/rate-limit";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type {
@@ -14,6 +13,7 @@ import { parseWidgetId } from "../core/widget-id.js";
 import type { Authenticator } from "../lib/auth/token-authenticator.js";
 import type { AuditEvent, AuditSink } from "../telemetry/audit.js";
 import type { Instruments } from "../telemetry/instruments.js";
+import { fingerprint } from "./fingerprint.js";
 import {
   createWidgetBodySchema,
   createWidgetHeadersSchema,
@@ -75,7 +75,7 @@ const createRoute: WidgetPlugin = (app, options, done) => {
       const command = {
         ...request.body,
         idempotencyKey: request.headers["idempotency-key"],
-        fingerprint: fingerprint(request.body),
+        fingerprint: fingerprint(request),
       };
       const result = await options.instruments.idempotentWrite(() =>
         audited(options, request, "widget.create", async () => {
@@ -211,10 +211,6 @@ function operation(request: FastifyRequest, options: WidgetRoutesOptions) {
   return {
     signal: AbortSignal.any([request.cancellation, options.cancelSignal]),
   };
-}
-
-function fingerprint(body: unknown): string {
-  return createHash("sha256").update(JSON.stringify(body)).digest("hex");
 }
 
 /** Records a write as success, or as unknown when its result was lost. */

@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"runtime"
+	"slices"
 	"strings"
 
 	"go.opentelemetry.io/otel/trace"
@@ -66,13 +67,27 @@ func RequestIDFrom(ctx context.Context) string {
 	return id
 }
 
-// contextHandler adds the request and trace identifiers from the context.
+type fieldsKey struct{}
+
+// WithFields returns a context whose fields every record has, for example the
+// identifiers of the event in progress.
+func WithFields(ctx context.Context, fields ...slog.Attr) context.Context {
+	return context.WithValue(ctx, fieldsKey{}, append(slices.Clip(fieldsFrom(ctx)), fields...))
+}
+
+func fieldsFrom(ctx context.Context) []slog.Attr {
+	fields, _ := ctx.Value(fieldsKey{}).([]slog.Attr) //nolint:errcheck // absent means none
+	return fields
+}
+
+// contextHandler adds the fields and the identifiers from the context.
 type contextHandler struct{ slog.Handler }
 
 func (h contextHandler) Handle(ctx context.Context, r slog.Record) error {
 	if id := RequestIDFrom(ctx); id != "" {
 		r.AddAttrs(slog.String("request_id", id))
 	}
+	r.AddAttrs(fieldsFrom(ctx)...)
 	if span := trace.SpanContextFromContext(ctx); span.IsValid() {
 		r.AddAttrs(
 			slog.String("trace_id", span.TraceID().String()),

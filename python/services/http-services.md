@@ -58,7 +58,7 @@ uvicorn lets a request run on after the client leaves. `DisconnectMiddleware` ca
 
 ### Idempotent Writes
 
-The router builds the claim: tenant, subject, operation, key, and a hash of the parsed command. The repository does the claim, the change and the stored response in one transaction. See [add idempotent write](../recipes/add-idempotent-write.md).
+`build_claim()` makes the claim: tenant, subject, operation, key, and a hash of the path values, the query and the parsed command. The repository does the claim, the change and the stored response in one transaction. See [add idempotent write](../recipes/add-idempotent-write.md).
 
 ### Browser Callers, TLS And Edge Limits
 

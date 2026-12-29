@@ -37,15 +37,30 @@ def postgres() -> Iterator[PostgresContainer]:
         yield container
 
 
+# As in production: one user owns the schema, and the application can only use its tables.
+_USERS = """
+CREATE ROLE migrator LOGIN PASSWORD 'migrator';
+CREATE ROLE application LOGIN PASSWORD 'application';
+ALTER SCHEMA public OWNER TO migrator;
+ALTER DEFAULT PRIVILEGES FOR ROLE migrator IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO application;
+"""
+
+
 @pytest.fixture(scope="session")
 def database_url(postgres: PostgresContainer, alembic_config: Config) -> Iterator[str]:
-    """Apply every migration. Keep the settings of a migration job for the suite."""
+    """Migrate as the owner of the schema and return the URL of the application user."""
+    administrator = f"{postgres.username}:{postgres.password}@"
     url: str = postgres.get_connection_url()
+    assert administrator in url
+    psql = f'psql -v ON_ERROR_STOP=1 -U {postgres.username} -d {postgres.dbname} -c "$1"'
+    exit_code, output = postgres.exec(["sh", "-c", psql, "users", _USERS])
+    assert exit_code == 0, output
     with pytest.MonkeyPatch.context() as environment:
         environment.setenv("APP_ENV", "test")
-        environment.setenv("DATABASE_URL", url)
+        environment.setenv("DATABASE_URL", url.replace(administrator, "migrator:migrator@"))
         command.upgrade(alembic_config, "head")
-        yield url
+        yield url.replace(administrator, "application:application@")
 
 
 @pytest_asyncio.fixture
@@ -53,7 +68,8 @@ async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
     """Return an engine over empty tables."""
     engine = create_engine(database_url, pool_size=5, application_name="tests")
     async with engine.begin() as connection:
-        await connection.execute(text("TRUNCATE orders, idempotency_records"))
+        await connection.execute(text("DELETE FROM orders"))
+        await connection.execute(text("DELETE FROM idempotency_records"))
     yield engine
     await engine.dispose()
 

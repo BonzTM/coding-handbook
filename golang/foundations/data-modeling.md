@@ -30,6 +30,20 @@ func ParseStatus(text string) (Status, error) {
 - If a number must be stored, give each constant an explicit value.
 - The zero value means "not set" and is never valid input.
 - The linter reports a `switch` that misses a constant.
+- **Refuse an unknown value in a request. Accept it in a response or event of another service,** because that service can [add a value](../../platform/http-contract.md#versions-and-compatibility) before you know it. Map it to a safe default, on which the code does nothing that it cannot undo:
+
+  ```go
+  // StatusUnknown is a value that this version does not know. ParseStatus refuses it.
+  const StatusUnknown Status = "unknown"
+
+  func statusFromResponse(text string) Status {
+  	status, err := ParseStatus(text)
+  	if err != nil {
+  		return StatusUnknown
+  	}
+  	return status
+  }
+  ```
 
 ### Identifiers
 
@@ -70,5 +84,5 @@ A type works with its zero value, like `sync.Mutex`, or it has a constructor tha
 
 ## Verification And Proof
 
-- A test proves that an unknown enum value is refused.
+- A test proves that a request with an unknown enum value is refused, and that a response with one gives the safe default.
 - `make race` covers code that shares a slice or a map.

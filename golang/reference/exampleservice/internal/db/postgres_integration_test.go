@@ -6,12 +6,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"net/url"
-	"os"
-	"strings"
 	"testing"
 	"time"
-	"uuid"
 
 	"golang.org/x/sync/errgroup"
 
@@ -21,40 +17,6 @@ import (
 )
 
 const statementTimeout = 2 * time.Second
-
-// newDatabase returns the settings of an empty schema. The test fails without
-// TEST_DATABASE_URL, because a skipped integration test looks like a pass.
-func newDatabase(t *testing.T) config.DatabaseConfig {
-	t.Helper()
-	address := os.Getenv("TEST_DATABASE_URL")
-	if address == "" {
-		t.Fatal("set TEST_DATABASE_URL to a PostgreSQL server for tests")
-	}
-	admin, err := sql.Open("pgx", address)
-	if err != nil {
-		t.Fatal(err)
-	}
-	schema := "test_" + strings.ReplaceAll(uuid.NewV7().String(), "-", "")
-	if _, err = admin.ExecContext(t.Context(), `CREATE SCHEMA "`+schema+`"`); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		_, dropErr := admin.ExecContext(context.WithoutCancel(t.Context()), `DROP SCHEMA "`+schema+`" CASCADE`)
-		if cleanupErr := errors.Join(dropErr, admin.Close()); cleanupErr != nil {
-			t.Error(cleanupErr)
-		}
-	})
-	u, err := url.Parse(address)
-	if err != nil {
-		t.Fatal(err)
-	}
-	query := u.Query()
-	query.Set("search_path", schema)
-	u.RawQuery = query.Encode()
-	return config.DatabaseConfig{
-		URL: u.String(), MaxOpenConns: 5, MaxIdleConns: 5, ConnMaxLifetime: time.Minute, ConnMaxIdleTime: time.Minute,
-	}
-}
 
 func runMigration(ctx context.Context, cfg config.DatabaseConfig) error {
 	pool, err := db.OpenForMigration(ctx, cfg)
@@ -88,17 +50,17 @@ func openPool(t *testing.T, cfg config.DatabaseConfig) *sql.DB {
 func TestPostgres(t *testing.T) {
 	testStore(t, func(t *testing.T) store {
 		t.Helper()
-		cfg := newDatabase(t)
-		migrate(t, cfg)
-		return db.NewPostgres(openPool(t, cfg))
+		d := newDatabase(t)
+		migrate(t, d.owner)
+		return db.NewPostgres(openPool(t, d.app))
 	})
 }
 
 // Two instances of the service share only the database.
 func TestPostgresReplaysAcrossInstances(t *testing.T) {
-	cfg := newDatabase(t)
-	migrate(t, cfg)
-	first, second := db.NewPostgres(openPool(t, cfg)), db.NewPostgres(openPool(t, cfg))
+	d := newDatabase(t)
+	migrate(t, d.owner)
+	first, second := db.NewPostgres(openPool(t, d.app)), db.NewPostgres(openPool(t, d.app))
 	w := widget("tenant-1", "a", time.Now().UTC().Truncate(time.Microsecond))
 
 	_, _, err := first.Execute(t.Context(), scope("k"), []byte("hash"), func(ctx context.Context, tx core.Writer) (core.StoredResponse, error) {
@@ -116,7 +78,7 @@ func TestPostgresReplaysAcrossInstances(t *testing.T) {
 }
 
 func TestPostgresStopsASlowStatement(t *testing.T) {
-	pool := openPool(t, newDatabase(t))
+	pool := openPool(t, newDatabase(t).app)
 	start := time.Now()
 	_, err := pool.ExecContext(t.Context(), "SELECT pg_sleep(30)")
 	if err == nil || time.Since(start) > 5*statementTimeout {
@@ -125,9 +87,9 @@ func TestPostgresStopsASlowStatement(t *testing.T) {
 }
 
 func TestPostgresPurgesExpiredResponses(t *testing.T) {
-	cfg := newDatabase(t)
-	migrate(t, cfg)
-	pool := openPool(t, cfg)
+	d := newDatabase(t)
+	migrate(t, d.owner)
+	pool := openPool(t, d.app)
 	s := db.NewPostgres(pool)
 	mustInsert(t, s, widget("tenant-1", "old", time.Now().UTC()))
 	if _, err := pool.ExecContext(t.Context(), "UPDATE idempotency_keys SET expires_at = now() - interval '1 second'"); err != nil {
@@ -144,10 +106,10 @@ func TestPostgresPurgesExpiredResponses(t *testing.T) {
 }
 
 func TestMigrateIsSafeToRunTwiceAtTheSameTime(t *testing.T) {
-	cfg := newDatabase(t)
+	d := newDatabase(t)
 	var g errgroup.Group
 	for range 3 {
-		g.Go(func() error { return runMigration(t.Context(), cfg) })
+		g.Go(func() error { return runMigration(t.Context(), d.owner) })
 	}
 	if err := g.Wait(); err != nil {
 		t.Fatal(err)
@@ -156,9 +118,9 @@ func TestMigrateIsSafeToRunTwiceAtTheSameTime(t *testing.T) {
 
 // A Down that never ran does not work when someone needs it.
 func TestMigrationsGoDownAndUpAgain(t *testing.T) {
-	cfg := newDatabase(t)
-	migrate(t, cfg)
-	provider, err := db.NewProvider(openPool(t, cfg))
+	d := newDatabase(t)
+	migrate(t, d.owner)
+	provider, err := db.NewProvider(openPool(t, d.owner))
 	if err != nil {
 		t.Fatal(err)
 	}

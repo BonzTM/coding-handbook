@@ -1,4 +1,11 @@
-export type OutgoingMessage = Readonly<{ id: string; body: string }>;
+export type OutgoingMessage = Readonly<{
+  /** The `id`, `type` and `subject` of the event. */
+  id: string;
+  type: string;
+  /** The ordering key. Partition by it. */
+  subject: string;
+  body: string;
+}>;
 
 /** One delivery of a message. The consumer settles it exactly once. */
 export interface Delivery {

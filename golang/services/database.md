@@ -48,18 +48,20 @@ Outside development and test, `DATABASE_URL` needs `sslmode=verify-full`. `inter
 
 ### Database Users
 
-The migration user owns the tables. The service user can only read and write rows. Create both once:
+The migration user owns the schema. The service user can only read and write rows. Create both once, as an administrator:
 
 ```sql
 CREATE ROLE orders_migrate LOGIN;
 CREATE ROLE orders_app LOGIN;
-GRANT CREATE, USAGE ON SCHEMA public TO orders_migrate;
+ALTER SCHEMA public OWNER TO orders_migrate;
 GRANT USAGE ON SCHEMA public TO orders_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE orders_migrate IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO orders_app;
 ALTER DEFAULT PRIVILEGES FOR ROLE orders_migrate IN SCHEMA public
   GRANT USAGE ON SEQUENCES TO orders_app;
 ```
+
+Without the default privileges, the service gets "permission denied" on each new table. They cover only later tables, so grant the rights on existing tables too: `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO orders_app`.
 
 ### Backup
 
@@ -75,6 +77,6 @@ A backup counts after a restore. Schedule the restore test, and record its date 
 
 ## Verification And Proof
 
-- `make integration` runs each test in its own schema on a real server. It covers the queries, the constraints, a rollback and two transactions at the same time.
+- `make integration` runs each test in its own schema on a real server, with a migration user and a service user. It covers the queries, the constraints, a rollback and two transactions at the same time.
 - A test applies every migration to an empty schema.
 - Before a release, apply the new migrations and run the tests of the previous version.

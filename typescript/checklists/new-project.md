@@ -12,6 +12,14 @@ Use this after [spec intake](../../platform/process/spec-intake.md).
 node typescript/templates/new-project.mjs service orders-api ../orders-api
 ```
 
+For a service of a [suite](../../platform/suite.md), add `--suite` and write into `services/<name>`:
+
+```bash
+node typescript/templates/new-project.mjs service orders ../shop/services/orders --suite
+```
+
+The workflows then go to `.github/workflows/orders-*.yml` in the root. They run in the folder of the service, react to the tag `orders/v1.2.3`, and publish the image `<repository>/orders`. Copy the other `.github` files from the [templates](../templates/README.md) once into the root, and add each service to `dependabot.yml`.
+
 | Shape | Result |
 |---|---|
 | `service` | the complete HTTP and PostgreSQL example with delivery files |

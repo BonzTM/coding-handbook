@@ -17,7 +17,7 @@ For events, use the inbox of [add-event-consumer.md](add-event-consumer.md).
 2. Register the route with a stable operation name: `s.idempotent("orders.create", s.createOrder)`. The name is part of the key. Do not change it later.
 3. The store then does this in one transaction:
    1. Take an advisory lock for tenant, caller, operation and key. If another request holds it, answer 409.
-   2. If a response is stored, compare the hash of the body. Return the response, or 422 for another body.
+   2. If a response is stored, compare the hash of the request. `requestHash` covers the path, the query and the body. Return the response, or 422 for another request.
    3. Run the change.
    4. Store the response.
    5. Commit.
@@ -39,6 +39,6 @@ Run these against a real database:
 - two equal requests at the same time: one 201 and one 409
 - a failed change, then a retry: 201
 - a client that disconnects, then a retry: 201
-- the same key with another body: 422
+- the same key with another body, another path value and another query value: 422 each. With a hash of the body alone, `/orders/2/copies` gets the stored answer of `/orders/1/copies`. See [idempotent_internal_test.go](../reference/exampleservice/internal/api/http/idempotent_internal_test.go).
 - the same key from two instances: one row
 - a key older than the limit: the write runs again

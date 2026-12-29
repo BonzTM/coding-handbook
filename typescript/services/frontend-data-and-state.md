@@ -19,7 +19,7 @@ Do not copy query data into local state. Redux or a state machine needs an [ADR]
 Copy [http-client.ts](../reference/examplefrontend/src/lib/api/http-client.ts).
 
 - The client calls only its own origin, below `/api/`. The [browser rule](../operations/security.md#browser-applications) explains why.
-- One client owns the address, headers, timeout, abort, content type, response size, problem parsing and Zod validation. Parse with `z.object`, never with `z.strictObject`.
+- One client owns the address, headers, timeout, abort, content type, response size, problem parsing and Zod validation. Parse with `z.object`, never with `z.strictObject`, and read an enum with [tolerantEnum](../foundations/serialization.md#unknown-enum-values).
 - It returns parsed data or a typed problem, and it keeps an abort apart from an HTTP problem. Branch on the problem `code`. Show `requestId` with an unexpected error.
 - Pass the `signal` of the query function to `fetch`.
 - A lost session goes to the login once. It must not start a refresh loop.

@@ -33,6 +33,28 @@ The application delays its own drain, so the manifest needs no `preStop` hook.
 - Inject configuration and secrets at run time.
 - Roll out in steps. Define what stops the rollout. The old and the new version run together, so the API, the events, the schema and the cache must fit both.
 
+### Database Users
+
+The [operations contract](../../platform/operations.md#data) requires two users. Create them once for each database, and run `ALTER DEFAULT PRIVILEGES` as the migration user:
+
+```sql
+CREATE ROLE migrator LOGIN;
+CREATE ROLE app LOGIN;
+ALTER SCHEMA public OWNER TO migrator;
+
+SET ROLE migrator;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT USAGE ON SEQUENCES TO app;
+```
+
+- On a managed database, the administrator is not a superuser. Run `GRANT migrator TO CURRENT_USER;` before `ALTER SCHEMA`.
+- Set the passwords from the secret store. The migration Job and the service both read `DATABASE_URL`. The value of the Job names `migrator`, and the value of the service names `app`. The service never gets the other address.
+- [migrate.mjs](../templates/migrate.mjs) stops with a clear message when its user cannot change the schema.
+- The privileges apply only to tables that `migrator` creates afterwards. For an older table, run `GRANT` once.
+- Compose and the integration tests create both users from [local-users.sql](../reference/exampleservice/database/local-users.sql).
+
 ### Local Stack
 
 [docker-compose.yml](../templates/docker-compose.yml) starts the service with PostgreSQL, the [local identity provider](../../platform/local-identity/README.md) and a collector. CI starts the same stack and calls the probes. This proves that the published port answers.
@@ -56,6 +78,7 @@ A rollback names the previous digest and states whether the schema, events and c
 - A listener on `127.0.0.1` inside a container.
 - A migration at application start.
 - One migration Job name for every release.
+- The migration user in the configuration of the service.
 - A secret in a build argument or an image layer.
 - A long cache time for `index.html`.
 

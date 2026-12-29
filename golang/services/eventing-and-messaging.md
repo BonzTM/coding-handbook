@@ -31,6 +31,7 @@ One row of `inbox_events` holds the attempts and the result of an event for one 
 - Do not give the broker an attempt limit. It counts returned messages too, and it drops a message without a record.
 - Check each attribute that becomes a key before the first write: length, control characters. A value that the database refuses looks like an outage and stops the consumer.
 - An attempt that the shutdown cancels does not count.
+- `withEvent` puts `event_id`, `event_type` and `event_subject` into the context, so every record about one event has them. Pass that context to each log call.
 
 ### Keep The Order Of A Subject
 
@@ -78,7 +79,7 @@ Write another `internal/broker` that implements `messaging.Receiver`, `messaging
 - An acknowledgement before the commit, or after a failed dead-letter write.
 - The delivery count of the broker as the number of attempts.
 - An in-memory inbox or outbox outside a test.
-- A payload type that rejects unknown members.
+- A payload type that rejects unknown members or an unknown [enum value](../foundations/data-modeling.md#enums). Each such event becomes a dead letter.
 - Two handlers for one event type under one consumer name. The inbox record belongs to both, so the second one never runs.
 - A message ID, subject or tenant as a metric attribute.
 

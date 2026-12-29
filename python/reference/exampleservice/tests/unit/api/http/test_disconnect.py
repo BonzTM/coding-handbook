@@ -73,7 +73,7 @@ async def test_disconnect_cancels_the_work_and_is_logged_as_499(
         connection.closed.set()
         await request
 
-    record = caplog.records[-1]
+    (record,) = [item for item in caplog.records if item.message == "request completed"]
     assert was_cancelled
     assert connection.sent == []
     assert (vars(record)["http_status"], vars(record)["code"]) == (499, "client_closed_request")

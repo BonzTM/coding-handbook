@@ -39,9 +39,11 @@ docker compose up --wait postgres identity
 npm ci
 cp .env.example .env
 npm run build
-npm run migrate
+DATABASE_URL=postgres://migrator:migrator@localhost:5432/app npm run migrate
 npm start
 ```
+
+The migration needs the user that owns the schema. The value on the command line wins over the one in `.env`.
 
 ## Configuration
 

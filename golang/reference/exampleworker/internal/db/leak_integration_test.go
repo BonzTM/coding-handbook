@@ -55,8 +55,9 @@ func (d delivery) Return(time.Duration) error {
 // and span.
 func consume(t *testing.T, body string) (logs, spans string) {
 	t.Helper()
-	store, pool := open(t)
-	if _, err := pool.ExecContext(t.Context(), `
+	d := newDatabase(t)
+	store, _ := openIn(t, d, statementTimeout)
+	if _, err := openPool(t, d.owner).ExecContext(t.Context(), `
 		CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN
 			RAISE EXCEPTION 'refused value %', NEW.name USING DETAIL = NEW.name, HINT = NEW.name, CONSTRAINT = 'entries_refused';

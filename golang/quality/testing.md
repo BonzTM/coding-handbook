@@ -60,7 +60,7 @@ Use `t.Parallel()` for a slow test that shares nothing. Go already runs packages
 ### Integration
 
 - The suite reads `TEST_DATABASE_URL` and fails without it. A skipped test looks like a passed one.
-- Each test creates its own schema and applies the migrations. Tests can then run together and need no cleanup order.
+- Each test creates its own schema and applies the migrations as a migration user. The code under test connects as a service user, because with one user a missing grant shows only after the release. `TEST_DATABASE_URL` therefore needs a user that can create roles. See [database_integration_test.go](../reference/exampleservice/internal/db/database_integration_test.go). Tests can then run together and need no cleanup order.
 - Prove the behavior that only the database has: a unique constraint, a rollback, two transactions at the same time.
 
 ### Fuzzing

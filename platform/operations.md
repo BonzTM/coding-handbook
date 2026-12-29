@@ -32,7 +32,7 @@ Write one JSON object per line to standard output.
 
 - Use the OpenTelemetry API and [semantic conventions](https://opentelemetry.io/docs/specs/semconv/). HTTP servers emit `http.server.request.duration` in seconds with `http.request.method`, `http.route` and `http.response.status_code`.
 - Export with OTLP to a collector. The collector forwards to the metrics store. An application does not expose `/metrics`.
-- A gRPC server emits `rpc.server.call.duration` with `rpc.method` and `rpc.response.status_code`. gRPC answers HTTP 200 for almost every failure, so an HTTP metric does not show its errors.
+- A gRPC server emits `rpc.server.call.duration` with `rpc.method` and `rpc.status_code`. Before semantic conventions 1.45, the attribute was `rpc.response.status_code`. If a pinned library still emits the old name, keep it and note it next to the dashboard. gRPC answers HTTP 200 for almost every failure, so an HTTP metric does not show its errors.
 - Count every request, including 401, 404, 429 and 500. Do not count probes.
 - Database pools use `db.client.connection.*` from the same conventions.
 - Name a custom metric `<domain>.<noun>.<measure>`, with a UCUM unit.
@@ -54,7 +54,7 @@ Write one JSON object per line to standard output.
 |---|---|
 | environment | `APP_ENV`: any lowercase name. The default is `production`. Only `development` and `test` relax a security rule. |
 | listener | `HTTP_HOST`, `HTTP_PORT`, `GRPC_PORT` |
-| database | `DATABASE_URL` |
+| database | `DATABASE_URL`: the connection of this process. The migration job uses the same name with the address of the migration user |
 | log level | `LOG_LEVEL` |
 | authentication | `AUTH_ENABLED`, `AUTH_ISSUER`, `AUTH_AUDIENCE`. `AUTH_JWKS_URL` is optional and replaces discovery from the issuer. |
 | telemetry | the [standard `OTEL_*` variables](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/), including `OTEL_SERVICE_NAME` and `OTEL_EXPORTER_OTLP_ENDPOINT` |

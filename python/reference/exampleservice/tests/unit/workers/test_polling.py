@@ -1,6 +1,7 @@
 """The loop survives bad work and stops inside its budget."""
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 
 import pytest
@@ -10,6 +11,7 @@ from opentelemetry.sdk.metrics.export import InMemoryMetricReader, MetricsData, 
 from exampleservice.core.errors import DependencyUnavailableError
 from exampleservice.lifecycle import Lifecycle
 from exampleservice.main import supervise
+from exampleservice.workers import polling
 from exampleservice.workers.polling import PollingWorker, Schedule, finish_within
 
 
@@ -29,6 +31,11 @@ def _worker(
     return PollingWorker(
         "test", run_once, check, schedule, meters, uniform=lambda _low, _high: 0.001
     )
+
+
+def _worker_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    """Skip other loggers. An abandoned exporter thread of another test can log at any time."""
+    return [record for record in caplog.records if record.name == polling.__name__]
 
 
 async def _run(worker: PollingWorker, stop: asyncio.Event) -> None:
@@ -81,7 +88,7 @@ async def test_outage_is_waited_out_and_logged_without_a_stack(
     await _run(_worker(run_once, check=refuse), stop)
 
     assert passes == 50
-    assert {(record.message, record.exc_info) for record in caplog.records} == {
+    assert {(record.message, record.exc_info) for record in _worker_records(caplog)} == {
         ("worker waits for its dependency", None)
     }
 
@@ -98,7 +105,7 @@ async def test_storage_error_while_the_dependency_answers_is_a_failure(
 
     await _run(_worker(run_once), stop)
 
-    (record,) = caplog.records
+    (record,) = _worker_records(caplog)
     assert (record.message, record.exc_info is None) == ("worker pass failed", False)
 
 

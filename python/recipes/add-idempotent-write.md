@@ -11,7 +11,7 @@ Use this for every `POST` that creates something or starts work. [The HTTP contr
 ## Steps
 
 1. Take the key with the `IdempotencyKey` type.
-2. Build the claim with a new `operation` name and a hash of the parsed command.
+2. Build the claim with `build_claim(request, operation, key, caller, command)` and a new `operation` name. It [hashes the path values and the query with the body](../../platform/http-contract.md#idempotent-writes). With the body alone, one key on `/orders/2/copies` returns the answer of `/orders/1/copies`.
 3. In the use case, authorize, then call `find_recorded(claim)` and return a hit before any other work.
 4. Call other services before the transaction. Never call them inside it.
 5. In the repository, use one `transaction()` and this order:
@@ -34,4 +34,4 @@ uv run pytest tests/unit/api/http -k replay
 make test-integration
 ```
 
-On PostgreSQL, prove a replay, a different body, a claim in progress, concurrent requests, a rollback, a cancellation and expiry. Copy [`test_orders.py`](../reference/exampleservice/tests/integration/test_orders.py).
+On PostgreSQL, prove a replay, a different path value, query and body, a claim in progress, concurrent requests, a rollback, a cancellation and expiry. Copy [`test_orders.py`](../reference/exampleservice/tests/integration/test_orders.py).

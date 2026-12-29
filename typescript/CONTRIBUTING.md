@@ -32,9 +32,10 @@ A change is correct only when the contract, the topic page, the recipe, the temp
 | a file in `recipes/`, `checklists/`, `templates/` or `decisions/` | the index of that folder |
 | `service-error.ts`, the logger, the shutdown or the probes of one backend reference | the same file in the other one |
 | a tool file, `Dockerfile`, `docker-compose.yml`, `package.json` or `src/main.ts` of [exampleservice](reference/exampleservice/) | the template with the same content |
-| `src/db/pool.ts`, `src/db/transaction.ts` or `src/testutil/postgres.ts` of one backend reference | the same file in the other one |
-| `check-imports.mjs`, `release-version.mjs`, `.nvmrc`, `.npmrc` or `Makefile` | every reference and the template. The same applies to `.editorconfig` and `.prettierrc.json` |
+| `database/local-users.sql`, `src/db/pool.ts`, `src/db/transaction.ts` or `src/testutil/postgres.ts` of one backend reference | the same file in the other one |
+| `check-imports.mjs`, `release-version.mjs`, `migrate.mjs`, `.nvmrc`, `.npmrc` or `Makefile` | every reference and the template. The same applies to `.editorconfig` and `.prettierrc.json` |
 | `platform/local-identity/` | [the copy in exampleservice](reference/exampleservice/local-identity/), in which `orders` is `widgets` |
+| `tolerant-enum.ts` of the frontend or the worker | the same file in the other one |
 | a template destination | the index in [templates/README.md](templates/README.md). [new-project.mjs](templates/new-project.mjs) reads it. |
 | a version | its [home](templates/README.md#version-homes) only |
 | a platform fixture | nothing here. Copy it from `platform/fixtures/`. |

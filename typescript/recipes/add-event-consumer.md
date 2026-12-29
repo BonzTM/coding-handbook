@@ -12,7 +12,7 @@ Use this when a process handles a new event type. The [event contract](../../pla
 ## Steps
 
 1. Find the payload schema that the producer published. Do not guess it from a sample.
-2. Parse with `z.object`. Map the event to a domain event.
+2. Parse with `z.object`, and each enum with `tolerantEnum`. Map the event to a domain event.
 3. Write only through the repository that `process` receives. It belongs to the inbox transaction. For a new table, add it to [the projection](../reference/exampleworker/src/db/postgres-projection.ts).
 4. Compare the entity `version` with the stored one. Ignore an event that is not newer.
 5. Throw `PermanentError` only when a domain rule rejects the event.

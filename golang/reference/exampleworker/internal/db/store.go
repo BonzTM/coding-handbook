@@ -157,7 +157,8 @@ func (p *Postgres) Drain(ctx context.Context, limit int, publish func(context.Co
 			return failed("read the outbox", err)
 		}
 		for _, row := range rows {
-			failure := publish(ctx, messaging.Message{ID: row.ID, Topic: row.Topic, Body: row.Body})
+			m := messaging.Message{ID: row.ID, Topic: row.Topic, Body: row.Body}
+			failure := publish(ctx, m)
 			if failure == nil {
 				done.Sent++
 			} else {
@@ -169,7 +170,7 @@ func (p *Postgres) Drain(ctx context.Context, limit int, publish func(context.Co
 					publishErr = failure
 					return nil // the row keeps its place, and the rows behind it wait
 				}
-				done.DeadLettered++
+				done.DeadLettered = append(done.DeadLettered, m)
 			}
 			// Delete exactly this row. A transaction with a lower position can
 			// commit while the relay runs, so a range could delete an unsent event.
@@ -179,7 +180,10 @@ func (p *Postgres) Drain(ctx context.Context, limit int, publish func(context.Co
 		}
 		return nil
 	})
-	return done, errors.Join(publishErr, err)
+	if err != nil {
+		return messaging.Drained{}, errors.Join(publishErr, err) // the rollback undid every move
+	}
+	return done, publishErr
 }
 
 // giveUpRefused counts a refusal and stores a dead letter after the last one. A

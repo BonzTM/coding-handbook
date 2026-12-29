@@ -1,5 +1,4 @@
 import { spawnSync } from "node:child_process";
-import type { StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import { Client } from "pg";
 import {
   afterAll,
@@ -13,19 +12,19 @@ import {
 } from "vitest";
 import { IdentityProvider } from "../testutil/identity-provider.js";
 import { OtlpReceiver } from "../testutil/otlp-receiver.js";
-import { startPostgres } from "../testutil/postgres.js";
+import { startPostgres, type TestDatabase } from "../testutil/postgres.js";
 import { ServiceProcess } from "../testutil/service-process.js";
 
 const SERVICE_NAME = "integration-service";
 
-let container: StartedPostgreSqlContainer;
+let database: TestDatabase;
 let provider: IdentityProvider;
 let collector: OtlpReceiver;
 let service: ServiceProcess;
 let headers: Readonly<Record<string, string>>;
 
 beforeAll(async () => {
-  [container, provider, collector] = await Promise.all([
+  [database, provider, collector] = await Promise.all([
     startPostgres(),
     IdentityProvider.start(),
     OtlpReceiver.start(),
@@ -37,14 +36,14 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await Promise.all([container.stop(), provider.stop(), collector.stop()]);
+  await Promise.all([database.stop(), provider.stop(), collector.stop()]);
 });
 
 beforeEach(async () => {
   service = await ServiceProcess.start({
     APP_ENV: "test",
     OTEL_SERVICE_NAME: SERVICE_NAME,
-    DATABASE_URL: container.getConnectionUri(),
+    DATABASE_URL: database.applicationUrl,
     AUTH_ISSUER: provider.issuer,
     AUTH_AUDIENCE: provider.audience,
     DRAIN_DELAY_MS: "1000",
@@ -71,7 +70,7 @@ const create = (name: string, signal?: AbortSignal) =>
 
 /** Holds a lock that blocks every insert, so a create stays in progress. */
 async function blockInserts(): Promise<() => Promise<void>> {
-  const client = new Client({ connectionString: container.getConnectionUri() });
+  const client = new Client({ connectionString: database.adminUrl });
   await client.connect();
   await client.query("BEGIN; LOCK TABLE widgets IN SHARE MODE");
   return async () => {
@@ -81,7 +80,7 @@ async function blockInserts(): Promise<() => Promise<void>> {
 }
 
 const waitForBlockedInsert = async () => {
-  const client = new Client({ connectionString: container.getConnectionUri() });
+  const client = new Client({ connectionString: database.adminUrl });
   await client.connect();
   await vi.waitFor(async () => {
     const { rowCount } = await client.query(
@@ -93,7 +92,7 @@ const waitForBlockedInsert = async () => {
 };
 
 const countWidgets = async (name: string) => {
-  const client = new Client({ connectionString: container.getConnectionUri() });
+  const client = new Client({ connectionString: database.adminUrl });
   await client.connect();
   const result = await client.query("SELECT 1 FROM widgets WHERE name = $1", [
     name,
@@ -146,7 +145,7 @@ describe("the built service", () => {
   it("survives the loss of every database connection", async () => {
     await create("before");
     const client = new Client({
-      connectionString: container.getConnectionUri(),
+      connectionString: database.adminUrl,
     });
     await client.connect();
     await client.query(
@@ -162,7 +161,7 @@ describe("the built service", () => {
 
   it("keeps the data in a database or parser error out of logs and spans", async () => {
     const client = new Client({
-      connectionString: container.getConnectionUri(),
+      connectionString: database.adminUrl,
     });
     await client.connect();
     // Every insert now fails with a text that quotes the name.

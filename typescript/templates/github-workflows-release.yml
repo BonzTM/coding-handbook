@@ -1,6 +1,6 @@
 # Keep one path: `image` for a service or a worker, `package` for a library.
-# Delete the other. In a suite repository, change the tag filter to "<service>/v*",
-# and write services/<service> in each line that ends with "# suite".
+# Delete the other. `new-project.mjs --suite` sets the tag filter, the image name
+# and each line that ends with "# suite" for a service of a suite.
 name: release
 
 on:
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 defaults:
