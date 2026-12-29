@@ -1,7 +1,7 @@
 //! Widget routes and their wire types.
 
 use axum::{
-    Extension, Json,
+    Json,
     extract::{FromRequestParts, Path, Query, State, rejection::QueryRejection},
     http::{
         HeaderName, HeaderValue, StatusCode,
@@ -11,8 +11,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use exampleservice_core::{
-    CreateOutcome, CreateWidget, Cursor, IdempotencyKey, PageSize, Principal, Reply,
-    ValidationError, Widget, WidgetError, WidgetId, WidgetName, WidgetStore,
+    CreateOutcome, CreateWidget, Cursor, IdempotencyKey, PageSize, Reply, ValidationError, Widget,
+    WidgetError, WidgetId, WidgetName, WidgetStore,
 };
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,7 @@ use utoipa::ToSchema;
 
 use super::{
     AppState,
+    authorize::{Reader, Writer},
     body::{ApiJson, Unknown},
     error::{ApiError, Problem},
 };
@@ -127,7 +128,7 @@ impl<S: Sync> FromRequestParts<S> for RequiredKey {
 )]
 pub(crate) async fn create<S: WidgetStore>(
     State(state): State<AppState<S>>,
-    Extension(caller): Extension<Principal>,
+    Writer(caller): Writer,
     RequiredKey(key): RequiredKey,
     ApiJson(body): ApiJson<CreateWidgetRequest>,
 ) -> Result<Response, ApiError> {
@@ -175,7 +176,7 @@ fn respond(reply: Reply) -> Result<Response, ApiError> {
 )]
 pub(crate) async fn get_one<S: WidgetStore>(
     State(state): State<AppState<S>>,
-    Extension(caller): Extension<Principal>,
+    Reader(caller): Reader,
     Path(id): Path<String>,
 ) -> Result<Json<WidgetResponse>, ApiError> {
     // No widget has a malformed id.
@@ -201,7 +202,7 @@ pub(crate) async fn get_one<S: WidgetStore>(
 )]
 pub(crate) async fn list<S: WidgetStore>(
     State(state): State<AppState<S>>,
-    Extension(caller): Extension<Principal>,
+    Reader(caller): Reader,
     query: Result<Query<ListWidgetsQuery>, QueryRejection>,
 ) -> Result<Json<WidgetListResponse>, ApiError> {
     let Ok(Query(query)) = query else {

@@ -31,7 +31,7 @@ The store is chosen once, at startup. A generic parameter gives static dispatch 
 
 ### Why Authorization In `core`
 
-A check in the router can be forgotten when a route is added. A use case that takes `&Principal` cannot be called without one. The transport then only translates the refusal and records it.
+A check in the router can be forgotten when a route is added. A use case that takes `&Principal` cannot be called without one. The transport checks the role too, before it reads the request, as the [platform order](../platform/http-contract.md#middleware-order) demands. If a route misses that check, the use case still refuses the caller.
 
 ## Module Map
 

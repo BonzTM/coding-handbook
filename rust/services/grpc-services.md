@@ -76,6 +76,8 @@ Build the detail with `tonic-types`. Clients can then map violations to form fie
 
 Use a `tower` or `axum` layer. An `Interceptor` is synchronous, so it cannot wait for a signing key. [`authenticate.rs`](../reference/examplegrpc/crates/service/src/grpc/authenticate.rs) covers every path that is not on its list of public ones, so a new service needs a token by default. `Routes::into_axum_router()` lets you use `axum` middleware on gRPC routes.
 
+Each method starts with `permitted`, which checks the role before the method looks at a field. `tonic` decodes the message before that, so only bytes that are not a valid message fail earlier.
+
 ### Transport Security
 
 - Mutual TLS is the default in the reference. The server demands a client certificate signed by a configured authority.

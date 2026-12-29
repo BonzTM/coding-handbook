@@ -236,6 +236,37 @@ async fn calls_over_the_limit_are_refused_at_once() {
     running.await.unwrap().unwrap_err();
 }
 
+/// Such a caller must not learn whether its request is valid.
+#[tokio::test]
+async fn a_missing_role_is_reported_before_an_invalid_request() {
+    let issuer = Issuer::start().await;
+    let flags = ["--app-env=test", "--tls-mode=plaintext"];
+    let server = start_with(MemoryStore::default(), &flags, Some(&issuer));
+    let mut client = server.await.unwrap().client().await;
+    let mut claims = Issuer::claims();
+    claims["roles"] = serde_json::json!([]);
+    let token = format!("Bearer {}", issuer.token(&claims));
+
+    let write = authorized(create("", ""), &token);
+    let write = client.create_widget(write).await.unwrap_err();
+    assert_eq!(write.code(), Code::PermissionDenied);
+    let read = client.get_widget(authorized(get(""), &token)).await;
+    assert_eq!(read.unwrap_err().code(), Code::PermissionDenied);
+    let list = ListWidgetsRequest {
+        page_size: -1,
+        page_token: "x".to_owned(),
+    };
+    let list = client.list_widgets(authorized(list, &token)).await;
+    assert_eq!(list.unwrap_err().code(), Code::PermissionDenied);
+}
+
+fn authorized<T>(message: T, token: &str) -> Request<T> {
+    let mut request = Request::new(message);
+    let token = token.parse().unwrap();
+    request.metadata_mut().insert("authorization", token);
+    request
+}
+
 /// Clients that balance the load ask only the health service.
 #[tokio::test]
 async fn health_answers_like_the_readiness_probe() {

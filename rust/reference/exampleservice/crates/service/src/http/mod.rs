@@ -2,6 +2,7 @@
 
 mod audit;
 mod authenticate;
+mod authorize;
 mod body;
 mod error;
 mod head_timer;

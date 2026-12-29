@@ -63,7 +63,13 @@ pub struct Principal {
 }
 
 impl Principal {
-    pub(crate) fn require(&self, required: Role) -> Result<(), WidgetError> {
+    /// Checks that the caller holds a role. A transport calls this before it
+    /// reads a request, and each use case calls it again.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`WidgetError::Forbidden`] when the role is missing.
+    pub fn require(&self, required: Role) -> Result<(), WidgetError> {
         if self.roles.contains(&required) {
             Ok(())
         } else {

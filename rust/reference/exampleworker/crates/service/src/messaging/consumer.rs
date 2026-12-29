@@ -19,10 +19,7 @@ use super::{
     envelope,
     store::{Applied, ApplyError, Attempt, DeadLetter, EventStore, FailureClass},
 };
-use crate::{
-    metrics::Metrics,
-    telemetry::{self, AUDIT_TARGET},
-};
+use crate::{metrics::Metrics, telemetry};
 
 const MAX_ATTEMPTS: u32 = 5;
 /// Limit of one attempt. It is shorter than the shutdown grace period, so a
@@ -159,11 +156,7 @@ impl<B: Broker, S: EventStore> Consumer<B, S> {
 
     async fn process(&self, delivery: B::Delivery, event: WidgetEvent, attempt: u32) -> Handled {
         match self.attempt(&event).await {
-            Ok(Applied::Processed) => {
-                audit(&event, "success");
-                self.settle(delivery, "processed").await
-            }
-            Ok(Applied::Outdated) => self.settle(delivery, "processed").await,
+            Ok(Applied::Processed) => self.settle(delivery, "processed").await,
             Ok(Applied::Duplicate) => self.settle(delivery, "duplicate").await,
             Err(Failure::Rejected(reason)) => {
                 let class = FailureClass::Permanent;
@@ -179,20 +172,15 @@ impl<B: Broker, S: EventStore> Consumer<B, S> {
     /// Applies the event in a task of its own, so a panic is a failed attempt
     /// and not the end of the process.
     async fn attempt(&self, event: &WidgetEvent) -> Result<Applied, Failure> {
-        let (store, own) = (Arc::clone(&self.store), event.clone());
-        let work = async move { store.apply(&own).await }.in_current_span();
+        let (store, event) = (Arc::clone(&self.store), event.clone());
+        let work = async move { store.apply(&event).await }.in_current_span();
         match timeout(ATTEMPT_LIMIT, AbortOnDropHandle::new(tokio::spawn(work))).await {
             Ok(Ok(Ok(applied))) => Ok(applied),
             Ok(Ok(Err(ApplyError::Rejected(rule)))) => Err(Failure::Rejected(rule.to_string())),
             Ok(Ok(Err(ApplyError::Store(error)))) => Err(Failure::Retry(chain(&error))),
             // The error holds the message of the panic, which can quote data.
             Ok(Err(_)) => Err(Failure::Retry("the attempt panicked".to_owned())),
-            Err(_) => {
-                // The commit may have happened. A redelivery is then a duplicate,
-                // and leaves no other record of the change.
-                audit(event, "unknown");
-                Err(Failure::Retry("the attempt exceeded 10 s".to_owned()))
-            }
+            Err(_) => Err(Failure::Retry("the attempt exceeded 10 s".to_owned())),
         }
     }
 
@@ -337,22 +325,6 @@ impl<B: Broker, S: EventStore> Consumer<B, S> {
         let taken_back = timeout(STORE_LIMIT, self.store.take_back_attempt(key)).await;
         matches!(taken_back, Ok(Ok(())))
     }
-}
-
-/// Writes the audit record of a change. The event does not name a person, so its
-/// producer is the actor.
-fn audit(event: &WidgetEvent, result: &'static str) {
-    let producer = event.key.source();
-    info!(
-        target: AUDIT_TARGET,
-        source = producer,
-        actor = producer,
-        tenant = event.widget.tenant(),
-        action = "catalog.update",
-        resource = format!("catalog/{}", event.widget.widget()),
-        result,
-        "audit event"
-    );
 }
 
 /// Waits before the next attempt or check. Returns `false` when stopped first.

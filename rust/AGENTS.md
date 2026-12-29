@@ -40,7 +40,7 @@ The fast-path contract for people and agents who work in a Rust repository built
 - **Tasks**: every spawned task has an owner that waits for it. A service loop runs until it is told to stop. If it ends early, the process stops.
 - **Limits**: every outside call, queue, body, connection count, and retry has a limit. One exception: the check for the end of an outage repeats until it succeeds.
 - **Configuration**: one module reads flags and environment variables. A bad value stops startup. An unsafe mode is explicit, and only `development` and `test` accept it. One exception: `TLS_MODE=plaintext` behind a mesh.
-- **Authorization**: each use case takes its caller first and checks it. Every query filters by tenant.
+- **Authorization**: the transport checks the role before it reads the request, and each use case checks it again. Every query filters by tenant.
 - **Logs**: `tracing` with fields. Each failure is logged once. No secret, no personal data, and no text of a library error that can quote data.
 - **Tests**: each behavior change has a test that fails without it. SQL is tested against PostgreSQL.
 - **Lints**: warnings fail the gate. A suppression uses `#[expect(..., reason = "...")]` on the smallest item.

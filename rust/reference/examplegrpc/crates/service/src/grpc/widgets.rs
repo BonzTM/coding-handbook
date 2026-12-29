@@ -4,8 +4,8 @@ use examplegrpc_api::widget_v1::{
     self as v1, widget_service_server::WidgetService as WidgetServiceApi,
 };
 use examplegrpc_core::{
-    CreateWidget, Cursor, PageSize, Principal, ValidationError, Widget, WidgetId, WidgetService,
-    WidgetStore,
+    CreateWidget, Cursor, PageSize, Principal, Role, ValidationError, Widget, WidgetId,
+    WidgetService, WidgetStore,
 };
 use jiff::Timestamp;
 use tonic::{Extensions, Request, Response, Status};
@@ -32,7 +32,7 @@ impl<S: WidgetStore> WidgetServiceApi for WidgetGrpc<S> {
         &self,
         request: Request<v1::CreateWidgetRequest>,
     ) -> Result<Response<v1::CreateWidgetResponse>, Status> {
-        let caller = caller(request.extensions())?;
+        let caller = permitted(request.extensions(), Role::Writer)?;
         let body = request.get_ref();
         let command =
             CreateWidget::parse(&body.id, &body.name).map_err(|error| from_validation(&error))?;
@@ -53,7 +53,7 @@ impl<S: WidgetStore> WidgetServiceApi for WidgetGrpc<S> {
         &self,
         request: Request<v1::GetWidgetRequest>,
     ) -> Result<Response<v1::GetWidgetResponse>, Status> {
-        let caller = caller(request.extensions())?;
+        let caller = permitted(request.extensions(), Role::Reader)?;
         let id = WidgetId::parse(&request.get_ref().id)
             .map_err(|violation| from_validation(&ValidationError::from(violation)))?;
         let widget = self
@@ -70,7 +70,7 @@ impl<S: WidgetStore> WidgetServiceApi for WidgetGrpc<S> {
         &self,
         request: Request<v1::ListWidgetsRequest>,
     ) -> Result<Response<v1::ListWidgetsResponse>, Status> {
-        let caller = caller(request.extensions())?;
+        let caller = permitted(request.extensions(), Role::Reader)?;
         let body = request.get_ref();
         let after = (!body.page_token.is_empty())
             .then(|| Cursor::decode(&body.page_token))
@@ -90,11 +90,16 @@ impl<S: WidgetStore> WidgetServiceApi for WidgetGrpc<S> {
     }
 }
 
+/// Returns the caller if it has the role. Each method starts with this, so a
+/// caller without the role does not learn whether its request is valid. The use
+/// case checks the role again.
+///
 /// Fails closed if the authentication layer is ever removed.
-fn caller(extensions: &Extensions) -> Result<&Principal, Status> {
-    extensions
-        .get()
-        .ok_or_else(|| Status::unauthenticated("no caller"))
+fn permitted(extensions: &Extensions, role: Role) -> Result<&Principal, Status> {
+    let caller = extensions.get::<Principal>();
+    let caller = caller.ok_or_else(|| Status::unauthenticated("no caller"))?;
+    caller.require(role).map_err(|error| from_widget(&error))?;
+    Ok(caller)
 }
 
 /// Protobuf cannot tell an unset number from zero, so zero means the default.

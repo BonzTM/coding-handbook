@@ -1,13 +1,20 @@
 //! Token verification against a local key set.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
+    time::Duration,
+};
 
 use axum::{
-    body::Body,
+    body::{Body, Bytes},
     http::{Request, StatusCode},
 };
-use exampleservice::{auth::Authenticator, config::AuthConfig};
+use exampleservice::{auth::Authenticator, config::AuthConfig, http::openapi};
 use exampleservice_core::MemoryStore;
+use http_body_util::{BodyExt, Full};
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode, get_current_timestamp};
 use serde_json::{Value, json};
 use tokio::time::timeout;
@@ -97,6 +104,39 @@ async fn valid_token_is_accepted_and_scoped_to_its_roles() {
     let reply = trust.app.send(write).await;
     assert_eq!(reply.status, StatusCode::FORBIDDEN);
     assert_eq!(reply.json()["code"], "forbidden");
+}
+
+/// Such a caller must not learn whether its request is valid. The test takes the
+/// routes from the published contract, so it covers a new route too.
+#[tokio::test]
+async fn a_caller_without_a_role_is_denied_before_its_request_is_read() {
+    let trust = Trust::start().await;
+    let token = trust.issuer.token(&with("roles", json!([])));
+    let contract: Value = serde_json::from_str(&openapi().unwrap()).unwrap();
+    let mut routes = 0;
+    for (path, operations) in contract["paths"].as_object().unwrap() {
+        for method in operations.as_object().unwrap().keys() {
+            let read = Arc::new(AtomicBool::new(false));
+            let seen = Arc::clone(&read);
+            let body = Full::<Bytes>::from("not JSON").map_frame(move |frame| {
+                seen.store(true, SeqCst);
+                frame
+            });
+            // Every part is invalid: no key, no media type, a wrong query.
+            let request = Request::builder()
+                .method(method.to_uppercase().as_str())
+                .uri(format!("{}?pageSize=x&cursor=x", path.replace("{id}", "x")))
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::new(body))
+                .unwrap();
+            let reply = trust.app.send(request).await;
+            assert_eq!(reply.status, StatusCode::FORBIDDEN, "{method} {path}");
+            assert_eq!(reply.json()["code"], "forbidden");
+            assert!(!read.load(SeqCst), "{method} {path} read the body");
+            routes += 1;
+        }
+    }
+    assert!(routes >= 3, "{contract}");
 }
 
 /// The token of the platform has more claims, and a list of audiences.
