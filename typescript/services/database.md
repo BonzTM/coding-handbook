@@ -21,7 +21,7 @@ WARNING: `pg` connects without TLS when the URL does not ask for it. Refuse to s
 
 - Use a placeholder for every value. An identifier cannot be a parameter, so choose it from a list in code.
 - Name tables and columns as the [operations contract](../../platform/operations.md#data) says.
-- Name the columns. Limit the rows. Give a page a stable order, and use a cursor instead of an offset.
+- Name the columns. Limit the rows. Read a page with a cursor, as the [HTTP contract](../../platform/http-contract.md#lists) says: the identifier is the last sort column.
 
 ### Rows
 

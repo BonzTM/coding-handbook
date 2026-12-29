@@ -110,10 +110,12 @@ describe("the built service", () => {
     service.terminate();
     await service.logged("shutdown started");
     const probe = await fetch(`${service.url}/readyz`);
+    const live = await fetch(`${service.url}/livez`);
     const during = await fetch(`${service.url}/widgets`, { headers });
     await release();
 
     expect(probe.status).toBe(503);
+    expect(live.status).toBe(200);
     expect(during.status).toBe(200);
     expect((await slow).status).toBe(201);
     expect(await service.exitCode).toBe(0);

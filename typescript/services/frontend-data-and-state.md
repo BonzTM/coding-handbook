@@ -47,7 +47,7 @@ export function useWidget(id: WidgetId) {
 
 ### Mutations
 
-- Send an `Idempotency-Key` with each create. Create the key once for each set of values, and keep it until the request succeeds. A new key for each click creates a second record after a timeout.
+- Send an `Idempotency-Key` with each create. Create the key once for each set of values, and keep it until the request succeeds. A new key for each click creates a second record after a timeout. The server forgets a key after 24 hours, so do not retry later.
 - Validate the input, and return typed problems.
 - On success, write the returned resource into the cache with `setQueryData`, and invalidate only the affected queries.
 - An optimistic update needs a snapshot, a conflict policy, a rollback and tests. Do not show an effect that the server may reject, unless the product accepts this.
