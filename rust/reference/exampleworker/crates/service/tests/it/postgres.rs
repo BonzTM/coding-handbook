@@ -180,7 +180,7 @@ async fn a_redrive_publishes_again_and_starts_a_new_count(pool: PgPool) {
     assert_eq!(store.parked().await.unwrap(), 1, "a failure keeps it");
 
     broker.set_down(false);
-    assert_eq!(store.redrive(TEN, &broker).await.unwrap(), 1);
+    assert_eq!(store.redrive(TEN, &broker).await.unwrap().published, 1);
     assert_eq!(store.parked().await.unwrap(), 0);
     assert_eq!(broker.receive().await.unwrap().message(), &message);
     assert_eq!(store.begin_attempt(&key).await.unwrap(), Attempt::Number(1));
@@ -200,36 +200,79 @@ async fn park(store: &PgStore, id: &str) {
     store.park(&letter).await.unwrap();
 }
 
-/// The first event is in the broker when the second one fails. The next redrive
-/// follows at once, while the broker still remembers the message ids.
+/// Takes every message from the broker as the worker does. It ignores an event
+/// that is settled. Returns the ids of the others.
+async fn receive_all(store: &PgStore, broker: &FakeBroker) -> Vec<String> {
+    let mut received = Vec::new();
+    while broker.depth() > 0 {
+        let delivery = broker.receive().await.unwrap();
+        let key = event(delivery.message()).key;
+        if store.begin_attempt(&key).await.unwrap() != Attempt::AlreadySettled {
+            received.push(key.id().to_owned());
+        }
+        delivery.ack().await.unwrap();
+    }
+    received
+}
+
+/// The next redrive follows at once, while the broker still remembers the
+/// message ids. The operator must learn which message stayed.
 #[sqlx::test]
 #[ignore = "needs DATABASE_URL"]
-async fn a_redrive_that_fails_halfway_loses_no_event(pool: PgPool) {
+async fn a_refused_letter_stays_and_the_others_arrive(pool: PgPool) {
     let (store, broker) = (PgStore::new(pool), FakeBroker::default());
-    for id in ["e1", "e2"] {
+    for id in ["e1", "e2", "e3"] {
         park(&store, id).await;
     }
-    broker.refuse("e2");
-    let failed = tokio::time::timeout(Duration::from_secs(5), store.redrive(TEN, &broker));
-    assert!(!matches!(failed.await, Ok(Ok(_))));
-    // The worker receives what the broker has, and ignores a settled event.
-    let mut received = Vec::new();
-    let mut drain = async || {
-        while broker.depth() > 0 {
-            let delivery = broker.receive().await.unwrap();
-            let key = event(delivery.message()).key;
-            if store.begin_attempt(&key).await.unwrap() != Attempt::AlreadySettled {
-                received.push(key.id().to_owned());
-            }
-            delivery.ack().await.unwrap();
-        }
-    };
-    drain().await;
+    broker.refuse("e1");
+    let done = store.redrive(TEN, &broker).await.unwrap();
+    assert_eq!(done.published, 2);
+    assert_eq!(done.kept, ["dead letter 1 (event e1)"]);
+    assert_eq!(receive_all(&store, &broker).await, ["e2", "e3"]);
+    assert_eq!(store.parked().await.unwrap(), 1);
+
     broker.accept_all();
-    store.redrive(TEN, &broker).await.unwrap();
-    drain().await;
-    assert_eq!(received, ["e1", "e2"]);
+    let done = store.redrive(TEN, &broker).await.unwrap();
+    assert_eq!((done.published, done.kept), (1, Vec::new()));
+    assert_eq!(receive_all(&store, &broker).await, ["e1"]);
     assert_eq!(store.parked().await.unwrap(), 0);
+}
+
+/// The broker has the message, but the redrive does not know it. The worker
+/// ignores that copy, so the next copy must not count as a duplicate.
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_redrive_whose_answer_is_lost_loses_no_event(pool: PgPool) {
+    let (store, broker) = (PgStore::new(pool), FakeBroker::default());
+    park(&store, "e1").await;
+    broker.set_silent(true);
+    let done = store.redrive(TEN, &broker).await.unwrap();
+    assert_eq!((done.published, done.kept.len()), (0, 1));
+    assert_eq!(receive_all(&store, &broker).await, Vec::<String>::new());
+
+    broker.set_silent(false);
+    store.redrive(TEN, &broker).await.unwrap();
+    assert_eq!(receive_all(&store, &broker).await, ["e1"]);
+}
+
+/// The broker goes away after the first message. A redrive that went on would
+/// only wait for each of the others.
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_redrive_stops_when_the_broker_does_not_answer(pool: PgPool) {
+    let (store, broker) = (PgStore::new(pool), FakeBroker::default());
+    for id in ["e1", "e2", "e3"] {
+        park(&store, id).await;
+    }
+    broker.go_down_after(1);
+    let error = store.redrive(TEN, &broker).await.unwrap_err();
+    assert_eq!(error.to_string(), "published before the failure: 1");
+    assert_eq!(broker.publishes(), 2, "it must not try the third one");
+    assert_eq!(receive_all(&store, &broker).await, ["e1"]);
+
+    broker.set_down(false);
+    assert_eq!(store.redrive(TEN, &broker).await.unwrap().published, 2);
+    assert_eq!(receive_all(&store, &broker).await, ["e2", "e3"]);
 }
 
 /// Another consumer in this database has applied the event. It must not lose
@@ -271,7 +314,8 @@ async fn a_redrive_starts_with_the_oldest_letter(pool: PgPool) {
         park(&store, id).await;
     }
     let all = NonZeroU32::new(100).unwrap();
-    assert_eq!(store.redrive(all, &broker).await.unwrap(), 100);
+    let done = store.redrive(all, &broker).await.unwrap();
+    assert_eq!((done.published, done.kept), (100, Vec::new()));
     let mut sent = Vec::new();
     while broker.depth() > 0 {
         let delivery = broker.receive().await.unwrap();

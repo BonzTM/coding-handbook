@@ -15,7 +15,7 @@ mod telemetry;
 
 use std::{num::NonZeroU32, sync::Arc, time::Duration};
 
-use anyhow::Context;
+use anyhow::{Context, ensure};
 use sqlx::PgPool;
 use tokio::{net::TcpListener, time::timeout};
 use tokio_util::{sync::CancellationToken, task::AbortOnDropHandle};
@@ -25,7 +25,7 @@ pub use crate::metrics::Metrics;
 use crate::{
     cached_check::CachedCheck,
     config::{Cli, Command, Config, from_process},
-    db::PgStore,
+    db::{PgStore, Redriven},
     messaging::{Broker, Consumer, EventStore, Health, Relay},
     nats::Nats,
     shutdown::Shutdown,
@@ -93,8 +93,14 @@ async fn migrate(config: Config) -> anyhow::Result<()> {
 async fn redrive(config: Config, limit: NonZeroU32) -> anyhow::Result<()> {
     let store = PgStore::new(db::connect(&config.database).await?);
     let broker = Nats::connect(config.nats).await?;
-    let published = store.redrive(limit, &broker).await?;
+    let Redriven { published, kept } = store.redrive(limit, &broker).await?;
     info!(published, "dead letters published again");
+    ensure!(
+        kept.is_empty(),
+        "the broker refused {}, which stay parked: {}",
+        kept.len(),
+        kept.join(", ")
+    );
     Ok(())
 }
 

@@ -4,7 +4,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex, MutexGuard,
-        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
+        atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::SeqCst},
     },
     time::Duration,
 };
@@ -41,6 +41,11 @@ struct Queue {
     /// Ids of the messages it has stored. It drops a repeated one, as NATS does.
     stored: Mutex<HashSet<String>>,
     down: AtomicBool,
+    /// Stores a message, but its answer is lost.
+    silent: AtomicBool,
+    publishes: AtomicU32,
+    /// Number of publishes after which the broker goes down.
+    lifetime: Mutex<Option<u32>>,
     /// Time that one publish takes.
     publish_time: Mutex<Duration>,
 }
@@ -90,6 +95,19 @@ impl FakeBroker {
         self.0.down.store(down, SeqCst);
     }
 
+    pub(crate) fn set_silent(&self, silent: bool) {
+        self.0.silent.store(silent, SeqCst);
+    }
+
+    pub(crate) fn go_down_after(&self, publishes: u32) {
+        *lock(&self.0.lifetime) = Some(publishes);
+    }
+
+    /// Number of attempts to publish, with the failed ones.
+    pub(crate) fn publishes(&self) -> u32 {
+        self.0.publishes.load(SeqCst)
+    }
+
     /// Removes the first message that is due, or returns the next due time.
     fn take(&self) -> Result<Message, Option<Instant>> {
         let mut waiting = lock(&self.0.waiting);
@@ -125,6 +143,13 @@ impl Broker for FakeBroker {
     async fn publish(&self, id: &str, message: &Message) -> Result<(), BrokerError> {
         let time = *lock(&self.0.publish_time);
         sleep(time).await;
+        let before = self.0.publishes.fetch_add(1, SeqCst);
+        if lock(&self.0.lifetime)
+            .take_if(|lifetime| *lifetime <= before)
+            .is_some()
+        {
+            self.set_down(true);
+        }
         if self.0.down.load(SeqCst) {
             return Err(BrokerError("connection reset".into()));
         }
@@ -134,6 +159,9 @@ impl Broker for FakeBroker {
         }
         if lock(&self.0.stored).insert(id.to_owned()) {
             self.send(message.clone());
+        }
+        if self.0.silent.load(SeqCst) {
+            return std::future::pending().await;
         }
         Ok(())
     }

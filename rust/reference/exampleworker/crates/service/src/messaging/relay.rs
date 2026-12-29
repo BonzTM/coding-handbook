@@ -190,8 +190,10 @@ impl<O: Outbox, B: Broker> Relay<O, B> {
     }
 }
 
-/// Bounds a call to the broker while the batch holds its transaction.
-async fn within<T>(call: impl Future<Output = Result<T, BrokerError>>) -> Result<T, BrokerError> {
+/// Bounds a call to the broker while a transaction waits for it.
+pub(crate) async fn within<T>(
+    call: impl Future<Output = Result<T, BrokerError>>,
+) -> Result<T, BrokerError> {
     let answer = timeout(CALL_LIMIT, call).await;
     answer.unwrap_or_else(|slow| Err(BrokerError(slow.into())))
 }

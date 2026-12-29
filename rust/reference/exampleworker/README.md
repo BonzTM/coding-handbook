@@ -22,7 +22,7 @@ A message is parked after five failed attempts, or at once when it is invalid or
 
 1. Read `class` and `reason` in the `dead_letters` table.
 2. Fix the cause.
-3. Run `exampleworker redrive 100`. It publishes up to 100 messages again, oldest first. The worker ignores an event that it already applied.
+3. Run `exampleworker redrive 100`. It publishes up to 100 messages again, oldest first. If the broker refuses one, it stays, and the command exits with 1 and names it. The worker ignores an event that it already applied.
 
 ## Verify
 

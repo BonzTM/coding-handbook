@@ -16,6 +16,7 @@ use sqlx::{AssertSqlSafe, PgPool, postgres::PgConnectOptions};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
+    sync::{Mutex, MutexGuard},
     time::{sleep, timeout},
 };
 
@@ -27,15 +28,22 @@ const PATIENCE: Duration = Duration::from_secs(20);
 struct Setup {
     database_url: String,
     nats: NatsConfig,
+    _turn: MutexGuard<'static, ()>,
 }
 
+/// The tests share one stream, because two streams cannot have the same
+/// subjects. Each test deletes it at the start, so they take turns.
+static STREAM: Mutex<()> = Mutex::const_new(());
+
 impl Setup {
-    fn new(pool: &PgPool) -> Self {
+    async fn start(pool: &PgPool) -> Self {
+        let turn = STREAM.lock().await;
         let database = pool.connect_options().get_database().unwrap().to_owned();
         let env = |name: &str| std::env::var(name).unwrap().parse::<url::Url>().unwrap();
         let mut database_url = env("DATABASE_URL");
         database_url.set_path(&database);
-        Self {
+        let setup = Self {
+            _turn: turn,
             database_url: database_url.to_string(),
             nats: NatsConfig {
                 url: env("NATS_URL"),
@@ -44,7 +52,9 @@ impl Setup {
                 // The broker outlives a test run and drops a repeated message id.
                 consumer: format!("t{}", uuid::Uuid::now_v7().simple()),
             },
-        }
+        };
+        setup.forget_earlier_runs().await;
+        setup
     }
 
     /// A new consumer starts with the oldest event of the stream. The events of
@@ -121,8 +131,7 @@ async fn wait_until_ready(address: &str, ready: bool) {
 #[sqlx::test]
 #[ignore = "needs DATABASE_URL and NATS_URL"]
 async fn an_idle_worker_is_not_ready_without_its_dependencies(pool: PgPool) {
-    let setup = Setup::new(&pool);
-    setup.forget_earlier_runs().await;
+    let setup = Setup::start(&pool).await;
     assert!(setup.command(&["migrate"]).status().unwrap().success());
     let mut worker = Running(setup.command(&[]).spawn().unwrap());
     let logs = BufReader::new(worker.0.stdout.take().unwrap()).lines();
@@ -165,8 +174,7 @@ async fn an_idle_worker_is_not_ready_without_its_dependencies(pool: PgPool) {
 #[sqlx::test]
 #[ignore = "needs DATABASE_URL and NATS_URL"]
 async fn an_event_passes_through_the_worker_and_sigterm_drains(pool: PgPool) {
-    let setup = Setup::new(&pool);
-    setup.forget_earlier_runs().await;
+    let setup = Setup::start(&pool).await;
     assert!(setup.command(&["migrate"]).status().unwrap().success());
     let mut worker = Running(setup.command(&[]).spawn().unwrap());
     let mut logs = BufReader::new(worker.0.stdout.take().unwrap()).lines();
@@ -239,6 +247,41 @@ async fn an_event_passes_through_the_worker_and_sigterm_drains(pool: PgPool) {
     assert_common_members(record);
     assert_eq!(record["event_type"], rejected.topic);
     assert_eq!(record["event_subject"], gone.as_str());
+}
+
+/// No stream takes the first message. An operator, or a script, must notice.
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL and NATS_URL"]
+async fn the_redrive_command_names_what_the_broker_refused(pool: PgPool) {
+    let setup = Setup::start(&pool).await;
+    assert!(setup.command(&["migrate"]).status().unwrap().success());
+    let park = "INSERT INTO dead_letters (consumer, topic, body, class, reason, event_id)
+                VALUES ('catalog', 'elsewhere.event', 'x', 'exhausted', '', 'e1'),
+                       ('catalog', 'widgets.widget.created.v1', 'x', 'exhausted', '', 'e2')";
+    sqlx::query(park).execute(&pool).await.unwrap();
+
+    let output = setup.command(&["redrive", "10"]).output().unwrap();
+    let log = String::from_utf8(output.stdout).unwrap();
+    assert!(!output.status.success(), "{log}");
+    assert!(
+        log.contains("which stay parked: dead letter 1 (event e1)"),
+        "{log}"
+    );
+    let left: Vec<String> = sqlx::query_scalar("SELECT event_id FROM dead_letters")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, ["e1"]);
+
+    let discard = "DELETE FROM dead_letters";
+    sqlx::query(discard).execute(&pool).await.unwrap();
+    assert!(
+        setup
+            .command(&["redrive", "10"])
+            .status()
+            .unwrap()
+            .success()
+    );
 }
 
 /// A rejected or invalid event changes nothing, so it has no audit record.

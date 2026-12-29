@@ -71,6 +71,7 @@ For an outside HTTP service, start a local `axum` server on port 0, as [`issuer.
 - Never sleep to wait for work. Wait for a signal, a line of output, or a state change, with a timeout around the wait.
 - Pause time for anything that waits: `#[tokio::test(start_paused = true)]`.
 - Bind to port 0. A fixed port fails when two runs overlap.
+- Tests that share something outside the process, such as one stream of a broker, take turns with a `static` `tokio::sync::Mutex`.
 - Tests in one binary run on several threads. Do not touch environment variables, the current directory, or a global subscriber.
 - Do not assume that a port you just closed stays closed. Another test can take it.
 - Read `CARGO_MANIFEST_DIR` at run time. `env!` keeps the folder of the first build, and checkouts that share a target folder then read each other's files.

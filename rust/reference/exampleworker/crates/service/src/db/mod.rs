@@ -3,6 +3,7 @@
 mod fault;
 mod outbox;
 mod pool_metrics;
+mod redrive;
 mod store;
 
 use std::time::Duration;
@@ -10,6 +11,7 @@ use std::time::Duration;
 use anyhow::{Context, ensure};
 pub use fault::DbFault;
 pub use pool_metrics::observe_pool;
+pub use redrive::Redriven;
 use sqlx::{
     Connection, PgConnection, PgPool,
     postgres::{PgConnectOptions, PgPoolOptions},

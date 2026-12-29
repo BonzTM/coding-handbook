@@ -61,6 +61,7 @@ If every event must be applied, such as an amount to add, a version check is not
 
 - `exampleworker redrive <limit>` publishes dead letters again, oldest first, and starts a new count. Document it in the [runbook](../templates/runbook.md).
 - It uses one transaction and a new message id for each letter. With one transaction for all, a failure restores the inbox records of messages that the broker already has, and the consumer ignores them. With the old id, the broker drops the message as a duplicate.
+- A message that the broker refuses stays parked, and the others continue. The command then exits with 1 and names each message that stayed. It stops at once only when the broker does not answer.
 - It resets only the inbox record of its own consumer. Another consumer would apply the event twice.
 - Delete inbox rows in batches, and only after the time that the broker keeps a message.
 
@@ -102,7 +103,7 @@ Implement `Broker` and `Delivery` for another client. Record the choice in a dec
 ## Verification And Proof
 
 - [`consumer.rs`](../reference/exampleworker/crates/service/tests/it/consumer.rs) and [`outage.rs`](../reference/exampleworker/crates/service/tests/it/outage.rs) run on a paused clock with a broker double that redelivers. Keep each case for your own store: duplicate, failed attempt, hang, panic, crash, invalid event, failed dead-letter write, late retry, long outage. Then run the duplicate, the delayed return, and a killed process against the real broker. A double cannot prove its acknowledgement time and its delivery limit.
-- [`postgres.rs`](../reference/exampleworker/crates/service/tests/it/postgres.rs) proves the rollback, concurrent events of one widget, one relay at a time, a slow broker, and a redrive that fails halfway on a real database. [`relay.rs`](../reference/exampleworker/crates/service/tests/it/relay.rs) proves that a slow batch sends nothing twice.
+- [`postgres.rs`](../reference/exampleworker/crates/service/tests/it/postgres.rs) proves the rollback, concurrent events of one widget, one relay at a time, a slow broker, and a redrive with a refused message, a lost answer, and a broker that goes away, on a real database. [`relay.rs`](../reference/exampleworker/crates/service/tests/it/relay.rs) proves that a slow batch sends nothing twice.
 - [`worker.rs`](../reference/exampleworker/crates/service/tests/it/worker.rs) sends an event through a real broker, the built binary, and a real database.
 
 ```bash
