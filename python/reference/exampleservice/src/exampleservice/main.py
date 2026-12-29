@@ -76,6 +76,7 @@ class Resources:
     """Process-wide resources that shutdown must close."""
 
     engine: AsyncEngine
+    probe_engine: AsyncEngine  # one connection, so that a full pool does not fail readiness
     catalog_http: httpx2.AsyncClient
     identity_http: httpx2.AsyncClient
     telemetry: Telemetry
@@ -94,7 +95,7 @@ def create_app(settings: Settings, lifecycle: Lifecycle) -> FastAPI:
     )
     orders = OrderService(PostgresOrderRepository(sessions, clock), catalog, clock, audit)
     authenticator, keys = _authentication(settings, resources.identity_http)
-    checks: dict[str, Check] = {"database": lambda: ping(resources.engine)}
+    checks: dict[str, Check] = {"database": lambda: ping(resources.probe_engine)}
     workers = [_retention_worker(settings, resources, sessions, clock)]
     if keys is not None:
         checks["identity provider"] = keys.ensure_loaded
@@ -178,7 +179,7 @@ def _retention_worker(
     return PollingWorker(
         "idempotency-retention",
         retention.purge_batch,
-        lambda: ping(resources.engine),
+        lambda: ping(resources.probe_engine),
         Schedule(settings.retention_interval_seconds, _WORKER_PASS_SECONDS),
         resources.telemetry.meter_provider,
     )
@@ -209,16 +210,21 @@ async def _close(resources: Resources, seconds: float) -> None:
             await resources.catalog_http.aclose()
             await resources.identity_http.aclose()
             await resources.engine.dispose()
+            await resources.probe_engine.dispose()
     await resources.telemetry.shutdown(seconds / 2)
 
 
 def _open_resources(settings: Settings) -> Resources:
     attempt = httpx2.Timeout(settings.catalog_attempt_timeout_seconds)
+    database_url = settings.database_url.get_secret_value()
     resources = Resources(
         engine=create_engine(
-            settings.database_url.get_secret_value(),
+            database_url,
             pool_size=settings.database_pool_size,
             application_name=settings.otel_service_name,
+        ),
+        probe_engine=create_engine(
+            database_url, pool_size=1, application_name=f"{settings.otel_service_name}-probe"
         ),
         catalog_http=httpx2.AsyncClient(
             base_url=str(settings.catalog_base_url),

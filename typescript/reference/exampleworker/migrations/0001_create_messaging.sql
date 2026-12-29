@@ -21,7 +21,9 @@ CREATE TABLE inbox_events (
 
 CREATE TABLE outbox_events (
   sequence bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  event_id text NOT NULL UNIQUE,
+  -- The broker drops an ID that it has seen, so a redrive needs a new one.
+  message_id text NOT NULL UNIQUE,
+  event_id text NOT NULL,
   event_type text NOT NULL,
   event_subject text NOT NULL,
   body text NOT NULL,
@@ -29,12 +31,16 @@ CREATE TABLE outbox_events (
 );
 
 CREATE TABLE dead_letters (
-  message_id text PRIMARY KEY,
+  sequence bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  -- NULL for an outbox row that the broker refused.
+  consumer text,
+  message_id text NOT NULL,
   body text NOT NULL,
   class text NOT NULL,
   reason text NOT NULL,
   attempts integer NOT NULL,
-  dead_lettered_at timestamptz NOT NULL
+  dead_lettered_at timestamptz NOT NULL,
+  UNIQUE NULLS NOT DISTINCT (consumer, message_id)
 );
 
 -- Down Migration

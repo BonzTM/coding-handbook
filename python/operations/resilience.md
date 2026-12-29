@@ -32,7 +32,7 @@ A total that starts after the wait does not limit anything under load. The timeo
 ### Retries
 
 - Retry only an idempotent call, and only 429, 502, 503, 504 or a transport failure.
-- Use exponential backoff with full jitter: wait `uniform(0, min(cap, base * 2**attempt))` seconds. A fixed delay plus a little jitter keeps the callers in step. Honor `Retry-After` when it fits in the total.
+- Use exponential backoff with full jitter: wait `uniform(0, min(cap, base * 2**attempt))` seconds. A fixed delay plus a little jitter keeps the callers in step. Honor `Retry-After` when it fits in the total. If it does not fit, end the call at once.
 - Write the small loop yourself and inject clock, sleep and random source. Tenacity needs an ADR.
 - A timeout after a write is ambiguous. Send an idempotency key, or do not retry.
 - Retry in one layer only.

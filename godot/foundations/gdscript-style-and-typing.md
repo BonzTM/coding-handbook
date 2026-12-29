@@ -44,6 +44,7 @@ Typed code runs on [optimized opcodes](https://docs.godotengine.org/en/stable/tu
 The [warning system](https://docs.godotengine.org/en/stable/tutorials/scripting/gdscript/warning_system.html) can turn each warning into an error.
 
 - `debug/gdscript/warnings/untyped_declaration` is **Error**. An untyped declaration then does not compile.
+- `debug/gdscript/warnings/unsafe_property_access` is **Error**. A wrong property or signal name on a typed node then does not compile ([0005](../decisions/0005-unsafe-property-access-is-an-error.md)). `unsafe_method_access` keeps its default, because it also rejects each call on a `Variant`. A wrong method name on a typed node therefore fails only when the line runs, so a test must run it.
 - `inferred_declaration` keeps its default, because this handbook allows `:=` for obvious locals.
 - Do not suppress a typing warning with `@warning_ignore`. A declaration that "cannot" have a type usually shows a `Variant` that crossed a boundary. Fix the boundary. An unavoidable suppression has a comment with the reason.
 - Never lower a warning level for the whole project without an ADR.

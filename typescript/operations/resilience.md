@@ -17,7 +17,7 @@ The [operations contract](../../platform/operations.md#deadlines) sets the defau
 ### Retries
 
 - Retry only a failure that you classified as transient, and only an operation that is idempotent or has an idempotency key.
-- Use a fixed number of attempts, exponential backoff with jitter, and the time that the caller has left. Follow `Retry-After` inside that time.
+- Use a fixed number of attempts, exponential backoff with jitter, and the time that the caller has left. Follow `Retry-After` only when the wait fits. Copy [retry.ts](../reference/exampleservice/src/lib/http/retry.ts).
 - Never retry validation, authentication, authorization, most conflicts, a cancellation or an unknown failure.
 - Retry in one layer only. Two layers multiply the calls.
 - Record the attempts and the final result once.

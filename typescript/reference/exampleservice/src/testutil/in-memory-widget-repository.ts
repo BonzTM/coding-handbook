@@ -125,12 +125,6 @@ export class InMemoryWidgetRepository implements WidgetRepository {
     });
   }
 
-  ping(): Promise<void> {
-    return Promise.try(() => {
-      // Memory is always available.
-    });
-  }
-
   #tenant(tenantId: string): Map<WidgetId, Widget> {
     const existing = this.#tenants.get(tenantId);
     if (existing !== undefined) return existing;

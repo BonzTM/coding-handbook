@@ -17,8 +17,18 @@ Follow the [official guide](https://docs.godotengine.org/en/stable/tutorials/i18
 
 - Commit a [CSV](https://docs.godotengine.org/en/stable/tutorials/i18n/localization_using_spreadsheets.html), or [PO files](https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/importing_translations.html) for a larger game. The import writes `*.translation` files, which Git ignores.
 - The first CSV column is the key. The other headers are locale codes. A header that starts with `_` is a comment.
+- For `tr_n()`, add the column `?plural`. Each further plural form is a row without a key. A row `?pluralrule` replaces the built-in rule of a language. For contexts, add the column `?context`. A control does not translate such a key by itself, so the script calls `tr_n()` or `tr()`.
+
+  ```text
+  key,?plural,?context,en,de
+  COINS,COINS_PLURAL,,%d coin,%d Münze
+  ,,,%d coins,%d Münzen
+  CLOSE,,Actions,Close,Schließen
+  CLOSE,,Distance,Near,Nah
+  ```
+
 - Save as UTF-8 without a byte order mark. Excel does not do this by default. Use LibreOffice or Google Sheets.
-- Register each generated `.translation` file under Project Settings > Localization > Translations. The import does not do it, and `tr()` then returns the key.
+- Register each generated `.translation` file under Project Settings > Localization > Translations. The import does not do it, and `tr()` then returns the key. In a new clone, the first import reports each registered file as missing, because Git ignores it. `./verify.sh import` allows for that.
 - Set the fallback locale. Change the language with `TranslationServer.set_locale()`, and store the choice in the [settings](save-and-load.md).
 
 ### Text In Controls

@@ -16,7 +16,7 @@ Use this when a process handles a new event type. The [event contract](../../pla
 3. Write only through the repository that `process` receives. It belongs to the inbox transaction. For a new table, add it to [the projection](../reference/exampleworker/src/db/postgres-projection.ts).
 4. Compare the entity `version` with the stored one. Ignore an event that is not newer.
 5. Throw `PermanentError` only when a domain rule rejects the event.
-6. Add an alert for dead letters, and add the inspection, repair and redrive commands to the runbook.
+6. Add an alert for dead letters, and add the inspection, the repair and `node dist/redrive.js <limit>` to the runbook.
 
 ```bash
 npm test -- src/messaging
@@ -35,5 +35,5 @@ npm run verify
 
 - Tests cover a duplicate, a lost acknowledgement, a late event, an unknown property, a retry that succeeds, exhaustion, a hung attempt, a failed dead-letter write and an outage longer than the retry schedule.
 - The integration suite covers the real broker and database.
-- A replay of a small batch has no second effect.
+- A redrive applies the event once, and another consumer does not get a second effect.
 - `npm run verify` is green.

@@ -17,9 +17,13 @@ export class PostgresInbox implements Inbox {
   readonly #pool: Pool;
   readonly #clock: Clock;
 
-  constructor(pool: Pool, clock: Clock) {
+  readonly #check: () => Promise<void>;
+
+  /** The check needs its own connection, or a full pool looks like an outage. */
+  constructor(pool: Pool, clock: Clock, check: () => Promise<void>) {
     this.#pool = pool;
     this.#clock = clock;
+    this.#check = check;
   }
 
   async beginAttempt(event: EventKey): Promise<Attempt> {
@@ -64,8 +68,8 @@ export class PostgresInbox implements Inbox {
     });
   }
 
-  async check(): Promise<void> {
-    await this.#pool.query("SELECT 1");
+  check(): Promise<void> {
+    return this.#check();
   }
 }
 

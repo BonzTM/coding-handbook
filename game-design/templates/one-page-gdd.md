@@ -46,8 +46,9 @@ The diagram must be correct. Rules: [core-loops.md](<HANDBOOK_URL>/foundations/c
 
 - **Target player**: <who, described by motivation (for example Quantic Foundry dimensions), not demographics.>
 - **Experience goals** — <TWO TO FOUR FOR THE GAME, RELEVANT SUBSET FOR A SYSTEM. NAME THE BEHAVIOR THAT WOULD SUPPORT OR REFUTE EACH.>
+- **Aesthetics, dynamics, mechanics**: <two or three MDA terms in order of priority; the behavior that should produce them; the rules that create or change it.>
 - **Session shape**: <expected session length and where a session naturally ends.>
-- **Reference points**: <up to two existing games and the one element borrowed from each. No "X meets Y" without the element.>
+- **Reference points**: <two to four existing games and the one element borrowed from each, or "unknown". No "X meets Y" without the element.>
 
 ## Scope And Risks
 

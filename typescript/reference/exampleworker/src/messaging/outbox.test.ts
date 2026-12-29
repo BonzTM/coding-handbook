@@ -29,7 +29,13 @@ function setUp() {
       logger: createLogger(identity, "warn", logs),
     });
   for (const id of ["one", "two", "three"]) {
-    store.add({ id, type: "test", subject: "widget-1", body: id });
+    store.add({
+      messageId: id,
+      id,
+      type: "test",
+      subject: "widget-1",
+      body: id,
+    });
   }
   const publish = vi.spyOn(broker, "publish");
   const published = () => publish.mock.calls.map(([{ id }]) => id);
@@ -143,5 +149,22 @@ describe("OutboxRelay", () => {
     stop.abort();
 
     await expect(running).resolves.toBeUndefined();
+  });
+
+  it("cannot publish the same message ID twice", async () => {
+    const { broker } = setUp();
+    const message = {
+      messageId: "1",
+      id: "1",
+      type: "t",
+      subject: "s",
+      body: "",
+    };
+    await broker.publish(message, signal);
+    await broker.publish(message, signal);
+    expect(broker.depth).toBe(1);
+    await broker.publish({ ...message, messageId: "2" }, signal);
+
+    expect(broker.depth).toBe(2);
   });
 });

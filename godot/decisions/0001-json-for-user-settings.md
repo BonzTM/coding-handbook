@@ -6,7 +6,7 @@ Accepted, 2026-12-29.
 
 ## Context
 
-The handbook stored settings in `ConfigFile` and described it as a safe format. It is not safe. A `settings.cfg` with an `Object(...)` value that held a script ran that script during `ConfigFile.load()`, on Godot 4.7.1 and 4.8. The game never read the value. [config_file_evidence.gd](../reference/config_file_evidence.gd) repeats this check on each engine version. "Store only primitives" limits what the game writes. It does not limit what is in the file.
+The handbook stored settings in `ConfigFile` and described it as a safe format. It is not safe. A `settings.cfg` with an `Object(...)` value that held a script ran that script during `ConfigFile.load()`, on Godot 4.7.1 and 4.8. The game never read the value. [untrusted_file_evidence.gd](../reference/untrusted_file_evidence.gd) repeats this check on each engine version. "Store only primitives" limits what the game writes. It does not limit what is in the file.
 
 ## Decision
 

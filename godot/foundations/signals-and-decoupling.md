@@ -42,7 +42,7 @@ func _spawn_enemy() -> void:
 	add_child(enemy)
 ```
 
-- Use `node.signal_name.connect(handler)`, not `connect("signal_name", ...)`. With a typed node, a wrong name fails when the script compiles.
+- Use `node.signal_name.connect(handler)`, not `connect("signal_name", ...)`. With a typed node, a wrong name does not compile, because the project makes [`unsafe_property_access`](gdscript-style-and-typing.md#warnings) an error. With the engine default, the line fails only when it runs.
 - After you rename or move a node, check the editor connections. They break silently.
 
 ### Groups

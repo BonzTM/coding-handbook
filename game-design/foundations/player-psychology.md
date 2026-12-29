@@ -14,11 +14,11 @@ Another model needs the questions and the DDR in [frameworks-and-models.md](../d
 
 ### The Three Needs
 
-Autonomy and competence predict enjoyment, preference for future play and changes in well-being. Relatedness independently predicts enjoyment in multiplayer games ([Ryan, Rigby & Przybylski, "The Motivational Pull of Video Games", *Motivation and Emotion* 30, 2006](https://link.springer.com/article/10.1007/s11031-006-9051-8)). Of the available models, this one has the strongest academic basis. The PENS model comes from the same work.
+Perceived autonomy and competence in the game predict enjoyment, preference for future play and changes in well-being. Relatedness independently predicts enjoyment in multiplayer games ([Ryan, Rigby & Przybylski, "The Motivational Pull of Video Games", *Motivation and Emotion* 30, 2006](https://link.springer.com/article/10.1007/s11031-006-9051-8)). Of the available models, this one has the strongest academic basis. The PENS model comes from the same work. The study also tied both competence and autonomy to intuitive controls, so [control quality](game-feel.md) is motivation work.
 
 Review each system against the needs:
 
-- **Competence:** the player feels effective. The study tied this to intuitive controls. The game delivers it through readable feedback and a mastery curve. See [core-loops.md](core-loops.md#fun-as-learning) and [game-feel.md](game-feel.md).
+- **Competence:** the player feels effective. The game delivers it through readable feedback and a mastery curve. See [core-loops.md](core-loops.md#fun-as-learning) and [game-feel.md](game-feel.md).
 - **Autonomy:** the player has a meaningful choice of goals and approach. Forced paths, a single dominant strategy and engagement mechanics that interrupt all spend autonomy. Work on [viable options](../disciplines/difficulty-and-balance.md#viable-options-and-counterplay) is autonomy work.
 - **Relatedness:** the player matters to others, who can be people or believable NPCs. Budget for it only where the design has a social surface. A single-player game does not fail a review without it.
 

@@ -2,10 +2,8 @@
 
 import logging
 import traceback
-from collections.abc import Iterator
 
 import pytest
-from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader, MetricsData
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -16,13 +14,6 @@ from exampleservice.config import Settings
 from exampleservice.db.engine import create_engine, ping
 from exampleservice.telemetry.logging import JsonFormatter
 from exampleservice.telemetry.otel import Telemetry
-
-
-@pytest.fixture
-def instrumentor() -> Iterator[None]:
-    """Undo the instrumentation. The library accepts one engine for each process."""
-    yield
-    SQLAlchemyInstrumentor().uninstrument()
 
 
 @pytest.mark.integration

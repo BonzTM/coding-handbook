@@ -10,7 +10,7 @@ Read these in the project, not in the handbook.
 |---|---|---|
 | 1 | one-page GDD | what the game is, who it is for, the target experience |
 | 2 | pillars | the three to five pillars, and at least one thing that was cut because of them |
-| 3 | core loop diagram | the actions at each frequency (moment, session, meta), and which loop is the game |
+| 3 | core loop diagram | the actions at each frequency (moment, session, and meta if there is one), and which loop is the game |
 | 4 | DDRs. First the newest and the proposed ones | why the main choices were made, what was rejected, what is open |
 | 5 | balance workbook | where each value lives and how it is derived, not only its number |
 | 6 | the last three playtest reports | what players did against what the design intended, and what changed |

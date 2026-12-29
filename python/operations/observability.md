@@ -61,7 +61,7 @@ SQLAlchemy reports the pool as `db.client.connection.count`. The worker counts p
 ### Probes
 
 - `/livez` fails only when an owned task died. It calls no dependency.
-- `/readyz` combines the lifecycle with checks of the database and the signing keys. `Readiness` bounds and caches them.
+- `/readyz` combines the lifecycle with checks of the database and the signing keys. `Readiness` bounds and caches them. The database check [has its own connection](../../platform/operations.md#probes), `probe_engine`. A full pool stays ready, and a dead database does not.
 - The body says nothing about the cause. The log record does.
 - A dependency that only one route needs, such as the catalog, does not change readiness.
 

@@ -126,9 +126,9 @@ They do the same work as [the HTTP middleware](http-services.md#middleware). An 
 
 ### Server Limits And Deadlines
 
-- Set `maximum_concurrent_rpcs` and `grpc.max_receive_message_length`.
+- Set `maximum_concurrent_rpcs`. `grpcio` then [refuses a call](../../platform/operations.md#grpc) with `RESOURCE_EXHAUSTED`. Set the options `grpc.max_allowed_incoming_connections` and `grpc.max_receive_message_length`.
 - Listen on [the shared gRPC port](../../platform/operations.md#ports).
-- A client always sets a timeout. A server reads `context.time_remaining()` and passes the rest to its own calls. If the caller set no deadline, the server applies its own limit.
+- A client always sets a timeout. A server reads `context.time_remaining()` and passes the rest to its own calls. `time_remaining()` is `None` when the caller set no deadline. Run the call in `asyncio.timeout()` with the shorter of the two limits, and abort with `DEADLINE_EXCEEDED` on `TimeoutError`.
 - When a call is cancelled, stop the work that it started. Do not swallow `CancelledError` or the exception of `context.abort()`.
 
 ### TLS
@@ -137,7 +137,7 @@ The mesh or the edge owns TLS. A server that callers reach directly uses server 
 
 ### Health And Shutdown
 
-Register `grpc.health.v1.Health`. Set `SERVING` only while the checks of `Readiness` pass, as `/readyz` does. Set `NOT_SERVING` at start, in an outage and when the drain begins. Then wait for the drain delay, then call `server.stop(grace)` with [the in-flight budget](../../platform/operations.md#deadlines). Kubernetes has a native gRPC probe.
+Register `grpc.health.v1.Health`. It gives [the same answer as `/readyz`](../../platform/operations.md#grpc). A small owned task sets the status from `Readiness.is_ready()` once each second, so it is `NOT_SERVING` at start, before the signing keys are loaded and in an outage. Set `NOT_SERVING` at once when the drain begins. Then wait for the drain delay, then call `server.stop(grace)` with [the in-flight budget](../../platform/operations.md#deadlines). Kubernetes has a native gRPC probe.
 
 Enable reflection only on a listener that untrusted callers cannot reach.
 
@@ -157,6 +157,6 @@ uv run pytest tests/unit/api/grpc
 make verify
 ```
 
-Start the real server on `127.0.0.1:0` and call it through a channel. Test success, not found, another tenant, no token, a missing role, an outage, a deadline and cancellation. Call the built image once with `grpcurl`.
+Start the real server on `127.0.0.1:0` and call it through a channel. Test success, not found, another tenant, no token, a missing role, an outage, a call over the limit, a deadline of the client and one of the server and cancellation. Call the built image once with `grpcurl`.
 
 Related: [contracts and compatibility](../foundations/contracts-and-compatibility.md), [add gRPC method](../recipes/add-grpc-method.md).
