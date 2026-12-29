@@ -58,9 +58,9 @@ Start with one deployable. Split when a part needs its own scaling, failure isol
 
 - `docker compose up --wait` starts the suite with databases, broker, identity provider and collector.
 - Every long-running service has a healthcheck. Each migration job has a dependant with `condition: service_completed_successfully`. Without one, `--wait` fails when the job exits.
-- Inside the network, every service listens on its standard port. On the host, assign ports in one table in the root README: 8080, 8081, 8082 for services, 5432 for PostgreSQL.
+- Inside the network, every service listens on its standard port. On the host, assign ports in one table in the root README: 8080, 8081, 8082 for services, 5432 for PostgreSQL, 8090 for the identity provider.
 - A developer can run one service from source against the rest in containers.
-- Local authentication uses a local identity provider with test users. It does not use the authentication switch.
+- Local authentication uses the [local identity provider](local-identity/README.md) with its test users. It does not use the authentication switch.
 
 ### Tests Across Services
 
