@@ -1,6 +1,7 @@
 //! gRPC adapter around [`examplegrpc_core`].
 
 pub mod config;
+pub mod environment;
 pub mod grpc;
 mod metrics;
 mod probes;

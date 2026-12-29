@@ -36,6 +36,7 @@ impl Clock for FixedClock {
 pub(crate) fn config(flags: &[&str]) -> Config {
     let base = [
         "exampleservice",
+        "--app-env=test",
         "--storage=memory",
         "--auth-mode=local-dev",
     ];

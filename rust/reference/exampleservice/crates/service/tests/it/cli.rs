@@ -15,17 +15,36 @@ fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-const LOCAL: [(&str, &str); 2] = [("STORAGE", "memory"), ("AUTH_MODE", "local-dev")];
+const LOCAL: [(&str, &str); 3] = [
+    ("APP_ENV", "test"),
+    ("STORAGE", "memory"),
+    ("AUTH_MODE", "local-dev"),
+];
 
 #[test]
 fn defaults_refuse_to_start_without_a_database_and_an_issuer() {
-    let no_database = run(&["check-config"], &[("AUTH_MODE", "local-dev")]);
+    let no_database = run(
+        &["check-config"],
+        &[("APP_ENV", "test"), ("AUTH_MODE", "local-dev")],
+    );
     assert!(!no_database.status.success());
     assert!(stderr(&no_database).contains("DATABASE_URL is required"));
 
     let no_issuer = run(&["check-config"], &[("STORAGE", "memory")]);
     assert!(!no_issuer.status.success());
     assert!(stderr(&no_issuer).contains("AUTH_ISSUER is required"));
+}
+
+#[test]
+fn production_refuses_to_start_without_authentication() {
+    for environment in [None, Some("production"), Some("staging")] {
+        let mut env = LOCAL[1..].to_vec();
+        env.extend(environment.map(|name| ("APP_ENV", name)));
+        let output = run(&["check-config"], &env);
+        assert!(!output.status.success(), "{environment:?} must refuse");
+        assert!(stderr(&output).contains("AUTH_MODE=local-dev is allowed only"));
+    }
+    assert!(run(&["check-config"], &LOCAL).status.success());
 }
 
 #[test]
@@ -42,6 +61,7 @@ fn flags_override_the_environment() {
 fn an_unusable_database_url_is_not_echoed() {
     let env = [
         ("DATABASE_URL", "not a url hunter2"),
+        ("APP_ENV", "test"),
         ("AUTH_MODE", "local-dev"),
     ];
     for command in ["check-config", "migrate"] {

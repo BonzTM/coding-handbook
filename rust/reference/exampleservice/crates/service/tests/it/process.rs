@@ -35,7 +35,11 @@ impl Service {
     fn start(extra: &[(&str, &str)]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_exampleservice"))
             .env_clear()
-            .envs([("STORAGE", "memory"), ("AUTH_MODE", "local-dev")])
+            .envs([
+                ("APP_ENV", "test"),
+                ("STORAGE", "memory"),
+                ("AUTH_MODE", "local-dev"),
+            ])
             .env("HTTP_ADDR", "127.0.0.1:0")
             .envs(extra.iter().copied())
             .stdout(Stdio::piped())

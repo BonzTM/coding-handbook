@@ -43,6 +43,7 @@ async fn start_mtls(authority: &Authority, folder: &Path) -> Running {
         format!("--tls-cert-file={}", write("server.pem", &cert)),
         format!("--tls-key-file={}", write("server.key", &key)),
         format!("--tls-client-ca-file={}", write("ca.pem", &authority.pem())),
+        "--app-env=test".to_owned(),
         "--auth-mode=local-dev".to_owned(),
         "--tls-handshake-timeout=100ms".to_owned(),
     ];
@@ -96,6 +97,7 @@ async fn unreadable_key_material_stops_startup() {
         "--tls-mode=tls",
         "--tls-cert-file=/nonexistent/server.pem",
         "--tls-key-file=/nonexistent/server.key",
+        "--app-env=test",
         "--auth-mode=local-dev",
     ];
     let Err(error) = start(MemoryStore::default(), &flags).await else {
@@ -107,7 +109,15 @@ async fn unreadable_key_material_stops_startup() {
 #[tokio::test]
 async fn defaults_demand_tls_and_a_token() {
     for (flags, key) in [
-        (&["--auth-mode=local-dev"][..], "TLS_CLIENT_CA_FILE"),
+        (
+            &["--app-env=test", "--auth-mode=local-dev"][..],
+            "TLS_CLIENT_CA_FILE",
+        ),
+        // Production is the default environment, and it needs a caller.
+        (
+            &["--tls-mode=plaintext", "--auth-mode=local-dev"][..],
+            "APP_ENV",
+        ),
         (&["--tls-mode=plaintext"][..], "AUTH_TOKEN"),
         (&["--tls-mode=plaintext", "--auth-token="][..], "AUTH_TOKEN"),
         (

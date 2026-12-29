@@ -17,7 +17,11 @@ use tokio::{net::TcpListener, sync::Notify, task::JoinHandle};
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Channel;
 
-const LOCAL: [&str; 2] = ["--tls-mode=plaintext", "--auth-mode=local-dev"];
+const LOCAL: [&str; 3] = [
+    "--app-env=test",
+    "--tls-mode=plaintext",
+    "--auth-mode=local-dev",
+];
 
 #[derive(Debug)]
 struct FixedClock;

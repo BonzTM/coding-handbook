@@ -14,6 +14,8 @@ use secrecy::{ExposeSecret, SecretString};
 use sqlx::postgres::PgConnectOptions;
 use tracing_subscriber::EnvFilter;
 
+use crate::environment::Environment;
+
 /// Command line of the service.
 #[derive(Debug, Parser)]
 #[command(name = "exampleservice", version = crate::VERSION, about)]
@@ -40,6 +42,9 @@ pub enum Command {
 /// Settings as the operator wrote them.
 #[derive(Debug, Args)]
 pub struct ConfigArgs {
+    /// Deployment environment. Only `development` and `test` allow an unsafe mode.
+    #[arg(long, env = "APP_ENV", default_value = "production", value_parser = Environment::from_str)]
+    app_env: Environment,
     #[command(flatten)]
     http: HttpConfig,
     #[command(flatten)]
@@ -59,6 +64,8 @@ pub struct ConfigArgs {
 /// Validated settings.
 #[derive(Debug)]
 pub struct Config {
+    /// Deployment environment.
+    pub environment: Environment,
     /// HTTP listener settings.
     pub http: HttpConfig,
     /// Where widgets are stored.
@@ -77,10 +84,15 @@ impl TryFrom<ConfigArgs> for Config {
     type Error = anyhow::Error;
 
     fn try_from(args: ConfigArgs) -> anyhow::Result<Self> {
+        let auth = args.auth.try_into()?;
+        if matches!(auth, AuthConfig::LocalDev) {
+            args.app_env.allow_unsafe("AUTH_MODE=local-dev")?;
+        }
         Ok(Self {
+            environment: args.app_env,
             http: args.http,
             storage: args.storage.try_into()?,
-            auth: args.auth.try_into()?,
+            auth,
             telemetry: args.telemetry,
             idempotency_ttl: args.idempotency_ttl,
             shutdown_grace: args.shutdown_grace,
@@ -388,6 +400,7 @@ mod tests {
     #[test]
     fn debug_output_hides_the_database_url() {
         let config = parse(&[
+            "--app-env=test",
             "--database-url=postgres://app:hunter2@db/app",
             "--auth-mode=local-dev",
         ])
@@ -403,7 +416,12 @@ mod tests {
             "--http-addr=nowhere",
             "--log-filter=app=loud",
         ] {
-            let args = [bad, "--storage=memory", "--auth-mode=local-dev"];
+            let args = [
+                bad,
+                "--app-env=test",
+                "--storage=memory",
+                "--auth-mode=local-dev",
+            ];
             assert!(parse(&args).is_err(), "{bad} must be rejected");
         }
     }

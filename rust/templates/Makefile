@@ -58,7 +58,7 @@ verify: lock-check fmt-check lint test doc deny build ## Full ordered gate. Run 
 	@echo "verify: OK"
 
 run: ## Serve locally with in-memory storage and no authentication.
-	STORAGE=memory AUTH_MODE=local-dev LOG_FORMAT=text HTTP_ADDR=127.0.0.1:8080 cargo run --locked
+	STORAGE=memory APP_ENV=development AUTH_MODE=local-dev LOG_FORMAT=text HTTP_ADDR=127.0.0.1:8080 cargo run --locked
 
 test-db: ## Run the PostgreSQL tests. Needs DATABASE_URL.
 	@: $${DATABASE_URL:?set DATABASE_URL to a disposable PostgreSQL server}

@@ -13,6 +13,8 @@ use secrecy::{ExposeSecret, SecretString};
 use tracing_subscriber::EnvFilter;
 use url::Url;
 
+use crate::environment::Environment;
+
 // 32 random characters are out of reach of online guessing.
 const MIN_TOKEN_BYTES: usize = 32;
 
@@ -20,6 +22,9 @@ const MIN_TOKEN_BYTES: usize = 32;
 #[derive(Debug, Parser)]
 #[command(name = "examplegrpc", version = crate::VERSION, about)]
 pub struct Cli {
+    /// Deployment environment. Only `development` and `test` allow an unsafe mode.
+    #[arg(long, env = "APP_ENV", default_value = "production", value_parser = Environment::from_str)]
+    app_env: Environment,
     /// gRPC listen address.
     #[arg(long, env = "GRPC_ADDR", default_value = "0.0.0.0:9090")]
     grpc_addr: SocketAddr,
@@ -85,7 +90,10 @@ impl TryFrom<Cli> for Config {
 
     fn try_from(cli: Cli) -> anyhow::Result<Self> {
         let auth = match cli.auth_mode {
-            AuthMode::LocalDev => AuthConfig::LocalDev,
+            AuthMode::LocalDev => {
+                cli.app_env.allow_unsafe("AUTH_MODE=local-dev")?;
+                AuthConfig::LocalDev
+            }
             AuthMode::Token => AuthConfig::Token(token(cli.auth_token)?),
         };
         Ok(Self {

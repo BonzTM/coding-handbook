@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod config;
 pub mod db;
+pub mod environment;
 pub mod http;
 mod maintenance;
 pub mod metrics;
