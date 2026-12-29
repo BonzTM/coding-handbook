@@ -40,7 +40,7 @@ WARNING: The contributed instrumentations still emit old metric names by default
 
 Add a manual span only for a use case or a phase that no library span explains. Do not wrap a helper or repeat a client span.
 
-FastAPI puts the query string into `url.query`, and SQL spans contain the statement text without values. Keep personal data out of both. Do not record headers or bodies.
+FastAPI records the query string in `url.query`, and the client instrumentation in `url.full`. `Telemetry` [removes it](../../platform/operations.md#traces) before export. SQL spans contain the statement text without values. Do not record headers or bodies.
 
 ### Sampling
 

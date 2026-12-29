@@ -1,5 +1,7 @@
 """The assembled application without its dependencies."""
 
+import asyncio
+
 import httpx2
 import pytest
 
@@ -27,6 +29,8 @@ async def test_service_starts_and_stops_while_every_dependency_is_down(
             transport=httpx2.ASGITransport(app=app), base_url="http://service"
         ) as client,
     ):
+        workers = {"idempotency-retention"} | ({"signing-key-refresh"} if auth_enabled else set())
+        assert workers <= {task.get_name() for task in asyncio.all_tasks()}
         assert (await client.get("/livez")).status_code == 200
         assert (await client.get("/readyz")).status_code == 503
 

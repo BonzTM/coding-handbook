@@ -25,7 +25,7 @@ Test fixtures, telemetry, caches, queues, search indexes, backups, and analytics
 
 ### Redaction At The Logging Boundary
 
-Personal data, credentials, bodies and query strings never enter logs, metric attributes, spans or audit records. FastAPI puts the query string into the `url.query` span attribute, so do not accept personal data there.
+Personal data, credentials, bodies and query strings never enter logs, metric attributes, spans or audit records. `Telemetry` removes the query string from spans, but it keeps the path.
 
 The formatter writes only scalar fields. It replaces an object with its type name, so no `repr` leaks. It cannot recognize personal data in a string. Review each `extra` field.
 

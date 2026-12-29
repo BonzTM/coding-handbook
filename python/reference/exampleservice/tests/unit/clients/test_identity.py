@@ -1,5 +1,6 @@
 """Token rules and key caching. Rules: platform/security.md."""
 
+import asyncio
 import json
 import time
 from typing import Any
@@ -7,6 +8,7 @@ from typing import Any
 import httpx2
 import jwt
 import pytest
+import pytest_asyncio
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 
 from exampleservice.clients.identity import SigningKeys, TokenAuthenticator
@@ -31,6 +33,7 @@ class Provider:
     def __init__(self) -> None:
         self.fetches = 0
         self.is_down = False
+        self.hangs = False
         self.now = 1000.0
         self.issuer = _ISSUER
         self.jwks = _jwks()
@@ -38,7 +41,9 @@ class Provider:
         self.keys = SigningKeys(client, _ISSUER, monotonic=lambda: self.now)
         self.authenticator = TokenAuthenticator(self.keys, issuer=_ISSUER, audience="orders")
 
-    def answer(self, request: httpx2.Request) -> httpx2.Response:
+    async def answer(self, request: httpx2.Request) -> httpx2.Response:
+        if self.hangs:
+            await asyncio.Event().wait()
         if self.is_down:
             raise httpx2.ConnectError("down")
         if request.url.path == "/.well-known/openid-configuration":
@@ -65,10 +70,12 @@ def _token(
     return jwt.encode(claims, key, algorithm, headers={"typ": typ} | ({"kid": kid} if kid else {}))
 
 
-@pytest.fixture
-def provider() -> Provider:
-    """Return a healthy provider."""
-    return Provider()
+@pytest_asyncio.fixture
+async def provider() -> Provider:
+    """Return a healthy provider whose keys are loaded."""
+    provider = Provider()
+    await provider.keys.refresh()
+    return provider
 
 
 @pytest.mark.asyncio
@@ -146,22 +153,48 @@ async def test_unknown_keys_refresh_at_most_once_per_minute(provider: Provider) 
 
 
 @pytest.mark.asyncio
-async def test_rotated_and_withdrawn_keys_are_followed(provider: Provider) -> None:
-    await provider.authenticator.authenticate(_token(_claims()))
-    provider.jwks = {"keys": [key for key in provider.jwks["keys"] if key["kid"] == "ec"]}
+async def test_new_key_is_found_and_withdrawn_key_stops_working(provider: Provider) -> None:
+    old, new = _token(_claims()), _token(_claims(), key=_EC, algorithm="ES256", kid="new")
+    provider.jwks = {"keys": [{**provider.jwks["keys"][1], "kid": "new"}]}
+    provider.now += 60
 
-    provider.now += 3600
-
+    assert (await provider.authenticator.authenticate(new)).subject == "user-1"
     with pytest.raises(InvalidTokenError):
-        await provider.authenticator.authenticate(_token(_claims()))
+        await provider.authenticator.authenticate(old)
 
 
 @pytest.mark.asyncio
-async def test_outage_keeps_cached_keys_for_days(provider: Provider) -> None:
-    await provider.keys.ensure_loaded()
-    provider.is_down = True
-    provider.now += 3 * 24 * 3600
+async def test_known_key_never_waits_for_a_hanging_provider(provider: Provider) -> None:
+    provider.hangs = True
+    provider.now += 23 * 3600
+    refresh = asyncio.create_task(provider.keys.refresh())
+    await asyncio.sleep(0)  # the refresh now holds the lock
 
+    async with asyncio.timeout(1):
+        principal = await provider.authenticator.authenticate(_token(_claims()))
+
+    assert principal.subject == "user-1"
+    assert not refresh.done()
+    refresh.cancel()
+    await asyncio.gather(refresh, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_cached_keys_survive_an_outage_for_one_day_only(provider: Provider) -> None:
+    provider.is_down = True
+    provider.now += 24 * 3600 - 1
+    with pytest.raises(DependencyUnavailableError):
+        await provider.keys.refresh()
+    assert (await provider.authenticator.authenticate(_token(_claims()))).subject == "user-1"
+
+    provider.now += 1
+    with pytest.raises(DependencyUnavailableError):
+        await provider.authenticator.authenticate(_token(_claims()))
+    with pytest.raises(DependencyUnavailableError):
+        await provider.keys.ensure_loaded()
+
+    provider.is_down = False
+    await provider.keys.ensure_loaded()
     assert (await provider.authenticator.authenticate(_token(_claims()))).subject == "user-1"
 
 
@@ -169,18 +202,24 @@ async def test_outage_keeps_cached_keys_for_days(provider: Provider) -> None:
 async def test_explicit_key_address_replaces_discovery(provider: Provider) -> None:
     client = httpx2.AsyncClient(transport=httpx2.MockTransport(provider.answer))
     keys = SigningKeys(client, _ISSUER, jwks_url=f"{_ISSUER}/keys")
+    before = provider.fetches
 
     await keys.ensure_loaded()
+    await keys.ping()
 
-    assert provider.fetches == 0
+    assert provider.fetches == before
 
 
-@pytest.mark.parametrize("failure", ["down", "other issuer", "no keys"])
+@pytest.mark.parametrize("failure", ["down", "other issuer", "no keys", "no key ID"])
 @pytest.mark.asyncio
-async def test_service_is_not_ready_until_the_first_fetch(provider: Provider, failure: str) -> None:
+async def test_service_is_not_ready_until_the_first_fetch(failure: str) -> None:
+    provider = Provider()
     provider.is_down = failure == "down"
     provider.issuer = "https://other.example.com" if failure == "other issuer" else _ISSUER
-    provider.jwks = {"keys": []} if failure == "no keys" else _jwks()
+    if failure == "no keys":
+        provider.jwks = {"keys": []}
+    if failure == "no key ID":
+        provider.jwks = {"keys": [{**key, "kid": None} for key in provider.jwks["keys"]]}
     with pytest.raises(DependencyUnavailableError):
         await provider.keys.ensure_loaded()
 

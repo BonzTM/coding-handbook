@@ -44,7 +44,8 @@ Set `APP_ENV=development` and `AUTH_ENABLED=false`. Every request then runs as o
 
 - `AuthenticationMiddleware` covers every path that is not a probe. A new route needs no opt-in.
 - `core` receives a `Principal`. It never sees a token or a header.
-- Unknown keys cause at most one refresh per minute. A key set is also refreshed after an hour, so that a withdrawn key stops working. If a refresh fails, the old keys stay.
+- [The key cache](../../platform/security.md#user-and-service-tokens) is refreshed by the `signing-key-refresh` worker. A request with a known key never waits for the provider. Only an unknown key can wait, at most once per minute.
+- After 24 hours without a successful refresh, requests get 503 and `/readyz` fails.
 
 ## Proof
 

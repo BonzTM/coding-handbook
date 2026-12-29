@@ -5,6 +5,7 @@ Rules: platform/security.md, "User And Service Tokens".
 
 import asyncio
 import logging
+import math
 import time
 from collections.abc import Callable
 from typing import Any
@@ -21,8 +22,9 @@ _LOGGER = logging.getLogger(__name__)
 _ALGORITHMS = ("RS256", "ES256")
 _TOKEN_TYPES = frozenset({"at+jwt", "application/at+jwt"})
 _CLOCK_SKEW_SECONDS = 60
-_REFRESH_INTERVAL_SECONDS = 60.0
-_REFRESH_AGE_SECONDS = 3600.0
+_UNKNOWN_KEY_INTERVAL_SECONDS = 60.0
+_MAX_AGE_SECONDS = 24 * 3600.0
+_FETCH_TIMEOUT_SECONDS = 3.0
 _MAX_DOCUMENT_BYTES = 256 * 1024
 
 
@@ -44,7 +46,7 @@ class _Claims(BaseModel):
 
 
 class SigningKeys:
-    """Provider keys. They never expire here, so a provider outage does not stop validation."""
+    """Provider keys. A worker replaces them, so a known key never waits for the provider."""
 
     def __init__(
         self,
@@ -59,49 +61,81 @@ class SigningKeys:
         self._jwks_url = jwks_url
         self._monotonic = monotonic
         self._keys: dict[str, jwt.PyJWK] = {}
+        self._loaded_at: float | None = None
         self._attempted_at: float | None = None
         self._lock = asyncio.Lock()
 
+    async def refresh(self) -> bool:
+        """Replace the key set. This is one worker pass. A failure keeps the old set."""
+        async with self._lock:
+            await self._replace()
+        return False
+
     async def ensure_loaded(self) -> None:
-        """Fetch the first key set. Readiness calls this until it succeeds."""
-        if not self._keys:
-            await self._refresh()
-        if not self._keys:
-            raise DependencyUnavailableError("identity provider")
+        """Raise unless a usable key set exists. Readiness calls this."""
+        async with self._lock:
+            if not self._is_usable():
+                await self._replace()
+
+    async def ping(self) -> None:
+        """Raise when the provider does not answer."""
+        await self._get(self._jwks_url or self._discovery_url())
 
     async def find(self, key_id: str) -> jwt.PyJWK | None:
-        """Return the key. Look for a new set when the key is unknown or the set is old."""
-        await self.ensure_loaded()
-        limit = _REFRESH_AGE_SECONDS if key_id in self._keys else _REFRESH_INTERVAL_SECONDS
-        if self._monotonic() - (self._attempted_at or 0.0) >= limit:
-            await self._refresh()
+        """Return the key. Only an unknown key can wait for the provider."""
+        if not self._is_usable():
+            raise DependencyUnavailableError("identity provider")
+        if key_id not in self._keys:
+            await self._look_for_new_key()
         return self._keys.get(key_id)
 
-    async def _refresh(self) -> None:
-        observed = self._attempted_at
+    async def _look_for_new_key(self) -> None:
         async with self._lock:
-            if self._attempted_at != observed:
-                return  # another request refreshed while this one waited
-            self._attempted_at = self._monotonic()
+            if self._age(self._attempted_at) < _UNKNOWN_KEY_INTERVAL_SECONDS:
+                return
             try:
+                await self._replace()
+            except DependencyUnavailableError as error:
+                cause = type(error.__cause__).__name__
+                _LOGGER.warning("signing key refresh failed", extra={"error_type": cause})
+
+    async def _replace(self) -> None:
+        self._attempted_at = self._monotonic()
+        try:
+            async with asyncio.timeout(_FETCH_TIMEOUT_SECONDS):
                 self._keys = await self._fetch()
-            except (httpx2.HTTPError, ResponseTooLargeError, ValueError, jwt.PyJWTError) as error:
-                _LOGGER.warning(
-                    "signing key refresh failed", extra={"error_type": type(error).__name__}
-                )
+        except (
+            TimeoutError,
+            httpx2.HTTPError,
+            ResponseTooLargeError,
+            ValueError,
+            jwt.PyJWTError,
+        ) as error:
+            raise DependencyUnavailableError("identity provider") from error
+        self._loaded_at = self._monotonic()
+
+    def _is_usable(self) -> bool:
+        return self._age(self._loaded_at) < _MAX_AGE_SECONDS
+
+    def _age(self, instant: float | None) -> float:
+        return math.inf if instant is None else self._monotonic() - instant
 
     async def _fetch(self) -> dict[str, jwt.PyJWK]:
         url = self._jwks_url or await self._discover()
         key_set = jwt.PyJWKSet.from_json((await self._get(url)).decode())
-        return {key.key_id: key for key in key_set.keys if key.key_id}
+        keys = {key.key_id: key for key in key_set.keys if key.key_id}
+        if not keys:
+            raise ValueError("key set names no key")
+        return keys
 
     async def _discover(self) -> str:
-        base = self._issuer.removesuffix("/")
-        document = await self._get(f"{base}/.well-known/openid-configuration")
-        discovery = _Discovery.model_validate_json(document)
+        discovery = _Discovery.model_validate_json(await self._get(self._discovery_url()))
         if discovery.issuer != self._issuer:
             raise ValueError("discovery document names another issuer")
         return discovery.jwks_uri
+
+    def _discovery_url(self) -> str:
+        return f"{self._issuer.removesuffix('/')}/.well-known/openid-configuration"
 
     async def _get(self, url: str) -> bytes:
         response = await get_bounded(self._client, url, max_bytes=_MAX_DOCUMENT_BYTES)

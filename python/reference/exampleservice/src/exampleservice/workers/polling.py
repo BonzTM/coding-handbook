@@ -10,7 +10,7 @@ import asyncio
 import contextlib
 import logging
 import random
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import dataclass
 
 from opentelemetry.metrics import MeterProvider
@@ -107,9 +107,9 @@ async def _wait(stop: asyncio.Event, seconds: float) -> None:
             await stop.wait()
 
 
-async def finish_within(task: asyncio.Task[None], seconds: float) -> None:
-    """Wait for a stopping worker, then cancel it. Never wait without a limit."""
-    _, pending = await asyncio.wait({task}, timeout=seconds)
+async def finish_within(tasks: Collection[asyncio.Task[None]], seconds: float) -> None:
+    """Wait for stopping workers, then cancel them. Never wait without a limit."""
+    _, pending = await asyncio.wait(tasks, timeout=seconds)
     for late in pending:
         _LOGGER.warning("worker cancelled at shutdown", extra={"worker": late.get_name()})
         late.cancel()

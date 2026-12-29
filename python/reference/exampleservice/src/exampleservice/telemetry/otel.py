@@ -5,9 +5,11 @@ import contextlib
 import os
 import threading
 from collections.abc import Sequence
+from typing import override
 
 import httpx2
 from fastapi.telemetry import TelemetryConfig
+from opentelemetry.context import Context
 from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.instrumentation.httpx import HTTPX2ClientInstrumentor
@@ -16,7 +18,7 @@ from opentelemetry.sdk.metrics import Histogram, MeterProvider
 from opentelemetry.sdk.metrics.export import MetricReader, PeriodicExportingMetricReader
 from opentelemetry.sdk.metrics.view import ExplicitBucketHistogramAggregation, View
 from opentelemetry.sdk.resources import Resource
-from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
+from opentelemetry.sdk.trace import ReadableSpan, Span, SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.types import Scope
@@ -67,7 +69,7 @@ class Telemetry:
             readers, resource=resource, shutdown_on_exit=False, views=[_SECONDS_VIEW]
         )
         for processor in processors:
-            self.tracer_provider.add_span_processor(processor)
+            self.tracer_provider.add_span_processor(_WithoutQuery(processor))
 
     def fastapi_config(self) -> TelemetryConfig:
         """Use the native FastAPI spans and `http.server.request.duration`."""
@@ -111,6 +113,54 @@ class Telemetry:
         with contextlib.suppress(TimeoutError):
             async with asyncio.timeout(timeout_seconds):
                 await finished.wait()
+
+
+class _WithoutQuery(SpanProcessor):
+    """Remove query strings before export. The instrumentations record them.
+
+    An attribute cannot be deleted from a live span, so a copy goes to the inner processor.
+    """
+
+    def __init__(self, inner: SpanProcessor) -> None:
+        self._inner = inner
+
+    @override
+    def on_start(self, span: Span, parent_context: Context | None = None) -> None:
+        self._inner.on_start(span, parent_context)
+
+    @override
+    def on_end(self, span: ReadableSpan) -> None:
+        self._inner.on_end(_copy_without_query(span))
+
+    @override
+    def shutdown(self) -> None:
+        self._inner.shutdown()
+
+    @override
+    def force_flush(self, timeout_millis: int = 30_000) -> bool:
+        return self._inner.force_flush(timeout_millis)
+
+
+def _copy_without_query(span: ReadableSpan) -> ReadableSpan:
+    attributes = dict(span.attributes or {})
+    attributes.pop("url.query", None)
+    url = attributes.get("url.full")
+    if isinstance(url, str):
+        attributes["url.full"] = url.partition("?")[0]
+    return ReadableSpan(
+        span.name,
+        context=span.context,
+        parent=span.parent,
+        resource=span.resource,
+        attributes=attributes,
+        events=span.events,
+        links=span.links,
+        kind=span.kind,
+        status=span.status,
+        start_time=span.start_time,
+        end_time=span.end_time,
+        instrumentation_scope=span.instrumentation_scope,
+    )
 
 
 def _is_probe(scope: Scope) -> bool:

@@ -3,7 +3,7 @@
 import asyncio
 import contextlib
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -38,7 +38,7 @@ from exampleservice.clients.metrics import DependencyMetrics
 from exampleservice.config import Settings
 from exampleservice.core.audit import AuditSink
 from exampleservice.core.service import OrderService
-from exampleservice.db.engine import create_engine, create_sessions, ping
+from exampleservice.db.engine import Sessions, create_engine, create_sessions, ping
 from exampleservice.db.idempotency import IdempotencyRetention
 from exampleservice.db.orders import PostgresOrderRepository
 from exampleservice.lifecycle import Lifecycle
@@ -49,7 +49,8 @@ from exampleservice.workers.polling import PollingWorker, Schedule, finish_withi
 
 _LOGGER = logging.getLogger(__name__)
 _RETENTION_BATCH = 500
-_RETENTION_PASS_SECONDS = 5.0
+_WORKER_PASS_SECONDS = 5.0
+_KEY_REFRESH_SECONDS = 3600.0
 
 
 class SystemClock:
@@ -92,22 +93,18 @@ def create_app(settings: Settings, lifecycle: Lifecycle) -> FastAPI:
         DependencyMetrics(resources.telemetry.meter_provider, "catalog"),
     )
     orders = OrderService(PostgresOrderRepository(sessions, clock), catalog, clock, audit)
-    authenticator, checks = _authentication(settings, resources.identity_http)
-    checks["database"] = lambda: ping(resources.engine)
-    retention = IdempotencyRetention(sessions, clock.now, _RETENTION_BATCH)
-    worker = PollingWorker(
-        "idempotency-retention",
-        retention.purge_batch,
-        lambda: ping(resources.engine),
-        Schedule(settings.retention_interval_seconds, _RETENTION_PASS_SECONDS),
-        resources.telemetry.meter_provider,
-    )
+    authenticator, keys = _authentication(settings, resources.identity_http)
+    checks: dict[str, Check] = {"database": lambda: ping(resources.engine)}
+    workers = [_retention_worker(settings, resources, sessions, clock)]
+    if keys is not None:
+        checks["identity provider"] = keys.ensure_loaded
+        workers.append(_key_worker(keys, resources))
     dependencies = HttpDependencies(orders, authenticator, audit, Readiness(lifecycle, checks))
     return build_http_app(
         settings,
         dependencies,
         resources.telemetry,
-        lifespan=lambda _app: _lifespan(settings, lifecycle, resources, worker),
+        lifespan=lambda _app: _lifespan(settings, lifecycle, resources, workers),
     )
 
 
@@ -148,18 +145,47 @@ def build_http_app(
 
 @contextlib.asynccontextmanager
 async def _lifespan(
-    settings: Settings, lifecycle: Lifecycle, resources: Resources, worker: PollingWorker
+    settings: Settings,
+    lifecycle: Lifecycle,
+    resources: Resources,
+    workers: Sequence[PollingWorker],
 ) -> AsyncIterator[None]:
-    """Run the worker beside the server, then close users before their resources."""
+    """Run the workers beside the server, then close users before their resources."""
     try:
         async with asyncio.TaskGroup() as tasks:
-            task = tasks.create_task(supervise(worker, lifecycle), name=worker.name)
+            running = [
+                tasks.create_task(supervise(worker, lifecycle), name=worker.name)
+                for worker in workers
+            ]
             lifecycle.start()
             yield
             lifecycle.begin_drain()
-            await finish_within(task, settings.shutdown_close_seconds / 2)
+            await finish_within(running, settings.shutdown_close_seconds / 2)
     finally:
         await _close(resources, settings.shutdown_close_seconds / 2)
+
+
+def _retention_worker(
+    settings: Settings, resources: Resources, sessions: Sessions, clock: SystemClock
+) -> PollingWorker:
+    retention = IdempotencyRetention(sessions, clock.now, _RETENTION_BATCH)
+    return PollingWorker(
+        "idempotency-retention",
+        retention.purge_batch,
+        lambda: ping(resources.engine),
+        Schedule(settings.retention_interval_seconds, _WORKER_PASS_SECONDS),
+        resources.telemetry.meter_provider,
+    )
+
+
+def _key_worker(keys: SigningKeys, resources: Resources) -> PollingWorker:
+    return PollingWorker(
+        "signing-key-refresh",
+        keys.refresh,
+        keys.ping,
+        Schedule(_KEY_REFRESH_SECONDS, _WORKER_PASS_SECONDS),
+        resources.telemetry.meter_provider,
+    )
 
 
 async def supervise(worker: PollingWorker, lifecycle: Lifecycle) -> None:
@@ -213,12 +239,12 @@ def _catalog_limits(settings: Settings) -> CatalogLimits:
 
 def _authentication(
     settings: Settings, client: httpx2.AsyncClient
-) -> tuple[Authenticator, dict[str, Check]]:
+) -> tuple[Authenticator, SigningKeys | None]:
     if settings.auth_issuer is None or settings.auth_audience is None or not settings.auth_enabled:
-        return DevelopmentAuthenticator(), {}
+        return DevelopmentAuthenticator(), None
     jwks_url = str(settings.auth_jwks_url) if settings.auth_jwks_url else None
     keys = SigningKeys(client, settings.auth_issuer, jwks_url=jwks_url)
     authenticator = TokenAuthenticator(
         keys, issuer=settings.auth_issuer, audience=settings.auth_audience
     )
-    return authenticator, {"identity provider": keys.ensure_loaded}
+    return authenticator, keys

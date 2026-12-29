@@ -48,6 +48,7 @@ def test_defaults_are_production_values_inside_the_pod_grace() -> None:
         + settings.shutdown_close_seconds
     )
     assert shutdown < 30
+    assert settings.http_keep_alive_seconds > 90  # the longest idle timeout of a common proxy
     assert "secret" not in repr(settings)
 
 

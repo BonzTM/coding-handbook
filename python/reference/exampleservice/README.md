@@ -1,6 +1,6 @@
 # exampleservice
 
-The executable reference for the Python handbook: an orders API with PostgreSQL, token authentication, one outbound client and one background worker. New services start as a copy of this directory. See [the new-project checklist](../../checklists/new-project.md).
+The executable reference for the Python handbook: an orders API with PostgreSQL, token authentication, one outbound client and two background workers. New services start as a copy of this directory. See [the new-project checklist](../../checklists/new-project.md).
 
 ## Run It
 
@@ -44,7 +44,7 @@ make openapi           # rewrite api/openapi.json after a contract change
 | `clients/catalog.py`, `http.py`, `metrics.py` | bounded and measured outbound calls with retries | [resilience](../../operations/resilience.md) |
 | `db/`, `alembic/` | engine, tables, repository, idempotency, migrations | [database](../../services/database.md) |
 | `telemetry/` | log format, audit stream, readiness, OpenTelemetry | [observability](../../operations/observability.md) |
-| `workers/polling.py` | the supervised loop that deletes expired idempotency records | [add background worker](../../recipes/add-background-worker.md) |
+| `workers/polling.py` | the supervised loop. It deletes expired idempotency records and refreshes the signing keys. | [add background worker](../../recipes/add-background-worker.md) |
 | `tests/platform-fixtures/` | copies of [the shared examples](../../../platform/fixtures/README.md) | keep them identical |
 
 The orders slice is example code: `core/models.py`, `core/ports.py`, `core/service.py`, `api/http/orders.py`, `api/http/dto.py`, `clients/catalog.py`, `db/orders.py` and their tests. Replace it with your first feature. Keep the rest.

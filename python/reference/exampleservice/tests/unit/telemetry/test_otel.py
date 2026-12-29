@@ -59,12 +59,14 @@ async def test_every_request_is_measured_except_probes(http: Harness) -> None:
 
 @pytest.mark.asyncio
 async def test_server_span_joins_the_incoming_trace(http: Harness) -> None:
-    await http.client.get("/orders", headers={"traceparent": _TRACEPARENT})
+    await http.client.get("/orders?cursor=private", headers={"traceparent": _TRACEPARENT})
 
     (span,) = http.spans.get_finished_spans()
     assert span.name == "GET /orders"
     assert span.context is not None
     assert f"{span.context.trace_id:032x}" == _TRACE_ID
+    assert (span.attributes or {})["url.path"] == "/orders"
+    assert "private" not in span.to_json()
 
 
 @pytest.mark.asyncio
@@ -81,11 +83,13 @@ async def test_client_calls_propagate_and_use_stable_names(settings: Settings) -
 
     async with httpx2.AsyncClient(transport=httpx2.MockTransport(answer)) as client:
         telemetry.instrument_client(client)
-        await client.get("https://catalog.example.com/")
+        await client.get("https://catalog.example.com/items?email=private")
 
     (span,) = spans.get_finished_spans()
     assert span.context is not None
     assert f"{span.context.trace_id:032x}" in seen[0]
+    assert (span.attributes or {})["url.full"] == "https://catalog.example.com/items"
+    assert "private" not in span.to_json()
     assert len(_points(reader, "http.client.request.duration")) == 1
 
 

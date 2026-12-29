@@ -48,7 +48,7 @@ class Settings(DatabaseSettings):
     http_port: int = Field(default=8080, ge=0, le=65535)
     http_trusted_proxies: str = "127.0.0.1"
     http_concurrency: int = Field(default=100, ge=1, le=10_000)
-    http_keep_alive_seconds: int = Field(default=5, ge=1, le=300)
+    http_keep_alive_seconds: int = Field(default=120, ge=1, le=3600)
     http_max_body_bytes: int = Field(default=1024 * 1024, ge=1, le=100 * 1024 * 1024)
     request_timeout_seconds: float = Field(default=10.0, gt=0, le=120)
 

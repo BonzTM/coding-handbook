@@ -80,7 +80,7 @@ The service does not serve its document. `make openapi` writes `api/openapi.json
 - `server.py` subclasses `uvicorn.Server` to fail readiness first. `timeout_lame_duck` keeps the listener open for the drain delay.
 - The lifespan closes resources after requests finish. It runs last in uvicorn, so it cannot announce the drain.
 - One process runs in one container. The platform adds replicas.
-- `HTTP_KEEP_ALIVE_SECONDS` must be longer than the idle timeout of the gateway. Otherwise the gateway reuses a connection that the server closes.
+- `HTTP_KEEP_ALIVE_SECONDS` must be longer than [the idle timeout of the proxy](../../platform/operations.md#deadlines). uvicorn's own default of 5 seconds is too short.
 - uvicorn can restart a process after a number of requests. Use that only for a known leak in a dependency, with an owner and an end date.
 
 ## Common Mistakes And Forbidden Patterns

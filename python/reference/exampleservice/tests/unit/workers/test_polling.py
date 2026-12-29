@@ -151,7 +151,7 @@ async def test_stop_lets_the_pass_in_progress_finish() -> None:
     await entered.wait()
     stop.set()
     release.set()
-    await finish_within(task, 5.0)
+    await finish_within([task], 5.0)
 
     assert finished
     assert not task.cancelled()
@@ -170,7 +170,7 @@ async def test_stuck_pass_is_cancelled_when_the_budget_ends() -> None:
     await entered.wait()
     stop.set()
     async with asyncio.timeout(5):
-        await finish_within(task, 0.01)
+        await finish_within([task], 0.01)
 
     with pytest.raises(asyncio.CancelledError):
         await task
