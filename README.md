@@ -13,26 +13,51 @@ This repository is a centralized engineering handbook for language- and stack-sp
 - `platform/` - shared contracts that every language follows: errors, JSON, events, tokens, logs, metrics, deadlines, and how several services form one suite. [Point a project at this handbook](platform/README.md#point-a-project-at-this-handbook) from there
 - `golang/` - production-oriented guidance for new Go services, workers, CLIs, and libraries
 - `csharp/` - production-oriented guidance for new C#/.NET services, workers, CLIs, and libraries, developed and verified across Windows, Linux, and macOS
-- `python/` - production-oriented guidance for Python 3.11+ services, workers, CLIs, and libraries
+- `python/` - production-oriented guidance for Python services, workers, CLIs, and libraries
 - `typescript/` - production-oriented guidance for new Node.js services, workers, CLIs, libraries, and React applications
 - `game-design/` - engine-agnostic design guidance for new game projects: design pillars, core loops, one-page system docs, and playtest-proven design decisions
-- `godot/` - production-oriented guidance for new Godot 4.x games and interactive tools, covering scene architecture, typed GDScript, data handling, and headless verification
+- `godot/` - production-oriented guidance for new Godot games and interactive tools, covering scene architecture, typed GDScript, data handling, and headless verification
 
 Values that must match across languages live in `platform/`. All other guidance lives inside the language-specific handbook directories. The repo root stays intentionally thin so it can route cleanly as more handbooks are added later.
 
 ## Verify the handbook
 
-Run `./verify` from a Linux checkout with Python 3.11+, Git, GNU Make and Bash. It uses the standard library so documentation checks can run before any package installation. It checks inline local Markdown paths and heading links, routing tables, directory indexes, gate commands, shared templates, platform fixture copies and formatter failure handling. It includes tracked and non-ignored new files. It does not fetch external links or judge design intent.
+Run `./verify` from a Linux checkout with Git, GNU Make, Bash and Python. The oldest supported Python is `target-version` in [checks/ruff.toml](checks/ruff.toml). This fast gate uses only the standard library, so it runs before any package installation. It includes tracked and non-ignored new files. It checks these contracts:
+
+- local Markdown links, headings and handbook placeholders
+- routing tables, directory indexes, and a root route for each handbook
+- gate stages that run their tool and cannot hide a failure
+- workflow actions pinned to a commit, with permissions, timeouts and concurrency groups
+- template copies, shared dependency pins and platform fixture copies
+- [one home for each version](platform/decisions/0002-current-stable-versions.md)
+
+It does not fetch external links or judge design intent.
 
 Run `./verify all` for the full reference suite, or select one row below. These commands install dependencies and contact package and advisory services. Use a disposable checkout if the reference packages already contain local builds. The TypeScript gate recreates each package's `node_modules`. The Go generation check regenerates tracked stubs and fails on a diff.
 
 | Command | Prerequisites | Additional evidence |
 |---|---|---|
-| `./verify golang` | Go 1.26.x and a C compiler | Independent module gates, generation where configured, race tests and vulnerability analysis |
-| `./verify python` | uv matching [the service pin](python/reference/exampleservice/pyproject.toml) | Import Linter must reject a Core import of the database adapter |
-| `./verify csharp` | .NET 10 SDK and PowerShell 7 | The API must compile without Infrastructure and reject an endpoint using its concrete type |
-| `./verify typescript` | Node from [.nvmrc](typescript/templates/.nvmrc) and npm | A valid inward import passes. Nested, aliased, dynamic, cyclic and ambient process examples must fail |
+| `./verify golang` | Go from [the service module](golang/reference/exampleservice/go.mod) and a C compiler | Independent module gates, generation where configured, race tests and vulnerability analysis |
+| `./verify python` | uv from [the service pin](python/reference/exampleservice/pyproject.toml) | Import Linter must reject a Core import of the database adapter. Every YAML file must parse |
+| `./verify csharp` | .NET SDK from [global.json](csharp/templates/global.json), and PowerShell | The API must compile without Infrastructure and reject an endpoint using its concrete type |
+| `./verify typescript` | Node.js from [.nvmrc](typescript/templates/.nvmrc) and npm | A valid inward import passes. Nested, aliased, dynamic, cyclic and ambient process examples must fail |
 
-[CI](.github/workflows/verify.yml) runs the fast gate and each language independently. These checks cover the default package gates. Database integration, platform exports, playtests and manual reviews retain their separate evidence requirements.
+Each command then copies `exampleservice` to a temporary folder and installs the templates over it. The result must pass the language gate, and the source templates must compile.
+
+Run `./verify <language> --integration` for the database suites only. They need Docker. The Go suite also needs `TEST_DATABASE_DSN`. [CI](.github/workflows/verify.yml) shows a working database.
+
+CI runs the fast gate, each language and each integration suite. It also runs every week to find new advisories. Platform exports, playtests and manual reviews retain their separate evidence requirements.
 
 When changing a rule, identify its owner and add a passing case and a failing case to the relevant suite. Keep [verification checks](checks/) and scaffolds synchronized. For changes that require judgment, identify the reviewer and evidence in the owning handbook. Follow the applicable contribution guide for changes to invariants.
+
+## Keep versions current
+
+[renovate.json](renovate.json) proposes one weekly pull request for each language, for GitHub Actions and for PostgreSQL. A repository owner must enable the Renovate app before it runs. A pull request that misses a copy of a version fails the fast gate.
+
+## Add a language
+
+1. Create the handbook folder with the same structure as an existing one. Give the new templates a Template Index with a destination for each file.
+2. Add one entry to `LANGUAGES` in [checks/languages.py](checks/languages.py), and one to `HOMES` in [checks/versions.py](checks/versions.py).
+3. Add its toolchain to [the setup action](.github/actions/setup/action.yml).
+4. Add a group to [renovate.json](renovate.json).
+5. Run `./verify`. It names each remaining list, route and workflow job that must include the language.
