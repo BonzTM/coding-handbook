@@ -38,5 +38,5 @@ Use this for a new setting: a timeout, a limit, a flag or a secret. [configurati
 ## Proof
 
 - A test for the default, for an environment variable in the form `Fulfillment__DispatchTimeout`, and for a value outside the range.
-- A test that starts the host without a required value and sees its name in the `OptionsValidationException`.
+- A test that starts the program without a required value ([`RefusedStart`](../quality/testing.md#transport-tests-with-webapplicationfactory)) and sees the name in the `OptionsValidationException`.
 - `pwsh ./verify.ps1`
