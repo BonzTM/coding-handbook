@@ -1,33 +1,21 @@
 # AGENTS.md - TypeScript Project Contract
 
-This is the authoritative fast-path contract for autonomous agents working in a new TypeScript repository.
-Read this file first; use [maintainer-reference.md](maintainer-reference.md) for slower-path architecture and rationale.
-
-## Purpose
-
-- Use this file for repo-wide invariants, change defaults, change-to-file routing, and the verification bar.
-- Use [maintainer-reference.md](maintainer-reference.md) for lifecycle, architecture, taxonomy, and troubleshooting.
-- Use [recipes/README.md](recipes/README.md), [checklists/README.md](checklists/README.md), and [decisions/README.md](decisions/README.md) for procedures and gates.
+The fast-path contract for an agent that works in a TypeScript repository. Read this file first.
 
 ## Source Of Truth
 
-- This file is the fast path. Detailed docs refine it; they do not weaken it.
+- The topic pages add detail to this file. They never weaken it.
 - [platform/AGENTS.md](../platform/AGENTS.md) owns every value that crosses a process boundary: HTTP bodies, tokens, events, logs, metrics, ports, configuration names and deadlines. It wins over this handbook.
-- Runtime, package, ESM, compiler, and layout defaults live in [foundations/project-setup.md](foundations/project-setup.md).
-- Import direction lives in [foundations/module-design.md](foundations/module-design.md); type policy in [foundations/type-system.md](foundations/type-system.md); shared seams in [foundations/shared-constructs.md](foundations/shared-constructs.md).
-- Domain, wire, and compatibility rules live in [foundations/data-modeling.md](foundations/data-modeling.md), [foundations/serialization.md](foundations/serialization.md), and [foundations/contracts-and-compatibility.md](foundations/contracts-and-compatibility.md).
-- Runtime correctness lives in [foundations/async-and-cancellation.md](foundations/async-and-cancellation.md), [foundations/errors-and-logging.md](foundations/errors-and-logging.md), [foundations/configuration.md](foundations/configuration.md), and [foundations/time.md](foundations/time.md).
-- Proof and lint policy live in [quality/testing.md](quality/testing.md) and [quality/linting.md](quality/linting.md).
-- Binding dependency decisions live in [decisions/framework-selection.md](decisions/framework-selection.md); hard-to-reverse exceptions require [decisions/architecture-decision-records.md](decisions/architecture-decision-records.md).
-- Worked examples live at [reference/exampleservice/](reference/exampleservice/), [reference/exampleworker/](reference/exampleworker/), and [reference/examplefrontend/](reference/examplefrontend/).
+- [framework-selection.md](decisions/framework-selection.md) owns the stack. An exception that is hard to reverse needs an [ADR](decisions/architecture-decision-records.md).
+- The worked examples are [exampleservice](reference/exampleservice/), [exampleworker](reference/exampleworker/) and [examplefrontend](reference/examplefrontend/).
+- [maintainer-reference.md](maintainer-reference.md) explains the architecture and lists common failures.
 
 ## Fast Path
 
-1. Identify the project shape in [README.md](README.md); for new work, resolve [checklists/spec-intake.md](checklists/spec-intake.md).
-2. Route the change through [Change Routing](#change-routing).
-3. Read the named topical docs before editing a new boundary.
-4. Follow repository-established exceptions; otherwise use these defaults.
-5. Prove the narrow behavior first, then run `npm run verify`.
+1. For new work, resolve [spec-intake.md](checklists/spec-intake.md) and choose the shape in [README.md](README.md).
+2. Find your row in [Change Routing](#change-routing). Read the pages that it names.
+3. Keep an exception that the repository already made. Otherwise use these defaults.
+4. Prove the narrow behavior first. Then run `npm run verify`.
 
 ## Repo-Wide Invariants
 
@@ -84,7 +72,7 @@ Read this file first; use [maintainer-reference.md](maintainer-reference.md) for
 | Container, runtime limits, signals, or rollout | [operations/deployment.md](operations/deployment.md), [templates/Dockerfile](templates/Dockerfile) | CI image, probes, config | non-root image and shutdown smoke |
 | SLO, alert, runbook, or on-call | [operations/operability.md](operations/operability.md), [templates/runbook.md](templates/runbook.md) | dashboards, ownership, error budget | symptom alert and runbook exercise |
 | Security-sensitive boundary | [operations/security.md](operations/security.md), [checklists/security-review.md](checklists/security-review.md) | validation, authz, secrets, release note | negative tests; audit; SSRF/injection review |
-| Audit logging | [operations/security.md](operations/security.md) (### Audit Logging) | event schema, sink access, retention | action emits tamper-resistant audit record |
+| Audit logging | [operations/security.md](operations/security.md) (### Audit) | event schema, sink access, retention | action emits tamper-resistant audit record |
 | PII, classification, retention, export, or deletion | [operations/data-handling.md](operations/data-handling.md) | schemas, redaction, jobs, access controls | deletion/retention proof; no telemetry leak |
 | Access token, role, tenant, or browser session | [operations/security.md](operations/security.md), [platform/security.md](../platform/security.md) | configuration, audit, deny tests | token, role and tenant tests; unsafe start exits |
 | CI, dependency automation, publishing, or release | [operations/ci-and-release.md](operations/ci-and-release.md) | lockfile, changelog, artifacts, rollback | clean checkout `npm run verify` |
@@ -97,56 +85,40 @@ Read this file first; use [maintainer-reference.md](maintainer-reference.md) for
 | New repository scaffold | [checklists/new-project.md](checklists/new-project.md), [templates/README.md](templates/README.md) | placeholders, ownership, CI | gate, integration tests and running container |
 | Ownership transfer | [onboarding-and-handoff.md](onboarding-and-handoff.md), [checklists/handoff.md](checklists/handoff.md) | CODEOWNERS, access, runbooks, decisions | new owner verifies and deploys unaided |
 
-## High-Value Boundaries
+## Module Owners
 
-- `src/main.ts` owns the process: configuration, telemetry start, signals and exit code.
-- `src/index.ts` owns composition and the shutdown order. Neither file holds a business rule.
-- `src/core/` owns domain behavior and ports; it imports no Fastify, React, Pino, `pg`, or environment state.
-- `src/api/` translates validated transport DTOs into core calls and maps outcomes to transport responses.
-- `src/db/` owns SQL, transaction helpers, row schemas, and persistence mapping.
-- `src/config/` owns environment parsing and exports a typed object created once at startup.
-- `src/telemetry/` owns logger and OpenTelemetry construction, not domain decisions.
-- `src/lib/` owns adapters that are neither API nor database: outbound HTTP, token verification and lifecycle.
-- `src/testutil/` owns test-only builders and controlled fakes; production code never imports it.
-
-## Proof Hints
-
-- Transport changes need narrow handler/component tests and a boundary smoke test.
-- Persistence changes need Testcontainers-backed PostgreSQL proof; mocked `pg` calls are insufficient.
-- Async changes need cancellation, timeout, ownership, and shutdown tests.
-- Config changes need valid, defaulted, malformed, and missing-input tests.
-- Dependency changes need a reviewed lockfile, compatibility proof, and audit outcome.
-- UI changes need keyboard, accessible-name, loading, empty, error, and success coverage where applicable.
+| Path | Owns |
+|---|---|
+| `src/main.ts` | the process: configuration, telemetry start, signals, exit code |
+| `src/index.ts` | composition and the shutdown order. Neither file holds a business rule. |
+| `src/core/` | domain behavior and ports. No Fastify, React, Pino, `pg` or environment. |
+| `src/api/` | transport schemas, and the mapping between them and core |
+| `src/db/` | SQL, transactions, row schemas and their mapping |
+| `src/config/` | the parsed environment, created once |
+| `src/telemetry/` | the logger and OpenTelemetry, no domain decision |
+| `src/lib/` | other adapters: outbound HTTP, tokens, lifecycle |
+| `src/testutil/` | builders and fakes. Production code never imports it. |
 
 ## Working Norms
 
-- Prefer small, reviewable changes; preserve established architecture unless architecture is the task.
-- Do not bypass layers because TypeScript structural typing makes it easy.
-- Keep functions focused, use guard clauses, and extract parsing and decisions from I/O orchestration.
-- Add no global singleton when explicit composition can pass the dependency.
-- Write the proving test before claiming changed behavior works whenever practical.
-- Fix verification failures or report the exact failure; never claim a red gate is green.
+- Keep a change small. Keep the architecture unless the task is to change it.
+- Do not skip a layer because the types happen to match.
+- Keep functions focused. Separate parsing and decisions from I/O. Pass dependencies in.
+- Write the test that proves the behavior before you say that it works.
+- Fix a failed check, or report the exact failure. Never call a red gate green.
 
 ## Baseline Verification
 
-| Goal | Command or stage | Expectation |
+| Goal | Command | Expectation |
 |---|---|---|
-| lockfile honesty | clean-checkout `npm ci` | `package.json` and committed lockfile agree; install succeeds without rewriting |
-| formatting | `prettier --check .` | no diff |
-| lint correctness | `npm run lint` | ESLint passes without warnings and the [import check](templates/check-imports.mjs) accepts the module graph |
-| type safety | `npm run typecheck` | zero diagnostics |
-| tests | `npm test` | deterministic unit/component suites pass offline |
+| lockfile | `npm ci` | installs from a clean checkout and changes no file |
+| format | `npm run format:check` | no difference |
+| lint | `npm run lint` | no warning, and the [import check](templates/check-imports.mjs) accepts the graph |
+| types | `npm run typecheck` | no diagnostic |
+| unit tests | `npm test` | pass offline |
+| supply chain | `npm audit --audit-level=high` | no advisory without a recorded exception |
+| build | `npm run build` | the production artifact |
+| **gate** | `npm run verify` | all of the above except the install |
 | integration | `npm run test:integration` | the built process passes against real PostgreSQL; a required CI job |
-| supply chain | `npm audit` with repository threshold | no unaccepted blocking advisories |
-| build | backend `tsc` emit or frontend `vite build` | production artifact builds from a clean install |
-| canonical gate | `npm run verify` | format, lint, types, unit tests, audit and build pass after installation. Integration runs separately |
 
-The [templates/Makefile](templates/Makefile) keeps `verify` as a one-line shim: `verify: ; npm run verify`. The npm script is canonical; Make does not duplicate policy.
-
-## Slow Path Docs
-
-- Architecture and lifecycle: [maintainer-reference.md](maintainer-reference.md)
-- Project and module shape: [foundations/project-setup.md](foundations/project-setup.md), [foundations/module-design.md](foundations/module-design.md)
-- Runtime correctness: [foundations/async-and-cancellation.md](foundations/async-and-cancellation.md), [foundations/errors-and-logging.md](foundations/errors-and-logging.md), [foundations/configuration.md](foundations/configuration.md)
-- Backend and frontend services: [services/http-services.md](services/http-services.md), [services/react-applications.md](services/react-applications.md), [services/frontend-data-and-state.md](services/frontend-data-and-state.md)
-- Proof and operations: [quality/testing.md](quality/testing.md), [operations/observability.md](operations/observability.md), [operations/security.md](operations/security.md)
+The npm script is canonical. The [Makefile](templates/Makefile) only forwards to it.

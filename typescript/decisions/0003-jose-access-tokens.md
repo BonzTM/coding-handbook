@@ -21,7 +21,7 @@ It fits signing and verifying inside one service. Provider keys need an extra pa
 
 ### `createRemoteJWKSet` From `jose`
 
-It expires keys after ten minutes by default. Its limit on refreshes counts from the last success, so it does not limit attempts during an outage. The contract requires both.
+It refreshes keys only when a request finds them too old, so that request waits for the provider. Its limit on refreshes counts from the last success, so it does not limit attempts during an outage. The contract requires a refresh in the background and a limit on attempts. No setting gives either.
 
 ### A Gateway That Verifies Tokens
 
@@ -39,4 +39,4 @@ Set `AUTH_ISSUER` and `AUTH_AUDIENCE`, then remove `AUTH_TOKEN`. There is no rol
 ## Evidence And Revisit Trigger
 
 - Evidence: [jose documentation](https://github.com/panva/jose/tree/main/docs), and the tests in [token-authenticator.test.ts](../reference/exampleservice/src/lib/auth/token-authenticator.test.ts).
-- Revisit when: `jose` can keep keys through an outage and limit failed attempts.
+- Revisit when: `jose` refreshes keys in the background and limits failed attempts.

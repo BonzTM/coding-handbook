@@ -1,8 +1,6 @@
 # Decisions
 
-This directory records binding architecture and dependency decisions for TypeScript projects.
-
-## Contents
+Binding decisions about architecture and dependencies.
 
 - [architecture-decision-records.md](architecture-decision-records.md) defines when and how to record an ADR.
 - [framework-selection.md](framework-selection.md) defines the default stack, alternatives, and approval questions.
@@ -12,10 +10,4 @@ This directory records binding architecture and dependency decisions for TypeScr
 
 ## Recording A Decision
 
-Use [templates/adr-template.md](../templates/adr-template.md). Record the decision before implementing a hard-to-reverse change, number it monotonically, and link superseded records rather than rewriting history.
-
-## Where To Go Next
-
-- Change routing: [../AGENTS.md](../AGENTS.md)
-- Dependency upgrades: [../recipes/bump-dependency.md](../recipes/bump-dependency.md)
-- Security review: [../checklists/security-review.md](../checklists/security-review.md)
+Copy [adr-template.md](../templates/adr-template.md) and use the next number. Record the decision before you implement a change that is hard to reverse. Link a superseded record. Do not rewrite it.
