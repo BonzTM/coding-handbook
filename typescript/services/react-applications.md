@@ -10,7 +10,7 @@ Use function components, Vite, React Router, semantic HTML and one folder for ea
 
 - Composition creates the router, the `QueryClient`, the error boundaries, the telemetry and the API client.
 - Routes and components stay thin. Parsing, network policy and complex decisions live outside JSX.
-- Another framework, server rendering, or a second router, build tool, component library or state store needs an [ADR](../decisions/architecture-decision-records.md).
+- Another framework, server rendering, or a second router, build tool, component library or state store needs an [ADR](../../platform/process/decision-records.md).
 
 ### Components And Hooks
 
@@ -21,9 +21,13 @@ Use function components, Vite, React Router, semantic HTML and one folder for ea
 
 ```tsx
 useEffect(() => {
-  const markOnline = (): void => setOnline(true);
+  const markOnline = () => {
+    setOnline(true);
+  };
   window.addEventListener("online", markOnline);
-  return () => window.removeEventListener("online", markOnline);
+  return () => {
+    window.removeEventListener("online", markOnline);
+  };
 }, []);
 ```
 

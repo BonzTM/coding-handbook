@@ -1,6 +1,6 @@
 # Checklist: New Project
 
-Use this after [spec intake](spec-intake.md).
+Use this after [spec intake](../../platform/process/spec-intake.md).
 
 ## Create
 
@@ -37,7 +37,7 @@ docker compose down
 - [ ] Replace the placeholders in the files that the generator listed. This command finds the rest, also in hidden folders:
 
 ```bash
-rg --hidden --glob '!.git' --glob '!node_modules' '<[A-Z][A-Z0-9]*(_[A-Z0-9]+)+>|<ORG>'
+rg --hidden --glob '!.git' --glob '!node_modules' '<[A-Z][A-Z0-9]*(_[A-Z0-9]+)+>|<ORG>' .
 ```
 
 - [ ] Build the first real feature beside the widget example, then delete the example: its routes, use case, repository, migrations, tests and roles.

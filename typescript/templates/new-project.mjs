@@ -15,7 +15,20 @@ const PACKAGE_FILES = [
 ];
 // The template destinations that each shape uses. A trailing slash is a folder.
 const shapes = {
-  service: { source: "exampleservice", uses: ["", "deploy/", "docs/"] },
+  service: {
+    source: "exampleservice",
+    uses: ["", "deploy/", "docs/"],
+    identity: [
+      [".env.example", /^(OTEL_SERVICE_NAME=).*$/m],
+      [".env.example", /^(AUTH_AUDIENCE=).*$/m],
+      ["local-identity/get_token.py", /^(AUDIENCE = ")[^"]+/m],
+      [
+        "local-identity/suite-realm.json",
+        /("included\.custom\.audience": ")[^"]+/,
+      ],
+      ["src/config/index.ts", /(OTEL_SERVICE_NAME: .*\.default\(")[^"]+/],
+    ],
+  },
   worker: {
     source: "exampleworker",
     uses: [
@@ -23,6 +36,12 @@ const shapes = {
       "Dockerfile",
       "deploy/k8s/deployment.yaml",
       "docs/",
+    ],
+    identity: [
+      [".env.example", /^(OTEL_SERVICE_NAME=).*$/m],
+      ["src/config/index.ts", /(OTEL_SERVICE_NAME: .*\.default\(")[^"]+/],
+      ["src/index.ts", /(CONSUMER_NAME = ")[^"]+/],
+      ["src/telemetry/instruments.ts", /(SCOPE = ")[^"]+/],
     ],
   },
   frontend: { source: "examplefrontend", uses: PACKAGE_FILES },
@@ -50,6 +69,7 @@ function main() {
   copyTemplates(plan, target, name);
   if (!plan.source) writePackage(target);
   rename(target, name);
+  if (plan.identity) renameIdentity(target, name, plan.identity);
   report(target);
 }
 
@@ -141,12 +161,13 @@ function rename(target, name) {
     writeJson(target, file, manifest);
   }
   replaceIn(target, "Dockerfile", /source="[^"]+"/, 'source="<SOURCE_URL>"');
-  replaceIn(
-    target,
-    "src/config/index.ts",
-    /(OTEL_SERVICE_NAME: .*\.default\()"[^"]+"/,
-    `$1"${name}"`,
-  );
+}
+
+/** The compose file, the example settings and the defaults use one name. */
+function renameIdentity(target, name, places) {
+  for (const [file, pattern] of places) {
+    replaceIn(target, file, pattern, `$1${name}`);
+  }
 }
 
 function replaceIn(target, name, pattern, replacement) {

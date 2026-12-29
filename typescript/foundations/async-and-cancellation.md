@@ -59,28 +59,31 @@ const MAX_BATCH = 1_000;
 const MAX_WORKERS = 32;
 
 export async function runBounded(
-  tasks: readonly (() => Promise<void>)[],
+  tasks: readonly ((signal: AbortSignal) => Promise<void>)[],
   concurrency: number,
+  signal: AbortSignal,
 ): Promise<void> {
   if (tasks.length > MAX_BATCH) throw new RangeError("batch too large");
-  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > MAX_WORKERS) {
+  if (!(concurrency >= 1 && concurrency <= MAX_WORKERS)) {
     throw new RangeError("invalid concurrency");
   }
-  let nextIndex = 0;
-  async function runWorker(): Promise<void> {
-    for (let attempt = 0; attempt < MAX_BATCH; attempt += 1) {
-      const task = tasks[nextIndex];
-      nextIndex += 1;
-      if (task === undefined) return;
-      await task();
+  const failure = new AbortController();
+  const stop = AbortSignal.any([signal, failure.signal]);
+  const queue = tasks.values();
+  const work = async (): Promise<void> => {
+    for (const task of queue) {
+      if (stop.aborted) return;
+      await task(stop).catch((error: unknown) => {
+        failure.abort(error);
+      });
     }
-  }
-  const workers = Array.from({ length: Math.min(concurrency, tasks.length) }, runWorker);
-  await Promise.all(workers);
+  };
+  await Promise.all(Array.from({ length: Math.floor(concurrency) }, work));
+  stop.throwIfAborted();
 }
 ```
 
-Add sibling cancellation when the tasks accept a signal.
+The workers share one iterator. The first failure cancels the siblings. The function returns after every task has ended.
 
 ### Process Failures
 

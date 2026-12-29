@@ -27,7 +27,8 @@ npm run verify
 
 ```bash
 npm run build
-npm start
+npm start          # service, worker or CLI
+npm run dev        # React application
 ```
 
 ## Configuration
