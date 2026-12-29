@@ -3,9 +3,10 @@ import eslintConfigPrettier from "eslint-config-prettier";
 import jsxA11y from "eslint-plugin-jsx-a11y";
 import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
+import { defineConfig } from "eslint/config";
 import tseslint from "typescript-eslint";
 
-export default tseslint.config(
+export default defineConfig(
   { ignores: ["dist/**", "coverage/**", "node_modules/**", "public/**"] },
   eslint.configs.recommended,
   {
@@ -43,7 +44,7 @@ export default tseslint.config(
   },
   {
     files: ["src/**/*.test.{ts,tsx}", "src/test/**/*.{ts,tsx}"],
-    languageOptions: { globals: { ...globals.browser, ...globals.jest } },
+    languageOptions: { globals: globals.browser },
   },
   {
     files: ["vite.config.ts"],

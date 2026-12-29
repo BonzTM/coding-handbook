@@ -1,96 +1,161 @@
 # Security
 
-OWASP-anchored security rules for TypeScript services and React applications.
+How to meet the [security contract](../../platform/security.md) in TypeScript.
 
 ## Default Approach
 
-Use deny-by-default authorization, parsed trust boundaries, least privilege, secure deployment defaults, and threat-driven negative tests.
+The platform contract owns authentication, claims, roles, tenancy, browser sessions and audit fields. This page owns the implementation. The baseline also follows the [OWASP ASVS](https://owasp.org/www-project-application-security-verification-standard/).
 
-The baseline follows the [OWASP Application Security Verification Standard](https://owasp.org/www-project-application-security-verification-standard/) and relevant [OWASP Cheat Sheet Series](https://cheatsheetseries.owasp.org/). Project threat models and platform policy may strengthen it.
+### Secure Start
 
-### Trust Boundaries
+Reject an unsafe combination in the configuration schema, so that the process exits before it listens. An absent `APP_ENV` means production. See [config/index.ts](../reference/exampleservice/src/config/index.ts).
 
-Parse HTTP, environment, database rows, messages, files, browser storage, and third-party responses with Zod before business use. Enforce byte, field, depth, count, pagination, and time bounds before expensive work.
+### Access Tokens
 
-Use parameterized SQL and context-appropriate output encoding. Constrain file paths to owned roots, validate uploads by content and policy, and never build shell commands from input.
+Use `jose`. [ADR 0003](../decisions/0003-jose-access-tokens.md) gives the reason.
 
-### Authentication And Sessions
+- Pass `issuer`, `audience`, `algorithms`, `typ: "at+jwt"`, `requiredClaims`, `clockTolerance` and the clock to `jwtVerify`. A missing option is a missing check.
+- Parse `sub`, `tenant_id` and `roles` with Zod after the signature check.
+- Read the key address from the provider metadata, or from `AUTH_JWKS_URL`.
 
-Use the organization's proven identity provider and protocol library. Validate issuer, audience, signature, expiry, not-before, algorithm, and key rotation according to the protocol. Do not write custom token or cryptographic schemes.
+WARNING: Do not use `createRemoteJWKSet` of `jose`. It has no refresh in the background. When `cacheMaxAge` ends, by default after ten minutes, each request waits for the provider, and an outage rejects every token. A longer `cacheMaxAge` keeps a withdrawn key for that time. While the provider is down, each unknown key ID also starts a new request.
 
-Cookie sessions use `Secure`, `HttpOnly`, appropriate `SameSite`, narrow path/domain, rotation, and CSRF protection for state changes. Regenerate or revoke sessions after authentication and privilege changes.
+Copy [provider-keys.ts](../reference/exampleservice/src/lib/auth/provider-keys.ts). It refreshes every hour in the background, tries an unknown key ID once each minute, and stops the cached keys after 24 hours without a refresh.
 
-Rate-limit authentication paths without creating an account-enumeration oracle. Error messages and timing do not reveal whether a principal exists beyond the accepted product contract.
+### Browser Applications
+
+A React application calls only its own origin. A backend-for-frontend holds the tokens and adds them to calls. See [browsers](../../platform/security.md#browsers). This handbook has no backend-for-frontend reference. In development, the Vite proxy takes that role.
+
+- Never put a token or a secret in a `VITE_*` variable. The browser receives it.
+- Do not render raw HTML. If the product needs it, use one reviewed sanitizer with XSS tests.
+- Where the HTML is served, set a CSP without `unsafe-inline` and `unsafe-eval`, and the frame, referrer, content-type and transport headers.
+
+### Sessions And Identity
+
+- Use the identity provider of the organization and a maintained library. Write no token scheme, password store, crypto or sanitizer of your own.
+- Create a new session after a login and after a change of privileges. End the old one.
+- Rate-limit the login. The answer and its timing do not show whether an account exists.
 
 ### Authorization
 
-Authorize every action and resource server-side after authentication. Default deny and derive tenant/resource scope from trusted identity plus loaded resource, not from client-supplied ownership fields.
+- Check the action and the loaded resource on the server. An opaque ID, a hidden button and CORS are not access control.
+- Test another user, another tenant, a higher role, a role that was removed, and each bulk endpoint.
+- Cache a decision only with the identity, resource, policy version, expiry and invalidation in its contract.
 
-Central policy may support decisions, but enforcement remains at each boundary. Frontend route guards and hidden controls are UX only, never authorization.
+### Input And Output
 
-Test horizontal and vertical privilege escalation, cross-tenant identifiers, stale privileges, and bulk endpoints. Cache authorization only with explicit identity, resource, policy-version, expiry, and invalidation semantics.
+- Parse HTTP, environment, database rows, events, files, browser storage and external responses with Zod before use. Bound bytes, depth, count, pages and time first.
+- Use SQL parameters for values. Choose identifiers from a list in code. Encode output for its context.
+- Keep a file path inside a fixed root. Check an upload by its content.
+- Start a subprocess with an argument array and no shell.
 
 ### Secrets And Cryptography
 
-Secrets are runtime-only, least-privilege, rotatable, and excluded from source, images, build arguments, frontend bundles, logs, traces, snapshots, and error responses. Validate presence at startup without printing values.
+- A secret never appears in source, an image, a build argument, a frontend bundle, a log, a trace, a snapshot or an error. See the [security contract](../../platform/security.md#secrets).
+- Check at the start that a secret exists. Do not print it.
+- Use the TLS of the platform and the algorithms that your organization approved.
+- Encryption needs a threat, a key owner, rotation, recovery and an integrity check. Encoding and hashing are not encryption.
 
-Use platform TLS and established cryptographic libraries with approved algorithms and key management. Encryption requires a threat, key owner, rotation, recovery, and integrity design; encoding or hashing is not encryption.
+### Outbound Requests
 
-### Outbound Requests And SSRF
+- Take the origin from configuration. Never fetch a URL that a caller supplies.
+- Refuse redirects, check the content type, bound the bytes, and set a time limit. Copy [fetch-json.ts](../reference/exampleservice/src/lib/http/fetch-json.ts).
+- The [security contract](../../platform/security.md#outbound-requests) says when a caller's URL is allowed and which addresses to refuse. Add an egress rule in the network.
 
-Centralize outbound URL resolution. Prefer configured origins and allowlisted destinations. Validate scheme, hostname, port, redirect destinations, resolved address classes, credentials, timeout, response size, and content type.
+WARNING: A check inside the `lookup` option of a request is not enough. Node.js does not call it for a literal address such as `http://127.0.0.1`. `fetch` has no such option.
 
-Do not accept arbitrary URLs for server-side fetch. Protect against DNS and redirect changes; network egress controls provide defense in depth.
+Check first, then connect to the address that you checked:
 
-### Browser Security
+```ts
+import { lookup } from "node:dns/promises";
+import { request, type RequestOptions } from "node:https";
+import { BlockList } from "node:net";
 
-Use semantic encoding and avoid unsafe HTML. If rich HTML is required, sanitize through one reviewed adapter and test known XSS shapes. Configure CSP without routine `unsafe-inline`/`unsafe-eval`, plus frame, MIME-sniffing, referrer, and transport controls appropriate to deployment.
+const refused = new BlockList();
+const ipv4 = "0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/3";
+const ipv6 = "::/128 ::1/128 64:ff9b::/96 fc00::/7 fe80::/10 ff00::/8";
+for (const [family, list] of [["ipv4", ipv4], ["ipv6", ipv6]] as const) {
+  for (const network of list.split(" ")) {
+    const [address = "", prefix] = network.split("/");
+    refused.addSubnet(address, Number(prefix), family);
+  }
+}
 
-CORS is a narrow origin allowlist and never authentication. Vite variables and source-delivered JavaScript are public. Do not store bearer tokens or sensitive records in localStorage by default.
+export async function requestPublicUrl(url: URL, options: RequestOptions) {
+  if (url.protocol !== "https:" || url.port !== "") {
+    throw new ServiceError("the URL is not allowed");
+  }
+  const found = await lookup(url.hostname.replace(/^\[|\]$/g, ""), { all: true });
+  const [first] = found;
+  const isRefused = found.some(({ address, family }) =>
+    refused.check(address, family === 6 ? "ipv6" : "ipv4"),
+  );
+  if (first === undefined || isRefused) {
+    throw new ServiceError("the address is not allowed");
+  }
+  return request(url, {
+    ...options,
+    lookup: (_host, { all }, done) => {
+      if (all === true) done(null, [first]);
+      else done(null, first.address, first.family);
+    },
+  });
+}
+```
 
-### Dependency And Supply Chain
+`request` follows no redirect. Bound the time with a signal, and bound the bytes of the answer.
 
-Commit the lockfile, use `npm ci`, review install scripts and transitive changes, and run the repository `npm audit` policy. Pin CI actions and container bases according to platform policy; produce provenance/SBOM where release requirements demand it.
+### Dependencies
 
-An audit advisory is triaged for reachability, severity, exploitability, and fix. A temporary exception has an owner, rationale, compensating control, expiry, and tracking issue. Never silence the audit globally.
+`.npmrc` holds the policy. Copy [the template](../templates/.npmrc).
 
-### Audit Logging
+| Setting | Effect |
+|---|---|
+| `min-release-age=3` | npm resolves only versions that are at least three days old, so others can report a malicious release first. `npm ci` still installs the locked versions. |
+| `strict-allow-scripts=true` | the install fails when a dependency has an install script that `allowScripts` in `package.json` does not list |
+| `allow-git=none`, `allow-remote=none` | every dependency comes from the registry |
+| `engine-strict=true` | the install fails on the wrong Node release |
 
-Audit records answer who did what, to which resource, when, from where, and with what result. They are separate from operational/access logs.
+- Deny an install script with `npm install-scripts deny <package>`. Approve one only after you read it.
+- For an urgent fix inside the three days, add the package to `min-release-age-exclude`. Remove the entry later.
+- Dependabot waits for the same three days. The wait does not apply to security updates.
+- Read the lockfile diff of every change.
+- Run `npm audit` in the gate. Judge an advisory by reachability, severity and fix. An exception needs an owner, a reason, a compensating control, an issue and an expiry date. Never turn the audit off.
 
-- Emit events for authentication success/failure, authorization denial, privileged or sensitive mutations, permission/config/secret changes, and regulated reads when policy requires them.
-- Use a stable schema with principal and tenant, action, target type/ID, UTC time, result, request/trace reference, and source context.
-- Record denial and failure as well as success.
-- Send audit events to a separate access-controlled sink with defined retention and, where required, append-only or tamper-evident guarantees.
-- Record facts and identifiers, not secret values or sensitive payloads.
-- Define delivery failure behavior; a critical audit event must not disappear silently.
+Publish packages with [trusted publishing](https://docs.npmjs.com/trusted-publishers). The workflow gets a short-lived identity. npm adds provenance [only when the repository and the package are public](https://docs.npmjs.com/trusted-publishers). For a private one, record the commit and the checksum in the release notes. Use `npm stage publish`, so that a maintainer approves the version with 2FA. Do not store an npm token.
 
-Audit volume, retention, access, export, and deletion follow legal/privacy requirements. Operational logs cannot substitute because their sampling, access, and lifecycle differ.
+### Audit
 
-### Vulnerability Disclosure
+Use a separate logger with a fixed level. `LOG_LEVEL` must not change it. Emit the event where the outcome is known: in the error handler for a denial, and after the commit for a change. A write that lost its connection has the result `unknown`.
 
-Externally facing services and published libraries provide `SECURITY.md` with supported versions, a private reporting path, acknowledgement/triage expectations, and coordinated disclosure policy. Do not require reporters to open a public issue for an unpatched flaw.
+The `source` field is `request.ip`. By default, this is the direct peer. Give Fastify's `trustProxy` the networks of `HTTP_TRUSTED_PROXIES`, never `true`. The [configuration schema](../reference/exampleservice/src/config/index.ts) refuses `*` and a prefix of `/0`, because each caller could then choose its own address.
+
+- Record facts and identifiers. A record contains no secret and no payload.
+- Record a read of regulated data when a policy requires it. Law and policy set the retention, access, export and deletion of the audit records.
+- Decide what happens when a critical record cannot be written. It must not disappear silently.
+
+### Vulnerability Reports
+
+A public service or package has a `SECURITY.md`: supported versions, a private channel, the time to an answer, and coordinated disclosure. Copy [the template](../templates/security-policy.md).
 
 ## Common Mistakes And Forbidden Patterns
 
-- Compile-time types, ORM models, or client validation treated as boundary security.
-- Authentication without resource-level authorization.
-- CORS, hidden UI, or opaque IDs presented as access control.
-- Secrets in logs, images, build args, `.env`, frontend config, or snapshots.
-- User-controlled outbound URLs, SQL interpolation, shell execution, or unsafe HTML.
-- Homegrown crypto, tokens, password storage, or sanitizer.
-- Audit records mixed into short-retention operational logs.
-- Audit payloads containing secrets or raw PII.
-- `npm audit` disabled or exceptions without owners and expiry.
+- An authentication switch that defaults to off, or only logs a warning.
+- A decoded token that nobody verified.
+- An audit logger that shares the application log level.
+- A frontend guard as the only authorization.
+- An install script that runs because nobody looked.
+- Client validation or a compile-time type as a security boundary.
 
 ## Verification And Proof
 
-- Threat review identifies assets, trust boundaries, abuse cases, and mitigations for sensitive changes.
-- Negative tests cover malformed/oversized input, authn, authz, cross-tenant access, injection, XSS, CSRF, SSRF, and replay as applicable.
-- Secret scans cover source, history policy, artifacts, images, source maps, logs, and fixtures.
-- Dependency/lockfile review and `npm audit` policy pass or record a time-bounded exception.
-- Cookie, CSP, CORS, TLS/proxy, and security-header behavior is tested in the deployed topology.
-- Every relevant security action emits a separate audit record with who/what/when/where/result and no sensitive payload.
-- Rotation and private vulnerability-reporting paths are exercised.
+- Run the token, role, tenant and secure-start tests that the [security contract](../../platform/security.md#verification-and-proof) lists. Use a local provider with real keys.
+- Add tests for injection, XSS, CSRF, SSRF, replay and oversized input where the boundary has them.
+- For a sensitive change, name the assets, the boundaries, the abuse cases and the mitigations.
+- In a test, rotate a key, withdraw a key, let the provider hang, and stop it for longer than a day.
+- Scan the source, the images, the bundle, the source maps and the fixtures for secrets.
+- Test the cookie, the CSP, CORS, TLS and the headers in the deployed topology.
+- Exercise a rotation and the private report channel.
+- Confirm that a clean `npm ci` reports no unreviewed install script.
 
-Related: [data-handling.md](data-handling.md), [../foundations/configuration.md](../foundations/configuration.md), and [../services/http-services.md](../services/http-services.md).
+Related: [data handling](../../platform/process/data-handling.md), [configuration](../foundations/configuration.md), and [HTTP services](../services/http-services.md).

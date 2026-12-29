@@ -1,125 +1,67 @@
 # Configuration
 
-Typed startup configuration and feature-flag rules for predictable TypeScript processes.
+Typed startup configuration and feature flags.
 
 ## Default Approach
 
-Read external configuration once, parse it with Zod, and inject one immutable typed object from composition.
+Read the environment once, parse it with Zod, and inject one immutable object.
 
-### Sources And Precedence
+### Sources
 
-Define precedence explicitly, normally command-line override where supported, process environment, local development file, then safe code default. Production secrets come from the deployment platform, not committed files.
+- Precedence: command-line flag, environment, local development file, default in the schema.
+- Production secrets come from the deployment platform.
+- Commit `.env.example` with descriptions and safe placeholders. Never commit `.env` or a real credential.
+- Shared names, such as `APP_ENV` and `HTTP_PORT`, come from the [operations contract](../../platform/operations.md#configuration-names). Do not read `NODE_ENV`. Libraries read it, so the image sets it to `production`.
 
-Keep environment variable names uppercase and service-scoped where collision is possible. Commit `.env.example` with descriptions and safe placeholders. Never commit `.env` or production-like credentials.
+### Parse
 
-### Parsing And Normalization
+Copy [config/index.ts](../reference/exampleservice/src/config/index.ts).
 
-Treat `process.env` as `unknown` string input. Parse booleans, integers, durations, URLs, lists, and enums explicitly. Reject partial parses, empty required values, out-of-range numbers, unsafe destinations, and ambiguous booleans.
+- Select only the names that the schema owns, then parse with `z.strictObject`. The platform injects other variables.
+- Parse each boolean, number, duration, URL, list and enum explicitly, with bounds. An empty required value is an error.
+- Parse a number from digits. `Number("")` is 0.
+- Check combinations in `superRefine`: authentication and database TLS outside development, and shutdown phases that fit the platform grace.
+- Report every invalid key and its rule at once. Never print a value.
 
-Apply defaults in the schema or one mapper. Report all invalid key names at startup when practical, but never print values for secret keys. Freeze or expose the parsed object as readonly.
+### Ownership
 
-Parse strings deliberately and return one typed value:
-
-```ts
-import { z } from "zod";
-
-const portSchema = z
-  .string()
-  .regex(/^\d+$/)
-  .transform((value) => Number(value))
-  .pipe(z.int().min(1).max(65_535));
-
-const envSchema = z.strictObject({
-  NODE_ENV: z.enum(["development", "test", "production"]),
-  PORT: portSchema.prefault("3000"),
-  DATABASE_URL: z.url(),
-  LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
-  FEATURE_WIDGET_V2: z
-    .enum(["true", "false"])
-    .prefault("false")
-    .transform((value) => value === "true"),
-});
-
-export type Config = Readonly<z.infer<typeof envSchema>>;
-
-export function loadConfig(env: NodeJS.ProcessEnv): Config {
-  const ownedInput = {
-    NODE_ENV: env.NODE_ENV,
-    PORT: env.PORT,
-    DATABASE_URL: env.DATABASE_URL,
-    LOG_LEVEL: env.LOG_LEVEL,
-    FEATURE_WIDGET_V2: env.FEATURE_WIDGET_V2,
-  };
-  return Object.freeze(envSchema.parse(ownedInput));
-}
-```
-
-`z.strictObject` also detects misspelled keys when the input is a purpose-built config object. If the deployment platform injects unrelated environment keys, select only the owned names before strict parsing rather than switching to an unbounded loose schema.
-
-### Ownership And Access
-
-Only `src/config` reads environment state. Core modules never read `process.env`. Composition passes narrow configuration slices to the adapters that own them.
-
-Configuration is startup state by default. A value that must change without restart needs an explicit dynamic-configuration design covering validation, atomic replacement, failure fallback, telemetry, and operator control.
-
-Create configuration once in composition and pass narrow slices inward:
-
-```ts
-type ServerConfig = Pick<Config, "PORT">;
-
-async function main(env: NodeJS.ProcessEnv): Promise<void> {
-  const config = loadConfig(env);
-  await startServer({ config: { PORT: config.PORT } });
-}
-
-void main(process.env).catch(() => {
-  console.error("startup configuration failed");
-  process.exitCode = 1;
-});
-```
-
-Production startup uses the configured redacting logger and reports Zod issue paths, not raw input. The example keeps the parse call inside `main`, not at module import.
+- Only `src/config` and the OpenTelemetry SDK read the environment, and not on import. Composition passes narrow slices to the adapters.
+- Configuration is fixed after the start. A value that must change without a restart needs a design for validation, atomic replacement, fallback, telemetry and operator control.
 
 ### Secrets
 
-Secrets have provenance, access policy, and rotation procedure. Prefer mounted files or runtime injection from the platform. Validate presence without logging values. Rolling restart is the default refresh mechanism unless live reload is an accepted requirement.
+- Each secret has an owner, an access policy and a rotation procedure. See the [security contract](../../platform/security.md#secrets).
+- Rotate with a rolling restart, unless live reload is an accepted requirement.
 
 ### Feature Flags
 
-Feature flags are temporary operational controls, not permanent architecture.
+A flag is a temporary control. Record its owner, purpose, default, creation date, removal condition and removal issue.
 
-- Every flag has an owner, purpose, default, creation date, expiry or removal condition, and removal issue.
-- Use safe, deterministic defaults; absence must not accidentally enable risk.
-- Evaluate at one owned boundary and pass the resulting decision inward.
-- Define targeting inputs and privacy constraints; do not send sensitive attributes to a flag vendor without approval.
-- Test enabled, disabled, missing-provider, and stale-configuration behavior.
-- Emit low-cardinality evaluation or rollout telemetry; never put user IDs in metric attributes.
-- Remove the losing branch, config, tests, and telemetry when rollout is complete.
+- The default is the safe behavior. A missing flag or an unavailable provider never enables a risk.
+- Evaluate it at one boundary and pass the decision on.
+- Send no personal attribute to a flag vendor without approval.
+- Emit the variant as a metric attribute, never the user.
+- After the rollout, remove the losing branch, the key, its tests and its telemetry.
+- A flag never bypasses authorization, validation, compatibility or migration safety.
 
-Flags do not bypass authorization, validation, schema compatibility, or database migration safety. Kill switches fail toward the documented safe behavior when the provider is unavailable.
+### Frontend
 
-### Frontend Configuration
-
-Vite-exposed variables are public and embedded at build time. Never place secrets in `VITE_*` values. Validate the public configuration before application render and distinguish build-time values from runtime-served configuration.
+`VITE_*` values are public and fixed at build time. Put no secret in them. Validate them before the first render. Serve a value that differs by environment from the backend.
 
 ## Common Mistakes And Forbidden Patterns
 
-- Reading `process.env` throughout the codebase or during module import.
-- JavaScript truthiness used to parse boolean strings.
-- Secret values in startup errors, logs, snapshots, source maps, or frontend bundles.
-- Environment-specific behavior encoded as scattered `NODE_ENV` branches.
-- Mutable configuration singleton changed by tests.
-- A permanent feature flag with no owner or removal condition.
-- A flag used to hide an incompatible database or message change.
+- `Boolean(process.env.X)`, because `"false"` is true.
+- `NODE_ENV` branches across the code.
+- A test that changes a configuration singleton.
+- A flag that hides an incompatible schema or message.
 
 ## Verification And Proof
 
-- Tests cover valid, missing, empty, malformed, defaulted, and out-of-range inputs.
-- Startup fails before accepting work and identifies invalid key names safely.
-- Search confirms only the configuration module reads environment state.
-- `.env.example`, deployment values, runbook, and schema use the same names.
-- Both feature-flag branches and provider-failure behavior are tested.
-- A secret rotation exercise proves the documented restart or reload path.
-- Frontend artifact inspection shows no server secret or unintended environment value.
+- Tests cover valid, missing, empty, malformed, default and out-of-range values.
+- A bad value stops the start before any work, and the message names the key only.
+- `.env.example`, the manifest, the runbook and the schema use the same names.
+- Tests cover both branches of a flag, stale configuration and a provider failure.
+- A rotation exercise proves the restart path.
+- The frontend bundle contains no secret and no unexpected value.
 
-Related: [project-setup.md](project-setup.md), [../operations/deployment.md](../operations/deployment.md), and [../operations/security.md](../operations/security.md).
+Related: [deployment](../operations/deployment.md) and [security](../operations/security.md).

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { Link, useParams } from "react-router-dom";
-import { z } from "zod/v4";
+import { Link, useParams } from "react-router";
+import { z } from "zod";
 import { AsyncStatus } from "../components/async-status.js";
 import { useWidget } from "../features/widgets/hooks/widget-queries.js";
 import { usePageTitle } from "./widget-list-route.js";

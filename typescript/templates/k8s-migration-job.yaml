@@ -1,0 +1,43 @@
+# Apply this file and wait for the Job before you apply deployment.yaml:
+#   kubectl apply -f migration-job.yaml
+#   kubectl wait --for=condition=complete --timeout=5m job/<APP_NAME>-migrate-<VERSION>
+# A Job template cannot change, so each release needs its own name.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: <APP_NAME>-migrate-<VERSION>
+  labels:
+    app.kubernetes.io/name: <APP_NAME>-migrate
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: <APP_NAME>-migrate
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: migrate
+          image: <IMAGE_BY_DIGEST>
+          # Not npm: it writes to the home directory, which is read-only.
+          command: ["node_modules/.bin/node-pg-migrate"]
+          args: ["up", "--migration-file-language", "sql", "--check-order"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: <APP_NAME>-database, key: url }
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { memory: 256Mi }

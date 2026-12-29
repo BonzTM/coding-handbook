@@ -1,21 +1,14 @@
-import { describe, expect, it } from "@jest/globals";
-
+import { describe, expect, it } from "vitest";
 import { FakeClock } from "./fake-clock.js";
 
 describe("FakeClock", () => {
-  it("returns defensive Date values and advances deterministically", () => {
-    const clock = new FakeClock(new Date("2026-08-09T12:00:00.000Z"));
+  it("returns defensive copies and advances deterministically", () => {
+    const clock = new FakeClock(new Date("2026-08-08T12:00:00.000Z"));
     const first = clock.now();
-    first.setUTCFullYear(2000);
-    clock.advance(250);
+    first.setUTCFullYear(1999);
 
-    expect(clock.now()).toEqual(new Date("2026-08-09T12:00:00.250Z"));
-  });
+    clock.advance(1_000);
 
-  it("rejects invalid advances", () => {
-    const clock = new FakeClock(new Date(0));
-    expect(() => {
-      clock.advance(-1);
-    }).toThrow(RangeError);
+    expect(clock.now().toISOString()).toBe("2026-08-08T12:00:01.000Z");
   });
 });

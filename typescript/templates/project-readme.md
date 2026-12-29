@@ -11,7 +11,7 @@
 
 ## Requirements
 
-- Node.js 24.18.0
+- Node.js, in the release that `.nvmrc` pins
 - npm and the committed `package-lock.json`
 - Docker for PostgreSQL integration tests when applicable
 
@@ -27,14 +27,15 @@ npm run verify
 
 ```bash
 npm run build
-npm start
+npm start          # service, worker or CLI
+npm run dev        # React application
 ```
 
 ## Configuration
 
-| Key | Required | Sensitive | Default | Meaning |
-|---|---|---|---|---|
-| `<CONFIG_KEY>` | <YES_NO> | <YES_NO> | <SAFE_DEFAULT_OR_NONE> | <MEANING_AND_UNIT> |
+| Key            | Required | Sensitive | Default                | Meaning            |
+| -------------- | -------- | --------- | ---------------------- | ------------------ |
+| `<CONFIG_KEY>` | <YES_NO> | <YES_NO>  | <SAFE_DEFAULT_OR_NONE> | <MEANING_AND_UNIT> |
 
 ## Architecture
 

@@ -1,71 +1,71 @@
 # Deployment
 
-Build, image, configuration, migration, rollout, and shutdown rules for TypeScript applications.
+How to build, configure and roll out a TypeScript application.
 
 ## Default Approach
 
-Build immutable artifacts once, run them as non-root, and promote the same digest through environments.
+The [operations contract](../../platform/operations.md) owns ports, probes, deadlines, the Kubernetes settings and the release evidence. This page owns the image and the frontend.
 
-### Production Artifacts
+### Image
 
-Backend production JavaScript comes from `tsc`; frontend assets come from `vite build`. Node native type stripping is development convenience only and never the deployed backend build.
+Copy [the Dockerfile](../templates/Dockerfile).
 
-Use multi-stage OCI builds. Install with `npm ci`, run the canonical verification/build stages, and copy only required runtime output and production dependencies into a pinned Debian slim or distroless runtime image.
+- Compile with `tsc` in a build stage. Copy `dist/`, the production dependencies and the migrations into the runtime stage.
+- Run `node dist/main.js` directly. `npm start` puts npm and a shell between the platform and the application, and both must then forward SIGTERM.
+- Run the gate before the image build, not inside it. The gate contacts the advisory service, so a rebuild of an old commit could fail during a rollback.
+- Set `NODE_ENV=production` for the libraries and `HTTP_HOST=0.0.0.0` for the listener. A service that listens on loopback looks healthy in its log and answers nobody.
+- Use a Debian slim base, a numeric user and a digest. Remove npm from the runtime stage, because the service never runs it and the scan reports its defects. A distroless base also removes the shell. Use Alpine only when every native dependency supports musl.
+- Put the version, the revision and the source address in the image labels.
+- Put no secret and no environment value in a layer or a build argument.
+- Set `--max-old-space-size` below the memory limit. Buffers and stacks use memory outside the heap.
 
-Record source revision, version, build time, and base image provenance through OCI labels and application build info. Do not bake secrets or environment-specific config into layers.
+### Kubernetes
 
-### Runtime Hardening
+Copy [the deployment](../templates/k8s-deployment.yaml) and [the migration Job](../templates/k8s-migration-job.yaml).
 
-Run as a numeric non-root user with a read-only root filesystem where supported, a writable bounded temp area, dropped capabilities, and no package manager or shell unless operationally required.
+1. Set the image digest in both files. Put the version in the Job name.
+2. Apply the Job. Wait for it.
+3. Apply the deployment.
 
-Set CPU, memory, process, and ephemeral-storage requests/limits from load evidence. Configure Node memory behavior to leave headroom for native allocations and platform termination.
+The application delays its own drain, so the manifest needs no `preStop` hook.
 
-### Configuration And Secrets
+- Set the CPU, memory and storage values from a load test. A read-only root needs a small writable volume for temporary files.
+- Inject configuration and secrets at run time.
+- Roll out in steps. Define what stops the rollout. The old and the new version run together, so the API, the events, the schema and the cache must fit both.
 
-Inject validated runtime configuration and secrets through the platform. Frontend build variables are public; runtime frontend config is served through a validated public endpoint when promotion requires environment independence.
+### Local Stack
 
-Secret rotation uses rolling restart by default. Never use Docker build arguments for secret material; layers and build metadata can retain them.
+[docker-compose.yml](../templates/docker-compose.yml) starts the service with PostgreSQL, the [local identity provider](../../platform/local-identity/README.md) and a collector. CI starts the same stack and calls the probes. This proves that the published port answers.
 
-### Migrations And Rollout
+### Frontend
 
-Run `node-pg-migrate` as one explicit, observable deployment job before or between application rollout stages according to expand/migrate/contract compatibility. Application replicas do not race to migrate at startup.
-
-Use rolling or canary rollout with readiness, surge/unavailable bounds, and automatic/manual rollback criteria. New and old versions must coexist safely for APIs, messages, database schema, and caches.
-
-### Health And Shutdown
-
-Wire startup, readiness, and liveness probes to their distinct contracts. Mark readiness false before drain. The orchestrator termination grace period exceeds the application's bounded drain plus telemetry flush budget.
-
-Handle `SIGTERM`, stop intake, abort process-owned work, drain in-flight work, close pools/consumers/workers, flush telemetry, and exit. PID 1 must receive and forward signals correctly.
-
-### Frontend Delivery
-
-Serve HTML with revalidation or no-cache and fingerprinted assets as immutable with a long lifetime. Configure SPA deep-link fallback without rewriting API or asset failures into HTML success.
-
-Set CSP, security headers, compression, and source-map publication according to security and debugging policy. Public source maps require explicit risk review; private upload to an error service is preferred when needed.
+- `vite build` writes the assets. Serve files with a content hash as immutable. Serve `index.html` with `no-cache`.
+- Return `index.html` for an unknown path. Return a real 404 for a missing asset and for `/api/`.
+- Set the CSP, the other headers and compression where the HTML is served.
+- Keep source maps private. Send them to the error service when you need them.
+- Keep the assets of the previous release until its HTML is gone.
+- Values in `VITE_*` are fixed at build time. Serve a value that differs by environment from the backend.
 
 ### Rollback
 
-Rollback names the artifact digest, configuration compatibility, schema state, message compatibility, and irreversible effects. A down migration is not the default rollback. Prefer forward repair when data transformation cannot be reversed safely.
+A rollback names the previous digest and states whether the schema, events and configuration still fit it. It also names every effect that cannot be undone. Do not plan on a down migration. It cannot restore data. Repair forward when a change cannot be reversed.
 
 ## Common Mistakes And Forbidden Patterns
 
-- Running TypeScript source or native stripping as the production backend artifact.
-- Floating base tags, mutable promoted builds, or `npm install` in image builds.
-- Root containers, secrets in layers/build args, or writable application directories without need.
-- Every replica running migrations at startup.
-- Readiness enabled before initialization or during shutdown drain.
-- Grace period shorter than the application's drain budget.
-- Long-cache HTML pointing at assets removed by the next rollout.
-- Rollback plan that ignores schema and message compatibility.
+- TypeScript source or type stripping in production.
+- A listener on `127.0.0.1` inside a container.
+- A migration at application start.
+- One migration Job name for every release.
+- A secret in a build argument or an image layer.
+- A long cache time for `index.html`.
 
 ## Verification And Proof
 
-- A clean multi-stage build uses the committed lockfile and produces the expected artifact.
-- Image scan, SBOM/provenance, non-root, filesystem, and secret-layer checks pass.
-- Container smoke test starts from emitted JavaScript, serves probes, receives `SIGTERM`, drains, and exits in budget.
-- Migration applies on empty and prior schema independently of application startup.
-- Mixed-version canary and rollback tests cover database, HTTP, event, and cache compatibility.
-- Frontend deep links, asset cache headers, CSP, and no-secret artifact inspection pass.
+- `docker compose up --build --wait` succeeds, and `/livez` and `/readyz` answer on the published port.
+- The container handles SIGTERM and exits 0 inside the platform grace.
+- The migration applies to an empty database and to the previous schema.
+- The image passes the scan and runs as non-root with a read-only root.
+- The previous version works against the new schema, events and cache.
+- A page address and an unknown asset get the correct answers from the frontend host, with the right cache headers and the CSP.
 
-Related: [../foundations/project-setup.md](../foundations/project-setup.md), [../services/database.md](../services/database.md), and [ci-and-release.md](ci-and-release.md).
+Related: [project setup](../foundations/project-setup.md), [database](../services/database.md), and [CI and release](ci-and-release.md).

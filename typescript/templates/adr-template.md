@@ -1,8 +1,8 @@
-# ADR-<NNNN>: <SHORT_TITLE>
+# <NNNN>. <SHORT_TITLE>
 
 - Date: <YYYY-MM-DD>
 - Owners: <OWNERS>
-- Status: Proposed
+- Status: proposed (then accepted, rejected, superseded by NNNN, or deprecated)
 - Supersedes: <ADR_OR_NONE>
 
 ## Context And Forces

@@ -1,48 +1,35 @@
 # Recipe: Add Frontend Route
 
-Use this when adding a React Router page boundary.
-
-Reference implementation: [examplefrontend](../reference/examplefrontend/).
+Use this when you add a page. Rules: [routing](../services/react-applications.md#routing). Copy the pattern of [router.tsx](../reference/examplefrontend/src/app/router.tsx).
 
 ## Files To Touch
 
-- `src/routes/<name>-route.tsx`
-- router composition under `src/app/`
-- owning feature under `src/features/<feature>/`
-- navigation components and route tests
-- API query definitions under the feature or `src/lib/`
+- `src/routes/<name>-route.tsx` and its test; the router in `src/app/`; the navigation
+- the feature in `src/features/<feature>/`, with its queries
 
 ## Steps
 
-1. Define the path, params, search contract, title, authorization UX, and not-found behavior.
-2. Parse URL values before feature use and keep shareable state in the URL.
-3. Lazy-load at the route boundary when it creates a meaningful bundle split.
-4. Supply loading and recoverable error boundaries with accessible status.
-5. Use TanStack Query for server state and pass its cancellation signal.
-6. Treat client auth guards as UX only; the server still authorizes resources.
-7. Restore page title and a useful focus target after navigation.
-8. Add navigation, direct deep-link, back/forward, forbidden, and not-found tests.
-9. Verify deployment fallback does not rewrite API or asset failures to HTML success.
+1. Define the path, the parameters, the search values, the title, and the forbidden and not-found pages.
+2. Parse the URL values before use. Keep shareable state in the URL.
+3. Load the page lazily when this splits the bundle in a useful place.
+4. Add a loading state and an error boundary.
+5. Read server state with TanStack Query, and pass its signal.
+6. After navigation, set the title and the focus.
+7. Confirm that the host answers an unknown API path or asset with a real 404, not with HTML.
 
 ```bash
-npm test -- --runInBand src/routes/<name>-route.test.tsx
-npm run build
+npm test -- src/routes/<name>-route.test.tsx
 npm run verify
 ```
 
 ## Invariants To Preserve
 
-- Navigation side effects do not run during render.
-- Route params and search values are untrusted until parsed.
-- Loading does not discard usable stale data without reason.
-- Error UI exposes no stack or raw server response.
-- Deep links work from a cold browser load.
-- Route modules do not become business-logic containers.
+- The route contains no business rule, and no navigation starts during a render.
+- A guard only helps the user. The server authorizes.
 
 ## Proof
 
-- Memory-router tests prove navigation and URL-state behavior.
-- A deployed or preview-server smoke test proves a cold deep link loads.
-- Tests cover loading, success, forbidden, not-found, and boundary recovery.
-- Production bundle inspection confirms the intended lazy chunk.
+- Router tests cover navigation, back and forward, the URL state, loading, success, forbidden, not-found and recovery.
+- A real server answers a direct link. A memory router cannot prove this.
+- The build output contains the expected chunk.
 - `npm run verify` is green.
