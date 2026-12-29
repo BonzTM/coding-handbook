@@ -8,31 +8,82 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    working-directory: . # suite
+
 jobs:
   verify:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-26.04, windows-2025, macos-26]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version-file: .nvmrc
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ./.nvmrc # suite
           cache: npm
-          package-manager-cache: false
+          cache-dependency-path: ./package-lock.json # suite
       - run: npm ci
       - run: npm run verify
 
+  # Delete this job when the project has no integration tests.
   integration:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version-file: .nvmrc
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ./.nvmrc # suite
           cache: npm
-          package-manager-cache: false
+          cache-dependency-path: ./package-lock.json # suite
       - run: npm ci
       - run: npm run test:integration
+
+  # Delete this job when the project has no image.
+  image:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Proves that the published port answers and that the service gets ready.
+      - run: docker compose up --build --wait --wait-timeout 180
+      - run: curl --fail --silent --show-error http://127.0.0.1:8080/livez http://127.0.0.1:8080/readyz
+      - if: failure()
+        run: docker compose logs
+
+  # Passes when the base branch has no OpenAPI document.
+  contract:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    env:
+      OASDIFF: tufin/oasdiff:v1.46.0@sha256:67581554d27e2ea46d16723da327be473d4d5480541f57dabb91fee8a7ae06cf
+      BASE: ${{ github.event.pull_request.base.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the comparison needs the base commit
+      - name: Fail on a breaking API change
+        run: |
+          if ! git show "${BASE}:./api/openapi.yaml" > base.yaml; then
+            echo "The base branch has no contract yet."
+            exit 0
+          fi
+          docker run --rm --volume "${PWD}:/work:ro" "${OASDIFF}" \
+            breaking --fail-on ERR /work/base.yaml /work/api/openapi.yaml

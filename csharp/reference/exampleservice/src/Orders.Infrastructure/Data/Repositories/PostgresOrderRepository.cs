@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 
 using Npgsql;
 
+using Orders.Core.Identity;
 using Orders.Core.Orders;
 
 namespace Orders.Infrastructure.Data.Repositories;
@@ -87,10 +88,12 @@ public sealed class PostgresOrderRepository(OrdersDbContext db) : IOrderReposito
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
             return order;
         }
-        catch (DbUpdateConcurrencyException)
+        catch (DbUpdateConcurrencyException ex) when (ex.InnerException is not PostgresException)
         {
-            // The xmin token no longer matches (concurrent update or delete).
-            // The caller reloads and re-decides; blind retry is not handling.
+            // No row had the expected xmin: the order changed or is gone. The
+            // provider also reports a deadlock (40P01) and a serialization
+            // failure (40001) with this exception type. Those are transient
+            // database errors, not a stale version, so the filter lets them pass.
             entry.State = EntityState.Detached;
             throw new OrderVersionConflictException(order.Id);
         }

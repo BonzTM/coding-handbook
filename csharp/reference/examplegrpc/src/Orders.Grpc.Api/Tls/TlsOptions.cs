@@ -6,9 +6,10 @@ namespace Orders.Grpc.Api.Tls;
 /// Config-gated transport security (csharp/services/grpc-services.md):
 /// cert + key set = TLS; additionally a client CA bundle = mutual TLS
 /// (the default posture for internal service-to-service traffic unless a
-/// mesh terminates TLS); neither = the insecure plaintext listener for
-/// local/dev ONLY, logged loudly at startup. A configured-but-unloadable
-/// key pair fails startup - never a silent downgrade to plaintext.
+/// mesh terminates TLS); neither = a plaintext listener, which needs
+/// <see cref="AllowPlaintext"/> outside Development and Test. A
+/// configured-but-unloadable key pair fails startup - never a silent
+/// downgrade to plaintext.
 /// </summary>
 internal sealed class TlsOptions
 {
@@ -23,6 +24,9 @@ internal sealed class TlsOptions
     /// <summary>PEM CA bundle; when set, clients MUST present a certificate this CA signed.</summary>
     public string ClientCaPath { get; init; } = string.Empty;
 
+    /// <summary>Set to true only when a mesh sidecar encrypts the traffic outside the pod.</summary>
+    public bool AllowPlaintext { get; init; }
+
     public bool HasServerTls => !string.IsNullOrWhiteSpace(CertPath);
 
     public bool HasClientCa => !string.IsNullOrWhiteSpace(ClientCaPath);
@@ -34,7 +38,7 @@ internal sealed class TlsOptions
 /// ValidateOnStart - a half-configured key pair is a config error, not a
 /// warning.
 /// </summary>
-internal sealed class TlsOptionsValidator : IValidateOptions<TlsOptions>
+internal sealed class TlsOptionsValidator(IHostEnvironment environment) : IValidateOptions<TlsOptions>
 {
     public ValidateOptionsResult Validate(string? name, TlsOptions options)
     {
@@ -48,6 +52,12 @@ internal sealed class TlsOptionsValidator : IValidateOptions<TlsOptions>
         if (options.HasClientCa && !options.HasServerTls)
         {
             failures.Add("Tls:ClientCaPath requires Tls:CertPath and Tls:KeyPath (mTLS requires server TLS).");
+        }
+
+        bool relaxed = environment.IsDevelopment() || environment.IsEnvironment("Test");
+        if (!options.HasServerTls && !options.AllowPlaintext && !relaxed)
+        {
+            failures.Add("Tls:CertPath and Tls:KeyPath are required outside Development and Test. Set Tls:AllowPlaintext only behind a mesh that encrypts the traffic.");
         }
 
         return failures.Count == 0

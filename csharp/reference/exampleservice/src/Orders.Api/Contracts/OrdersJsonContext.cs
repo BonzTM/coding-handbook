@@ -1,18 +1,42 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
+
+using Orders.Api.Json;
 
 namespace Orders.Api.Contracts;
 
 /// <summary>
-/// The source-generated serialization context for this API's wire surface.
-/// Adding a type to the wire is a visible diff here; naming policy and
-/// enum-as-string are declared once, never per call site
-/// (csharp/foundations/serialization.md).
+/// The closed set of wire types and the only JSON options of the service
+/// (csharp/foundations/serialization.md). A server rejects unknown properties
+/// (platform/http-contract.md, Unknown Properties).
 /// </summary>
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
-    UseStringEnumConverter = true)]
+    UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+    Converters = [typeof(OrderStatusConverter), typeof(UtcTimestampConverter)])]
 [JsonSerializable(typeof(CreateOrderRequest))]
 [JsonSerializable(typeof(UpdateOrderRequest))]
 [JsonSerializable(typeof(OrderResponse))]
 [JsonSerializable(typeof(OrderListResponse))]
-internal sealed partial class OrdersJsonContext : JsonSerializerContext;
+[JsonSerializable(typeof(ProblemResponse))]
+internal sealed partial class OrdersJsonContext : JsonSerializerContext
+{
+    /// <summary>
+    /// Gives the framework's options the same rules. A context that is only a
+    /// resolver does not bring its own options, and the web defaults accept
+    /// unknown properties and numbers in quotes.
+    /// </summary>
+    public static void Apply(JsonSerializerOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var rules = Default.Options;
+        options.TypeInfoResolverChain.Insert(0, Default);
+        options.UnmappedMemberHandling = rules.UnmappedMemberHandling;
+        options.NumberHandling = rules.NumberHandling;
+        options.PropertyNameCaseInsensitive = rules.PropertyNameCaseInsensitive;
+        foreach (var converter in rules.Converters)
+        {
+            options.Converters.Add(converter);
+        }
+    }
+}

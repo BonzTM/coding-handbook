@@ -1,104 +1,199 @@
 package telemetry_test
 
 import (
-	"bytes"
-	"expvar"
+	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
-	"github.com/example/exampleservice/internal/config"
 	"github.com/example/exampleservice/internal/telemetry"
+	"github.com/example/exampleservice/internal/testutil"
 )
 
-func TestReadinessFlip(t *testing.T) {
-	// The zero-arg constructor sets the explicit initial state, and Set flips it.
-	// This is the flag the /readyz probe reads and shutdown drives to false.
-	r := telemetry.NewReadiness(false)
-	if r.Ready() {
-		t.Fatal("NewReadiness(false) should not be ready")
-	}
+var id = telemetry.Identity{Service: "svc", Version: "v1", Environment: "test"}
 
-	r.Set(true)
-	if !r.Ready() {
-		t.Fatal("after Set(true) should be ready")
-	}
+// refusal has the methods of a driver error whose text quotes a value.
+type refusal struct{}
 
-	r.Set(false)
-	if r.Ready() {
-		t.Fatal("after Set(false) should not be ready (shutdown drain)")
+func (refusal) Error() string    { return `ERROR: invalid input "ada@example.com" (SQLSTATE 22P02)` }
+func (refusal) SQLState() string { return "22P02" }
+
+func TestErrorAttrsHideTheTextOfADatabase(t *testing.T) {
+	got := fmt.Sprint(telemetry.ErrorAttrs(fmt.Errorf("write the entry: %w", refusal{})))
+	if strings.Contains(got, "ada@example.com") || !strings.Contains(got, "write the entry: SQLSTATE 22P02") {
+		t.Errorf("attributes = %s", got)
 	}
 }
 
-func TestReadinessInitialTrue(t *testing.T) {
-	r := telemetry.NewReadiness(true)
-	if !r.Ready() {
-		t.Fatal("NewReadiness(true) should be ready")
+func TestFieldsOfTheContext(t *testing.T) {
+	var lines testutil.Lines
+	logger := telemetry.NewLogger(&lines, telemetry.Identity{}, slog.LevelInfo)
+	outer := telemetry.WithFields(t.Context(), slog.String("event_id", "e1"))
+	logger.InfoContext(telemetry.WithFields(outer, slog.String("event_type", "a")), "inner")
+	logger.InfoContext(outer, "outer")
+	records := lines.Records(t)
+	if records[0]["event_id"] != "e1" || records[0]["event_type"] != "a" || records[1]["event_id"] != "e1" || records[1]["event_type"] != nil {
+		t.Errorf("records = %v", records)
 	}
 }
 
-func TestNopMetricsNoPanic(t *testing.T) {
-	// The default seam must be safe to call and do nothing.
-	var m telemetry.Metrics = telemetry.NopMetrics{}
-	m.IncRequest("GET /widgets", "2xx")
-	m.IncWidgetCreated()
-}
-
-func TestExpvarMetricsCounts(t *testing.T) {
-	// The expvar-backed seam records real counters. Use a unique prefix so the
-	// global expvar registry does not collide across test runs/cases.
-	const prefix = "exampleservice_test_expvarmetrics"
-	m := telemetry.NewExpvarMetrics(prefix)
-
-	m.IncRequest("GET /widgets", "2xx")
-	m.IncRequest("GET /widgets", "2xx")
-	m.IncRequest("POST /widgets", "4xx")
-	m.IncWidgetCreated()
-	m.IncWidgetCreated()
-	m.IncWidgetCreated()
-
-	requests, ok := expvar.Get(prefix + "_http_requests_total").(*expvar.Map)
-	if !ok {
-		t.Fatal("requests var is not an *expvar.Map")
-	}
-	if got := requests.Get("GET /widgets 2xx").String(); got != "2" {
-		t.Errorf("GET /widgets 2xx count = %s, want 2", got)
-	}
-	if got := requests.Get("POST /widgets 4xx").String(); got != "1" {
-		t.Errorf("POST /widgets 4xx count = %s, want 1", got)
-	}
-
-	created, ok := expvar.Get(prefix + "_widgets_created_total").(*expvar.Int)
-	if !ok {
-		t.Fatal("widgets-created var is not an *expvar.Int")
-	}
-	if got := created.Value(); got != 3 {
-		t.Errorf("widgets_created_total = %d, want 3", got)
+func TestPanicText(t *testing.T) {
+	var empty []int
+	for want, cause := range map[string]func(){
+		"a bug": func() { panic("a bug") },
+		"runtime error: index out of range [0] with length 0": func() { _ = empty[0] },
+		"panic with a telemetry_test.refusal":                 func() { panic(refusal{}) },
+	} {
+		func() {
+			defer func() {
+				if got := telemetry.PanicText(recover()); got != want {
+					t.Errorf("PanicText() = %q, want %q", got, want)
+				}
+			}()
+			cause()
+		}()
 	}
 }
 
-func TestNewLoggerJSONAndText(t *testing.T) {
-	// JSON handler emits a structured line at the configured level; text does
-	// not. This exercises both branches of the constructor.
-	var jsonBuf bytes.Buffer
-	jl := telemetry.NewLogger(&jsonBuf, config.TelemetryConfig{LogLevel: slog.LevelInfo, LogJSON: true})
-	jl.Info("hello", "k", "v")
-	if !strings.Contains(jsonBuf.String(), `"msg":"hello"`) {
-		t.Errorf("JSON logger output missing structured msg: %q", jsonBuf.String())
+func TestErrorRecord(t *testing.T) {
+	lines := &testutil.Lines{}
+	logger := telemetry.NewLogger(lines, id, slog.LevelInfo)
+	ctx := telemetry.WithRequestID(t.Context(), "req-1")
+	logger.With("task", "purge").LogAttrs(ctx, slog.LevelError, "task failed", telemetry.ErrorAttrs(fmt.Errorf("purge: %w", errors.New("boom")))...)
+	got := lines.Records(t)[0]
+	for field, want := range map[string]any{
+		"level": "error", "message": "task failed", "service": "svc", "version": "v1", "environment": "test",
+		"request_id": "req-1", "task": "purge", "error_type": "*errors.errorString", "error_message": "purge: boom",
+	} {
+		if got[field] != want {
+			t.Errorf("%s = %v, want %v", field, got[field], want)
+		}
 	}
-
-	var textBuf bytes.Buffer
-	tl := telemetry.NewLogger(&textBuf, config.TelemetryConfig{LogLevel: slog.LevelInfo, LogJSON: false})
-	tl.Info("hello", "k", "v")
-	if !strings.Contains(textBuf.String(), "msg=hello") {
-		t.Errorf("text logger output missing msg=hello: %q", textBuf.String())
+	if stamp, ok := got["timestamp"].(string); !ok || !strings.HasSuffix(stamp, "Z") {
+		t.Errorf("timestamp = %v, want UTC", got["timestamp"])
 	}
+}
 
-	// A sub-info level message must be filtered out at LevelWarn.
-	var warnBuf bytes.Buffer
-	wl := telemetry.NewLogger(&warnBuf, config.TelemetryConfig{LogLevel: slog.LevelWarn, LogJSON: true})
-	wl.Info("filtered")
-	if warnBuf.Len() != 0 {
-		t.Errorf("LevelWarn logger emitted an Info line: %q", warnBuf.String())
+func TestReadinessCachesAndBoundsTheCheck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls int
+		var failure error
+		r := telemetry.NewReadiness(func(ctx context.Context) error {
+			calls++
+			if failure != nil {
+				<-ctx.Done() // a dependency that does not answer
+			}
+			return failure
+		})
+		if r.Ready(t.Context()) {
+			t.Error("ready before the start")
+		}
+		r.Started()
+		for range 2 {
+			if !r.Ready(t.Context()) {
+				t.Error("not ready after the start")
+			}
+		}
+		if calls != 1 {
+			t.Errorf("two probes made %d checks, want 1", calls)
+		}
+		failure = errors.New("down")
+		time.Sleep(3 * time.Second)
+		start := time.Now()
+		if r.Ready(t.Context()) {
+			t.Error("ready while the dependency is down")
+		}
+		if took := time.Since(start); took != time.Second {
+			t.Errorf("the check took %s, want the limit of 1s", took)
+		}
+		failure = nil
+		time.Sleep(3 * time.Second)
+		if !r.Ready(t.Context()) {
+			t.Error("not ready after the dependency recovered")
+		}
+	})
+}
+
+// collector counts the OTLP requests for each path.
+func collector(t *testing.T) (url string, traces, metrics *atomic.Int32) {
+	t.Helper()
+	traces, metrics = new(atomic.Int32), new(atomic.Int32)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/traces", func(http.ResponseWriter, *http.Request) { traces.Add(1) })
+	mux.HandleFunc("POST /v1/metrics", func(http.ResponseWriter, *http.Request) { metrics.Add(1) })
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	return server.URL, traces, metrics
+}
+
+func TestStartExportsTracesAndMetrics(t *testing.T) {
+	url, traces, metrics := collector(t)
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", url)
+	p, err := telemetry.Start(t.Context(), id, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, span := p.Tracer.Tracer("test").Start(t.Context(), "work")
+	span.End()
+	if err := p.Shutdown(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if traces.Load() == 0 || metrics.Load() == 0 {
+		t.Errorf("the collector received %d trace and %d metric requests", traces.Load(), metrics.Load())
+	}
+}
+
+func TestStartExportsNothingWithoutAnEndpoint(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	p, err := telemetry.Start(t.Context(), id, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, span := p.Tracer.Tracer("test").Start(t.Context(), "work")
+	if span.SpanContext().IsSampled() {
+		t.Error("a span was sampled, but nothing exports it")
+	}
+	span.End()
+	if err := p.Shutdown(t.Context()); err != nil {
+		t.Errorf("Shutdown() = %v", err)
+	}
+}
+
+// Since otlptracehttp v1.48.0 the exporter retries an unreachable collector.
+// The budget of the caller must still end the shutdown.
+func TestShutdownWithADeadCollectorStaysInTheBudget(t *testing.T) {
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	if err = listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://"+address)
+	p, err := telemetry.Start(t.Context(), id, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, span := p.Tracer.Tracer("test").Start(t.Context(), "work")
+	span.End()
+
+	const budget = 200 * time.Millisecond
+	ctx, cancel := context.WithTimeout(t.Context(), budget)
+	defer cancel()
+	start := time.Now()
+	if err := p.Shutdown(ctx); err == nil {
+		t.Error("Shutdown() hid the failed flush")
+	}
+	if took := time.Since(start); took > 10*budget {
+		t.Errorf("Shutdown() took %s with a budget of %s", took, budget)
 	}
 }

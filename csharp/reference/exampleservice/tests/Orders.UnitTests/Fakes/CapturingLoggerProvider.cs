@@ -1,13 +1,10 @@
 using Microsoft.Extensions.Logging;
 
+using Orders.Api.Telemetry;
+
 namespace Orders.UnitTests.Fakes;
 
-/// <summary>
-/// Captures log records per category so tests can assert on the DEDICATED
-/// audit stream (category "Orders.Audit") - who/what/result/requestId - the
-/// same way the Go reference's audit tests do (csharp/operations/security.md,
-/// Audit Logging).
-/// </summary>
+/// <summary>Keeps the log records with their fields, so a test asserts on values and not on text.</summary>
 public sealed class CapturingLoggerProvider : ILoggerProvider
 {
     private readonly Lock _gate = new();
@@ -22,7 +19,10 @@ public sealed class CapturingLoggerProvider : ILoggerProvider
     }
 
     public IReadOnlyList<CapturedLogRecord> AuditRecords()
-        => [.. Snapshot().Where(r => string.Equals(r.Category, "Orders.Audit", StringComparison.Ordinal))];
+        => [.. Snapshot().Where(record => record.Field("stream") == "audit")];
+
+    public IReadOnlyList<CapturedLogRecord> AccessRecords()
+        => [.. Snapshot().Where(record => record.Message == "request completed")];
 
     public ILogger CreateLogger(string categoryName) => new CapturingLogger(this, categoryName);
 
@@ -51,9 +51,26 @@ public sealed class CapturingLoggerProvider : ILoggerProvider
             Func<TState, Exception?, string> formatter)
         {
             ArgumentNullException.ThrowIfNull(formatter);
-            owner.Add(new CapturedLogRecord(category, logLevel, formatter(state, exception)));
+            var values = state as IEnumerable<KeyValuePair<string, object?>> ?? [];
+            owner.Add(new CapturedLogRecord(
+                category,
+                logLevel,
+                formatter(state, exception),
+                exception,
+                values.ToDictionary(
+                    pair => PlatformLogFormatter.ToFieldName(pair.Key),
+                    pair => pair.Value?.ToString(),
+                    StringComparer.Ordinal)));
         }
     }
 }
 
-public sealed record CapturedLogRecord(string Category, LogLevel Level, string Message);
+public sealed record CapturedLogRecord(
+    string Category,
+    LogLevel Level,
+    string Message,
+    Exception? Exception,
+    IReadOnlyDictionary<string, string?> Fields)
+{
+    public string? Field(string name) => Fields.GetValueOrDefault(name);
+}

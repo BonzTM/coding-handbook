@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO catalog_entries (tenant_id, widget_id, version, name)\n         VALUES ($1, $2, $3, $4)\n         ON CONFLICT (tenant_id, widget_id) DO UPDATE\n           SET version = EXCLUDED.version, name = EXCLUDED.name",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "e42a1ddc60f75ac29b1178f0063cf97ae0f50395cefcd03ae309fe20c1b24516"
+}

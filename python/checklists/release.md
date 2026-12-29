@@ -1,40 +1,35 @@
 # Release Checklist
 
-Release gate for traceable, reproducible Python distributions and service images.
+Gate for a package or a service image. The [release workflow](../templates/github-workflows-release.yml) automates most of it.
 
-## Source And CI
+## Source
 
-- [ ] Release commit is protected and `make verify` passed with committed `pyproject.toml` and `uv.lock`.
-- [ ] Docker integration job ran `uv run pytest -m integration` against real required dependencies with no unexpected skip.
-- [ ] `uv run --with pip-audit pip-audit` is clean or approved time-bounded exceptions are linked.
-- [ ] Migrations, compatibility, config, ports, timeouts, contracts, replay/DLQ, and operator steps are documented.
-- [ ] `CHANGELOG.md` moved `Unreleased` content into `[X.Y.Z] - YYYY-MM-DD` and opened a fresh `Unreleased`.
+- [ ] The commit is on the protected branch, and all CI jobs passed, including `integration` and `container`.
+- [ ] `make audit` and the image scan are clean, or each exception has an owner and an end date.
+- [ ] `CHANGELOG.md` has a `[X.Y.Z] - YYYY-MM-DD` section and a new empty `Unreleased`.
+- [ ] The notes name every change of migrations, settings, ports, limits, contracts, dead letters and operator steps.
+- [ ] `[project].version`, the tag `v<version>` and the changelog agree.
 
-## Artifact Quality
+## Library
 
-- [ ] Static `[project].version`, `v<version>` tag, changelog, wheel/sdist metadata, image labels, and startup version agree.
-- [ ] Library build uses `uv build --no-sources`; wheel is built through the sdist and both contents were reviewed.
-- [ ] Wheel installs in an isolated environment; import, `[project.scripts]`, `py.typed`, licenses, and package data are correct.
-- [ ] Service image is multi-stage, digest-pinned, non-root, contains only runtime needs, and carries immutable source/revision/version labels.
-- [ ] Artifact/image scans contain no source secrets, `.env`, caches, tests, local paths, credentials, or unexpected native/runtime packages.
-- [ ] Registry publication uses protected least-privilege identity; PyPI libraries use Trusted Publishing by default.
+- [ ] `uv build --no-sources` built the wheel from the sdist. Both contain the license, `py.typed` and the package, and no tests, secrets or local paths.
+- [ ] The wheel installs in an empty environment, imports, and runs its commands.
+- [ ] Trusted Publishing published it. No long-lived token exists.
 
-## Deploy Safety
+## Service
 
-- [ ] `/livez`, `/readyz`, `/metrics`, startup, and SIGTERM drain were smoke-tested on the exact artifact.
-- [ ] Alembic migration runs as one explicit pre-deploy step and has expand/contract plus rollback/forward-recovery evidence.
-- [ ] API/event/library changes have compatibility, deprecation, replay, and consumer notification plans.
-- [ ] Prior known-good package/image remains addressable by immutable version/digest and rollback commands are current.
-- [ ] Release notes identify every operator-visible change and link the rollout/runbook steps.
+- [ ] The release job recorded the image digest, its SBOM, its provenance and a clean scan.
+- [ ] The image contains no `.env`, tests, credentials or unexpected packages.
+- [ ] The migration Job runs before the Deployment, and the previous version works on the new schema.
+- [ ] The previous digest still exists, and the rollback command is current.
+- [ ] Consumers know about a deprecation, a new contract or a replay.
 
 ## Verification
 
 ```bash
 make verify
-uv run pytest -m integration
-uv build --no-sources
-uv run --with ./dist/<wheel> --no-project -- python -c "import <package>"
+make test-integration
 ```
 
-- [ ] Published registry artifact was fetched by version/digest and independently installed or started.
-- [ ] Recorded hashes/digests, provenance, release notes, and tag point to the same reviewed commit.
+- [ ] The published package or image was fetched by version or digest, and it installed or started.
+- [ ] The digest, the provenance, the notes and the tag point to one commit.

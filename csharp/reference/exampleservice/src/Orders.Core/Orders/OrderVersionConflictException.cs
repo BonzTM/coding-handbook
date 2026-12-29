@@ -7,7 +7,7 @@ namespace Orders.Core.Orders;
 /// is not handling (csharp/services/database.md). Transport maps it to 409.
 /// </summary>
 public sealed class OrderVersionConflictException(OrderId orderId)
-    : Exception($"Order {orderId} was modified concurrently; reload and retry with the current version.")
+    : Exception("The order changed after the caller read it.")
 {
     public OrderId OrderId { get; } = orderId;
 }

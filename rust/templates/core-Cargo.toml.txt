@@ -1,0 +1,25 @@
+# Domain crate. Destination: crates/core/Cargo.toml
+
+[package]
+name = "<app>-core"
+description = "<WHAT THE DOMAIN DOES>"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# This list is the architecture rule: no web framework, driver, or runtime.
+[dependencies]
+base64.workspace = true
+jiff.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

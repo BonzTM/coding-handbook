@@ -1,91 +1,80 @@
 # Scene And Node Architecture
 
-Composition rules for Godot scenes and nodes: what a scene may depend on, how dependencies flow into it, and when a node is the wrong tool. Applies to the current Godot 4.x stable line.
+A game is a tree of self-contained scenes. Dependencies go down: the parent passes them in. Information goes up through signals.
 
 ## Default Approach
 
-Build the game as a tree of self-contained scenes. Dependencies flow downward — parents inject them into children; information flows upward through signals. Every scene must be instantiable on its own without errors.
+### Self-Contained Scenes
 
-### Scenes As Self-Contained Units
+- Design each scene to ["have no dependencies"](https://docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html). A scene that works only in one parent is coupled to it.
+- A scene never reaches outside its root: no `get_parent()`, no `owner`, no `get_node("..")`, no absolute path such as `/root/...`, and no assumption about a sibling. The only exception is plumbing that the engine requires, for example a `Control` that asks its container. Give the reason at the call.
+- A scene that needs something from outside declares it, as an exported property, a signal or a method. The parent supplies it. The parent knows the child, and the child does not know the parent.
+- Other scenes use only its signals, methods and exported properties. They never use its internal node paths, because the layout can change.
 
-- Design every scene to work with "no dependencies" on anything outside itself — the official scene-organization guidance (`docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html`). A scene that only functions inside one specific parent is a hidden coupling, not a reusable unit.
-- A scene never reaches outside its own root: no `get_parent()` traversal, no `get_node("..")`, no absolute `NodePath`s into another scene's internals, no assumptions about siblings existing.
-- When a scene needs external context, it declares the need (an exported property, a signal, a method the parent calls) and the instancing context supplies it. The parent knows the child; the child never knows the parent.
-- Proof of self-containment is mechanical: run the scene by itself from the editor. If it errors without its usual parent, it has an undeclared dependency.
+### Pass In Dependencies
 
-### Dependency Injection Techniques
+The [official guide](https://docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html) names five ways. Prefer them in this order.
 
-The official docs list five techniques for a parent to hand a child what it needs (`docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html`). Prefer them in this order:
-
-| Technique | Use when |
+| Way | Use it when |
 |---|---|
-| Connect a signal | The parent must react to something the child did. Signals are "extremely safe, but should be used only to 'respond' to behavior, not start it." |
-| Call a method | The parent initiates behavior on the child. |
-| Initialize a `Callable` property | The child must invoke parent-supplied behavior without knowing who owns it. |
-| Hand over a node or object reference | The child needs an ongoing collaborator the parent owns. |
-| Pass a `NodePath` | The child needs to resolve a node the parent locates; weakest option — breaks silently on tree refactors. |
+| connect a signal | the parent reacts to the child. Signals are "extremely safe, but should be used only to 'respond' to behavior, not start it" |
+| call a method | the parent starts behavior in the child |
+| set a `Callable` property | the child calls behavior that the parent supplies |
+| pass a node or object | the child works with an object of the parent over time |
+| pass a `NodePath` | the child must resolve a node that the parent finds. This breaks silently when the tree changes |
 
-- The direction rule: parents call down, children signal up. "Call down, signal up" is community shorthand (GDQuest and others), not official wording, but it names exactly the pattern the official docs teach. Signal contracts, event buses, and connection style are owned by [signals-and-decoupling.md](signals-and-decoupling.md).
-- Injected references arrive before `_ready()` logic depends on them: set exported properties at instantiation, or use an explicit `setup()` method the parent calls — never have the child go looking.
+Set exported properties before `add_child()`, or call an explicit `setup()` method. The child never searches for what it needs.
 
-### Tree Shape And Ownership
+### Tree Shape
 
 ```text
-Main        # entry point, primary controller — orchestrates, holds no gameplay logic
-├── World   # gameplay root; swap its children to change levels
-└── GUI     # HUD, menus, overlays
+Main        entry point: coordinates, holds no game rules
+├── World   gameplay: replace its children to change the level
+└── GUI     HUD, menus, overlays
 ```
 
-- The docs recommend a `Main` node as "primary controller" with `World` and `GUI` children, and level changes implemented by swapping `World`'s children (`docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html`).
-- Choose parent/child relationships by dependency, not by spatial convenience. The docs' test question: "Are the nodes dependent on their parent's existence?" If a node must outlive its parent or be reused elsewhere, move it under a neutral owner and pass a reference instead.
-- The main scene is registered in project settings; see [project-setup.md](project-setup.md). Adding a new scene follows [../recipes/add-a-scene.md](../recipes/add-a-scene.md).
+- Choose parent and child by dependency, not by position on the screen. Ask: "Are the nodes dependent on their parent's existence?" If a node must outlive its parent or serve other scenes, move it under a neutral owner and pass a reference.
+- [game-flow.md](../systems/game-flow.md) owns transitions, pause and quitting.
 
-### Scenes Versus Scripts
+### Scene Or Script
 
-- "Scripts define an engine class extension with imperative code, scenes with declarative code" (`docs.godotengine.org/en/stable/tutorials/best_practices/scenes_versus_scripts.html`). Default pairing: the scene declares structure and initialization; one script on the scene root provides behavior.
-- Do not build node hierarchies in `_init()`/`_ready()` code when a scene can declare them. Scene instantiation processes serialized data engine-side and outperforms script-built hierarchies — "Script code like this is much slower than engine-side C++ code."
-- The docs' selection rule: scenes for game-specific concepts (easier to track and edit); script classes for reusable tools and abstract node types intended to work across projects.
-- A `class_name` script with no scene is correct for non-node logic, shared base classes, and static helpers — see [gdscript-style-and-typing.md](gdscript-style-and-typing.md) for declaration order and typing rules.
+- Compose small scenes and nodes. Do not build a deep inheritance tree.
+- A scene declares structure. One script on its root adds behavior.
+- Do not build a node tree in `_init()` or `_ready()` when a scene can declare it. The engine instantiates a scene in C++, and "script code like this is [much slower](https://docs.godotengine.org/en/stable/tutorials/best_practices/scenes_versus_scripts.html)".
+- Use a scene for a concept of this game. Use a `class_name` script without a scene for logic without nodes, static helpers, and abstract node types that several projects share.
 
-### Avoiding Nodes For Everything
+### The Lightest Class
 
-Nodes are cheap to create, but "the more complex their behavior though, the larger the strain each one adds to a project's performance" (`docs.godotengine.org/en/stable/tutorials/best_practices/node_alternatives.html`). Reach for a node only when the object needs to live in the scene tree — otherwise use the lightest class that fits:
+[Nodes cost more](https://docs.godotengine.org/en/stable/tutorials/best_practices/node_alternatives.html) as their behavior grows. Use the first class in this table that fits.
 
-| Class | Use for | Memory model |
+| Class | Use for | Memory |
 |---|---|---|
-| `Object` | Custom data structures at scale (the docs' example: `TreeItem`s behind a `Tree` node) | Manual — you `free()` it |
-| `RefCounted` | Plain logic and data classes that need no serialization | Automatic reference counting |
-| `Resource` | Serializable, Inspector-editable data — stats, items, config | Reference-counted, plus save/load |
-| `Node` | Anything that needs tree membership: processing callbacks, transforms, tree-scoped lifetime | Owned by its parent in the tree |
+| `RefCounted` | logic and data. The default for a class without a node | counted |
+| `Resource` | data that is saved as a file, shared or edited in the inspector | counted |
+| `Object` | very many small data structures | you call `free()` |
+| `Node` | callbacks, transforms, lifetime in the tree | freed with its parent |
 
-- Default for a new non-node class is `RefCounted`; escalate to `Resource` only when the data must be saved, shared, or designer-edited in the Inspector. Resource design and the untrusted-file loading rules are owned by [resources-and-data.md](resources-and-data.md).
-- Thousands of lightweight objects beat thousands of nodes; if profiling shows tree overhead, see [../operations/performance-and-profiling.md](../operations/performance-and-profiling.md).
+### Autoloads
 
-### Autoloads Versus Regular Nodes
+Default to none. A global object is "responsible for all objects' data", and when any code can call it, ["there's no longer an easy way to find the source of a bug"](https://docs.godotengine.org/en/stable/tutorials/best_practices/autoloads_versus_regular_nodes.html).
 
-- Default to no autoload. The official position: global state makes "one object ... responsible for all objects' data" — a centralized failure point — and once "any object can call Sound.play() from anywhere, there's no longer an easy way to find the source of a bug" (`docs.godotengine.org/en/stable/tutorials/best_practices/autoloads_versus_regular_nodes.html`).
-- Prefer, in order: keeping the capability inside the scene that uses it (e.g. per-scene `AudioStreamPlayer`s), `static` functions on a `class_name` script, or a shared custom `Resource` — all named by the same page as the alternatives to reach for first.
-- An autoload is legitimate for a wide-scope system that owns its own data and no other object's — quest systems, dialogue systems: "autoloaded nodes can simplify your code for systems with a wide scope."
-- An autoload is not a true singleton — it can still be instanced again — and it "must not be removed using `free()` or `queue_free()` at runtime, or the engine will crash" (`docs.godotengine.org/en/stable/tutorials/scripting/singletons_autoload.html`).
-- Every new autoload goes through [../recipes/add-an-autoload.md](../recipes/add-an-autoload.md), which requires stating why the scene-local, static-function, and shared-Resource alternatives do not fit.
+1. Keep the capability in the scene that uses it, for example its own `AudioStreamPlayer`.
+2. Otherwise use a `static` function on a `class_name` script.
+3. Otherwise use a shared custom `Resource`.
+4. Use an autoload only for a system with a wide scope that owns its own data and no other object's data: a quest system, the save service, the music. Follow [add-an-autoload.md](../recipes/add-an-autoload.md).
+
+> **Warning.** Never call `free()` or `queue_free()` on an autoload. [The engine crashes](https://docs.godotengine.org/en/stable/tutorials/scripting/singletons_autoload.html).
+
+An autoload is not a true singleton. Code can create a second instance of its script. Do not do that.
 
 ## Common Mistakes And Forbidden Patterns
 
-- A child reaching up: `get_parent()`, `get_node("..")`, or any assumption about who instanced it.
-- Absolute `NodePath`s (`get_node("/root/...")`) crossing scene boundaries instead of injected references.
-- A `Globals` autoload grab-bag accreting unrelated state because adding a field there is easier than injecting it.
-- Signals used to command behavior downward — signals respond to what happened; parents start behavior with method calls.
-- Building in code what should be a scene: assembling node hierarchies in `_ready()` instead of instancing a `PackedScene`.
-- Nodes as plain data records where a `Resource` or `RefCounted` class suffices.
-- Sibling coupling: a scene that errors unless a specific sibling happens to exist in the parent.
-- Freeing an autoload at runtime.
+- A `Globals` autoload that collects unrelated state, because a field there is easier than passing a value.
+- A node that is only a data record.
 
 ## Verification And Proof
 
-- Run each changed scene by itself from the editor (or instantiate it alone in a test — see [../quality/testing.md](../quality/testing.md)); it must load and reach `_ready()` without errors.
-- `grep -rn 'get_parent()\|get_node("/root\|get_node("\.\.' --include='*.gd' .` — every hit needs a justification or a refactor to injection.
-- Review the `[autoload]` block in `project.godot`: each entry names a wide-scope system that owns its own data, and each has a recipe-backed rationale.
-- For each new class, name why it needs its base: a `Node` must need the tree, a `Resource` must need serialization or the Inspector; otherwise downgrade it.
-- Review a proposed scene by asking: who instances it, what does the parent inject, and what does it signal back?
-
-Related: [signals-and-decoupling.md](signals-and-decoupling.md), [resources-and-data.md](resources-and-data.md), [project-setup.md](project-setup.md), [../recipes/add-a-scene.md](../recipes/add-a-scene.md), [../recipes/add-an-autoload.md](../recipes/add-an-autoload.md), [../AGENTS.md](../AGENTS.md) (## Change Routing).
+- Run each changed scene alone (F6), or instantiate it alone in a [test](../quality/testing.md). It reaches `_ready()` without an error.
+- `grep -rnE --exclude-dir=addons --include='*.gd' 'get_parent\(\)|get_node\("(/root|\.\.)|\$"?\.\.' .` prints only calls with a reason.
+- Each entry in `[autoload]` in `project.godot` has a written reason.
+- For each new scene, answer: who creates it, what does the parent pass in, and what does it signal back?

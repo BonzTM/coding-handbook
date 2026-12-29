@@ -1,0 +1,84 @@
+# The whole service for local development: docker compose up --build --wait
+include: [local-identity/compose.yaml]
+
+services:
+  app:
+    build: .
+    environment:
+      APP_ENV: development
+      HTTP_HOST: 0.0.0.0
+      HTTP_PORT: "8080"
+      LOG_LEVEL: info
+      DATABASE_URL: postgres://app:app@postgres:5432/app
+      # The browser address of the provider, because each token contains it. The
+      # keys come through the container network.
+      AUTH_ISSUER: http://localhost:8090/realms/suite
+      AUTH_JWKS_URL: http://identity:8090/realms/suite/protocol/openid-connect/certs
+      AUTH_AUDIENCE: widgets
+      OTEL_SERVICE_NAME: widgets
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://collector:4318
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      identity: { condition: service_healthy }
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - 'fetch("http://127.0.0.1:8080/readyz").then((r) => process.exit(r.ok ? 0 : 1))'
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    init: true
+    stop_grace_period: 30s
+
+  migrate:
+    build: .
+    entrypoint: ["node", "migrate.mjs"]
+    environment:
+      # The user that owns the schema. The service has another one.
+      DATABASE_URL: postgres://migrator:migrator@postgres:5432/app
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  postgres:
+    image: postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: app
+    ports: ["127.0.0.1:5432:5432"]
+    healthcheck:
+      # Connect over TCP. The first-start server listens on the socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U app -d app"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./database/local-users.sql:/docker-entrypoint-initdb.d/users.sql:ro
+
+  # Prints received telemetry: docker compose logs collector
+  collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
+    configs:
+      - source: collector
+        target: /etc/otelcol-contrib/config.yaml
+
+configs:
+  collector:
+    content: |
+      receivers:
+        otlp:
+          protocols:
+            http:
+              endpoint: 0.0.0.0:4318
+      exporters:
+        debug: {}
+      service:
+        pipelines:
+          traces: { receivers: [otlp], exporters: [debug] }
+          metrics: { receivers: [otlp], exporters: [debug] }
+
+volumes:
+  postgres-data:

@@ -1,0 +1,48 @@
+# Destination: k8s/migrate-job.yaml. Apply it, wait for it, then apply the Deployment.
+# A Job template is immutable, so each release needs its own name.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: <app>-migrate-<release>
+  namespace: <namespace>
+  labels:
+    app.kubernetes.io/name: <app>-migrate
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: <app>-migrate
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: ghcr.io/<org>/<repo>@sha256:<release-image-digest>
+          command: ["alembic", "upgrade", "head"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: <app>-migrator
+                  key: database-url
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 256Mi

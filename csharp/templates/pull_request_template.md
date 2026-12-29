@@ -1,46 +1,24 @@
-<!--
-This file is the handbook template for a repo's PR template.
-Install it at: .github/pull_request_template.md
-It mirrors checklists/pr-review.md — that checklist is the source of truth for review depth.
-Delete this comment block when installing.
--->
+<!-- Destination: .github/pull_request_template.md. The full list is in checklists/pr-review.md of the handbook. -->
 
-## Summary
+## What And Why
 
-<!-- What changed and why, in two or three sentences. Link the issue/ticket. -->
+<!-- Two or three sentences. Link the issue. -->
 
--
+## Checks
 
-## Change Type
+- [ ] `pwsh ./verify.ps1` passes. With a database, a broker or the host in the change, `-Integration` too.
+- [ ] A test fails without this change. A feature meets the [definition of done](<HANDBOOK_URL>/checklists/feature-definition-of-done.md).
+- [ ] The README table, the runbook and the changelog contain what an operator or a client must know.
+- [ ] A new package has its [four answers](<HANDBOOK_URL>/decisions/framework-selection.md#approval-questions) below.
 
-<!-- Check all that apply. -->
+## Compatibility
 
-- [ ] Feature
-- [ ] Bug fix
-- [ ] Refactor (no behavior change)
-- [ ] Performance
-- [ ] Docs / tooling only
-- [ ] Dependency bump
-- [ ] Breaking change (public API, wire, schema, config, or event contract)
-
-## Gates
-
-- [ ] `pwsh ./verify.ps1` is green locally (restore (locked), format-check, build (warnings-as-errors), test, audit).
-- [ ] Tests added or updated that prove the actual behavior change; if this ships a feature it meets every gate in [feature-definition-of-done.md](../checklists/feature-definition-of-done.md).
-- [ ] Docs and the README config table updated for any new or changed config key.
-- [ ] `CHANGELOG.md` entry added for every operator-visible change (behavior, config, migration, contract).
-- [ ] ADR linked below if this change is architectural or shifts a contract (per [../decisions/architecture-decision-records.md](../decisions/architecture-decision-records.md)).
-- [ ] Compatibility / migration impact noted below if public API, wire, schema, or event payloads changed.
-
-## Compatibility / Migration
-
-<!-- Required if "Breaking change" is checked or any contract moved. State the rollback story
-     and any migration step operators must run. "None" is a valid answer for non-breaking changes. -->
+<!-- API, events, schema, configuration: who is affected, what an operator must do, and how to go back. Or "None". -->
 
 None.
 
-## ADR
+## Decision Record
 
-<!-- Link the ADR for architectural changes, or "N/A". -->
+<!-- Link the ADR of an architectural change, or "None". -->
 
-N/A
+None.

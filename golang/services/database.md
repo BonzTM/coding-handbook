@@ -1,98 +1,84 @@
 # Database
 
-Persistence defaults for repos that want visible SQL, explicit transactions, and production-safe migrations.
+How a Go service uses PostgreSQL. Table names, columns and data ownership are in the [operations contract](../../platform/operations.md#data) and the [suite contract](../../platform/suite.md#data-ownership).
 
 ## Default Approach
 
-- Start with `database/sql`.
-- Use hand-written SQL first and adopt `sqlc` when query count or mapping noise justifies generation.
-- Keep SQL and storage mapping in `internal/db`, not in handlers or core packages.
+- Use `database/sql` with the `pgx` driver, and generate the query code with `sqlc`. You write SQL, and the compiler checks its use.
+- SQL, migrations, transactions and driver errors stay in `internal/db`. The package returns domain types and domain errors. [driver_error.go](../reference/exampleservice/internal/db/driver_error.go) replaces the text of every other error, because it can quote a value.
+- Copy [internal/db](../reference/exampleservice/internal/db/) and [sqlc.yaml](../reference/exampleservice/sqlc.yaml).
+- Commit the generated code. `make gen-check` fails when it is stale.
 
-### Suggested Layout
+### Pool
 
-```text
-repo/
-  sqlc.yaml          # module root, if the repo uses sqlc
-  internal/db/
-    migrations/
-    queries.sql      # split into a queries/ directory as it grows
-    repository.go
-    tx.go
-```
+Set all four limits. The default pool has no upper limit, so one busy instance can take every connection of the server, and all other services fail.
 
-`sqlc.yaml` lives at the module root (where `go tool sqlc generate` runs) and points at `internal/db` for both schema and queries — [reference/exampleservice/sqlc.yaml](../reference/exampleservice/sqlc.yaml) is the exemplar. Start with a single `queries.sql`; split it into `internal/db/queries/*.sql` only when it grows enough to earn the directory.
+| Limit | Rule |
+|---|---|
+| `SetMaxOpenConns` | server capacity divided by the number of instances, minus a reserve for migrations, people and one check connection for each instance |
+| `SetMaxIdleConns` | the same value, or connections open and close under load |
+| `SetConnMaxLifetime` | shorter than the timeout of a proxy or load balancer, so connections move after a failover |
+| `SetConnMaxIdleTime` | a few minutes, so the pool shrinks |
 
-### Connection Pool Sizing
+- Set `statement_timeout` to the request deadline. A query then ends even when the client does not cancel it.
+- A worker needs a connection for each parallel message, one for the relay, and one for the metrics and the purge.
+- `/readyz` does not use this pool. `db.OpenCheck` has [a connection of its own](../operations/observability.md#readiness).
+- Export the pool metrics. An exhausted pool shows as slow requests and timeouts, not as database errors. Look at the wait time first.
 
-The `*sql.DB` is a pool, not a connection. Its defaults are wrong for production and the wrong values silently cause some of the most common incidents. Set all four limits explicitly, drive them from `internal/config` keys, and never ship the defaults.
+### Encryption
 
-- `SetMaxOpenConns` — cap total open connections. Size to **DB server capacity divided by the number of application instances**, leaving headroom for migrations, admin tools, and replicas. Unbounded (the default of `0`) lets one instance fan out under load and exhaust the database's connection limit, taking down every client.
-- `SetMaxIdleConns` — keep a sensible floor (commonly equal to or a fraction of `MaxOpenConns`) so the pool does not open and close connections per request and thrash. Must be `<= MaxOpenConns`; a floor that is too low under steady load reintroduces churn.
-- `SetConnMaxLifetime` — bound how long a connection lives. Required when traffic passes through a load balancer, proxy, or failover-capable endpoint: without it, connections pin to a stale backend after failover and never rebalance. Set it below the shortest of the backend's idle/connection timeout, the proxy's timeout, and any DNS TTL you must honor.
-- `SetConnMaxIdleTime` — reap idle connections so the pool shrinks when traffic drops instead of holding stale handles.
+Outside development and test, `DATABASE_URL` needs `sslmode=verify-full`. `internal/config` refuses a weaker mode. The default of `pgx` is `prefer`, and it falls back to plaintext without an error. For a private certificate authority, mount its file and add `sslrootcert=<file>`.
 
-Failure modes to recognize:
+### Transactions
 
-- **Pool exhaustion** — too-low `MaxOpenConns` (or a slow query holding connections) makes callers block in `db.Conn`/`QueryContext` until their context deadline; symptom is request queueing and timeouts, not DB errors.
-- **Stale connections behind a proxy/failover** — missing or too-long `ConnMaxLifetime` keeps routing to a drained or failed-over backend.
-- **Churn** — `ConnMaxLifetime` or `ConnMaxIdleTime` set too aggressively, or `MaxIdleConns` too low, forces constant reconnects and TLS handshakes.
-
-Pool waits must be observable. Export `db.Stats()` (`WaitCount`, `WaitDuration`, `InUse`, `Idle`) as metrics so saturation is visible before it becomes a timeout. See [../operations/observability.md](../operations/observability.md) for emitting them with low-cardinality labels.
-
-External HTTP clients are the same problem in a different pool: never use `http.DefaultClient`, and tune `http.Transport` `MaxIdleConnsPerHost` and `IdleConnTimeout` to the downstream's capacity and keep-alive window. See [../recipes/add-external-client.md](../recipes/add-external-client.md) and [../operations/resilience.md](../operations/resilience.md).
-
-### Transaction Rules
-
-- Transactions are owned by the layer coordinating multiple writes, not by low-level helper methods by default.
-- Use `BeginTx` with the caller's context.
-- Keep transaction scope small and avoid network I/O inside transactions.
+- The method that knows the unit of work owns the transaction. A caller passes a function and gets a small interface to write with. See `Execute` in [postgres.go](../reference/exampleservice/internal/db/postgres.go).
+- Roll back with `defer`. After a commit the rollback does nothing.
+- Make no network call in a transaction. The outbox relay is the exception, because its publish must happen before its delete.
+- Two transactions that update the same rows need the same lock order.
+- A serialization failure or a deadlock is transient. Retry the complete transaction or let the caller retry.
 
 ### Migrations
 
-Default tool is **goose**: SQL-first, embedded via `embed.FS`, run from code or CLI, and pairs with `database/sql` + `sqlc`. `golang-migrate` and `atlas` are alternatives that need an ADR ([../decisions/framework-selection.md](../decisions/framework-selection.md)). Full procedure: [../recipes/add-migration.md](../recipes/add-migration.md).
+[goose](https://github.com/pressly/goose) runs the SQL files that the binary embeds. The `-migrate` mode applies them before a rollout. See [deployment.md](../operations/deployment.md#release-order) and [add-migration.md](../recipes/add-migration.md).
 
-- Every schema change is versioned with an append-only sequence number and ships forward (`Up`) **and** reverse (`Down`) SQL in the same file.
-- **Treat schema shape and rollout behavior as a contract with running application versions.** During a rollout, old and new application code run against the same schema. A migration is deploy-safe only if every concurrently-running version still works.
-- Additive changes (`ADD COLUMN` nullable/defaulted, `CREATE TABLE`, `CREATE INDEX CONCURRENTLY`) are safe to ship in one release because old code ignores them.
-- **Destructive changes (drop, rename, narrow, add `NOT NULL`) use expand/contract across releases:** add the new shape and dual-write -> backfill -> switch reads -> drop the old shape only in a later release once no running version references it. Never drop or rename in the same release as code that still reads the old shape.
-- Embed migrations via `embed.FS` so dev, CI, and prod apply identical files. Pick one apply strategy and document it: CI-apply before traffic (default for prod) or migrate-on-startup (dev/single-writer only, guarded against concurrent appliers). Startup must never silently apply a destructive migration.
-- **Migration order is immutable once shipped.** Append a new file; never edit, renumber, or reorder history. A contracted `DROP` is forward-only — recovery is restore-from-backup, not a down-migration.
-- Idempotency only when the tool expects it; otherwise fail loudly.
+- **The previous version of the application runs against the new schema during every rollout.** A breaking change takes [four releases](../../platform/operations.md#data).
+- Never change a migration that ran anywhere outside your machine. Add a new one.
+- Set `lock_timeout` for migrations. A blocked `ALTER TABLE` blocks every later query on the table. The migration pool of the reference sets five seconds. A failed Job retries.
+- `CREATE INDEX CONCURRENTLY` cannot run in a transaction. Put it alone in a file with `-- +goose NO TRANSACTION`. If it fails, drop the invalid index before you try again.
+- A down migration is for development. In production, roll forward. A down migration cannot bring back dropped data. Only a restore can.
 
-### Outbox And Inbox
+### Database Users
 
-- If business logic must commit DB state and emit an event together, default to a transactional outbox.
-- Write domain state and an outbox row in one transaction, then relay that outbox record asynchronously.
-- Use an inbox or durable dedupe table on the consumer side when duplicate processing would be harmful.
-- Keep relay jobs and dedupe storage explicit; do not hide them behind a magical repository abstraction that erases failure semantics.
+The migration user owns the schema. The service user can only read and write rows. Create both once, as an administrator:
+
+```sql
+CREATE ROLE orders_migrate LOGIN;
+CREATE ROLE orders_app LOGIN;
+ALTER SCHEMA public OWNER TO orders_migrate;
+GRANT USAGE ON SCHEMA public TO orders_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE orders_migrate IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO orders_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE orders_migrate IN SCHEMA public
+  GRANT USAGE ON SEQUENCES TO orders_app;
+```
+
+Without the default privileges, the service gets "permission denied" on each new table. They cover only later tables, so grant the rights on existing tables too: `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO orders_app`.
+
+### Backup
+
+A backup counts after a restore. Schedule the restore test, and record its date and duration in the [runbook](../templates/runbook.md).
 
 ## Common Mistakes And Forbidden Patterns
 
-- ORM-first design that hides SQL and query cost.
-- Manual SQL string concatenation.
-- Database handles hidden behind globals.
-- Repository interfaces so broad that they become a second domain model.
-- Tests that mock SQL behavior but never prove migrations or real queries.
-- Editing, renumbering, or reordering a migration that has already shipped instead of appending a new one.
-- A destructive migration (drop, rename, narrow, add `NOT NULL`) shipped in the same release as code that still depends on the old shape, instead of staged expand/contract.
-- Migrations that only have an `Up` and no reverse, or a `Down` that drops new objects without restoring the prior schema.
-- Startup silently applying destructive migrations without an explicit operator workflow.
-- Dual-write designs that update the database and publish to a broker in separate success paths without an outbox or equivalent failure model.
-- Shipping the default pool: unbounded `MaxOpenConns`, or any of the four limits left unset.
-- No `ConnMaxLifetime` on a connection that reaches a load balancer, proxy, or failover-capable endpoint.
-- Pool limits aggressive enough to churn connections instead of reusing them.
-- Pool saturation (`WaitCount`/`WaitDuration`) that is invisible because `db.Stats()` is never exported.
-- Using `http.DefaultClient` or an untuned `http.Transport` for outbound calls.
+- A driver error or `sql.ErrNoRows` outside `internal/db`.
+- SQL that a program joins from strings. Use parameters, and an allowlist for names.
+- A drop, a rename or a new `NOT NULL` while a running version still reads or writes the old shape.
+- A write to the database and a publish to a broker without an outbox.
+- A test with a mock of SQL. It proves nothing about the query.
 
 ## Verification And Proof
 
-- `sqlc generate` or equivalent generation check when the repo uses `sqlc`
-- migration apply-then-rollback-then-reapply test against a real database (`goose up` / `goose down` / `goose up`), proving forward, reverse, and re-apply all succeed
-- repository tests pass against the freshly migrated schema, and regenerated `sqlc` output matches it
-- for expand/contract changes, proof that release N and N+1 application code both run correctly against the release-N schema
-- real integration tests for query behavior, transactions, and rollback paths
-- proof that callers pass contexts through `QueryContext`, `ExecContext`, or `BeginTx`
-- outbox or inbox integration tests when event delivery depends on storage-backed durability
-- proof that all four pool limits are set from config and that `MaxIdleConns <= MaxOpenConns`
-- a load test that drives expected peak concurrency and shows the pool config holds without runaway `WaitDuration` or connection churn
-- `db.Stats()` exported as metrics, with pool-wait saturation visible on a dashboard
+- `make integration` runs each test in its own schema on a real server, with a migration user and a service user. It covers the queries, the constraints, a rollback and two transactions at the same time.
+- `TestReadinessWithAFullPool` holds every connection of the pool. The instance stays ready. Then it cuts or silences the database, and the instance is not ready.
+- A test applies every migration to an empty schema.
+- Before a release, apply the new migrations and run the tests of the previous version.

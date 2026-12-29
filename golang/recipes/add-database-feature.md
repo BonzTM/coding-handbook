@@ -1,32 +1,31 @@
 # Recipe: Add Database Feature
 
-Use this when a feature changes schema, queries, or transaction behavior.
+Use this when a feature needs a new query, table or transaction. Rules: [database.md](../services/database.md). Example: [internal/db](../reference/exampleservice/internal/db/).
 
 ## Files To Touch
 
-- `internal/db/migrations/*`
-- SQL query files or repository methods under `internal/db`
-- `internal/core/...` if domain behavior changes
-- integration tests for storage behavior
+- `internal/db/migrations/`, see [add-migration.md](add-migration.md)
+- `internal/db/queries.sql` and the generated `sqlcgen/`
+- `internal/db/` for the method, and `internal/core/` for its interface
+- the integration tests
 
 ## Steps
 
-1. Add the migration and decide whether it is deploy-safe with mixed-version application instances.
-2. Add or update SQL queries and regenerate code if the repo uses `sqlc`.
-3. Update repository code and keep storage-specific mapping out of core.
-4. Update the core service to call the repository seam, not raw SQL.
-5. Add integration tests that exercise the real database path.
+1. Add the method to the interface in `internal/core`, in domain types.
+2. Write the migration and the query. Filter tenant data by `tenant_id`. Give a list a `LIMIT`.
+3. Run `make gen`.
+4. Write the method. Map a driver error to a domain error, for example a unique violation to "name taken". Pass every other one through `failed` or `driverError`, also the one of `Scan`.
+5. When two writes belong together, put them in one transaction with one owner.
+6. Read the plan of the query with `EXPLAIN (ANALYZE, BUFFERS)` on realistic data.
 
-## Invariants To Preserve
+## Invariants
 
-- SQL stays in storage packages
-- transactions are owned by the coordinating layer
-- queries remain parameterized
-- migrations and application code can coexist safely during rollout
+- No driver or generated type leaves `internal/db`, and no [text of the driver](../foundations/errors-and-logging.md#keep-the-text-of-libraries-out).
+- No call to another system in a transaction.
+- The memory store of the reference passes the same tests as PostgreSQL, or you delete it.
 
 ## Proof
 
-- migration apply test on a clean database
-- integration test for the changed behavior
-- generation check if `sqlc` or similar tooling is used
-- rollback or compatibility review for destructive schema changes
+- An integration test for the result, for each constraint and for a rollback.
+- An integration test with two transactions at the same time when they touch the same row.
+- `make verify` and `make integration`

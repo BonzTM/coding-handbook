@@ -13,7 +13,7 @@ export function renderApp(initialEntry = "/"): RenderResult {
       mutations: { retry: false },
     },
   });
-  const api = new WidgetsApi(new ApiClient(new URL("http://localhost/")));
+  const api = new WidgetsApi(new ApiClient(new URL("http://localhost/api/")));
   return render(
     <AppProviders
       api={api}

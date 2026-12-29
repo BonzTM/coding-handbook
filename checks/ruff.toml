@@ -1,5 +1,8 @@
 extend = "../python/reference/exampleservice/pyproject.toml"
 
+# The oldest Python that runs ./verify. The references can need a newer one.
+target-version = "py311"
+
 # The bootstrap suite runs with the standard library before installing pytest.
 [lint.per-file-ignores]
-"test_checks.py" = ["PT009", "PT027"]
+"test_*.py" = ["PT009", "PT027"]

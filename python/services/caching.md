@@ -1,98 +1,92 @@
 # Caching
 
-Caching defaults that require measured value, bounded state, explicit invalidation, and stampede control.
+When a cache is worth its cost, and how to keep it correct.
 
 ## Default Approach
 
-The default is no cache. Fix the query, batching, indexing, serialization, or repeated computation first. Add the cheapest cache only after a profile/load test identifies a repeated expensive read and names an acceptable staleness budget.
+The default is no cache. First fix the query, the batch, the index or the repeated work. Add a cache when a measurement shows an expensive repeated read, and the owner of the product accepts a stated staleness.
 
-### Escalation Ladder
+The reference service has no cache. Prove yours in your project.
 
-1. Remove or batch the work.
-2. Memoize a pure synchronous function with bounded `functools.lru_cache`.
-3. Use a bounded in-process TTL/LRU cache plus per-key single-flight control.
-4. Escalate to Redis/Valkey through an ADR only for cross-instance sharing, restart survival, coordination, or a working set that cannot fit one process.
+### Choose The Smallest One
 
-Stop at the first layer meeting the measured requirement. An external cache is a stateful dependency with its own timeout, pool, security, observability, and outage behavior.
+Stop at the first row that meets the measured need.
 
-### functools Is For Pure Synchronous Work
+| Need | Use |
+|---|---|
+| a pure synchronous function | `functools.lru_cache(maxsize=N)` |
+| results of I/O in one process | a bounded cache with an expiry time and one load for each key |
+| shared entries, survival of a restart, or more data than one process can hold | Redis or Valkey, through an ADR |
 
-`functools.lru_cache(maxsize=<positive bound>)` is acceptable for a deterministic, side-effect-free synchronous function whose arguments and results are safely retained. It caches by call arguments, may execute duplicate concurrent misses, and exposes `cache_info()`/`cache_clear()`; see the [Python 3.11 reference](https://docs.python.org/3.11/library/functools.html#functools.lru_cache).
+### `lru_cache`
 
-Never decorate `async def`: it caches coroutine objects, not awaited results. Never use unbounded `functools.cache` for request-shaped or tenant-shaped data. Do not decorate instance methods because the cache retains `self`; Ruff `B019` documents the resulting [instance-retention risk](https://docs.astral.sh/ruff/rules/cached-instance-method/).
+- Always set `maxsize`. Never use `functools.cache` for data of a request or a tenant.
+- Never put it on an `async def`. It stores the coroutine, not the result.
+- Never put it on a method. It [keeps every instance alive](https://docs.astral.sh/ruff/rules/cached-instance-method/). Ruff `B019` finds this.
+- Two threads can compute the same missing entry twice.
 
-### Bounded TTL And LRU
+### Expiry And Size
 
-Use `cachetools.TTLCache` as the default in-process data cache when entries need expiry; use `LRUCache` only when explicit invalidation makes TTL unnecessary and the correctness argument is written. Both receive a positive `maxsize`. `TTLCache` combines TTL expiry with LRU eviction and defaults to monotonic time, as documented by [cachetools](https://cachetools.readthedocs.io/en/latest/#cachetools.TTLCache).
+- Use `cachetools.TTLCache`. It [uses monotonic time](https://cachetools.readthedocs.io/en/latest/#cachetools.TTLCache) and takes a `timer` for tests. Use `LRUCache` only when a written argument shows that deletion on write makes an expiry unnecessary.
+- Limit the entries and the time. `maxsize` counts entries. If their sizes differ much, give it `getsizeof`.
+- An expired entry can stay in memory until the next write. Call `expire()` in a cache with few writes.
+- `cachetools` is not safe for threads. Use it only on the event loop.
+- Store immutable core values. Never store an ORM row, a wire model or a value that a caller can change.
+- Add jitter to the expiry of entries that are loaded together.
 
-`cachetools` cache objects are not thread-safe. An asyncio-owned cache is accessed only on its event-loop thread and protected for multi-step operations by the loader's `asyncio.Lock`; any thread access requires a separate thread lock or ownership redesign. Store immutable domain snapshots or copies, never live SQLAlchemy/Pydantic objects or mutable values shared with callers.
+### Keys
 
-Bound both entry count and retention time unless an explicit invalidation proof makes one unnecessary. If entry sizes vary materially, supply and test `getsizeof`; `maxsize` otherwise counts entries, not bytes. Expired entries may retain memory until mutation/`expire()`, so low-write caches need deliberate expiry maintenance.
+- Put everything into the key that changes the result: a version, the tenant, the permissions if they matter, the identifier, the variant and the options. Normalize it once.
+- Never put a secret, a full URL or a request ID into a key. A hashed key is still not for a log.
+- An entry never crosses a tenant. A test proves it.
 
-### Cache Keys
+### One Load For Each Key
 
-A key includes every input that changes the result: cache namespace/version, tenant or authorization identity, stable domain identifier, locale/variant, and relevant query/options. Normalize once before key construction. Never include secrets, raw credentials, full unbounded URLs, request IDs, or mutable object identity.
+1. Look in the cache.
+2. Take the `asyncio.Lock` of the key.
+3. Look again.
+4. Load, within the deadline of the caller.
+5. Store only a valid success.
+6. Release the lock. Remove it when nobody waits.
 
-Cross-tenant caching is forbidden unless tenant/authorization scope is part of the key and tests prove isolation. Hashing or shortening a key does not remove the need to avoid sensitive material in logs and telemetry.
+- Limit the number of locks. Otherwise random keys fill the memory.
+- Do not hold one lock for all keys during I/O.
+- A cancelled load leaves no partial value, and a waiting caller then loads itself. Each caller keeps its own deadline.
+- Do not cache an exception. Cache "not found" only for a short time, with the tenant in the key.
 
-### Async Single-Flight
+### Staleness
 
-Protect the miss path with a per-key `asyncio.Lock` owned by the loader:
+| Strategy | Use when |
+|---|---|
+| expiry | the default. The time is the staleness that the product accepts. |
+| delete on write | you own every write path. Keep an expiry too. |
+| a version in the key | the format or the meaning changes |
 
-1. check the cache
-2. acquire the key's lock
-3. check the cache again
-4. load under the caller's deadline
-5. cache only a successful valid result
-6. release and retire the lock entry
+- PostgreSQL stays the source of truth. A miss, an eviction or a cache outage makes an answer slower, not wrong.
+- Never let expiry alone protect authorization, money or safety.
+- Serving an old value during a reload is a product decision. It needs an owned task, a maximum age and a metric.
 
-The lock registry is itself bounded/cleaned so arbitrary keys cannot become a memory leak. Do not hold a global lock during I/O. Decide cancellation semantics: a cancelled leader must not strand followers or publish a partial result. Followers retain their own deadline and may stop waiting without cancelling an independently owned load.
+### Redis Or Valkey
 
-Do not cache exceptions by default. Negative caching requires an explicit short TTL, authorization-safe key, and proof that absence is stable enough to cache.
+The ADR covers the topology, eviction, TLS and authentication, timeouts, the pool, key and value versions, the behavior in an outage, and rollback. Create one asynchronous client in `main.py` and close it in the lifespan. A lock, a rate limit or a session store in Redis is a separate design, not a cache.
 
-### Invalidation And Consistency
+### Metrics
 
-Choose before implementation:
-
-- TTL expiry is the default for process-local caches; staleness is bounded by a documented product/SLO budget.
-- Invalidate/update on write is allowed only when every write path is owned and tested; keep a TTL safety bound.
-- Versioned keys handle representation/meaning changes and permit bounded old-key expiry.
-
-The source of truth remains authoritative. A cache miss, eviction, or cache outage returns correct behavior through the source, only slower. Do not make TTL the only correctness mechanism when stale data can violate authorization, financial, or safety invariants.
-
-Jitter TTLs when many entries are populated together. Serve-stale-while-revalidate is an explicit product decision with an owned background task, maximum stale window, and failure telemetry; it is not fire-and-forget.
-
-### Redis Escalation
-
-Adopt redis-py/Valkey only when multiple instances must share entries/invalidation, the working set exceeds a process, or restart survival is required. Record an ADR covering topology, persistence expectations, eviction, TLS/auth, cluster key behavior, timeouts, pool limits, serialization/versioning, outage degradation, and rollback.
-
-Use the async client in async services, create it once in lifespan, and close it on shutdown. Redis is not promoted to the system of record by convenience. Distributed locking, rate limiting, sessions, or coordination are separate correctness designs, not ordinary caching.
-
-### Observability
-
-Emit low-cardinality metrics for hits, misses, stale serves, evictions, current size, load latency/errors, and single-flight followers. Label by cache name/result only; never key, tenant, user, or request ID. Log configuration and exceptional transitions, not every hit.
-
-Remove a cache whose hit rate, latency benefit, or source-load reduction does not justify its complexity.
+Record hits, misses, stale answers, evictions, size, load time and load errors, with the name of the cache as the only identity. Never use the key or the tenant as an attribute. Do not log each hit. If the hit rate or the saved time is small, remove the cache.
 
 ## Common Mistakes And Forbidden Patterns
 
-- Cache added without a measured hot path or written staleness budget.
-- Unbounded dict, `functools.cache`, missing TTL/size bound, or unbounded per-key lock registry.
-- `lru_cache` on `async def` or instance methods.
-- Mutable, ORM, Pydantic, secret-bearing, or authorization-sensitive values retained unsafely.
-- Tenant/identity omitted from a key, or cache key used as a metric label.
-- One global asyncio lock held across the source load.
-- Cache errors failing a read that could use the source of truth.
-- Explicit invalidation with an unowned write path and no TTL safety net.
-- Redis added first, treated as infallible, or used for distributed correctness without a separate design.
+- A dictionary at module level as a cache.
+- A cache without a measurement or a stated staleness.
+- A cache error that fails a read that PostgreSQL can answer.
+- Redis as the first choice.
 
 ## Verification And Proof
 
 ```bash
-uv run pytest -k "cache or ttl or single_flight"
-make verify
+uv run pytest tests/unit -k cache
 ```
 
-Prove miss-then-hit behavior, TTL expiry with an injected monotonic clock, size eviction, tenant isolation, invalidation, duplicate-load collapse, leader failure/cancellation, follower timeout, lock-registry cleanup, cache-outage fallback, immutable returns, and accurate metrics. Load-test beyond key capacity and show RSS plateaus; compare latency/source load with and without the cache and remove it if the result is immaterial.
+With an injected clock, prove a miss and a hit, expiry, eviction, tenant isolation, invalidation, one load for concurrent callers, a failed and a cancelled load, a caller that gives up, and a cache outage. Load more keys than fit, and show that memory stops growing. Measure the service with and without the cache.
 
-Related: [time](../foundations/time.md), [resilience](../operations/resilience.md), [observability](../operations/observability.md), and [framework selection](../decisions/framework-selection.md).
+Related: [time](../foundations/time.md), [resilience](../operations/resilience.md), [observability](../operations/observability.md).

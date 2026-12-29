@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE inbox_events SET attempts = attempts - 1\n             WHERE consumer = $1 AND source = $2 AND id = $3\n               AND settled_at IS NULL AND attempts > 0",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b1d5abe04797b005dbc1321ced2202507f616e49d984a02764221ab07ed8ab90"
+}

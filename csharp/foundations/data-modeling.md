@@ -1,106 +1,72 @@
 # Data Modeling
 
-The per-type decisions a mature .NET team fixes once: how to model enums, identifiers, optional fields, and collections so the type itself enforces correctness.
+How to choose and write a type, so that a wrong value does not compile or cannot be created.
 
 ## Default Approach
 
-Make illegal states unrepresentable, make every reachable default either usable or obviously invalid, and never let a type lie about what it holds. The type system — records, `required` members, nullable reference types, strongly-typed IDs — is the first line of validation; reach for runtime checks only for invariants the type cannot express.
+| Kind | Use for | Equality |
+|---|---|---|
+| `readonly record struct` | a small value of a few fields: an ID, a quantity | by value, no allocation |
+| `sealed record` | an immutable value with several fields: money, an address, an event | by value |
+| `class` | an entity with identity and a life cycle, and everything that EF Core tracks | by identity |
+
+- A mutable struct is forbidden. Each assignment copies it, and a write to the copy is lost.
+- Do not use a record as a tracked entity. Its equality by value conflicts with identity, and `with` makes a copy that EF Core does not know.
+- Seal a type unless it is designed for inheritance. Equality over a record hierarchy surprises.
 
 ### Records For Immutable Domain Values
-
-Domain values default to `sealed record` with `required` init-only properties. A record gives value equality, non-destructive mutation (`with`), and a shape that cannot be half-mutated after construction; `required` makes the compiler reject an instance missing a field instead of leaving it silently defaulted.
 
 ```csharp
 public sealed record Address
 {
     public required string Street { get; init; }
     public required string City { get; init; }
-    public required string PostalCode { get; init; }
-    public string? Unit { get; init; } // genuinely optional: absent means "no unit"
+    public string? Unit { get; init; } // absent means "no unit"
 }
 ```
 
-- `required` + `init` is the default property shape. A settable property on a domain type is a decision, not a habit — it invites mutation from anywhere.
-- Use `sealed` unless the type is designed for inheritance. Unsealed records get subtle equality behavior across a hierarchy.
-- The exception is EF-tracked entities: aggregate roots that EF Core mutates through change tracking are ordinarily classes with encapsulated state, not records. Records make poor tracked entities (value equality fights identity, `with` creates untracked copies). Persistence shape lives in [../services/database.md](../services/database.md).
+`required` with `init` is the default. The compiler then rejects a missing field. A setter needs a reason.
 
 ### Validation At Construction
 
-If a type has invariants beyond "fields are present," enforce them in exactly one place: a constructor or static factory that is the only way to obtain an instance. Once constructed, the value is valid by definition and nothing downstream re-checks it.
+Check an invariant in one place: the constructor or the factory that is the only way to get the object. No later code checks it again.
 
 ```csharp
-public sealed record Money
+public Money(long amountMinor, string currency)
 {
-    public decimal Amount { get; }
-    public Currency Currency { get; }
-
-    private Money(decimal amount, Currency currency) =>
-        (Amount, Currency) = (amount, currency);
-
-    public static Money Create(decimal amount, Currency currency)
+    ArgumentOutOfRangeException.ThrowIfNegative(amountMinor);
+    if (currency is not { Length: 3 } || !currency.All(char.IsAsciiLetterUpper))
     {
-        if (amount < 0m)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(amount), amount, "Amount must be non-negative.");
-        }
-
-        if (!currency.IsValid())
-        {
-            throw new ArgumentException($"Unknown currency '{currency}'.", nameof(currency));
-        }
-
-        return new Money(amount, currency);
+        throw new ArgumentException("A currency is three uppercase letters.", nameof(currency));
     }
+
+    (AmountMinor, Currency) = (amountMinor, currency);
 }
 ```
 
-The forbidden middle ground is a type that is *silently half-initialized*: public settable properties that must be assigned in an undocumented order, or a parameterless shape that compiles and runs but produces wrong results. Either make the default state work or make it unobtainable — a private constructor behind a validating factory guarantees no caller can build an invalid instance. Request DTOs are validated separately at the trust boundary ([serialization.md](serialization.md)); domain constructors guard *invariants*, not input parsing.
+- Never offer a half-built object: settable properties with an order that nobody wrote down, or a default that runs and is wrong.
+- The wire type validates the input ([serialization.md](serialization.md)). The constructor protects the invariant.
 
 ### Enums: Explicit Values, Reserved Zero, Names On The Wire
 
-A C# enum is an integer in a costume: **any** integer converts to it (`(OrderStatus)42` compiles and runs), and an uninitialized or defaulted field is silently `0`. Model around both traps.
+Any integer converts to an enum, and a forgotten value is 0. So:
 
 ```csharp
-/// <summary>Lifecycle state of an order. <see cref="Unknown"/> is never valid input and never persisted.</summary>
 public enum OrderStatus
 {
-    Unknown = 0, // the reachable default: unset / invalid, never a legal stored state
+    Unknown = 0, // never valid input, never stored
     Pending = 1,
     Shipped = 2,
-    Cancelled = 3,
-}
-
-public static class OrderStatusExtensions
-{
-    /// <summary>Reports whether the status is a known, usable value.</summary>
-    public static bool IsValid(this OrderStatus status) =>
-        status is OrderStatus.Pending or OrderStatus.Shipped or OrderStatus.Cancelled;
-
-    /// <summary>Validates external input at the boundary. Names only; numeric strings are rejected.</summary>
-    public static bool TryParse(string value, out OrderStatus status)
-    {
-        status = value switch
-        {
-            "pending" => OrderStatus.Pending,
-            "shipped" => OrderStatus.Shipped,
-            "cancelled" => OrderStatus.Cancelled,
-            _ => OrderStatus.Unknown,
-        };
-        return status is not OrderStatus.Unknown;
-    }
 }
 ```
 
-- **Pin every value explicitly.** Positional enums renumber when a member is inserted, corrupting every previously persisted row. The explicit number is the storage contract.
-- **Reserve `0` for `Unknown`.** `default(OrderStatus)` is always reachable — a missing JSON member, an unassigned field, a zeroed struct. If `0` were `Pending`, a truncated or version-skewed payload would silently become a valid-looking first state instead of an error. `Unknown` is never valid input and never persisted.
-- **Names cross the wire, not numbers.** `2` in a log or payload is undebuggable without the source; `"shipped"` is self-documenting. Serialize enums as strings with `JsonStringEnumConverter` — the wire mechanics live in [serialization.md](serialization.md).
-- **Guard the boundary explicitly.** `Enum.TryParse` happily accepts numeric strings (`"2"`) and undefined values (`"99"` parses, then `Enum.IsDefined` is your only defense), so boundary parsing matches on names, as above. Never trust a cast integer without an `IsValid` check.
-- Additive enum evolution is a compatibility concern; see [contracts-and-compatibility.md](contracts-and-compatibility.md).
+- Write every value. An inserted member would otherwise renumber the ones after it, and stored data changes its meaning.
+- Reserve 0 for `Unknown`. A missing value would otherwise become a valid first state.
+- Convert names in one table with a `switch` ([OrderStatusNames](../reference/exampleservice/README.md)). JSON, the database and the logs use these names.
+- `Enum.TryParse` accepts "2" and "99". Parse names only, and never trust a cast integer.
+- A new member can break a consumer. See [contracts-and-compatibility.md](contracts-and-compatibility.md).
 
-### Wrap Identifiers In Strongly-Typed IDs
-
-Identifiers get a `readonly record struct` wrapper so the compiler stops argument-swapping bugs that `Guid` and `long` cannot catch.
+### Strongly-Typed IDs
 
 ```csharp
 public readonly record struct OrderId(Guid Value)
@@ -108,126 +74,53 @@ public readonly record struct OrderId(Guid Value)
     public static OrderId New() => new(Guid.CreateVersion7());
     public override string ToString() => Value.ToString();
 }
-
-public readonly record struct CustomerId(Guid Value);
-
-// The compiler rejects TransferAsync(orderId, customerId, ...) — args cannot be swapped.
-public interface IOrderTransfers
-{
-    Task TransferAsync(
-        CustomerId from, CustomerId to, OrderId order, CancellationToken cancellationToken);
-}
 ```
 
-A method taking `(Guid, Guid, Guid)` invites a caller to pass them in the wrong order; `(CustomerId, CustomerId, OrderId)` makes the mistake a compile error. A `readonly record struct` is allocation-free, value-equal, and usable as a dictionary key. The same applies to any value with units or domain meaning: prefer a wrapped type over a bare primitive.
+- A method with three `Guid` parameters accepts them in any order. With an ID type for each, a wrong order does not compile. Do the same for a value with a unit.
+- Register one EF Core converter for each type ([database.md](../services/database.md#typed-ids)). A wire type holds the ID as a string.
 
-The cost is at the boundary: a wrapper does not automatically serialize or persist as its inner value. Register a small `JsonConverter` for the wire ([serialization.md](serialization.md)) and an EF Core value converter for the column ([../services/database.md](../services/database.md)) once per ID type, and the rest of the codebase never sees a bare `Guid`.
+### ID Generation
 
-### ID Generation: Server-Issued UUIDv7 By Default
+- The server creates IDs as UUIDv7. They sort by time, so new rows go to the end of the index. A random UUID scatters them.
+- Accept an ID from a client only when the client owns the identity. Validate it, and let a unique constraint answer a duplicate with a conflict.
+- Never publish a sequential number. Anyone can count through it, and it shows your volume. It may exist inside the database.
 
-The server generates identifiers, and the default format is **UUIDv7** — time-ordered, so new rows land at the hot end of a B-tree index instead of scattering like random v4, while staying globally unique and non-guessable. Use `Guid.CreateVersion7()` from the standard library and store the value as the database's native `uuid` type where one exists (persistence rules per [../services/database.md](../services/database.md)).
+### Optional Values
 
-Client-supplied IDs are acceptable only when the client genuinely owns the identity — an external system's key, or an idempotent create where the caller names the resource. If you accept a client ID, validate it at the boundary and enforce uniqueness in storage so a duplicate becomes a conflict response, not a silent overwrite ([../recipes/add-idempotent-write.md](../recipes/add-idempotent-write.md)).
+- `T?` means that absence has a meaning in the domain. Everything else is non-nullable, and nobody checks it.
+- No sentinel: not `""`, `0`, `-1`, `Guid.Empty` or `DateTimeOffset.MinValue`. The compiler cannot see it, and it looks valid.
+- No `null!` or `default!` in domain code. It turns the check off. EF Core constructors are the exception, with a comment.
+- A nullable column maps to a nullable property. Decide in the mapping what null means before the value reaches Core.
+- A lookup returns `T?` or `bool TryGet(...)`.
+- Annotations protect only code that you compile. Validate input at the boundary.
 
-Never expose sequential integers publicly: they are enumerable (an attacker can walk `/orders/1..n`) and they leak business volume. An identity column may still exist internally (e.g. as a keyset-pagination tiebreaker), but the wire-facing identifier is the UUID.
+### Collections
 
-### Optionality Is Nullability, Not Sentinels
+- A collection is never null. No result is `[]`.
+- Expose `IReadOnlyList<T>`, not `List<T>`. A caller could otherwise add and clear behind your back.
+- Copy a collection that you receive: `_lines = [.. lines];`. The caller could change it later.
+- `IReadOnlyList<T>` is a view. When the caller must keep a stable copy, give an `ImmutableArray<T>`.
+- `IEnumerable<T>` is for a stream. For a finished list it hides the count and invites a second enumeration.
+- Use `TryGetValue`. A missing key is not an exception.
 
-Nullable reference types are the optionality model. With `<Nullable>enable</Nullable>` (mandatory, per [project-setup.md](project-setup.md)), every type declaration answers "can this be absent?" and the compiler enforces the answer.
+### Shared State
 
-| Model | Use when | Cost |
-|---|---|---|
-| Non-nullable `string` / `T` | The value is always present; `required` or the constructor guarantees it | None; the default |
-| Nullable `string?` / `T?` (reference) | Absence is meaningful in the domain ("no middle name") | A compiler-enforced check at each use |
-| Nullable `int?` / `T?` (value type) | A scalar that distinguishes "not set" from a real `0` | An explicit `.HasValue`/pattern check |
-| `bool TryGet(... out T value)` or a small result type | A lookup answers "found and value" in one call | A little ceremony at the call site |
-
-The decision rule: if the domain needs "absent," say so in the type with `?`. If it does not, the member is non-nullable and `required` (or constructor-assigned), and nothing downstream ever checks it.
-
-- **No sentinel values.** `""`, `0`, `Guid.Empty`, `DateTimeOffset.MinValue`, and magic negative numbers as "not set" are forbidden — they are valid-looking values that lie, and the compiler cannot see them. C# does not need Go's zero-value conventions; it has real nullability.
-- **No `null!` and no `= default!` in domain code.** The null-forgiveness operator disables exactly the check this model depends on. Legitimate uses are rare and confined to infrastructure edges (and each one carries a comment saying why it is safe).
-- Nullable database columns map to nullable properties in `Orders.Infrastructure`, and the mapping decides what null means before the value reaches Core — do not let persistence null-ness leak through the domain unexamined.
-- Nullable annotations are only compile-time for callers you do not compile: still validate at trust boundaries ([serialization.md](serialization.md)) before input reaches typed domain members.
-
-### Value Versus Reference Semantics
-
-Choose the kind of type by the semantics the domain needs, not by habit.
-
-- **`readonly record struct`** — small immutable values compared by content: IDs, quantities, small measures. Allocation-free, copied on assignment; keep them small (a few fields) so copying stays cheap.
-- **`sealed record` (class)** — immutable domain values with several fields: addresses, money, snapshots, events. Value equality, heap-allocated, cheap to pass.
-- **`class`** — entities with identity and lifecycle: two `Order` instances with the same ID are the *same* order, so reference identity plus an ID-based equality is correct, and mutation happens through methods that guard invariants. This is the EF-tracked shape.
-- Mutable structs are forbidden. A mutable struct copies at every assignment and method boundary, so writes land on copies and vanish — a classic heisenbug. If it mutates, it is a class.
-- Equality is part of the choice: records compare by value, classes by reference. Persisting or dictionary-keying a type fixes its equality contract; change it deliberately, never accidentally.
-
-### Collections: Expose Read-Only, Never Null
-
-- **Never return or accept `null` for a collection.** An empty collection *is* the "no results" value: return `[]`, initialize members to empty, and no caller ever writes a null check before `foreach`. A nullable collection type (`List<T>?`) is a modeling error — absence of items is the empty collection.
-- **Expose `IReadOnlyList<T>` (or `IReadOnlyCollection<T>`/`IReadOnlyDictionary<K,V>`), not `List<T>`.** A public `List<T>` — even as a get-only property — hands every caller a live handle to your state: they can `Add`/`Clear` behind your back and break your invariants.
-- **Copy defensively on the way in.** A constructor that stores a caller-supplied collection without copying stays aliased to it; the caller's later mutation is your corruption.
-
-```csharp
-public sealed class Order
-{
-    private readonly List<OrderLine> _lines;
-
-    public Order(OrderId id, IEnumerable<OrderLine> lines)
-    {
-        ArgumentNullException.ThrowIfNull(lines);
-        Id = id;
-        _lines = [.. lines]; // defensive copy: the caller's collection stays theirs
-    }
-
-    public OrderId Id { get; }
-    public IReadOnlyList<OrderLine> Lines => _lines;
-
-    public void AddLine(OrderLine line)
-    {
-        ArgumentNullException.ThrowIfNull(line);
-        _lines.Add(line); // mutation goes through the method that guards invariants
-    }
-}
-```
-
-- `IReadOnlyList<T>` is a read-only *view*, not an immutable snapshot — the owner can still mutate through `_lines`, which is exactly the encapsulation intended. When callers must hold a stable copy across time, hand out `ImmutableArray<T>` or a fresh array instead.
-- Do not expose `IEnumerable<T>` from properties when the backing store is a materialized list; it invites repeated enumeration and hides `Count`. `IEnumerable<T>` is for streams, `IReadOnlyList<T>` for materialized state.
-- Dictionary lookups use `TryGetValue`, never index-and-catch; absent keys are a normal outcome, not an exception.
-
-### Immutability At The Boundary
-
-Prefer value objects that callers cannot mutate behind your back. Once an instance is validated by a constructor, keep state private and expose read-only views; produce a new value (`with`) for changes rather than mutating in place. This composes with the collection rule: a "read-only" property returning the internal `List<T>` is not read-only. For genuinely shared mutable state, guard it with a lock inside the owning type rather than exposing the field — see the concurrency rules in [cancellation-and-async.md](cancellation-and-async.md).
-
-Typed durations and instants are part of this discipline: model spans as `TimeSpan` and instants as `DateTimeOffset`, never raw integers or ambiguous `DateTime`. See [time.md](time.md).
+Change a value with `with` and not in place. When several threads must share mutable state, keep it private and lock it inside its type ([cancellation-and-async.md](cancellation-and-async.md#primitive-selection)).
 
 ## Common Mistakes And Forbidden Patterns
 
-- Enums with positional (implicit) values that renumber on insert, or without a reserved `Unknown = 0`, so a missing or version-skewed payload silently deserializes to a valid-looking first member.
-- Persisting or logging enum numbers instead of names, or trusting `(OrderStatus)someInt` / `Enum.TryParse` without a validity guard.
-- Primitive-typed identifiers (`Task Transfer(Guid from, Guid to, Guid order)`) that let callers swap arguments with no compile error.
-- Sentinel values — `""`, `Guid.Empty`, `DateTimeOffset.MinValue`, `-1` — standing in for "not set" instead of a nullable type.
-- `null!` / `= default!` sprinkled through domain code to silence nullable warnings the model should have answered.
-- Nullable collections, or returning `null` for "no results" instead of an empty collection.
-- Exposing `List<T>` from a public API, or storing a caller's collection without a defensive copy, letting callers mutate private state.
-- Mutable structs, or records used as EF-tracked entities where identity and change tracking want a class.
-- Types that are silently half-initialized: public setters that must be assigned in an undocumented order, or a reachable default that runs but is wrong.
-- Public sequential integer IDs that are enumerable and leak volume.
+- An enum without values or without `Unknown = 0`.
+- A bare `Guid` as a parameter for an ID.
+- A sentinel value, or `null!` to silence the compiler.
+- A public `List<T>`, a null collection, or a stored collection of the caller.
+- A mutable struct.
+- A public sequential ID.
 
 ## Verification And Proof
 
-- run `pwsh ./verify.ps1` — restore (locked), format-check, build (warnings-as-errors), test, audit; nullable violations are compile errors under the gate
-
-Data modeling is done when:
-
-- every persisted or wire-facing enum has explicit pinned values, a reserved `Unknown = 0`, an `IsValid`/`TryParse` guard, a round-trip test (serialize → deserialize → equal), and a test that an unknown value is rejected, not silently accepted.
-- identifiers that could be swapped at a call site are distinct `readonly record struct` types, the swap is a compile error, and each ID type has registered JSON and EF converters with round-trip tests.
-- every "might be absent" member is expressed as a nullable annotation justified by domain meaning — zero sentinel values, zero `null!` in domain code.
-- every type with invariants is unobtainable in an invalid state (validating constructor or factory), with tests asserting the rejection path.
-- no public member returns `List<T>`, `null` collections, or an aliased internal collection; ownership tests prove a caller's post-construction mutation does not leak in.
-- entity vs value semantics (class vs record vs record struct) are deliberate per type, and equality behavior is covered where it feeds dictionaries, sets, or persistence.
-
-## Where To Go Next
-
-- [serialization.md](serialization.md) — wire converters for typed IDs and enums, absent-vs-null, and the DTO boundary.
-- [contracts-and-compatibility.md](contracts-and-compatibility.md) — evolving enums and payload shapes without breaking consumers.
-- [style-and-review.md](style-and-review.md) — immutability idioms, defensive copies, and the review heuristics this doc deepens.
-- [time.md](time.md) — modeling spans and instants with `TimeSpan` and `DateTimeOffset`.
-- [../services/database.md](../services/database.md) — EF Core value converters, entity shape, and nullable column mapping.
+- Each enum has a test that every name round-trips and that an unknown name, a number and another letter case fail.
+- Each type with an invariant has a test for each rejected value.
+- Each typed ID round-trips through the database.
+- A test changes the collection of the caller after construction. The object does not change.
+- Equality has a test when the type is a dictionary key.
+- Run `pwsh ./verify.ps1`.

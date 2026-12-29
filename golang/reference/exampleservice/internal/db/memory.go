@@ -1,134 +1,145 @@
-// Package db holds the persistence implementations of the core.Store
-// contract. It depends on internal/core for the domain types and sentinel
-// errors; it never imports the transport layer, per the dependency direction
-// in golang/foundations/package-design.md.
-//
-// memory.go is the in-memory test/dev double; postgres.go is the real
-// database/sql repository.
 package db
 
 import (
+	"bytes"
 	"context"
-	"sort"
+	"slices"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/example/exampleservice/internal/core"
 )
 
-// Memory is an in-memory core.Store implementation used by default and in
-// tests. It is safe for concurrent use. The zero value is not usable; call
-// NewMemory.
-//
-// Rows are keyed by the composite (tenant_id, id) so the store is tenant-scoped:
-// every method filters on tenantID and a widget under one tenant is invisible to
-// another, mirroring the tenant_id WHERE clause in the SQL store.
+// Memory keeps widgets and stored responses in the process. It serves
+// development and tests. Config refuses it in every other environment, because
+// a second replica would not see its data.
 type Memory struct {
-	mu      sync.RWMutex
-	widgets map[tenantKey]core.Widget
+	now func() time.Time
+
+	// changes runs one change at a time, as a serializable transaction would.
+	changes sync.Mutex
+
+	mu         sync.Mutex
+	widgets    []core.Widget
+	responses  map[core.IdempotencyScope]memoryResponse
+	inProgress map[core.IdempotencyScope]bool
 }
 
-// tenantKey is the composite primary key (tenant_id, id) the in-memory store
-// indexes by, matching the SQL table's per-tenant uniqueness.
-type tenantKey struct {
-	tenantID string
-	id       string
+type memoryResponse struct {
+	requestHash []byte
+	response    core.StoredResponse
+	expiresAt   time.Time
 }
 
-// Compile-time proof that *Memory satisfies the consumer-defined core.Store
-// contract. This catches a signature drift here, where the implementation
-// lives, rather than only at the call site in main.
-var _ core.Store = (*Memory)(nil)
+var (
+	_ core.Reader           = (*Memory)(nil)
+	_ core.IdempotentWrites = (*Memory)(nil)
+)
 
-// NewMemory constructs an empty in-memory store.
-func NewMemory() *Memory {
-	return &Memory{widgets: make(map[tenantKey]core.Widget)}
+// NewMemory returns an empty store.
+func NewMemory(now func() time.Time) *Memory {
+	return &Memory{
+		now:        now,
+		responses:  map[core.IdempotencyScope]memoryResponse{},
+		inProgress: map[core.IdempotencyScope]bool{},
+	}
 }
 
-// Create stores a new widget within w.TenantID, returning core.ErrAlreadyExists
-// if (tenant_id, id) is taken. It honors context cancellation before doing work.
-func (m *Memory) Create(ctx context.Context, w core.Widget) error {
+// Get implements core.Reader.
+func (m *Memory) Get(_ context.Context, tenantID, id string) (core.Widget, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, w := range m.widgets {
+		if w.TenantID == tenantID && w.ID == id {
+			return w, nil
+		}
+	}
+	return core.Widget{}, core.ErrNotFound
+}
+
+// List implements core.Reader.
+func (m *Memory) List(_ context.Context, tenantID string, after *core.Cursor, limit int) ([]core.Widget, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	found := []core.Widget{}
+	for _, w := range m.widgets {
+		if w.TenantID == tenantID && (after == nil || compare(w, core.Widget{CreatedAt: after.CreatedAt, ID: after.ID}) > 0) {
+			found = append(found, w)
+		}
+	}
+	slices.SortFunc(found, compare)
+	return found[:min(limit, len(found))], nil
+}
+
+func compare(a, b core.Widget) int {
+	if order := a.CreatedAt.Compare(b.CreatedAt); order != 0 {
+		return order
+	}
+	return strings.Compare(a.ID, b.ID)
+}
+
+// Execute implements core.IdempotentWrites. It buffers the writes of the change
+// and applies them with the response, so an error leaves no trace.
+func (m *Memory) Execute(ctx context.Context, scope core.IdempotencyScope, requestHash []byte, change core.Change) (core.StoredResponse, bool, error) {
+	stored, found, err := m.claim(scope, requestHash)
+	if err != nil || found {
+		return stored, found, err
+	}
+	defer m.release(scope)
+	m.changes.Lock()
+	defer m.changes.Unlock()
+
+	tx := &memoryWriter{store: m}
+	resp, err := change(ctx, tx)
+	if err != nil {
+		return core.StoredResponse{}, false, err
+	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return core.StoredResponse{}, false, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	k := tenantKey{tenantID: w.TenantID, id: w.ID}
-	if _, ok := m.widgets[k]; ok {
-		return core.ErrAlreadyExists
+	m.widgets = append(m.widgets, tx.created...)
+	m.responses[scope] = memoryResponse{requestHash: requestHash, response: resp, expiresAt: m.now().Add(core.IdempotencyRetention)}
+	return resp, false, nil
+}
+
+func (m *Memory) claim(scope core.IdempotencyScope, requestHash []byte) (core.StoredResponse, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.inProgress[scope] {
+		return core.StoredResponse{}, false, core.ErrIdempotencyInProgress
 	}
-	m.widgets[k] = w
+	if stored, ok := m.responses[scope]; ok && m.now().Before(stored.expiresAt) {
+		if !bytes.Equal(stored.requestHash, requestHash) {
+			return core.StoredResponse{}, false, core.ErrIdempotencyKeyReused
+		}
+		return stored.response, true, nil
+	}
+	m.inProgress[scope] = true
+	return core.StoredResponse{}, false, nil
+}
+
+func (m *Memory) release(scope core.IdempotencyScope) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.inProgress, scope)
+}
+
+type memoryWriter struct {
+	store   *Memory
+	created []core.Widget
+}
+
+func (w *memoryWriter) Create(_ context.Context, widget core.Widget) error {
+	w.store.mu.Lock()
+	defer w.store.mu.Unlock()
+	for _, existing := range w.store.widgets {
+		if existing.TenantID == widget.TenantID && existing.Name == widget.Name {
+			return core.ErrNameTaken
+		}
+	}
+	w.created = append(w.created, widget)
 	return nil
-}
-
-// Get returns the widget with the given ID within tenantID, or core.ErrNotFound.
-// A widget under a different tenant is reported as ErrNotFound.
-func (m *Memory) Get(ctx context.Context, tenantID, id string) (core.Widget, error) {
-	if err := ctx.Err(); err != nil {
-		return core.Widget{}, err
-	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	w, ok := m.widgets[tenantKey{tenantID: tenantID, id: id}]
-	if !ok {
-		return core.Widget{}, core.ErrNotFound
-	}
-	return w, nil
-}
-
-// ListPage returns up to limit widgets WITHIN tenantID ordered by the stable
-// keyset (CreatedAt, ID), starting strictly after the given cursor. It mirrors
-// the keyset query the Postgres store runs so offline tests exercise the exact
-// same pagination contract: a per-tenant total order on (created_at, id) with id
-// as the tiebreaker, and a strict ">" boundary so pages neither overlap nor skip
-// rows.
-func (m *Memory) ListPage(ctx context.Context, tenantID string, after core.Cursor, limit int) ([]core.Widget, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if limit <= 0 {
-		return nil, nil
-	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	all := make([]core.Widget, 0, len(m.widgets))
-	for k, w := range m.widgets {
-		if k.tenantID != tenantID {
-			continue
-		}
-		all = append(all, w)
-	}
-	sort.Slice(all, func(i, j int) bool { return lessKeyset(all[i], all[j]) })
-
-	out := make([]core.Widget, 0, limit)
-	for _, w := range all {
-		if !after.IsZero() && !afterCursor(w, after) {
-			continue
-		}
-		out = append(out, w)
-		if len(out) == limit {
-			break
-		}
-	}
-	return out, nil
-}
-
-// lessKeyset orders widgets by the total, stable keyset (CreatedAt, ID): the
-// sort key first, the primary key as the tiebreaker.
-func lessKeyset(a, b core.Widget) bool {
-	if a.CreatedAt.Equal(b.CreatedAt) {
-		return a.ID < b.ID
-	}
-	return a.CreatedAt.Before(b.CreatedAt)
-}
-
-// afterCursor reports whether w sorts strictly after the cursor under the
-// keyset order, i.e. (w.CreatedAt, w.ID) > (cursor.CreatedAt, cursor.ID). This
-// is the in-memory equivalent of the SQL row-comparison
-// (created_at, id) > ($cursor_created_at, $cursor_id).
-func afterCursor(w core.Widget, c core.Cursor) bool {
-	if w.CreatedAt.Equal(c.CreatedAt) {
-		return w.ID > c.ID
-	}
-	return w.CreatedAt.After(c.CreatedAt)
 }

@@ -1,40 +1,32 @@
-<!-- Copy to CONTRIBUTING.md and replace every <placeholder>. -->
+<!-- Copy to CONTRIBUTING.md. Replace every <placeholder>. -->
 
 # Contributing To <project-name>
 
-This repo follows the [Python Project Handbook](<handbook-url>). This file is the local entry point; the handbook is the full contract.
+This repository follows the [Python handbook](<HANDBOOK_URL>/README.md).
 
 ## Setup
 
 ```bash
 git clone <repo-url>
 cd <repo-directory>
-uv sync --frozen
 make verify
+make test-integration   # needs Docker
 ```
 
-`make verify` runs lock-check, frozen sync, format-check, Ruff lint, Import Linter, strict mypy, pytest, and pip-audit. `make test-integration` separately requires <Docker/external prerequisites>.
+## Branches, Commits And Pull Requests
 
-## Branches, Commits, And PRs
-
-- Branch from protected `main`; keep the branch short-lived and single-purpose.
-- Use a Conventional Commits PR title because squash merge makes it the mainline commit.
-- Put rationale and compatibility/operational impact in the PR body; link an ADR for hard-to-reverse decisions.
-- Merge only after green CI and <required approvals/owners>.
+- Branch from `main`. Use `feature/`, `fix/`, `chore/` or `bug/`.
+- Use a [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) title. The squash merge makes it the commit subject.
+- State the reason, the compatibility effect and the operational effect in the body.
+- Merge after CI is green. If the project has a second maintainer, that person approves first.
 
 ## Definition Of Done
 
-- Behavior is implemented at the right boundary and proved by focused tests; real external semantics have integration proof.
-- Contracts, settings, migrations, operator docs, and `CHANGELOG.md` stay synchronized.
-- `make verify` passes from the committed lock and compatibility floor proof remains green.
-- New dependencies have rationale and a reviewed `uv.lock` diff.
+- Tests prove the behavior and its failure paths.
+- Contracts, settings, migrations, operator documents and `CHANGELOG.md` change with the code.
+- A new dependency has a reason and a reviewed `uv.lock` diff.
 
 ## Where To File Issues
 
-- Bugs/features: <issue-tracker-url>
-- Security: report privately through <security-policy-path>; never open a public issue.
-- Architecture: create an ADR using <adr-process-path> before implementation.
-
-## Maintainers
-
-Ownership: <codeowners-path>. Questions: <contact-channel>.
+- Bugs and features: <issue-tracker-url>
+- Security: follow [SECURITY.md](<repo-url>/blob/main/.github/SECURITY.md). Never open a public issue.

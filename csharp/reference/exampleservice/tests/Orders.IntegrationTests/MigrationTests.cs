@@ -1,57 +1,64 @@
+using System.Text.RegularExpressions;
+
 using Microsoft.EntityFrameworkCore;
 
+using Npgsql;
+
 using Orders.Core.Orders;
-using Orders.Infrastructure.Data;
 
 using Xunit;
 
 namespace Orders.IntegrationTests;
 
-/// <summary>
-/// Proof the committed migrations apply cleanly to a real PostgreSQL and
-/// produce the schema the code relies on (csharp/services/database.md).
-/// </summary>
-public sealed class MigrationTests
+/// <summary>The schema that the committed migrations create (csharp/services/database.md).</summary>
+public sealed partial class MigrationTests(PostgresFixture postgres)
 {
-    private readonly PostgresFixture _postgres;
-
-    public MigrationTests(PostgresFixture postgres)
+    [Fact]
+    public async Task Names_AreSnakeCase()
     {
-        _postgres = postgres;
+        await using var db = postgres.CreateContext();
+
+        string[] names = await db.Database.SqlQuery<string>($"""
+            SELECT table_name || '.' || column_name AS "Value" FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name <> '__EFMigrationsHistory'
+            """).ToArrayAsync(TestContext.Current.CancellationToken);
+
+        Assert.NotEmpty(names);
+        Assert.All(names, name => Assert.Matches(SnakeCase(), name));
     }
 
     [Fact]
-    public async Task InitialCreate_IsApplied()
+    public async Task Order_RoundTrips_WithTheVersionOfTheDatabase()
     {
-        await using OrdersDbContext db = _postgres.CreateContext();
+        var token = TestContext.Current.CancellationToken;
+        var order = PostgresFixture.NewOrder(PostgresFixture.NewTenant(), "ref-schema");
+        await using var db = postgres.CreateContext();
+        db.Orders.Add(order);
+        await db.SaveChangesAsync(token);
 
-        IEnumerable<string> applied = await db.Database.GetAppliedMigrationsAsync(
-            TestContext.Current.CancellationToken);
+        await using var reader = postgres.CreateContext();
+        var loaded = await reader.Orders.SingleAsync(o => o.Id == order.Id, token);
+        string status = await reader.Database
+            .SqlQuery<string>($"""SELECT status AS "Value" FROM orders WHERE id = {order.Id.Value}""")
+            .SingleAsync(token);
 
-        Assert.Contains(applied, name => name.EndsWith("_InitialCreate", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task Schema_SupportsRoundTripAndXminConcurrencyToken()
-    {
-        var order = Order.Create(
-            new TenantId($"mig-{Guid.NewGuid():N}"[..20]), "ref-schema", "cust-1", 1,
-            DateTimeOffset.UtcNow);
-
-        await using (OrdersDbContext db = _postgres.CreateContext())
-        {
-            db.Orders.Add(order);
-            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
-        }
-
-        // xmin came back from the database: the concurrency token is real.
         Assert.NotEqual(0u, order.Version);
-
-        await using OrdersDbContext reader = _postgres.CreateContext();
-        Order? loaded = await reader.Orders.SingleOrDefaultAsync(
-            o => o.Id == order.Id, TestContext.Current.CancellationToken);
-        Assert.NotNull(loaded);
-        Assert.Equal(order.ExternalReference, loaded.ExternalReference);
         Assert.Equal(order.Version, loaded.Version);
+        Assert.Equal(new Money(1999, "USD"), loaded.Total);
+        Assert.Equal("pending", status);
     }
+
+    [Fact]
+    public async Task User_OfTheApplication_CannotChangeTheSchema()
+    {
+        await using var db = postgres.CreateContext();
+
+        var error = await Assert.ThrowsAsync<PostgresException>(() => db.Database.ExecuteSqlRawAsync(
+            "ALTER TABLE orders ADD COLUMN note text", TestContext.Current.CancellationToken));
+
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, error.SqlState);
+    }
+
+    [GeneratedRegex("^[a-z0-9_]+[.][a-z0-9_]+$")]
+    private static partial Regex SnakeCase();
 }

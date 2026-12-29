@@ -1,38 +1,36 @@
 # Recipe: Add Event Consumer
 
-Use this when the repo needs to consume queue or stream messages and turn them into durable behavior.
+Use this to turn events of another service into a durable change. The rules are in [eventing-and-messaging.md](../services/eventing-and-messaging.md). Copy the code from [exampleworker](../reference/exampleworker/README.md).
 
 ## Files To Touch
 
-- the consumer loop as a `BackgroundService` plus the broker adapter under `src/Orders.Infrastructure/Messaging/`
-- the owning Core handler the consumer invokes (behind the repo-owned consumer seam interface in `src/Orders.Core`)
-- inbox/dedupe storage in `src/Orders.Infrastructure/Data` (processed-message table via [add-migration.md](add-migration.md)) if duplicate delivery matters — with at-least-once delivery it always does
-- telemetry and readiness wiring if the consumer is operationally significant
-- consumer tests under `tests/Orders.UnitTests` and broker tests under `tests/Orders.IntegrationTests`
+- `contracts/events/<type>.schema.json`
+- `src/Orders.Worker.Core/Events/` — the payload type and its validation
+- `src/Orders.Worker.Core/<Domain>/` — the use case and its store port
+- `src/Orders.Worker.Infrastructure/Data/` — the store and a migration ([add-migration.md](add-migration.md))
+- `src/Orders.Worker.Infrastructure/Messaging/NatsBroker.cs` — the filter subject
+- both test projects
 
 ## Steps
 
-1. Define the accepted contract and compatibility policy before writing handler logic: which event name/version this consumer accepts, and what it does with unknown versions. Decode through a `JsonSerializerContext` with the explicit unknown-field policy from [../foundations/serialization.md](../foundations/serialization.md).
-2. Decode, validate, and classify failures into retryable (broker down, DB timeout) versus terminal (schema violation, business-rule rejection). Terminal failures go straight to the DLQ — they must never retry forever.
-3. Make the handler idempotent before enabling retries: record the event ID in the inbox table (unique constraint) in the same transaction as the handler's side effects, and skip cleanly when the insert conflicts. Duplicate delivery then converges instead of double-applying.
-4. Choose the ack/settlement point only after durable side effects complete: process → commit (side effects + inbox row) → ack. Ack-then-process loses messages on crash; the inbox makes the resulting redelivery safe.
-5. Honor `stoppingToken` throughout the loop (see [add-background-worker.md](add-background-worker.md)) so shutdown never abandons an in-flight message mid-settlement.
-6. Document ordering guarantees, retry limits, backoff, and dead-letter behavior. DLQ'd messages must carry enough metadata (event ID, error, attempt count, original payload) for diagnosis and replay.
+1. Take the payload schema from the producer. Write the payload type and its `Parse` method.
+2. Write the use case. Throw `InvalidEventException` for a broken payload and `RejectedEventException` for a domain rule. Every other exception is retried.
+3. Write the store with one transaction: mark the inbox row, store the change, store the outgoing events. Copy `ShipmentStore`.
+4. Read the order rule in the schema. Keep `Broker:MaxInFlight` at 1, or apply only a newer `version`.
+5. Add the event type to the filter of the consumer. For a second type, select the use case by `CloudEvent.Type`. An unknown type is `invalid`.
+6. Write down in the runbook who repairs a dead letter, and how to redrive it.
 
 ## Invariants To Preserve
 
-- duplicate delivery is safe: the inbox dedupe and the handler's side effects commit atomically
-- schema or validation failures do not retry forever; retryable and terminal failures take different paths
-- per-key ordering is preserved when the contract requires it
-- DLQ or parked-message flows preserve enough metadata for replay and diagnosis, and replay from the DLQ re-enters the idempotent path
-- Core references no broker SDK; only the Infrastructure adapter does
+- A second delivery changes nothing.
+- An acknowledgement follows a commit or a stored dead letter.
+- Core knows no broker type.
 
 ## Proof
 
-- duplicate-delivery and replay tests: deliver the same event twice (and replay a DLQ'd message), assert side effects applied exactly once
-- integration test against a real broker path (Testcontainers) or realistic emulator when semantics matter, behind the `-Integration` switch
-- failure-path test proving retry exhaustion lands the message in the DLQ with its diagnostic metadata intact
-- telemetry review for receive, retry, success, and dead-letter transitions
-- run `pwsh ./verify.ps1`
-
-Governing doc: [eventing-and-messaging.md](../services/eventing-and-messaging.md). The producing side is [add-event-publisher.md](add-event-publisher.md); the inbox table ships via [add-migration.md](add-migration.md).
+- The same event twice, also in parallel: one effect.
+- An invalid event: one dead letter and no retry.
+- A failed first attempt: the second one applies the change.
+- An event that the database always refuses: `exhausted` after five attempts, and the next event is applied.
+- The metrics and the log show the retry and the dead letter.
+- `pwsh ./verify.ps1 -Integration`

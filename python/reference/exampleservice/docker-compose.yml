@@ -1,0 +1,59 @@
+# Local PostgreSQL, migration and service. `docker compose up --wait` starts all of it.
+# This file is the one home of the PostgreSQL version. Integration tests read it.
+services:
+  postgres:
+    image: postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: exampleservice
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U app -d exampleservice"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  migrate:
+    build: .
+    entrypoint: ["alembic", "upgrade", "head"]
+    environment:
+      APP_ENV: development
+      DATABASE_URL: postgresql://app:app@postgres:5432/exampleservice
+    mem_limit: 1g
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  service:
+    build: .
+    environment:
+      APP_ENV: development
+      AUTH_ENABLED: "false"
+      HTTP_HOST: 0.0.0.0
+      DATABASE_URL: postgresql://app:app@postgres:5432/exampleservice
+      CATALOG_BASE_URL: http://catalog.invalid
+      CATALOG_API_KEY: local-only
+    mem_limit: 1g
+    read_only: true # as in the Kubernetes manifest
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/readyz', timeout=2)"
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:

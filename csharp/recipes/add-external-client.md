@@ -1,75 +1,104 @@
 # Recipe: Add External Client
 
-Use this when the repo needs to call another HTTP or gRPC service.
-
-Governing docs: [`csharp/operations/resilience.md`](../operations/resilience.md) and [`csharp/foundations/shared-constructs.md`](../foundations/shared-constructs.md) (Clients).
+Use this to call another HTTP service. [resilience.md](../operations/resilience.md) explains the values. For events, use [add-event-publisher.md](add-event-publisher.md) or [add-event-consumer.md](add-event-consumer.md).
 
 ## Files To Touch
 
-- `src/Orders.Core/Ports/I<Name>.cs` — the port, defined from the consumer's perspective
-- `src/Orders.Infrastructure/Clients/<Name>Client.cs` — the typed-client adapter, plus its wire DTOs (they live here only)
-- `src/Orders.Infrastructure/Clients/<Name>Options.cs` + `appsettings.json` — base address, credentials source, timeouts (follow [add-config-key.md](add-config-key.md))
-- `src/Orders.Api/Program.cs` — `AddHttpClient` registration in the composition root
-- client tests in `tests/Orders.UnitTests` using a stub `HttpMessageHandler`
+- `src/Orders.Core/Ports/I<Name>.cs` — the port
+- `src/Orders.Infrastructure/Clients/<Name>Client.cs` — the client and its wire types
+- `src/Orders.Infrastructure/Clients/<Name>Options.cs` and `appsettings.json` ([add-config-key.md](add-config-key.md))
+- the registration method of Infrastructure
+- `Directory.Packages.props` for `Microsoft.Extensions.Http.Resilience`, if it is new
+- `tests/Orders.UnitTests/Clients/`
 
 ## Steps
 
-1. Define the dependency seam as an interface in `Orders.Core`, named for what the consumer needs (`IPaymentGateway.AuthorizeAsync(...)`), not for the vendor's API surface. Core references only this port.
-2. Implement the adapter in `Orders.Infrastructure/Clients` as a typed client: a class taking `HttpClient` in its constructor, registered through `IHttpClientFactory`. Base address, auth, and timeouts come from the validated options class — never hardcoded, never from request input.
-3. Keep request and response mapping in the client class only: wire DTOs (source-generated `System.Text.Json` per [../foundations/serialization.md](../foundations/serialization.md)) map to Core types at this boundary; nothing upstream sees the vendor's shapes.
-4. Instrument requests at the client boundary: the factory's logging plus OpenTelemetry `HttpClient` instrumentation cover the basics; add an explicit metric per [add-metric.md](add-metric.md) when the dashboard needs a domain view.
-5. Decide what is retryable and what is terminal before enabling automatic retries. Retries on non-idempotent calls need an idempotency contract with the upstream (send an `Idempotency-Key`; see [add-idempotent-write.md](add-idempotent-write.md) for the server-side model) — otherwise restrict retry to idempotent methods.
+1. Write the port in Core, named for the need: `IPaymentGateway.AuthorizeAsync(...)`. It uses Core types.
+2. Write a class that takes `HttpClient`. Map its wire types to Core types there and nowhere else. Read answers with a tolerant [JSON context](../foundations/serialization.md#unknown-member-policy-is-explicit).
+3. Dispose every `HttpResponseMessage`. The connection returns to the pool only then. For a large body, use `HttpCompletionOption.ResponseHeadersRead` and stream it.
+4. Translate a dependency that is down to `DependencyUnavailableException`. `ProblemExceptionHandler` maps it to 503. The timeout of the handler, an open breaker and a full limit are Polly exceptions, and without the translation they give a 500:
 
-### Outbound HTTP Transport
+   ```csharp
+   private static bool IsUnavailable(Exception exception) => exception switch
+   {
+       ExecutionRejectedException => true, // a timeout, an open breaker or a full limit
+       HttpRequestException { StatusCode: null or >= HttpStatusCode.InternalServerError } => true,
+       HttpRequestException { StatusCode: HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests } => true,
+       _ => false,
+   };
+   ```
 
-Never construct `new HttpClient()` per call site: a per-request client burns sockets faster than the OS reclaims them, and a single cached `HttpClient` held forever never observes DNS changes. `IHttpClientFactory` solves both — it pools and rotates message handlers on a bounded lifetime — so every outbound client in the repo goes through `AddHttpClient`. Register exactly one named/typed client per upstream and let DI hand the adapter its `HttpClient`:
+   Let a cancellation pass. It means that the deadline of the request ended, which gives 504. A refused request, for example a 400, is a result of the domain or a defect of this service.
+5. Register the client. `DisableForUnsafeHttpMethods` needs `using Microsoft.Extensions.Http.Resilience;`.
 
-```csharp
-builder.Services
-    .AddHttpClient<IPaymentGateway, PaymentGatewayClient>((sp, client) =>
-    {
-        var opts = sp.GetRequiredService<IOptions<PaymentGatewayOptions>>().Value;
-        client.BaseAddress = opts.BaseAddress;
-        client.Timeout = TimeSpan.FromSeconds(60); // outermost backstop, above the pipeline's total timeout
-    })
-    .AddStandardResilienceHandler(o =>
-    {
-        o.AttemptTimeout.Timeout = TimeSpan.FromSeconds(5);       // cap a single try
-        o.TotalRequestTimeout.Timeout = TimeSpan.FromSeconds(30); // cap the whole operation, retries included
-        o.Retry.MaxRetryAttempts = 3;
-    });
-```
+   ```csharp
+   services.AddHttpClient<IPaymentGateway, PaymentGatewayClient>((provider, client) =>
+       {
+           client.BaseAddress = provider.GetRequiredService<IOptions<PaymentGatewayOptions>>().Value.BaseAddress;
+           client.Timeout = Timeout.InfiniteTimeSpan; // the handler below owns every timeout
+       })
+       .AddStandardResilienceHandler()
+       .Configure((options, provider) =>
+       {
+           options.AttemptTimeout.Timeout = TimeSpan.FromSeconds(3);
+           options.TotalRequestTimeout.Timeout = TimeSpan.FromSeconds(9); // inside the deadline of the request
+           options.Retry.MaxRetryAttempts = 2; // after the first attempt: three in total
+           options.Retry.Delay = TimeSpan.FromMilliseconds(200);
+           options.RetryInsideTheTotalTimeout(provider.GetRequiredService<TimeProvider>());
+           options.Retry.DisableForUnsafeHttpMethods(); // last, because it wraps the rule above
+       });
+   ```
 
-Set both layers of deadline. `AddStandardResilienceHandler` (Microsoft.Extensions.Http.Resilience) supplies the per-attempt timeout, total-request timeout, bounded retry with backoff, circuit breaker, and rate limiter in the documented composition order — tune it per upstream instead of hand-rolling policy. `HttpClient.Timeout` stays as the outermost backstop above the pipeline's total timeout. Every call also passes the caller's `CancellationToken` so cancellation propagates end to end.
+   The handler follows every `Retry-After`. This rule stops a retry whose wait does not fit into the total timeout:
 
-Dispose every `HttpResponseMessage` (`using var response = ...`) on success and failure paths so the connection returns to the pool. For large bodies, pass `HttpCompletionOption.ResponseHeadersRead` and stream, rather than buffering. Never capture the injected `HttpClient` in a singleton field outside the factory's management — the typed client itself is registered transient and receives a fresh, correctly-rotated client. The transport handles connection hygiene; the resilience pipeline handles policy — keep the two concerns separate per [../operations/resilience.md](../operations/resilience.md).
+   ```csharp
+   private static readonly ResiliencePropertyKey<DateTimeOffset> _endsAt = new("total-timeout-ends-at");
+
+   /// <summary>
+   /// The handler follows every Retry-After. A wait that ends after the total timeout
+   /// holds the request for nothing, so such an answer ends the call at once.
+   /// </summary>
+   private static void RetryInsideTheTotalTimeout(this HttpStandardResilienceOptions options, TimeProvider time)
+   {
+       options.TotalRequestTimeout.TimeoutGenerator = args =>
+       {
+           args.Context.Properties.Set(_endsAt, time.GetUtcNow() + options.TotalRequestTimeout.Timeout);
+           return ValueTask.FromResult(options.TotalRequestTimeout.Timeout);
+       };
+       options.Retry.ShouldHandle = args => ValueTask.FromResult(
+           HttpClientResiliencePredicates.IsTransient(args.Outcome)
+           && time.GetUtcNow() + RequestedWait(args.Outcome.Result, time) < args.Context.Properties.GetValue(_endsAt, default));
+   }
+
+   private static TimeSpan RequestedWait(HttpResponseMessage? response, TimeProvider time)
+       => response?.Headers.RetryAfter switch
+       {
+           { Delta: { } delta } => delta,
+           { Date: { } date } => date - time.GetUtcNow(),
+           _ => TimeSpan.Zero,
+       };
+   ```
+
+6. For a write that must be retried, send an `Idempotency-Key` that the other service supports. Only then allow the retry.
+7. For a call as this service, get a token with the client credentials grant, and cache it until shortly before it expires. Do not forward the token of the user.
+8. Add the meter `Polly` and the HttpClient instrumentation in `AddServiceTelemetry()`. They give the calls, the duration and the retries of each dependency.
 
 ## Invariants To Preserve
 
-- caller `CancellationToken` and deadlines flow into every outbound request
-- secrets stay out of logs; credentials come from config/secret sources per [../operations/security.md](../operations/security.md)
-- SSRF or arbitrary-destination risk is constrained: the base address is a validated absolute URI from options, never composed from request input
-- retries are bounded and idempotent-safe; the circuit breaker and total timeout cap worst-case latency
-- no `new HttpClient()` outside `IHttpClientFactory`; one registered typed client per upstream with explicit attempt and total timeouts
-- every response is disposed exactly once; wire DTOs never leak past the client class
+- One typed client for each dependency, always through `IHttpClientFactory`. A client that you create for each call uses up the sockets, and one that lives forever never sees a DNS change.
+- Do not keep a typed client in a singleton. It would keep its handler, and with it the old address.
+- The base address comes from validated options, never from input.
+- The token of the caller goes into every call.
+- No secret and no body in a log.
+- A wire type of the other service never leaves the client class.
 
 ## Proof
 
-- client tests driving the adapter through a hand-rolled stub `HttpMessageHandler` (override `SendAsync`, return canned responses, capture the request for assertions) — no network:
+Use a fake `HttpMessageHandler`. No network is necessary. [ExternalClientTests](../reference/exampleservice/tests/Orders.UnitTests/Recipes/ExternalClientTests.cs) has the complete client, the registration and these tests:
 
-  ```csharp
-  private sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
-  {
-      protected override Task<HttpResponseMessage> SendAsync(
-          HttpRequestMessage request, CancellationToken cancellationToken)
-          => Task.FromResult(respond(request));
-  }
-  // new PaymentGatewayClient(new HttpClient(new StubHandler(...)) { BaseAddress = new("https://stub") })
-  ```
-
-- timeout and cancellation tests: a stub handler that delays past the deadline (honoring its `CancellationToken`) proves the attempt timeout and caller cancellation fire instead of hanging
-- negative tests for auth failures (`401` from the stub maps to the port's terminal error) and malformed upstream responses (invalid JSON surfaces as a typed client error, not an unhandled exception)
-- config validation proving required client settings (base address, credential key) fail fast at startup per [add-config-key.md](add-config-key.md)
-- run `pwsh ./verify.ps1`
-
-If the external system interaction is asynchronous publish or subscribe rather than request/response, use [add-event-publisher.md](add-event-publisher.md) or [add-event-consumer.md](add-event-consumer.md) instead.
+- The request has the expected path, headers and body, and the answer becomes the Core type. An unknown member in the answer changes nothing.
+- A 401, a 404 and broken JSON give the documented result.
+- Resolve the client from the real registration with `ConfigurePrimaryHttpMessageHandler`: a failing `GET` makes three calls, a failing `POST` one, and a `Retry-After` beyond the total timeout one.
+- A handler that waits forever gives `DependencyUnavailableException` after the attempt timeout, and the endpoint answers 503. A cancelled token ends the call at once.
+- The start fails without the base address.
+- `pwsh ./verify.ps1`

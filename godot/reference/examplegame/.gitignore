@@ -1,0 +1,17 @@
+# Import cache. It also holds export_credentials.cfg, so it must never be committed.
+.godot/
+# Built from the CSV or PO sources on import.
+*.translation
+# Exports and release files. Commit export_presets.cfg: CI needs it.
+build/
+dist/
+*.pck
+
+.env
+.env.*
+
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

@@ -1,5 +1,4 @@
 # Keep the build context minimal: only what `go build` needs.
-# Destination: .dockerignore (repo root).
 
 # VCS
 .git
@@ -12,6 +11,8 @@
 *.local
 
 # Build output and binaries
+.tools
+cover.out
 /bin
 /out
 /dist

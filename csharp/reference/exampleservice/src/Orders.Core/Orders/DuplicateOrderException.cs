@@ -7,7 +7,7 @@ namespace Orders.Core.Orders;
 /// maps it to 409.
 /// </summary>
 public sealed class DuplicateOrderException(string externalReference)
-    : Exception($"An order with external reference '{externalReference}' already exists.")
+    : Exception("An order with this external reference already exists.")
 {
     public string ExternalReference { get; } = externalReference;
 }

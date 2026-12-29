@@ -1,122 +1,101 @@
-# Eventing and Messaging
+# Eventing And Messaging
 
-Event-driven systems need the same level of rigor as HTTP or database boundaries. Messages are contracts, delivery is a runtime behavior, and replay is part of the design, not an edge case.
-
-The compiling exemplar for this doc is [reference/exampleworker/](../reference/exampleworker/), a broker-neutral consumer/relay worker; the sections below deep-link its files.
+How a Go worker consumes and publishes events. The envelope, the retry schedule, the outage rule and the order rule are in the [event contract](../../platform/events.md). This page says how Go implements them.
 
 ## Default Approach
 
-- Stay broker-neutral in application code when practical — the reference consumer and relay depend only on the small `Broker` interface in [`reference/exampleworker/internal/messaging/broker.go`](../reference/exampleworker/internal/messaging/broker.go), with an in-memory, channel-backed implementation in [`memory.go`](../reference/exampleworker/internal/messaging/memory.go) that models at-least-once delivery so the whole flow is offline-testable.
-- Assume at-least-once delivery from day one.
-- Make consumers idempotent before adding retries.
-- Treat ordering as per-entity or per-key, never global.
-- When a service both commits DB state and publishes messages, default to an outbox pattern.
+Start from [exampleworker](../reference/exampleworker/README.md). It has a NATS JetStream adapter and a PostgreSQL inbox, outbox and dead-letter store.
 
-## Contract Source And Envelope
+| Part | Owner |
+|---|---|
+| envelope, payload types, schema files | `internal/events`, `api/events` |
+| attempts, classes, outage, relay loop | `internal/messaging` |
+| inbox, outbox, dead letters | `internal/db` |
+| broker | `internal/broker`. No other package imports the client. |
+| the change itself | `internal/core` |
 
-- Every published event needs one obvious source of truth.
-- For broadly consumed event streams, prefer a documented schema source such as AsyncAPI plus schema files under `api/`.
-- Carry stable metadata in a CloudEvents-style envelope even if the repo does not adopt CloudEvents literally.
+### Consume
 
-Recommended metadata fields:
+One row of `inbox_events` holds the attempts and the result of an event for one consumer. The key is the consumer name, `source` and `id`, so several consumers can share a database. The name is the one of the broker subscription. A new name processes every event again that the broker still has.
 
-- `id`: stable event identifier used for dedupe and traceability
-- `type`: event name, not a table name or vague verb
-- `source`: producing service or subsystem
-- `time`: producer timestamp
-- `subject`: optional entity identifier or logical subject
-- `datacontenttype`: payload encoding such as `application/json`
-- `dataschema`: schema URI or compatibility anchor when the repo uses one
+1. `Count` adds an attempt in its own transaction, before the work. A process that crashes on a message therefore also stops after five attempts.
+2. `ProcessOnce` marks the event and applies the change in one transaction. One method owns that transaction. With two methods, an implementation could keep the mark of a failed change, and the next delivery would drop the event.
+3. After a failure, `Ping` decides what it means. The class of a storage error does not tell whether the store is down or refuses this event.
 
-## Schema Evolution And Compatibility
+| `Ping` | Meaning | Action |
+|---|---|---|
+| fails | outage | return the message, stop receiving, take the attempt back later |
+| succeeds | failure of the message | broker redelivers after the delay, or a dead letter after five attempts |
 
-- Prefer additive-only changes.
-- Consumers should tolerate unknown fields.
-- Producers must not silently change field meaning in place.
-- Breaking changes deserve a new contract version or a new event type, not a surprise field reinterpretation.
-- If compatibility governance matters across teams, prefer Protobuf or Avro plus automated validation over undocumented JSON drift.
+- The adapter asks the broker for a delayed redelivery. The worker never sleeps with a message.
+- Do not give the broker an attempt limit. It counts returned messages too, and it drops a message without a record.
+- Check each attribute that becomes a key before the first write: length, control characters. A value that the database refuses looks like an outage and stops the consumer.
+- An attempt that the shutdown cancels does not count.
+- `withEvent` puts `event_id`, `event_type` and `event_subject` into the context, so every record about one event has them. Pass that context to each log call.
 
-## Publisher Rules
+### Keep The Order Of A Subject
 
-- Publish after domain behavior is decided, not before.
-- Include correlation and trace context in message metadata.
-- Choose keys that match the ordering or dedupe contract, usually an aggregate or entity ID.
-- Do not emit best-effort side effects from request handlers and hope a retry somewhere else fixes it later.
+Parallel workers and retries both change the order.
 
-## Consumer Rules
+- One loop receives and hands each message to the worker of its subject. Two events of one subject never run at the same time in one process.
+- Other instances and retries can still reorder. The change therefore compares the entity `version` in SQL and ignores an older one. See `PutEntry` in [queries.sql](../reference/exampleworker/internal/db/queries.sql).
+- If every event must be applied, such as an amount to add, the version check is not sufficient. Store the later events of that subject until the failed one is settled, and state that rule in the schema.
+- The schema of each event says which rule its consumers follow.
 
-- A consumer should decode, validate, dedupe, call core logic, and only then acknowledge or commit offset/settlement.
-- Ack after durable side effects, not after parsing.
-- Validation or schema failures are usually non-retryable and should move toward operator visibility or DLQ policy quickly.
-- Transient dependency failures can retry with bounded backoff and jitter.
-- [`reference/exampleworker/internal/messaging/consumer.go`](../reference/exampleworker/internal/messaging/consumer.go) implements exactly this loop — decode, inbox dedupe, process, retry-or-DLQ — and acks only after the terminal decision.
+### Connect To The Broker
 
-## Ordering And Concurrency
+`NATS_URL` is a list of `tls://` URLs. `internal/config` refuses `nats://` outside development and test. It refuses a user, a password or a token in the address everywhere, because an address appears in logs and errors. Put the credentials in the file of `NATS_CREDENTIALS_FILE`. The client verifies the certificate of the server.
 
-- Promise ordering only within one key or partition.
-- Scaling consumers usually means more keys or partitions, not more concurrency on one ordered stream.
-- If work fans out asynchronously, preserve per-key sequencing in the owning worker.
-- One redelivery on an ordered key may require replay or delay of later events on that same key.
+### Publish
 
-## Retries And Dead-Letter Behavior
+- `Tx.Announce` writes the event in the transaction of the change. No code publishes from a handler.
+- One relay runs at a time behind an advisory lock. `FOR UPDATE SKIP LOCKED` with several relays would break the order of one subject. If one relay is too slow, partition the outbox by subject.
+- The relay deletes exactly the rows that it sent. A transaction with a lower position can commit later, so a delete by range can lose an event.
+- The relay waits for the broker inside its transaction. `LimitIdleTime` therefore raises `idle_in_transaction_session_timeout` for this transaction only. With the limit of the pool, PostgreSQL ends the session while a slow broker answers, and undoes the deletions and the refusals. A batch ends after 10 seconds, and its commit has its own time after that.
+- After a failed publish, the relay asks the broker for the stream. If the stream answers, the broker refused this event. The fifth refusal moves the event to the dead letters, and the relay continues behind it. If the stream does not answer, nothing counts, and the relay waits.
+- Send the event ID as the message ID of the broker. It drops most second copies. The inbox of the consumer drops the others.
 
-- Retry only transient failures.
-- Use bounded exponential backoff with jitter.
-- Stop retrying after a documented budget; then dead-letter, park, or surface the event for operator action.
-- A dead-letter record should retain original destination, attempt count, failure class, and correlation data.
-- Replays should be operator-controlled, not an infinite feedback loop.
-- The reference implements bounded exponential backoff with full jitter (clock-injected, no real sleeps in tests) in [`reference/exampleworker/internal/messaging/backoff.go`](../reference/exampleworker/internal/messaging/backoff.go), and a `DeadLetter` record retaining topic, attempts, failure class, and reason in [`dlq.go`](../reference/exampleworker/internal/messaging/dlq.go).
+### Dead Letters
 
-## Outbox And Inbox Patterns
+- The store is a table, so it survives a broker problem and an operator can query it.
+- A stored dead letter resets the attempts, and only for its own consumer. The other consumers keep their mark and drop the second copy.
+- `-redrive N` publishes up to N messages again, the oldest first, one in each transaction. If the broker answers but refuses a message, that one stays, the log names it, and the command continues. It then ends with exit code 1. If the broker does not answer, the command stops at once. Run it again: the letters that are left stay in the table. Each message gets a new broker ID. With the ID of the event, the broker drops it as a duplicate, and the event is lost. Document it in the [runbook](../templates/runbook.md).
+- Delete inbox records after the longest time that the broker keeps a message.
 
-- If a service writes domain state and emits an event as one logical action, use a transactional outbox by default.
-- Write business state and an outbox row in one DB transaction, then relay that row to the broker asynchronously.
-- On the consumer side, use an inbox or durable dedupe table keyed by event ID when duplicate delivery would be harmful.
-- Avoid dual writes to the database and broker in separate success paths without an explicit failure model.
-- The reference implements both sides: the transactional-outbox store and relay (drain pending, publish, mark sent) in [`reference/exampleworker/internal/messaging/outbox.go`](../reference/exampleworker/internal/messaging/outbox.go), and the id-keyed inbox dedupe in [`inbox.go`](../reference/exampleworker/internal/messaging/inbox.go).
+### Metrics
 
-## Suggested Layout
+| Metric | Question |
+|---|---|
+| `catalog.message.processed` by `outcome` | what happens to the messages, including retries |
+| `messaging.process.duration` | how long an attempt takes |
+| `catalog.message.age` | how far the worker is behind. It is the first sign. |
+| `catalog.consumer.paused` | is there an outage |
+| `catalog.dead_letter.count` | what waits for a person |
+| `catalog.outbox.age`, `catalog.event.published` by `outcome` | does the relay work, and does the broker refuse an event |
 
-```text
-api/events/                 # optional published schemas or AsyncAPI
-internal/messaging/
-  producer/
-  consumer/
-  relay/                    # outbox relay if needed
-internal/db/
-  migrations/
-  outbox.sql
-```
+Alert on the age, the pause, the dead letters and the outbox age.
 
-Keep the exact package names repo-specific. The important rule is ownership: contracts in one place, delivery logic in one place, business rules in core packages.
+### Another Broker
 
-## Observability
-
-- Log publish, receive, retry, exhaustion, and dead-letter transitions with stable fields.
-- Trace producer send, consumer receive, handler execution, and settlement where tracing is enabled.
-- Track at least: publish failures, consume failures, retry count, duplicate drops, handler latency, backlog age, and DLQ count.
-- Message IDs and correlation IDs belong in logs and traces, not as high-cardinality metric labels.
-
-## Testing And Proof
-
-- Contract tests prove payload shape and compatibility expectations.
-- Duplicate-delivery tests prove consumer idempotency.
-- Replay and ordering tests prove per-key behavior.
-- Retry and DLQ tests prove failure classification and bounded exhaustion behavior.
-- Integration tests should run against real infrastructure or realistic emulators when the broker semantics matter.
+Write another `internal/broker` that implements `messaging.Receiver`, `messaging.Delivery` and `messaging.Publisher`. If the broker has no delayed redelivery, keep the waiting messages in a table, and record the choice in an ADR. Do not block a partition with a sleep.
 
 ## Common Mistakes And Forbidden Patterns
 
-- Publishing events directly from handlers while skipping a durable outbox where atomicity matters.
-- Treating exactly-once delivery as a default assumption.
-- Using global ordering as a product promise.
-- Putting event schemas only in generated code or only in tribal knowledge.
-- Retrying validation failures forever.
-- Using message IDs, raw subjects, or tenant IDs as metric labels.
+- An acknowledgement before the commit, or after a failed dead-letter write.
+- The delivery count of the broker as the number of attempts.
+- An in-memory inbox or outbox outside a test.
+- A payload type that rejects unknown members or an unknown [enum value](../foundations/data-modeling.md#enums). Each such event becomes a dead letter.
+- A handler that skips an unknown event type. The type is `invalid`, and the event becomes a dead letter.
+- Two handlers for one event type under one consumer name. The inbox record belongs to both, so the second one never runs.
+- A message ID, subject or tenant as a metric attribute.
 
 ## Verification And Proof
 
-- event schemas or examples validate in CI when the repo publishes them
-- producers and consumers have targeted contract and replay tests
-- outbox or inbox flows are covered by real storage integration tests when present
-- publish/consume telemetry is visible in logs, metrics, or traces before the feature is called done
+- Unit tests run the consumer in fake time with a broker double that redelivers: duplicate, transient failure, five failures, panic, crash, hang, invalid message, failed dead-letter write, and an outage longer than the retry schedule.
+- One unit test sends an event that the store always refuses. It ends as `exhausted`, and the later events are processed.
+- One unit test counts the events of one subject that run at the same time.
+- Two consumers with one database both apply an event. A refused outbox event becomes a dead letter, and an outage of the broker does not create one.
+- One integration test lets a redrive fail on its second message, with and without a stored copy in the broker, and runs it again at once. Every event arrives, and the other consumer applies none again.
+- With three dead letters and a refused first one, the other two arrive, and the log names the first one. Without a broker, the redrive stops after one call.
+- Integration tests prove the rollback, two concurrent deliveries, the versions in random order, two relays and a late commit on a real database.
+- Stop the database for three minutes while messages arrive. No dead letter may appear, and every event must have exactly one effect.

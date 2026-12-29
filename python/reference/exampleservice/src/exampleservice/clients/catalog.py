@@ -1,135 +1,109 @@
-"""Bounded HTTP catalog adapter with deterministic retry seams."""
-
-from __future__ import annotations
+"""Catalog adapter with one total budget for admission, attempts and backoff."""
 
 import asyncio
-import secrets
+import random
 import time
-from typing import Protocol
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from urllib.parse import quote
 
-import httpx
+import httpx2
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from exampleservice.clients.http import ResponseTooLargeError, get_bounded
+from exampleservice.clients.metrics import DependencyMetrics
+from exampleservice.core.errors import DependencyUnavailableError
 from exampleservice.core.models import Money, Sku
-from exampleservice.core.service import CatalogUnavailableError
 
 _RETRYABLE_STATUS = frozenset({429, 502, 503, 504})
-_BACKOFF_BASE_SECONDS = 0.05
-_BACKOFF_CAP_SECONDS = 1.0
+_BACKOFF_BASE_SECONDS = 0.1
+_BACKOFF_CAP_SECONDS = 2.0
+_MAX_RESPONSE_BYTES = 64 * 1024
 
 
-class MonotonicClock(Protocol):
-    """Elapsed-time source for total retry budgets."""
+@dataclass(frozen=True, slots=True)
+class CatalogLimits:
+    """Bounds for one logical call."""
 
-    def now(self) -> float: ...
-
-
-class Sleeper(Protocol):
-    """Cancellable delay seam."""
-
-    async def sleep(self, delay_seconds: float) -> None: ...
-
-
-class RandomSource(Protocol):
-    """Jitter source."""
-
-    def uniform(self, lower: float, upper: float) -> float: ...
-
-
-class SystemMonotonicClock:
-    """Production elapsed-time source."""
-
-    def now(self) -> float:
-        """Read the monotonic clock."""
-        return time.monotonic()
-
-
-class AsyncioSleeper:
-    """Production cancellable sleeper."""
-
-    async def sleep(self, delay_seconds: float) -> None:
-        """Sleep without blocking the event loop."""
-        await asyncio.sleep(delay_seconds)
-
-
-class SecureRandomSource:
-    """Process-local full-jitter source."""
-
-    def __init__(self) -> None:
-        self._random = secrets.SystemRandom()
-
-    def uniform(self, lower: float, upper: float) -> float:
-        """Return one random delay inside the inclusive bounds."""
-        return self._random.uniform(lower, upper)
+    max_attempts: int
+    total_timeout_seconds: float
+    concurrency: int
 
 
 class CatalogPrice(BaseModel):
-    """Tolerant DTO for the independently evolving catalog response."""
+    """Tolerant DTO: the catalog may add properties."""
 
-    model_config = ConfigDict(extra="ignore", strict=True)
+    model_config = ConfigDict(extra="ignore", strict=True, hide_input_in_errors=True)
 
-    minor_units: int = Field(alias="minorUnits", ge=0)
-    currency: str = Field(min_length=3, max_length=3, pattern=r"^[A-Z]{3}$")
+    amount_minor: int = Field(alias="amountMinor", ge=0)
+    currency: str = Field(pattern=r"^[A-Z]{3}$")
 
 
 class CatalogClient:
-    """HTTPX-backed CatalogPort implementation."""
+    """HTTPX2-backed CatalogPort implementation."""
 
     def __init__(
         self,
-        client: httpx.AsyncClient,
+        client: httpx2.AsyncClient,
+        limits: CatalogLimits,
+        metrics: DependencyMetrics,
         *,
-        max_attempts: int,
-        total_timeout_seconds: float,
-        concurrency: int,
-        clock: MonotonicClock,
-        sleeper: Sleeper,
-        random_source: RandomSource,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        monotonic: Callable[[], float] = time.monotonic,
+        uniform: Callable[[float, float], float] = random.uniform,
     ) -> None:
-        if max_attempts < 1 or concurrency < 1 or total_timeout_seconds <= 0:
-            raise ValueError("catalog bounds must be positive")
         self._client = client
-        self._max_attempts = max_attempts
-        self._total_timeout_seconds = total_timeout_seconds
-        self._clock = clock
-        self._sleeper = sleeper
-        self._random = random_source
-        self._semaphore = asyncio.Semaphore(concurrency)
+        self._limits = limits
+        self._metrics = metrics
+        self._sleep = sleep
+        self._monotonic = monotonic
+        self._uniform = uniform
+        self._admission = asyncio.Semaphore(limits.concurrency)
 
     async def price_for(self, sku: Sku) -> Money:
-        """Fetch one price within a total deadline and concurrency bound."""
-        async with self._semaphore:
+        """Fetch one price. The total budget covers the wait for admission too."""
+        with self._metrics.measure():
             try:
-                async with asyncio.timeout(self._total_timeout_seconds):
-                    return await self._attempts(sku)
-            except TimeoutError as error:
-                raise CatalogUnavailableError from error
+                async with asyncio.timeout(self._limits.total_timeout_seconds), self._admission:
+                    return await self._attempts(f"v1/catalog/{quote(sku, safe='')}")
+            except (TimeoutError, httpx2.TransportError, ResponseTooLargeError) as error:
+                raise DependencyUnavailableError("catalog") from error
 
-    async def _attempts(self, sku: Sku) -> Money:
-        deadline = self._clock.now() + self._total_timeout_seconds
-        for attempt in range(self._max_attempts):
+    async def _attempts(self, path: str) -> Money:
+        deadline = self._monotonic() + self._limits.total_timeout_seconds
+        for attempt in range(1, self._limits.max_attempts + 1):
+            is_last = attempt == self._limits.max_attempts
+            retry_after = 0.0
             try:
-                response = await self._client.get(f"/v1/catalog/{sku}")
+                response = await get_bounded(self._client, path, max_bytes=_MAX_RESPONSE_BYTES)
                 if response.status_code not in _RETRYABLE_STATUS:
-                    return self._parse(response)
-            except httpx.TransportError as error:
-                if attempt + 1 == self._max_attempts:
-                    raise CatalogUnavailableError from error
-            if attempt + 1 < self._max_attempts:
-                await self._backoff(attempt, deadline)
-        raise CatalogUnavailableError
+                    return _parse(response)
+                retry_after = _retry_after_seconds(response)
+            except httpx2.TransportError:
+                if is_last:
+                    raise
+            if not is_last:
+                await self._back_off(attempt, retry_after, deadline)
+        raise DependencyUnavailableError("catalog")
 
-    def _parse(self, response: httpx.Response) -> Money:
-        try:
-            response.raise_for_status()
-            price = CatalogPrice.model_validate_json(response.content)
-        except (httpx.HTTPStatusError, ValidationError) as error:
-            raise CatalogUnavailableError from error
-        return Money(minor_units=price.minor_units, currency=price.currency)
+    async def _back_off(self, attempt: int, retry_after: float, deadline: float) -> None:
+        ceiling = min(_BACKOFF_CAP_SECONDS, _BACKOFF_BASE_SECONDS * 2 ** (attempt - 1))
+        delay = max(self._uniform(0.0, ceiling), retry_after)
+        if self._monotonic() + delay >= deadline:
+            raise DependencyUnavailableError("catalog")
+        await self._sleep(delay)
+        self._metrics.count_retry()
 
-    async def _backoff(self, attempt: int, deadline: float) -> None:
-        maximum = min(_BACKOFF_CAP_SECONDS, _BACKOFF_BASE_SECONDS * (2**attempt))
-        remaining = deadline - self._clock.now()
-        if remaining <= 0:
-            raise CatalogUnavailableError
-        await self._sleeper.sleep(min(self._random.uniform(0.0, maximum), remaining))
+
+def _parse(response: httpx2.Response) -> Money:
+    try:
+        response.raise_for_status()
+        price = CatalogPrice.model_validate_json(response.content)
+    except (httpx2.HTTPStatusError, ValidationError) as error:
+        raise DependencyUnavailableError("catalog") from error
+    return Money(price.amount_minor, price.currency)
+
+
+def _retry_after_seconds(response: httpx2.Response) -> float:
+    value: str = response.headers.get("retry-after", "")
+    return float(value) if value.isascii() and value.isdigit() else 0.0

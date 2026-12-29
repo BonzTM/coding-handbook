@@ -8,7 +8,6 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
-    <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
@@ -25,6 +24,10 @@
     <PackageReference Include="Testcontainers.PostgreSql" />
     <!-- Deterministic time for the idempotency TTL tests. -->
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="../../db/roles.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

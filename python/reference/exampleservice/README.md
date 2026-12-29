@@ -1,81 +1,57 @@
 # exampleservice
 
-A small, complete FastAPI sidecar that is the executable reference for the Python engineering handbook. It manages an orders feature end to end and proves the handbook's boundaries, lifecycle, tooling, and verification gate on real code.
-
-## What It Demonstrates
-
-- PEP 621 metadata, a `src/` package, a thin console entrypoint, a committed uv lock, and one canonical `make verify` gate.
-- A framework-free `core/` with frozen dataclasses, `NewType` identifiers, typed exceptions, consumer-owned `Protocol` ports, and an injected UTC `Clock`.
-- Thin FastAPI routers, strict Pydantic v2 request DTOs, explicit response mapping, RFC 9457-style problem responses, bounded request IDs, and request deadlines.
-- One lifespan-owned HTTPX client with an explicit four-phase timeout, pool bound, per-dependency semaphore, bounded retry attempts, full jitter, and injectable monotonic clock, sleep, and randomness seams.
-- A private Prometheus registry, `/livez`, drain-aware `/readyz`, `/metrics`, JSON logging, and offline-safe OpenTelemetry server/client instrumentation.
-- One bounded queue and fixed-size `asyncio.TaskGroup` worker set, owned and drained by application lifespan.
-- Deterministic pytest proof through hand-written Protocol fakes, `httpx.AsyncClient` with `ASGITransport`, HTTPX `MockTransport`, a fake clock/sleeper, a lifespan test, and an exact serialization golden.
-
-## Deliberate Persistence Scope
-
-The exemplar uses a concurrency-safe in-memory repository behind the core-owned `OrderRepository` Protocol. It proves dependency direction, adapter substitution, and process-local behavior without Docker or a database.
-
-It does not claim durability, cross-replica idempotency, SQL correctness, or migration proof. Production persistence follows [database.md](../../services/database.md) and [add-migration.md](../../recipes/add-migration.md): SQLAlchemy 2.0 async with asyncpg, explicit Alembic deploy migrations, and real-PostgreSQL integration tests. An in-process dictionary is not a valid implementation of the handbook's durable idempotent-write contract, so this exemplar intentionally does not advertise idempotent writes.
+The executable reference for the Python handbook: an orders API with PostgreSQL, token authentication, one outbound client and two background workers. New services start as a copy of this directory. See [the new-project checklist](../../checklists/new-project.md).
 
 ## Run It
 
-Copy the safe local example, replace its non-production catalog token if needed, then start the service:
+```bash
+docker compose up --wait
+curl --fail http://127.0.0.1:8080/readyz
+curl --fail http://127.0.0.1:8080/orders
+docker compose down
+```
+
+To run the code from source, start only the database:
 
 ```bash
 cp .env.example .env
+docker compose up --wait postgres
+uv run --env-file .env alembic upgrade head
 make run
 ```
 
-The process starts without contacting the catalog. `GET` requests and operational endpoints work offline; `POST /orders` calls the configured catalog dependency and therefore needs a compatible upstream at `OUTBOUND_BASE_URL`.
-
-```bash
-curl --fail http://127.0.0.1:8080/livez
-curl --fail http://127.0.0.1:8080/readyz
-curl --fail http://127.0.0.1:8080/metrics
-curl --fail http://127.0.0.1:8080/orders/order-1
-curl --fail --request POST http://127.0.0.1:8080/orders \
-  --header 'Content-Type: application/json' \
-  --header 'X-Request-ID: local-example-1' \
-  --data '{"orderId":"order-1","sku":"sku-1"}'
-```
+`POST /orders` needs a catalog at `CATALOG_BASE_URL`. Everything else works without one.
 
 ## Verify
 
 ```bash
-make verify
+make verify            # offline gate, the same as CI
+make test-integration  # PostgreSQL in Docker
+make openapi           # rewrite api/openapi.json after a contract change
 ```
-
-The local gate and CI contract are identical:
-
-| Stage | Command | Proof |
-|---|---|---|
-| lock | `uv lock --check` | metadata and committed resolution agree |
-| sync | `uv sync --frozen` | the exact graph installs without resolution |
-| format | `uv run ruff format --check .` | Ruff owns formatting and reports no diff |
-| lint | `uv run ruff check .` | curated correctness, async, and security rules pass |
-| imports | `uv run lint-imports` | core and adapter dependency contracts hold |
-| types | `uv run mypy .` | strict typing passes for source and tests |
-| test | `uv run pytest` | deterministic unit, transport, lifecycle, and golden proof passes |
-| audit | `uv run --with pip-audit pip-audit` | the resolved environment has no blocking known vulnerability |
-
-Each stage is also an individually runnable Make target.
 
 ## Package Map
 
-| Package / file | Responsibility | Governing handbook doc |
+| Path | Owns | Rules |
 |---|---|---|
-| `src/exampleservice/__main__.py` | validated settings, one logging configuration, Uvicorn handoff | [project setup](../../foundations/project-setup.md) |
-| `src/exampleservice/app.py` | app factory, resource wiring, TaskGroup ownership, ordered bounded shutdown | [concurrency and asyncio](../../foundations/concurrency-and-asyncio.md), [HTTP services](../../services/http-services.md) |
-| `src/exampleservice/config.py` | immutable, fail-fast pydantic-settings graph | [configuration](../../foundations/configuration.md) |
-| `src/exampleservice/core/` | domain values, typed failures, use cases, consumer-owned ports, Clock seam | [package design](../../foundations/package-design.md), [time](../../foundations/time.md) |
-| `src/exampleservice/api/http/` | DTO mapping, `Depends` wiring, problem boundary, request-ID middleware, probes | [HTTP services](../../services/http-services.md), [serialization](../../foundations/serialization.md) |
-| `src/exampleservice/db/memory.py` | replaceable in-memory repository adapter | [database](../../services/database.md) |
-| `src/exampleservice/clients/catalog.py` | typed response parsing, timeouts, retries, jitter, bulkhead | [resilience](../../operations/resilience.md) |
-| `src/exampleservice/telemetry/` | `dictConfig`, JSON logs, private Prometheus registry, health, OpenTelemetry | [observability](../../operations/observability.md) |
-| `src/exampleservice/workers/` | bounded queue, fixed concurrency, owned TaskGroup, drain | [concurrency and asyncio](../../foundations/concurrency-and-asyncio.md) |
-| `tests/` | fakes, ASGI transport, fake HTTP transport/time, lifecycle, golden contract | [testing](../../quality/testing.md) |
+| `__main__.py`, `server.py`, `lifecycle.py` | process start, stop signal, drain order | [deadlines](../../../platform/operations.md#deadlines) |
+| `main.py` | composition: the only module that knows every adapter | [project setup](../../foundations/project-setup.md) |
+| `config.py` | validated settings; `DatabaseSettings` for migrations | [configuration](../../foundations/configuration.md) |
+| `core/` | orders, authorization, audit events, ports | [package design](../../foundations/package-design.md) |
+| `api/http/middleware.py`, `problems.py`, `health.py`, `idempotency.py` | request ID, access log, recovery, limits, authentication, errors, probes, the claim of a repeated write | [HTTP services](../../services/http-services.md) |
+| `api/http/orders.py`, `dto.py` | the example routes and wire shapes | [serialization](../../foundations/serialization.md) |
+| `clients/identity.py` | access-token checks and the signing-key cache | [add authentication](../../recipes/add-authentication.md) |
+| `clients/catalog.py`, `http.py`, `metrics.py` | bounded and measured outbound calls with retries | [resilience](../../operations/resilience.md) |
+| `db/`, `alembic/` | engine, tables, repository, idempotency, migrations | [database](../../services/database.md) |
+| `telemetry/` | log format, audit stream, readiness, OpenTelemetry | [observability](../../operations/observability.md) |
+| `workers/polling.py` | the supervised loop. It deletes expired idempotency records and refreshes the signing keys. | [add background worker](../../recipes/add-background-worker.md) |
+| `tests/platform-fixtures/` | copies of [the shared examples](../../../platform/fixtures/README.md) | keep them identical |
 
-## Production Extensions
+The orders slice is example code: `core/models.py`, `core/ports.py`, `core/service.py`, `api/http/orders.py`, `api/http/dto.py`, `clients/catalog.py`, `db/orders.py` and their tests. Replace it with your first feature. Keep the rest.
 
-The handbook carries the intentionally omitted concerns: PostgreSQL and Alembic in [database.md](../../services/database.md), durable idempotency in [add-idempotent-write.md](../../recipes/add-idempotent-write.md), authentication and authorization in [security.md](../../operations/security.md), and an exporting OpenTelemetry pipeline in [observability.md](../../operations/observability.md). Add them through the documented adapters and proof lanes; do not move them into `core/`.
+## What It Does Not Show
+
+- A message broker, an outbox, an inbox or dead letters. Follow [eventing and messaging](../../services/eventing-and-messaging.md) and prove the behavior in your project.
+- gRPC. Follow [gRPC services](../../services/grpc-services.md).
+- A client-credentials token for a call to another service of the suite. The catalog stands for an external vendor with an API key.
+- Rate limits per caller. The gateway applies coarse limits; this service sheds load at `HTTP_CONCURRENCY`.

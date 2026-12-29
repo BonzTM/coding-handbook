@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE outbox_events SET refusals = refusals + 1 WHERE id = $1 RETURNING refusals",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "refusals",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "outbox_events",
+            "name": "refusals"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "8afa0fa3f87edaa4cf3594c3eb5e3c4b62350a8fec5001323516fb972ff709ab"
+}

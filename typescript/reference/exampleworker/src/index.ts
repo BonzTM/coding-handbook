@@ -1,211 +1,192 @@
 import type { Logger } from "pino";
-
 import type { Config } from "./config/index.js";
-import { SystemClock } from "./core/clock.js";
+import { SystemClock, type Clock } from "./core/clock.js";
 import { WidgetProjector } from "./core/projector.js";
+import { DatabaseCheck } from "./db/database-check.js";
+import { createPool } from "./db/pool.js";
+import { PostgresDeadLetterStore } from "./db/postgres-dead-letters.js";
+import { PostgresInbox } from "./db/postgres-inbox.js";
+import { PostgresOutbox } from "./db/postgres-outbox.js";
 import { buildHealthApp } from "./health/app.js";
-import { TimerWaiter } from "./messaging/backoff.js";
-import { MemoryBroker } from "./messaging/broker.js";
+import { Readiness } from "./lib/lifecycle/readiness.js";
+import { shutDown } from "./lib/lifecycle/shutdown.js";
+import { settlesWithin } from "./lib/lifecycle/timing.js";
+import { CONSUMER_NAME } from "./messaging/consumer-name.js";
 import { Consumer } from "./messaging/consumer.js";
-import { MemoryDeadLetterStore } from "./messaging/dlq.js";
-import { MemoryInboxStore } from "./messaging/inbox.js";
-import { MemoryOutboxStore, OutboxRelay } from "./messaging/outbox.js";
-import { CounterMetrics } from "./telemetry/metrics.js";
-import { Readiness } from "./telemetry/readiness.js";
+import {
+  MemoryDeadLetterStore,
+  type DeadLetterStore,
+} from "./messaging/dead-letters.js";
+import { MemoryInbox, type Inbox } from "./messaging/inbox.js";
+import { MemoryBroker } from "./messaging/memory-broker.js";
+import {
+  MemoryOutbox,
+  OutboxRelay,
+  type OutboxStore,
+} from "./messaging/outbox.js";
+import { Instruments } from "./telemetry/instruments.js";
+import { errorFields } from "./telemetry/logger.js";
+import type { Telemetry } from "./telemetry/sdk.js";
 
-export type WorkerApplication = Readonly<{
-  run(signal: AbortSignal): Promise<void>;
+const TELEMETRY_FLUSH_MS = 2_000;
+const DATABASE_TIMEOUT_MS = 3_000;
+
+export type Application = Readonly<{
+  start(): Promise<void>;
+  /** Skips the drain delay when the process state is unknown. */
+  stop(options?: Readonly<{ immediate: boolean }>): Promise<void>;
 }>;
 
-export function buildWorker(config: Config, logger: Logger): WorkerApplication {
+export type ApplicationOptions = Readonly<{
+  config: Config;
+  logger: Logger;
+  telemetry: Telemetry;
+  /** Receives an error that ends the consumer or the relay. */
+  onFatal: (error: unknown) => void;
+}>;
+
+export function buildApplication(options: ApplicationOptions): Application {
+  const { config, logger, telemetry } = options;
+  // Replace the in-memory broker with the client of your broker.
   const clock = new SystemClock();
-  const broker = new MemoryBroker();
-  const metrics = new CounterMetrics();
-  const readiness = new Readiness();
-  const handlerLifetime = new AbortController();
-  const intakeLifetime = new AbortController();
-  const relayLifetime = new AbortController();
-  const health = buildHealthApp({ readiness, broker, metrics });
-  const outbox = new MemoryOutboxStore();
-  const relay = buildRelay(config, { broker, outbox, clock, metrics, logger });
-  const consumer = buildConsumer(config, { broker, clock, metrics, logger });
+  const broker = new MemoryBroker(clock);
+  const stores = createStores(config, clock, logger);
+  const { consumer, relay } = createTasks(
+    config,
+    broker,
+    stores,
+    logger,
+    clock,
+  );
+  const intake = new AbortController();
+  const attempts = new AbortController();
+  const readiness = new Readiness({
+    clock,
+    check: async () => {
+      // Ask the database itself. Without messages, the consumer would not notice.
+      await stores.inbox.check();
+      return broker.isHealthy() && consumer.isAvailable();
+    },
+  });
+  const health = buildHealthApp(readiness);
+  let tasks: Promise<unknown> = Promise.resolve();
+  let stopping: Promise<void> | undefined;
 
   return {
-    run: async (signal: AbortSignal) => {
-      await health.listen({ host: config.HOST, port: config.HEALTH_PORT });
-      readiness.set(true);
-      const consumerTask = consumer.run({
-        intake: intakeLifetime.signal,
-        handlers: handlerLifetime.signal,
-      });
-      const relayTask = relay.run(relayLifetime.signal);
-      let failure: unknown;
-      try {
-        await supervise(signal, consumerTask, relayTask);
-      } catch (error: unknown) {
-        failure = error;
-      } finally {
-        await shutdown({
-          config,
-          readiness,
-          intakeLifetime,
-          handlerLifetime,
-          relayLifetime,
-          consumerTask,
-          relayTask,
-          relay,
-          health,
-          broker,
-          logger,
-        });
-      }
-      if (failure !== undefined) throw toError(failure);
+    start: async () => {
+      await health.listen({ host: config.http.host, port: config.http.port });
+      const signals = { intake: intake.signal, attempts: attempts.signal };
+      tasks = Promise.all([consumer.run(signals), relay.run(intake.signal)]);
+      tasks.catch(options.onFatal);
+      readiness.open();
+    },
+    stop: ({ immediate } = { immediate: false }) => {
+      const steps = {
+        beginDrain: () => {
+          readiness.drain();
+        },
+        // Stops intake, then waits for the accepted deliveries.
+        closeListener: async () => {
+          intake.abort();
+          await tasks;
+        },
+        cancelInFlight: () => {
+          attempts.abort(new Error("the worker is stopping"));
+        },
+        closeResources: async () => {
+          await broker.close();
+          await stores.close();
+          await health.close();
+          await flushTelemetry(telemetry, logger);
+        },
+      };
+      const budgets = immediate
+        ? { ...config.shutdown, drainDelayMs: 0 }
+        : config.shutdown;
+      stopping ??= shutDown(steps, budgets);
+      return stopping;
     },
   };
 }
 
-type Infrastructure = Readonly<{
-  broker: MemoryBroker;
-  outbox: MemoryOutboxStore;
-  clock: SystemClock;
-  metrics: CounterMetrics;
-  logger: Logger;
+type Stores = Readonly<{
+  inbox: Inbox;
+  outbox: OutboxStore;
+  deadLetters: DeadLetterStore;
+  close: () => Promise<void>;
 }>;
 
-function buildRelay(config: Config, infrastructure: Infrastructure): OutboxRelay {
-  return new OutboxRelay({
-    pollIntervalMs: config.OUTBOX_POLL_INTERVAL_MS,
-    batchSize: config.OUTBOX_BATCH_SIZE,
-    store: infrastructure.outbox,
-    broker: infrastructure.broker,
-    clock: infrastructure.clock,
-    waiter: new TimerWaiter(),
-    metrics: infrastructure.metrics,
-    logger: infrastructure.logger,
-  });
-}
-
-function buildConsumer(config: Config, infrastructure: Omit<Infrastructure, "outbox">): Consumer {
-  return new Consumer({
-    topic: config.TOPIC,
-    consumerName: config.CONSUMER_NAME,
-    concurrency: config.CONSUMER_CONCURRENCY,
-    maxAttempts: config.CONSUMER_MAX_ATTEMPTS,
-    baseBackoffMs: config.CONSUMER_BASE_BACKOFF_MS,
-    maxBackoffMs: config.CONSUMER_MAX_BACKOFF_MS,
-    broker: infrastructure.broker,
-    processor: new WidgetProjector(infrastructure.clock),
-    inbox: new MemoryInboxStore(),
-    deadLetters: new MemoryDeadLetterStore(),
-    clock: infrastructure.clock,
-    waiter: new TimerWaiter(),
-    random: Math.random,
-    metrics: infrastructure.metrics,
-    logger: infrastructure.logger,
-  });
-}
-
-type ShutdownOptions = Readonly<{
-  config: Config;
-  readiness: Readiness;
-  intakeLifetime: AbortController;
-  handlerLifetime: AbortController;
-  relayLifetime: AbortController;
-  consumerTask: Promise<void>;
-  relayTask: Promise<void>;
-  relay: OutboxRelay;
-  health: ReturnType<typeof buildHealthApp>;
-  broker: MemoryBroker;
-  logger: Logger;
-}>;
-
-async function shutdown(options: ShutdownOptions): Promise<void> {
-  options.readiness.set(false);
-  options.intakeLifetime.abort(new Error("worker intake stopped"));
-  options.relayLifetime.abort(new Error("outbox relay stopped"));
-  let failure: unknown;
-  failure = await captureFailure(
-    () =>
-      drainConsumer(
-        options.consumerTask,
-        options.handlerLifetime,
-        options.config.SHUTDOWN_TIMEOUT_MS,
-      ),
-    failure,
-  );
-  failure = await captureFailure(() => options.relayTask, failure);
-  failure = await captureFailure(
-    () => options.relay.flush(AbortSignal.timeout(options.config.SHUTDOWN_TIMEOUT_MS)),
-    failure,
-  );
-  failure = await captureFailure(() => options.health.close(), failure);
-  failure = await captureFailure(() => options.broker.close(), failure);
-  options.logger.flush();
-  if (failure !== undefined) throw toError(failure);
-}
-
-async function drainConsumer(
-  consumerTask: Promise<void>,
-  handlers: AbortController,
-  timeoutMs: number,
-): Promise<void> {
-  let timer: NodeJS.Timeout | undefined;
-  const deadline = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      const error = new Error("drain deadline exceeded");
-      handlers.abort(error);
-      reject(error);
-    }, timeoutMs);
-  });
-  try {
-    await Promise.race([consumerTask, deadline]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
+function createStores(config: Config, clock: Clock, logger: Logger): Stores {
+  if (config.databaseUrl === undefined) {
+    logger.warn("the stores are in memory");
+    const deadLetters = new MemoryDeadLetterStore();
+    return {
+      inbox: new MemoryInbox(),
+      outbox: new MemoryOutbox(deadLetters, clock),
+      deadLetters,
+      close: () => Promise.resolve(),
+    };
   }
+  const connection = {
+    url: config.databaseUrl,
+    applicationName: config.serviceName,
+    onIdleError: (error: Error) => {
+      logger.warn(errorFields(error), "idle database connection closed");
+    },
+  };
+  const pool = createPool({
+    ...connection,
+    // One client for each attempt, its attempt count and the relay.
+    poolSize: config.consumerConcurrency + 2,
+    timeoutMs: DATABASE_TIMEOUT_MS,
+  });
+  const check = new DatabaseCheck(connection);
+  return {
+    inbox: new PostgresInbox(pool, clock, () => check.run()),
+    outbox: new PostgresOutbox(pool, clock),
+    deadLetters: new PostgresDeadLetterStore(pool),
+    close: async () => {
+      await Promise.all([pool.end(), check.close()]);
+    },
+  };
 }
 
-async function captureFailure(
-  operation: () => Promise<unknown>,
-  current: unknown,
-): Promise<unknown> {
+function createTasks(
+  config: Config,
+  broker: MemoryBroker,
+  stores: Stores,
+  logger: Logger,
+  clock: Clock,
+) {
+  const instruments = new Instruments();
+  instruments.observeQueue(() => broker.oldestMessageAgeMs());
+  const random = Math.random;
+  const shared = { broker, clock, instruments, logger, random };
+  const consumer = new Consumer({
+    ...shared,
+    name: CONSUMER_NAME,
+    concurrency: config.consumerConcurrency,
+    processor: new WidgetProjector(),
+    inbox: stores.inbox,
+    deadLetters: stores.deadLetters,
+  });
+  const relay = new OutboxRelay({
+    ...shared,
+    ...config.outbox,
+    store: stores.outbox,
+  });
+  return { consumer, relay };
+}
+
+/** A collector outage costs at most this long and never fails the stop. */
+async function flushTelemetry(
+  telemetry: Telemetry,
+  logger: Logger,
+): Promise<void> {
   try {
-    await operation();
-    return current;
+    if (await settlesWithin(telemetry.shutdown(), TELEMETRY_FLUSH_MS)) return;
+    logger.warn("telemetry flush timed out");
   } catch (error: unknown) {
-    return current ?? error;
+    logger.warn(errorFields(error), "telemetry flush failed");
   }
-}
-
-async function supervise(
-  signal: AbortSignal,
-  consumerTask: Promise<void>,
-  relayTask: Promise<void>,
-): Promise<void> {
-  await Promise.race([
-    waitForAbort(signal),
-    failOnUnexpectedCompletion("consumer", consumerTask),
-    failOnUnexpectedCompletion("outbox relay", relayTask),
-  ]);
-}
-
-async function failOnUnexpectedCompletion(name: string, task: Promise<void>): Promise<never> {
-  await task;
-  throw new Error(`${name} stopped unexpectedly`);
-}
-
-async function waitForAbort(signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return;
-  await new Promise<void>((resolve) => {
-    signal.addEventListener(
-      "abort",
-      () => {
-        resolve();
-      },
-      { once: true },
-    );
-  });
-}
-
-function toError(error: unknown): Error {
-  return error instanceof Error ? error : new Error("worker failed with a non-Error value");
 }

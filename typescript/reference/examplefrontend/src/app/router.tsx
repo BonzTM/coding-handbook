@@ -3,7 +3,7 @@ import {
   createBrowserRouter,
   createMemoryRouter,
   type RouteObject,
-} from "react-router-dom";
+} from "react-router";
 import { AsyncStatus } from "../components/async-status.js";
 import { WidgetListRoute } from "../routes/widget-list-route.js";
 import { AppLayout, RouterErrorPage } from "./app-layout.js";

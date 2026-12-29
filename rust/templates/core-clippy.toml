@@ -1,0 +1,19 @@
+# Destination: crates/core/clippy.toml
+#
+# Clippy reads the nearest clippy.toml and does not merge files, so repeat the workspace settings.
+allow-dbg-in-tests = true
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-panic-in-tests = true
+allow-unwrap-in-tests = true
+excessive-nesting-threshold = 5
+too-many-lines-threshold = 60
+
+# Core receives time and configuration as arguments.
+disallowed-methods = [
+  { path = "jiff::Timestamp::now", reason = "take a Clock" },
+  { path = "jiff::ZonedDateTime::now", reason = "take a Clock" },
+  { path = "std::env::var", reason = "configuration is loaded in the service crate" },
+  { path = "std::time::Instant::now", reason = "take a Clock" },
+  { path = "std::time::SystemTime::now", reason = "take a Clock" },
+]

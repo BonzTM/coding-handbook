@@ -1,76 +1,60 @@
 # Physics And Movement
 
-Frame/tick split, delta discipline, body type selection, and collision layer conventions for movement code that behaves identically at any framerate. Guidance targets the current Godot 4.x stable line.
+Movement that is equal at every frame rate, the choice of the body, and collision layers. The 3D classes follow the same rules as the 2D names here.
 
 ## Default Approach
 
-- All physics work — moving bodies, applying forces, raycasts, overlap queries — runs in `_physics_process`. Rendering, UI, and cosmetic updates run in `_process`.
-- Every per-frame change of a continuous value is multiplied by `delta`, with the single documented exception of `move_and_slide()`.
-- Pick the body type from the table below by who controls the motion; do not fight a body type's contract with per-frame position writes.
-- Every collision layer in use is named in Project Settings, and the layer/mask assignment for the project is recorded once (see [Collision Layers And Masks](#collision-layers-and-masks)).
+### The Physics Tick
 
-### Process Versus Physics Process
+`_process(delta)` runs once for each drawn frame, at a changing rate. `_physics_process(delta)` runs [at a fixed rate](https://docs.godotengine.org/en/stable/tutorials/scripting/idle_and_physics_processing.html), 60 times per second by default.
 
-- `_process(delta)` runs once per rendered frame; its frequency "depends on your application's framerate, which varies over time and across devices." `_physics_process(delta)` runs on the physics tick: "at a fixed rate, 60 times per second by default," configurable in Project Settings (`docs.godotengine.org/en/stable/tutorials/scripting/idle_and_physics_processing.html`).
-- The official rule for choosing: use `_physics_process` "for anything that involves the physics engine, like moving a body that collides with the environment." The docs warn that "`_process()` is not synchronized with physics" — a body moved from `_process` moves at a rate the physics engine never sees consistently, producing jitter and missed collisions.
-- Continuous input polling (`Input.is_action_pressed()`) belongs next to the movement it drives, so it lives in `_physics_process` for physics-driven characters. Discrete input events stay in the event callbacks owned by [../foundations/input-handling.md](../foundations/input-handling.md).
-- Do not duplicate state mutation across both callbacks. A value either advances on the render frame or on the physics tick — never both.
+- Everything that uses the physics engine runs in `_physics_process()`: moving a body, forces, raycasts, overlap queries. "`_process()` is not synchronized with physics", so a body that moves there jitters and misses collisions.
+- Drawing, interface and cosmetic effects run in `_process()`.
+- Change one value in one of the two callbacks, never in both.
+- Read continuous input next to the movement that it drives. [input-handling.md](../foundations/input-handling.md) owns single events.
 
-### Delta Discipline
+### Delta
 
-- Multiply rates by `delta` to get per-frame amounts: "Use this parameter to make calculations independent of the framerate" (`docs.godotengine.org/en/stable/tutorials/scripting/idle_and_physics_processing.html`). This applies in both callbacks — `_physics_process` has a fixed tick by default, but the tick rate is a project setting, not a constant your code may assume.
-- The exception is `move_and_slide()`, which "automatically includes the timestep in its calculation, so you should not multiply the velocity vector by delta" (`docs.godotengine.org/en/stable/tutorials/physics/physics_introduction.html`). `velocity` is a speed in units per second; hand it over un-scaled.
-- `move_and_collide()` takes a motion vector, not a velocity — pass `velocity * delta`.
-- Acceleration, gravity applied to `velocity`, lerp-toward-target rates, and timers still need `delta` even on a `CharacterBody2D`/`CharacterBody3D`; the exemption covers only the final `move_and_slide()` call.
-- Never encode the tick rate as a literal (`velocity / 60.0`). Raising the physics tick in Project Settings must not change gameplay speed.
+- Multiply each rate by `delta`, in both callbacks: movement, acceleration, gravity, smoothing, timers.
+- The one exception is `move_and_slide()`. It ["automatically includes the timestep"](https://docs.godotengine.org/en/stable/tutorials/physics/physics_introduction.html). Give it `velocity` in units per second. Gravity and acceleration still change `velocity` with `delta`.
+- `move_and_collide()` takes a distance. Pass `velocity * delta`.
+- Never write the tick rate into code, as in `velocity / 60.0` or a timer that counts frames. A different tick rate must not change the speed of the game.
 
-### Body Type Selection
+### Physics Engine
 
-Choose by who controls the motion. 2D names shown; the 3D classes split identically (`docs.godotengine.org/en/stable/tutorials/physics/physics_introduction.html`).
+Set `physics/3d/physics_engine` to `Jolt Physics` in a 3D project. It is the default of the Project Manager since Godot 4.6. Without the key, a project gets `DEFAULT`, which is ["currently equivalent"](https://docs.godotengine.org/en/stable/classes/class_projectsettings.html) to the older GodotPhysics3D. A later change alters contacts, joints and soft bodies, so it needs an ADR. The setting does not affect 2D.
 
-| Body | Motion controlled by | Use for | Never |
+A change of the tick rate also needs an ADR. It multiplies the physics work of the whole project.
+
+### Choose The Body
+
+Choose by [who controls the motion](https://docs.godotengine.org/en/stable/tutorials/physics/physics_introduction.html).
+
+| Body | Controlled by | Use for | Never |
 |---|---|---|---|
-| `StaticBody2D` | nobody — "not moved by the physics engine" | walls, floors, level geometry, obstacles | moving it per-frame from script |
-| `AnimatableBody2D` | your code or an `AnimationPlayer`; "when moved manually, it affects other bodies in its path" | moving platforms, doors, elevators | combining `sync_to_physics` with `move_and_collide()` — the class docs forbid it (`docs.godotengine.org/en/stable/classes/class_animatablebody2d.html`) |
-| `CharacterBody2D` | your code; bodies "detect collisions with other bodies, but are not affected by physics properties like gravity or friction" | players, NPCs, anything needing precise game-feel movement | expecting free gravity or bounce — you write it |
-| `RigidBody2D` | the physics engine; you apply forces and "the physics engine calculates the resulting movement" | crates, debris, projectiles with real physics | setting `position` or `linear_velocity` directly per-frame — the docs warn this "can result in unexpected behavior"; use forces or `_integrate_forces()` |
-| `Area2D` | n/a — "detection and influence" only | hitboxes, pickups, triggers, gravity/audio zones | collision response; it detects, it does not block |
+| `StaticBody2D` | nobody | walls, floors | move it from a script |
+| `AnimatableBody2D` | code or an animation. It pushes other bodies | platforms, doors, elevators | combine `sync_to_physics` with [`move_and_collide()`](https://docs.godotengine.org/en/stable/classes/class_animatablebody2d.html) |
+| `CharacterBody2D` | your code | players, characters | expect gravity or friction. You write them |
+| `RigidBody2D` | the physics engine. You apply forces | crates, debris, physical projectiles | set `position` or `linear_velocity` each frame. Use forces or `_integrate_forces()` |
+| `Area2D` | nobody. It detects and does not block | hit boxes, pickups, triggers, gravity and audio zones | expect a collision response |
 
-- Do not use `RigidBody2D` for a player character to "get physics for free" and then fight the simulation with position writes; that is the `CharacterBody2D` contract.
-- Area overlap reactions arrive as signals (`body_entered`/`area_entered`); wire them per [../foundations/signals-and-decoupling.md](../foundations/signals-and-decoupling.md), not by polling overlap lists in `_process`.
+Do not use a `RigidBody2D` for the player to save work. You then fight the simulation with position writes. React to an area through `body_entered` and `area_entered`, not by reading its overlap list in `_process()`.
 
-### Collision Layers And Masks
+### Collision Layers
 
-- The split, per the official docs: `collision_layer` describes "the layers that the object appears in"; `collision_mask` describes "what layers the body will scan for collisions" (`docs.godotengine.org/en/stable/tutorials/physics/physics_introduction.html`).
-- Name every layer you use under Project Settings > Layer Names — the docs recommend this because "keeping track of what you're using each layer for can be difficult." A bare bit index in a scene or script is a review-blocking offense; the name is the contract.
-- Record the project's layer table (number, name, what sits on it, what masks it) in the settings conventions doc seeded from [../templates/project-settings-conventions.md](../templates/project-settings-conventions.md), and keep it in sync when a layer is added — this recorded table is a convention this handbook adopts, not an engine requirement.
-- Make detection one-directional and minimal: the detector masks the detected. A coin masks the player layer; the player does not mask coins. Masking everything against everything makes every collision pair intentional-looking and none of them auditable.
-- Set layers and masks in the scene (inspector), not in `_ready()` code, unless the value genuinely changes at runtime (e.g. a phasing enemy). Scene-declared physics config is diffable and visible; script-assigned bits are neither.
-
-## Common Mistakes And Forbidden Patterns
-
-- Moving a collision body from `_process` — "`_process()` is not synchronized with physics."
-- Multiplying the `move_and_slide()` velocity by `delta`, applying the timestep twice and making speed tick-rate-dependent.
-- Omitting `delta` on movement, acceleration, or timers, so gameplay speed tracks framerate.
-- Hardcoding the physics tick (`/ 60.0`, frame-count timers) instead of using `delta`.
-- Writing `position` or `linear_velocity` on a `RigidBody2D` every frame instead of applying forces or overriding `_integrate_forces()`.
-- Choosing `RigidBody2D` for a player character, then suppressing the simulation it exists to provide.
-- Unnamed collision layers, or magic bit indexes in scripts.
-- All-ones collision masks — every body scanning every layer.
-- Assigning layers/masks in `_ready()` when the scene inspector could declare them.
-- Duplicating movement state updates across `_process` and `_physics_process`.
+- `collision_layer` says where the object is. `collision_mask` says what it looks for.
+- Name each used layer in Project Settings > Layer Names. A bare bit number in a scene or script does not pass review.
+- Record number, name, members and mask of each layer in `docs/project-settings.md`, and update it with each new layer.
+- Detect in one direction. The coin looks for the player, and the player does not look for coins. If everything looks for everything, nobody can tell which pairs are intended.
+- Set layers and masks in the scene, where the diff shows them. Use code only when the value changes during play.
 
 ## Verification And Proof
 
-- Grep for physics APIs in the wrong callback and review every hit:
-
 ```bash
-grep -rn --include="*.gd" -A 20 "func _process(" . | grep -nE "move_and_slide|move_and_collide|apply_force|apply_impulse"
+grep -rn --exclude-dir=addons --include='*.gd' -A 20 'func _process(' . | grep -E 'move_and_slide|move_and_collide|apply_force|apply_impulse'
 ```
 
-- Prove framerate independence by running the game at a forced frame rate and confirming identical traversal times: `godot --fixed-fps 30` and `--fixed-fps 120` ("Force a fixed number of frames per second," `docs.godotengine.org/en/stable/tutorials/editor/command_line_tutorial.html`). Distance covered per wall-clock second must not change.
-- Movement and collision behavior that can be expressed as pure functions (speed curves, damage from overlap sets) is unit-tested per [../quality/testing.md](../quality/testing.md); scene-level movement gets headless scene-runner tests where the framework supports them.
-- On any layer/mask change: open Project Settings > Layer Names and confirm every used bit is named, and confirm the recorded layer table matches the scenes touched.
-- Route the change through [../AGENTS.md](../AGENTS.md) (## Change Routing) so the sync surface (scenes, layer table, tests) moves together.
-
-If you cannot state which callback owns a moving value and why its rate is framerate-independent, the movement code is not done.
+- Review each hit.
+- Run the game with `godot --max-fps 30` and `--max-fps 120`. The distance per second must be equal. Do not use `--fixed-fps`. It ["disables real-time synchronization"](https://docs.godotengine.org/en/stable/tutorials/editor/command_line_tutorial.html), so distance per real second has no meaning.
+- Each used layer has a name in Project Settings > Layer Names, and the table in `docs/project-settings.md` equals the scenes.
+- Pure rules, such as a speed curve, have a unit test. Movement in a scene has an [integration test](../quality/testing.md).

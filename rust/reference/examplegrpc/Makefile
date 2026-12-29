@@ -1,0 +1,63 @@
+# Single verification entrypoint. Humans and CI run the same targets.
+#
+# Lint policy:       rust/quality/linting.md
+# CI and releases:   rust/operations/ci-and-release.md
+#
+# `make verify` needs network access for crates and the advisory database.
+
+SHELL := bash
+.SHELLFLAGS := -eu -o pipefail -c
+.DEFAULT_GOAL := help
+
+# Pinned tools live in the repository, so two checkouts never fight over one
+# global version. Point TOOLS_DIR at a shared folder to reuse a build.
+TOOLS_DIR ?= $(CURDIR)/.tools
+CARGO_DENY_VERSION := 0.22.3
+CARGO_DENY := $(TOOLS_DIR)/cargo-deny-$(CARGO_DENY_VERSION)/bin/cargo-deny
+
+# Cargo turns every rustc, clippy, and cargo lint warning into an error.
+export CARGO_BUILD_WARNINGS := deny
+export RUSTDOCFLAGS := -D warnings
+
+.PHONY: help lock-check fmt fmt-check lint test doc deny build verify run cover
+
+help: ## Show this help.
+	@grep -hE '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) \
+		| awk 'BEGIN {FS = ":.*?## "} {printf "  \033[36m%-13s\033[0m %s\n", $$1, $$2}'
+
+lock-check: ## Fail if Cargo.lock does not match the manifests.
+	cargo metadata --locked --format-version 1 >/dev/null
+
+fmt: ## Format all source in place.
+	cargo fmt --all
+
+fmt-check: ## Fail if any file is not formatted.
+	cargo fmt --all --check
+
+lint: ## Run clippy and Cargo's manifest lints on every target.
+	cargo clippy --locked --workspace --all-targets --all-features
+
+test: ## Run unit, integration, and documentation tests.
+	cargo test --locked --workspace --all-features
+
+doc: ## Build the documentation and fail on broken links.
+	cargo doc --locked --workspace --all-features --no-deps
+
+deny: $(CARGO_DENY) ## Check advisories, licenses, bans, and sources.
+	$(CARGO_DENY) --locked --all-features check
+
+build: ## Compile the binaries.
+	cargo build --locked --workspace --all-features
+
+verify: lock-check fmt-check lint test doc deny build ## Full ordered gate. Run before every push.
+	@echo "verify: OK"
+
+run: ## Serve locally in plaintext with no authentication.
+	TLS_MODE=plaintext APP_ENV=development AUTH_ENABLED=false GRPC_REFLECTION=true LOG_FORMAT=text SHUTDOWN_DRAIN_DELAY=1ms cargo run --locked
+
+cover: ## Print coverage. Needs cargo-llvm-cov.
+	cargo llvm-cov --locked --workspace --all-features
+
+$(CARGO_DENY):
+	CARGO_BUILD_WARNINGS=warn cargo install --locked cargo-deny --version $(CARGO_DENY_VERSION) \
+		--root $(TOOLS_DIR)/cargo-deny-$(CARGO_DENY_VERSION)

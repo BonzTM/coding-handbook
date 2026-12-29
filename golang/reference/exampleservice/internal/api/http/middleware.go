@@ -2,182 +2,225 @@ package http
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
+	"errors"
 	"log/slog"
 	"net/http"
+	"regexp"
+	"runtime/debug"
+	"slices"
+	"strings"
 	"time"
+	"uuid"
 
-	"go.opentelemetry.io/otel/trace"
+	"github.com/example/exampleservice/internal/core"
+	"github.com/example/exampleservice/internal/telemetry"
 )
 
-// ctxKey is an unexported context key type so values cannot collide with keys
-// from other packages (revive: context-keys-type).
-type ctxKey int
+type middleware func(http.Handler) http.Handler
 
-const requestIDKey ctxKey = iota
-
-// requestIDFrom returns the request ID stored in ctx, or "" if absent.
-func requestIDFrom(ctx context.Context) string {
-	id, ok := ctx.Value(requestIDKey).(string)
-	if !ok {
-		return ""
+// chain wraps h. The first middleware is the outermost.
+func chain(h http.Handler, layers ...middleware) http.Handler {
+	for _, layer := range slices.Backward(layers) {
+		h = layer(h)
 	}
-	return id
+	return h
 }
 
-// routePattern returns the matched ServeMux route pattern for low-cardinality
-// logging and metrics labels (never the raw path). Go 1.22+ exposes it on the
-// request once routing has matched.
-func routePattern(r *http.Request) string {
-	if r.Pattern != "" {
-		return r.Pattern
-	}
-	return "unmatched"
+var validRequestID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// requestID accepts a safe inbound ID or creates one, and returns it.
+func requestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.Header.Get("X-Request-Id")
+		if !validRequestID.MatchString(id) {
+			id = uuid.NewV7().String()
+		}
+		w.Header().Set("X-Request-Id", id)
+		next.ServeHTTP(w, r.WithContext(telemetry.WithRequestID(r.Context(), id)))
+	})
 }
 
-// statusRecorder captures the response status for access logging without
-// buffering the body.
-type statusRecorder struct {
+// securityHeaders covers every response, because net/http keeps headers that
+// are set before a handler fails.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// source puts the client address in the context for the audit trail.
+func (s *Server) source(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		address := telemetry.ClientAddress(r.RemoteAddr, r.Header.Values("X-Forwarded-For"), s.cfg.TrustedProxies)
+		next.ServeHTTP(w, r.WithContext(telemetry.WithSource(r.Context(), address)))
+	})
+}
+
+// recorder remembers the status. Unwrap keeps http.ResponseController working.
+type recorder struct {
 	http.ResponseWriter
 	status int
 }
 
-func (s *statusRecorder) WriteHeader(code int) {
-	s.status = code
-	s.ResponseWriter.WriteHeader(code)
-}
-
-// recoverMiddleware is the outermost layer: it converts a panic in any inner
-// handler or middleware into a 500 so a single bad request cannot crash the
-// process. It logs the panic once with the request context.
-func recoverMiddleware(logger *slog.Logger) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			defer func() {
-				if rec := recover(); rec != nil {
-					logger.ErrorContext(r.Context(), "panic recovered",
-						"method", r.Method,
-						"route", routePattern(r),
-						"panic", rec,
-					)
-					// Opaque 5xx envelope: a machine-readable code and a generic
-					// message, with the request_id so the client can quote it. The
-					// panic detail stays in the log above, never in the body.
-					writeJSON(w, r, logger, http.StatusInternalServerError, ErrorResponse{
-						Code:      codeInternal,
-						Message:   http.StatusText(http.StatusInternalServerError),
-						RequestID: requestIDFrom(r.Context()),
-					})
-				}
-			}()
-			next.ServeHTTP(w, r)
-		})
+func (r *recorder) WriteHeader(status int) {
+	if r.status == 0 {
+		r.status = status
 	}
+	r.ResponseWriter.WriteHeader(status)
 }
 
-// requestIDMiddleware attaches a request ID (from the inbound header or freshly
-// generated) to the context and echoes it in the response, so logs and clients
-// can correlate a request.
-func requestIDMiddleware(next http.Handler) http.Handler {
+func (r *recorder) Write(b []byte) (int, error) {
+	if r.status == 0 {
+		r.status = http.StatusOK
+	}
+	return r.ResponseWriter.Write(b) //nolint:wrapcheck // a writer wrapper returns the error of its delegate
+}
+
+func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
+type routeKey struct{}
+
+// captureRoute stores the matched route template for the access log. Outer
+// layers cannot read r.Pattern, because inner layers copy the request.
+func captureRoute(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id := r.Header.Get("X-Request-ID")
-		if id == "" {
-			id = newRequestID()
+		defer func() {
+			if route, ok := r.Context().Value(routeKey{}).(*string); ok {
+				_, *route, _ = strings.Cut(r.Pattern, " ")
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+// accessLog writes one record for each request, whatever layer answered it.
+func (s *Server) accessLog(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		var route string
+		rec := &recorder{ResponseWriter: w}
+		next.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), routeKey{}, &route)))
+		s.logger.LogAttrs(r.Context(), slog.LevelInfo, "request completed",
+			slog.String("http_method", r.Method),
+			slog.String("http_route", route),
+			slog.Int("http_status", rec.status),
+			slog.Float64("duration_ms", float64(time.Since(start).Microseconds())/1000),
+		)
+	})
+}
+
+// recovery turns a panic into a 500 problem. If the response already started,
+// it aborts the connection, so the client sees a broken response and not a
+// complete one.
+func (s *Server) recovery(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := &recorder{ResponseWriter: w}
+		defer func() {
+			cause := recover()
+			if cause == nil {
+				return
+			}
+			if err, ok := cause.(error); ok && errors.Is(err, http.ErrAbortHandler) {
+				panic(cause)
+			}
+			s.logger.LogAttrs(r.Context(), slog.LevelError, "handler panicked",
+				slog.String("error_type", "panic"),
+				slog.String("error_message", telemetry.PanicText(cause)),
+				slog.String("error_stack", string(debug.Stack())),
+			)
+			if rec.status != 0 {
+				panic(http.ErrAbortHandler)
+			}
+			s.fail(rec, r, errors.New("handler panicked"))
+		}()
+		next.ServeHTTP(rec, r)
+	})
+}
+
+// concurrency refuses a request when too many are in progress. A queue would
+// make every request late.
+func (s *Server) concurrency(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case s.slots <- struct{}{}:
+			defer func() { <-s.slots }()
+			next.ServeHTTP(w, r)
+		default:
+			s.fail(w, r, errOverloaded)
 		}
-		w.Header().Set("X-Request-ID", id)
-		ctx := context.WithValue(r.Context(), requestIDKey, id)
+	})
+}
+
+// limits applies the body limit and the deadline of the request. The body limit
+// counts what a layer reads, so a request without a valid token costs nothing.
+func (s *Server) limits(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, s.cfg.MaxBodyBytes)
+		ctx, cancel := context.WithTimeout(r.Context(), s.cfg.RequestTimeout)
+		defer cancel()
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
-// loggingMiddleware emits one access log line per request with method, route
-// pattern, status, and duration, plus the request ID and (when present) the
-// W3C trace and span IDs pulled from the request's span context. It records
-// metrics with low-cardinality labels (route pattern + status class) and, when
-// the metrics impl supports it, a latency histogram.
-func loggingMiddleware(logger *slog.Logger, metrics requestMetrics) func(http.Handler) http.Handler {
+// authenticate puts the caller in the context or answers 401.
+func (s *Server) authenticate(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		caller, err := s.caller(r)
+		if errors.Is(err, core.ErrUnavailable) {
+			s.fail(w, r, err)
+			return
+		}
+		if err != nil {
+			s.logger.LogAttrs(r.Context(), slog.LevelInfo, "authentication failed", telemetry.ErrorAttrs(err)...)
+			s.audit.Emit(r.Context(), telemetry.AuditEvent{Action: "authenticate", Result: telemetry.AuditFailure})
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			s.fail(w, r, core.ErrUnauthenticated)
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(core.WithPrincipal(r.Context(), caller)))
+	})
+}
+
+func (s *Server) caller(r *http.Request) (core.Principal, error) {
+	if s.verifier == nil {
+		return developmentCaller, nil
+	}
+	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !strings.EqualFold(scheme, "Bearer") || token == "" {
+		return core.Principal{}, errors.New("no bearer token")
+	}
+	return s.verifier.Verify(r.Context(), token)
+}
+
+// developmentCaller exists only while authentication is off. Config allows that
+// only in development and test.
+var developmentCaller = core.Principal{
+	Subject:  "local-development",
+	TenantID: "local-development",
+	Roles:    []core.Role{core.RoleReader, core.RoleWriter},
+}
+
+// authorize checks the role before the handler runs. The use case checks it
+// again. The early check protects the stored response of an idempotent write.
+func (s *Server) authorize(role core.Role) middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			start := time.Now()
-			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-
-			next.ServeHTTP(rec, r)
-
-			route := routePattern(r)
-			class := statusClass(rec.status)
-			elapsed := time.Since(start)
-
-			// The route pattern is only known after the inner mux matched, so the
-			// span (started by otelhttp before routing) is renamed here to the
-			// low-cardinality "METHOD /pattern" rather than the raw path.
-			span := trace.SpanFromContext(r.Context())
-			if span.IsRecording() {
-				span.SetName(r.Method + " " + route)
+			if _, err := core.Authorize(r.Context(), role); err != nil {
+				caller, _ := core.PrincipalFrom(r.Context())
+				s.audit.Emit(r.Context(), telemetry.AuditEvent{
+					Actor:    caller.Subject,
+					Tenant:   caller.TenantID,
+					Action:   "authorize",
+					Resource: r.Pattern,
+					Result:   telemetry.AuditDenied,
+				})
+				s.fail(w, r, err)
+				return
 			}
-
-			attrs := []any{
-				"method", r.Method,
-				"route", route,
-				"status", rec.status,
-				"duration_ms", elapsed.Milliseconds(),
-				"request_id", requestIDFrom(r.Context()),
-			}
-			// Correlate the access log with the distributed trace: pull the span
-			// context off the request and, if it is valid, attach the IDs so logs
-			// and traces join on trace_id.
-			if sc := span.SpanContext(); sc.IsValid() {
-				attrs = append(attrs, "trace_id", sc.TraceID().String(), "span_id", sc.SpanID().String())
-			}
-			logger.InfoContext(r.Context(), "request", attrs...)
-
-			metrics.IncRequest(route, class)
-			// The Prometheus adapter also records a latency histogram; the no-op
-			// and expvar seams do not implement this, so it is an optional method.
-			if obs, ok := metrics.(latencyObserver); ok {
-				obs.ObserveRequest(route, class, elapsed.Seconds())
-			}
+			next.ServeHTTP(w, r)
 		})
 	}
-}
-
-// requestMetrics is the subset of telemetry.Metrics the logging middleware
-// needs. Defined at the consumer to keep the dependency narrow.
-type requestMetrics interface {
-	IncRequest(routePattern, statusClass string)
-}
-
-// latencyObserver is the optional latency-histogram seam. The Prometheus-backed
-// Metrics implements it; the no-op and expvar seams do not, so the middleware
-// type-asserts before calling.
-type latencyObserver interface {
-	ObserveRequest(routePattern, statusClass string, seconds float64)
-}
-
-// statusClass collapses a status code into a low-cardinality class label
-// ("2xx", "4xx", ...) so metric cardinality stays bounded.
-func statusClass(status int) string {
-	switch {
-	case status < 200:
-		return "1xx"
-	case status < 300:
-		return "2xx"
-	case status < 400:
-		return "3xx"
-	case status < 500:
-		return "4xx"
-	default:
-		return "5xx"
-	}
-}
-
-func newRequestID() string {
-	var b [16]byte
-	// crypto/rand.Read never returns an error on supported platforms; on the
-	// off chance it does, fall back to a fixed marker rather than panicking in
-	// a hot path.
-	if _, err := rand.Read(b[:]); err != nil {
-		return "req-unknown"
-	}
-	return hex.EncodeToString(b[:])
 }

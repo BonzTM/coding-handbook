@@ -1,80 +1,69 @@
 # Templates
 
-Committed, copy-paste-ready starting artifacts for a new C#/.NET repository, so every handbook-following repo converges on the same scaffolding instead of re-deriving it per project.
+Files that a new project gets. [new-project.ps1](new-project.ps1) installs them, and it also copies the code of a [reference](../reference/).
 
-This tree is the artifact home that the prose docs keep implying. When [foundations/project-setup.md](../foundations/project-setup.md) says "thin `Program.cs`" or [checklists/new-project.md](../checklists/new-project.md) says "baseline CI runs `pwsh ./verify.ps1`", the concrete file lives here. Copy a template into the destination its filename encodes, fill in the placeholders, and the result is governed by the linked handbook doc.
+## Create A Project
 
-Exact version pins (SDK line, package versions, action majors, base images) live ONLY in these templates and the `reference/` modules — prose docs never pin. The three compiling, `verify.ps1`-green reference modules ([exampleservice](../reference/exampleservice/), [examplegrpc](../reference/examplegrpc/), [exampleworker](../reference/exampleworker/)) carry these same files as proven copies; when bootstrapping a new repo, copy from the reference module matching your shape and fall back to this tree for the pieces it lacks.
+```powershell
+pwsh <handbook>/csharp/templates/new-project.ps1 -Shape http -Name Shop -Repository acme/shop -Destination ~/git/shop
+```
 
-## How To Use
+| Shape | Starts from |
+|---|---|
+| `http` | [exampleservice](../reference/exampleservice/README.md): HTTP API with PostgreSQL |
+| `grpc` | [examplegrpc](../reference/examplegrpc/README.md): gRPC service |
+| `worker` | [exampleworker](../reference/exampleworker/README.md): events, inbox and outbox with PostgreSQL and NATS |
+| `library` | one type, one test and the package settings |
 
-1. Create the repo skeleton per [checklists/new-project.md](../checklists/new-project.md).
-2. Copy each template to the destination path in the table below, dropping the `project-` filename prefix and decoding `-` segments into directories where noted.
-3. Replace every `<placeholder>` token — and the `Orders`/`orders` example names in the Dockerfile, compose file, and k8s manifests with your app name. Markdown templates are fill-in skeletons; `global.json`, `Directory.Build.props`, `Directory.Packages.props`, `nuget.config`, `.editorconfig`, `.gitattributes`, `verify.ps1`, and the `Makefile` shim work as-is once copied.
-4. Run `pwsh ./verify.ps1` before the first commit.
+The command renames the projects, restores, formats and runs the gate. It ends with a list of placeholders that need a decision. The sample resource keeps its name. Replace it with yours in the first change.
 
-## Filename Convention
+For a command-line tool, start with `library` and follow [add-cli-command.md](../recipes/add-cli-command.md).
 
-A template's filename encodes its destination in a fresh repo. Slashes in a destination become `-` in the template filename so the whole tree stays flat and greppable:
+Then follow [checklists/new-project.md](../checklists/new-project.md).
 
-- `program-main.cs.txt` -> `src/<App>.Api/Program.cs` (C# source templates carry a trailing `.txt` so this docs repo holds no compilable `.cs` files; drop the `.txt` when you copy)
-- `gitignore` -> `.gitignore` (shipped without the leading dot so this docs repo does not behave like an app repo; add the dot when you copy)
-- `project-readme.md` -> `README.md`
-- `project-agents.md` -> `AGENTS.md`
-- `codeowners.md` -> `.github/CODEOWNERS`
-- `github-workflows-ci.yml` -> `.github/workflows/ci.yml`
-- `k8s-deployment.yaml` -> `k8s/deployment.yaml`
-- `docker-compose.yml` keeps its literal name at the repo root.
-- dotfiles and root configs (`global.json`, `Directory.Build.props`, `Directory.Packages.props`, `nuget.config`, `verify.ps1`, `Makefile`, `Dockerfile`, `.editorconfig`, `.gitattributes`, `.dockerignore`) keep their literal name.
+## Placeholders
 
-Where the destination contains a name you choose (`<App>`), pick it when you copy; the template does not guess for you.
+| Placeholder | Value |
+|---|---|
+| `<App>` | solution and namespace prefix, for example `Shop` |
+| `<app>` | the same in lowercase, for images and Kubernetes names |
+| `<org>`, `<repo>` | GitHub owner and repository |
+| `<HANDBOOK_URL>` | [the handbook at a fixed revision](../../platform/README.md#point-a-project-at-this-handbook) |
+
+A `region` comment marks lines that only some shapes need. The command keeps the right ones.
 
 ## Template Index
 
+The command reads the first two columns.
+
 | Template | Destination in a new repo | Governing handbook doc |
 |---|---|---|
-| [global.json](global.json) | `global.json` | [foundations/project-setup.md](../foundations/project-setup.md) |
-| [ApiBoundary.targets](ApiBoundary.targets) | `ApiBoundary.targets` for API hosts | [Dependency direction](../foundations/solution-and-project-design.md#dependency-direction) |
-| [Directory.Build.props](Directory.Build.props) | `Directory.Build.props` | [foundations/project-setup.md](../foundations/project-setup.md) |
-| [Directory.Packages.props](Directory.Packages.props) | `Directory.Packages.props` | [foundations/project-setup.md](../foundations/project-setup.md) |
-| [nuget.config](nuget.config) | `nuget.config` | [foundations/project-setup.md](../foundations/project-setup.md) |
-| [.editorconfig](.editorconfig) | `.editorconfig` | [quality/linting.md](../quality/linting.md) |
-| [.gitattributes](.gitattributes) | `.gitattributes` | [foundations/cross-platform.md](../foundations/cross-platform.md) |
-| [gitignore](gitignore) | `.gitignore` | [foundations/git-workflow.md](../foundations/git-workflow.md) |
-| [verify.ps1](verify.ps1) | `verify.ps1` | [operations/ci-and-release.md](../operations/ci-and-release.md) |
-| [Makefile](Makefile) | `Makefile` (one-line shim delegating to `pwsh ./verify.ps1`) | [operations/ci-and-release.md](../operations/ci-and-release.md) |
-| [program-main.cs.txt](program-main.cs.txt) | `src/<App>.Api/Program.cs` | [foundations/project-setup.md](../foundations/project-setup.md) |
-| [github-workflows-ci.yml](github-workflows-ci.yml) | `.github/workflows/ci.yml` | [operations/ci-and-release.md](../operations/ci-and-release.md) |
-| [github-workflows-release.yml](github-workflows-release.yml) | `.github/workflows/release.yml` | [operations/ci-and-release.md](../operations/ci-and-release.md) |
-| [Dockerfile](Dockerfile) | `Dockerfile` | [operations/deployment.md](../operations/deployment.md) |
-| [.dockerignore](.dockerignore) | `.dockerignore` | [operations/deployment.md](../operations/deployment.md) |
-| [docker-compose.yml](docker-compose.yml) | `docker-compose.yml` | [operations/deployment.md](../operations/deployment.md) |
-| [k8s-deployment.yaml](k8s-deployment.yaml) | `k8s/deployment.yaml` | [operations/deployment.md](../operations/deployment.md) |
-| [dependabot.yml](dependabot.yml) | `.github/dependabot.yml` | [operations/ci-and-release.md](../operations/ci-and-release.md) |
-| [project-readme.md](project-readme.md) | `README.md` | [README.md](../README.md) |
+| [global.json](global.json) | `global.json` | [project-setup.md](../foundations/project-setup.md) |
+| [ApiBoundary.targets](ApiBoundary.targets) | `ApiBoundary.targets` | [Dependency direction](../foundations/solution-and-project-design.md#dependency-direction) |
+| [Directory.Build.props](Directory.Build.props) | `Directory.Build.props` | [project-setup.md](../foundations/project-setup.md) |
+| [Directory.Packages.props](Directory.Packages.props) | `Directory.Packages.props` | [project-setup.md](../foundations/project-setup.md) |
+| [nuget.config](nuget.config) | `nuget.config` | [project-setup.md](../foundations/project-setup.md) |
+| [.editorconfig](.editorconfig) | `.editorconfig` | [linting.md](../quality/linting.md) |
+| [.gitattributes](.gitattributes) | `.gitattributes` | [cross-platform.md](../foundations/cross-platform.md) |
+| [gitignore](gitignore) | `.gitignore` | [git-workflow.md](../../platform/process/git-workflow.md) |
+| [verify.ps1](verify.ps1) | `verify.ps1` | [ci-and-release.md](../operations/ci-and-release.md) |
+| [Makefile](Makefile) | `Makefile` | [ci-and-release.md](../operations/ci-and-release.md) |
+| [github-workflows-ci.yml](github-workflows-ci.yml) | `.github/workflows/ci.yml` | [ci-and-release.md](../operations/ci-and-release.md) |
+| [github-workflows-release.yml](github-workflows-release.yml) | `.github/workflows/release.yml` | [ci-and-release.md](../operations/ci-and-release.md) |
+| [dependabot.yml](dependabot.yml) | `.github/dependabot.yml` | [ci-and-release.md](../operations/ci-and-release.md) |
+| [Dockerfile](Dockerfile) | `Dockerfile` | [deployment.md](../operations/deployment.md) |
+| [.dockerignore](.dockerignore) | `.dockerignore` | [deployment.md](../operations/deployment.md) |
+| [docker-compose.yml](docker-compose.yml) | `docker-compose.yml` | [deployment.md](../operations/deployment.md) |
+| [k8s-deployment.yaml](k8s-deployment.yaml) | `k8s/deployment.yaml` | [deployment.md](../operations/deployment.md) |
+| [k8s-migrate-job.yaml](k8s-migrate-job.yaml) | `k8s/migrate-job.yaml` | [deployment.md](../operations/deployment.md) |
+| [project-readme.md](project-readme.md) | `README.md` | [configuration.md](../foundations/configuration.md) |
 | [project-agents.md](project-agents.md) | `AGENTS.md` | [AGENTS.md](../AGENTS.md) |
-| [project-contributing.md](project-contributing.md) | `CONTRIBUTING.md` | [foundations/git-workflow.md](../foundations/git-workflow.md) |
-| [codeowners.md](codeowners.md) | `.github/CODEOWNERS` | [AGENTS.md](../AGENTS.md) (## Change Routing) |
-| [adr-template.md](adr-template.md) | `decisions/NNNN-<slug>.md` | [decisions/architecture-decision-records.md](../decisions/architecture-decision-records.md) |
-| [changelog.md](changelog.md) | `CHANGELOG.md` | [operations/ci-and-release.md](../operations/ci-and-release.md) |
-| [runbook.md](runbook.md) | `docs/runbook.md` | [operations/operability.md](../operations/operability.md) |
-| [security-policy.md](security-policy.md) | `.github/SECURITY.md` | [operations/security.md](../operations/security.md) |
-| [pull_request_template.md](pull_request_template.md) | `.github/pull_request_template.md` | [checklists/pr-review.md](../checklists/pr-review.md) |
+| [project-contributing.md](project-contributing.md) | `CONTRIBUTING.md` | [git-workflow.md](../../platform/process/git-workflow.md) |
+| [codeowners.md](codeowners.md) | `.github/CODEOWNERS` | [AGENTS.md](../AGENTS.md) |
+| [adr-template.md](adr-template.md) | `decisions/NNNN-<slug>.md` | [architecture-decision-records.md](../../platform/process/decision-records.md) |
+| [changelog.md](changelog.md) | `CHANGELOG.md` | [ci-and-release.md](../operations/ci-and-release.md) |
+| [runbook.md](runbook.md) | `docs/runbook.md` | [operability.md](../../platform/process/operability.md) |
+| [security-policy.md](security-policy.md) | `.github/SECURITY.md` | [security.md](../operations/security.md) |
+| [pull_request_template.md](pull_request_template.md) | `.github/pull_request_template.md` | [pr-review.md](../checklists/pr-review.md) |
 
-What each foundational file does, in one line:
-
-- `global.json` pins the SDK line (`rollForward: latestFeature`) so every machine and CI leg builds with the same toolchain.
-- `Directory.Build.props` sets the solution-wide build contract once: nullable, implicit usings, `TreatWarningsAsErrors`, `AnalysisLevel=latest-all`, lock files.
-- `Directory.Packages.props` is the single place package VERSIONS live (Central Package Management); projects reference packages by name only.
-- `nuget.config` pins the package feeds and keeps restore deterministic.
-- `.editorconfig` is the single style/severity source, enforced by `dotnet format` and the build.
-- `.gitattributes` normalizes line endings (`eol=lf` for source) so the three-OS matrix agrees on file content.
-- `verify.ps1` is the ONE canonical gate — restore (locked), format-check, build (warnings-as-errors), test, audit — for humans and CI alike; the `Makefile` exists only so `make verify` habits still land on it.
-- `program-main.cs.txt` is the thin composition root: config, DI, telemetry, endpoints, graceful shutdown — no business logic.
-
-`pwsh ./verify.ps1` is the single verification entrypoint for both humans and CI: docs and workflows invoke the script (and its `-Integration` switch) rather than restating raw command lists.
-
-## Where To Go Next
-
-- Bootstrapping a repo: [checklists/new-project.md](../checklists/new-project.md)
-- The layout these templates land in: [foundations/project-setup.md](../foundations/project-setup.md)
+A C# template ends in `.txt`, and `gitignore` has no dot, so that this repository does not use them itself.

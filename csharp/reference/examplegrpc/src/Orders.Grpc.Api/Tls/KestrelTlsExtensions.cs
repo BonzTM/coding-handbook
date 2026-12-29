@@ -20,6 +20,11 @@ internal static class KestrelTlsExtensions
         ArgumentNullException.ThrowIfNull(server);
         ArgumentNullException.ThrowIfNull(tls);
 
+        kestrel.Limits.KeepAliveTimeout = server.KeepAliveTimeout;
+
+        // Kestrel counts for each listener, so gRPC clients cannot lock out the probes.
+        kestrel.Limits.MaxConcurrentConnections = server.MaxConnections;
+
         // gRPC listener: HTTP/2 only. Plaintext h2c and HTTP/1.1 cannot share
         // a listener (no ALPN without TLS), hence the separate probes port.
         kestrel.ListenAnyIP(server.GrpcPort, listen =>

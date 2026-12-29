@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { AsyncStatus } from "../../../components/async-status.js";
 import { useDeleteWidget, useWidgets } from "../hooks/widget-queries.js";
 

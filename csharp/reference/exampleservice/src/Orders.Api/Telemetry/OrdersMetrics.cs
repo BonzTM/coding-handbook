@@ -25,9 +25,9 @@ internal sealed class OrdersMetrics
         var meter = meterFactory.Create(MeterName);
 #pragma warning restore CA2000
         _ordersCreated = meter.CreateCounter<long>(
-            "orders.created", unit: "{order}", description: "Orders successfully created.");
+            "orders.order.created", unit: "{order}", description: "Orders successfully created.");
         _idempotentReplays = meter.CreateCounter<long>(
-            "orders.idempotent_replays", unit: "{request}",
+            "orders.idempotency.replayed", unit: "{request}",
             description: "POST /orders requests answered from a stored idempotent response.");
     }
 

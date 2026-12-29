@@ -1,49 +1,45 @@
 # Security Review Checklist
 
-Review checklist for any security-sensitive change: a new boundary, auth or crypto code, secret handling, an outbound client, or a dependency or build change. Distills [../operations/security.md](../operations/security.md) into actionable gates.
+For a change of a boundary, authentication, permissions, secrets, an outbound client or the build. [security.md](../operations/security.md) has the rules.
 
-## Input And Boundaries
+## Input
 
-- [ ] Every new or changed boundary (HTTP, gRPC, CLI, file, external callback) validates shape, size, and authorization before any core logic runs.
-- [ ] Authorization is checked at the boundary — `RequireAuthorization` on the route group or an endpoint filter — not buried in shared helpers where it can be silently skipped.
-- [ ] Request and payload size limits are bounded (Kestrel `MaxRequestBodySize`, explicit limits on file and stream reads); unbounded reads, deserialization, or allocations from untrusted input are rejected.
-- [ ] File and path operations constrain an allowed root and reject traversal; `Path.GetFullPath` alone is not treated as sufficient — the resolved path is verified to stay under the root with an ordinal comparison.
-- [ ] Outbound clients constrain allowed destinations and set explicit timeouts to limit SSRF-style abuse (see [../recipes/add-external-client.md](../recipes/add-external-client.md) and [../operations/resilience.md](../operations/resilience.md)).
+- [ ] Form, size and permission are checked before Core works with the data. Every read of input has a limit.
+- [ ] A path from input stays inside its root. A test proves it.
+- [ ] No outbound address comes from input, or an allowlist limits it. Every outbound call has a timeout.
+- [ ] SQL, commands and HTML never contain joined input.
+- [ ] An error names no internal type and repeats no text of an exception.
 
-## Secrets
+## Identity And Permission
 
-- [ ] No secret value appears in source, tests, examples, logs, exception output, debug endpoints, build args, or image layers.
-- [ ] Required secret material is bound through the options load path and fails fast at startup (`ValidateOnStart`) if missing or empty, naming the configuration key without logging its value.
-- [ ] A rotation path exists: the process picks up new material via configuration reload or rolling restart without a code redeploy, and the mechanism is documented in the runbook (per [../operations/security.md](../operations/security.md) ### Secrets).
-- [ ] No secret is committed anywhere: `appsettings.json` stays secret-free, local dev uses `dotnet user-secrets`, runtime uses env vars or mounted files.
+- [ ] The fallback policy covers the endpoint. `AllowAnonymous` is only on probes and on public endpoints of the specification.
+- [ ] The use case checks the role and takes the tenant from `CallerPrincipal`. Tests prove 403, and 404 for another tenant.
+- [ ] Each rejected token of the [security contract](../../platform/security.md#verification-and-proof) has a test.
+- [ ] Production does not start without authentication, without `SSL Mode=VerifyFull`, or with a proxy list that trusts everyone.
+- [ ] A failed authentication, a denial and a change each write one audit record, also at the log level `Error`.
 
-## Crypto And Auth
+## Secrets And Data
 
-- [ ] Crypto uses `System.Security.Cryptography`, ASP.NET Core Data Protection, or the JwtBearer handler; no homegrown crypto, token signing, or session code.
-- [ ] Authorization logic stays at the boundary and is not mixed into unrelated helper classes.
-- [ ] Comparison of secrets, tokens, or MACs uses `CryptographicOperations.FixedTimeEquals` where timing matters.
-- [ ] Any `unsafe` block (or `AllowUnsafeBlocks` in a project file) has a documented, measured justification and review.
+- [ ] No secret in source, tests, logs, errors, build arguments or image layers.
+- [ ] A missing secret stops the start. The message names the key, not the value.
+- [ ] The runbook says who owns each secret and how a new value reaches the process. Somebody tried it once.
+- [ ] A database or parser error with a marked value leaves no trace of it in logs and spans.
+- [ ] Only `System.Security.Cryptography`, Data Protection and the JwtBearer handler. Secrets are compared with `CryptographicOperations.FixedTimeEquals`.
+- [ ] An `unsafe` block has a measured reason.
 
-## Supply Chain
+## Supply Chain And Build
 
-- [ ] `dotnet list package --vulnerable --include-transitive` is clean, and NuGetAudit (`NuGetAuditMode=all`) passes on restore, or each finding has a documented, justified exception.
-- [ ] Every newly introduced non-trivial dependency was reviewed for maintenance health and security posture (see [../recipes/bump-dependency.md](../recipes/bump-dependency.md)), pinned centrally in `Directory.Packages.props`, and reflected in committed lock files.
-- [ ] No floating versions (`*` or open ranges) and no package source added outside the committed `nuget.config`; restore runs `--locked-mode` in CI.
-- [ ] A PRIVATE vulnerability report path exists (GitHub security advisory or `security@<org>` alias) — externally-facing services and published libraries ship a `SECURITY.md` from the [security-policy template](../templates/security-policy.md); internal-only services name an owner and private triage path in the runbook (per [../operations/security.md](../operations/security.md) ### Vulnerability Disclosure). No report path is itself a finding.
-
-## Build Hardening
-
-- [ ] Release builds are deterministic (`ContinuousIntegrationBuild=true` in CI); no local filesystem paths are embedded in the artifact.
-- [ ] The container runs non-root on the chiseled ASP.NET runtime image; no SDK, shell, or package manager in the final stage.
-- [ ] No secret material or embedded paths are present in the final artifact or image layers.
+- [ ] The audit is clean, or each exception has a reason, an owner and a date.
+- [ ] You checked the maintenance, the license and the history of a new package. It comes from the source in `nuget.config`.
+- [ ] Every action of a workflow has a full commit SHA, and each job has the least permission.
+- [ ] The image is chiseled and does not run as root. No package or image contains a local path.
+- [ ] A private way to report a vulnerability exists.
 
 ## Verification
 
 ```powershell
 dotnet list package --vulnerable --include-transitive
-pwsh ./verify.ps1
+pwsh ./verify.ps1 -Integration
 ```
 
-- Targeted negative tests pass for the affected boundary: rejected authorization, rejected malformed or oversized input, rejected path traversal, and rejected disallowed outbound destination.
-- Image and log scan shows no secret values in any layer, build arg, or emitted log line.
-- Startup fails fast and names the missing configuration key when required material is absent or empty.
+- [ ] A scan of the image and of the logs finds no secret.

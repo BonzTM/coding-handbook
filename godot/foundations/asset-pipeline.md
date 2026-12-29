@@ -1,82 +1,57 @@
 # Asset Pipeline
 
-How imported assets are governed: import settings treated as reviewed code, texture compression chosen by render target, the WAV/Ogg audio split, glTF plus inherited scenes for 3D, project-wide import defaults set on day one, and a cold import cache rebuilt in CI — never committed.
+An import setting changes the shipped asset. Commit it and review it like code.
 
 ## Default Approach
 
-Every asset dropped into the project gets a `.import` sidecar file next to it; the editor compiles the source into the gitignored `.godot/imported/` cache (`docs.godotengine.org/en/stable/tutorials/assets_pipeline/import_process.html`). The source asset and its `.import` file are committed and reviewed together; the compiled cache never is (see [project-setup.md](project-setup.md) and the [gitignore template](../templates/gitignore.txt)). An import-parameter change is a behavior change to the shipped asset — review it like code, because on export it is the asset.
+### Import Settings
 
-### Import Settings Ownership
+- Commit each `.import` file with its asset. The [import documentation](https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/import_process.html) says that it contains "important metadata". Without it, teammates and CI import the asset differently. The compiled cache in `.godot/imported/` stays out of Git.
+- Change a setting in the Import dock and select **Reimport** before you select another file. Otherwise the change is lost. With several files selected, only the checked parameters apply.
+- Do not edit a `.import` file by hand without a reimport. The file then claims settings that the cached asset does not have.
+- Set the project defaults before assets accumulate: **Import Defaults** in Project Settings for each type, **Preset...** in the Import dock for named sets. `project.godot` stores these defaults, so review them like any setting. A pixel-art project sets lossless compression and no filtering on the first day. A later change rewrites every `.import` file. Commit it alone, apart from feature work.
+- Godot imports every `.csv` file as a translation, and the export then lacks the original. Other data becomes a [generated `.tres` file](resources-and-data.md#numbers-from-the-balance-workbook).
+- A directory without game content, such as source art, gets a [`.gdignore`](project-setup.md#layout).
 
-- **`.import` files are committed, always.** The official import-process doc is explicit: commit them, "as these files contain important metadata" — while `.godot/` stays ignored (`docs.godotengine.org/en/stable/tutorials/assets_pipeline/import_process.html`).
-- **The asset's feature owner owns its import settings.** Assets live beside the scenes that use them per [project-setup.md](project-setup.md); whoever changes an import parameter commits the modified `.import` in the same change, or teammates and CI import the asset differently than the author saw it.
-- **Change settings through the Import dock, then Reimport** — selecting another file first discards the pending changes (`docs.godotengine.org/en/stable/tutorials/assets_pipeline/import_process.html`). Batch changes by multi-selecting files; the checkboxes apply only the checked parameters across the selection.
-- Directories that must never generate `.import` metadata (tooling, source art workfiles) get a `.gdignore`, per [project-setup.md](project-setup.md).
+### Texture Compression
 
-### Texture Compression By Target
-
-Pick the compress mode by where the texture renders, not by habit (`docs.godotengine.org/en/stable/tutorials/assets_pipeline/importing_images.html`):
+Choose the mode by [where the texture renders](https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/importing_images.html).
 
 | Mode | Use for | Cost |
 |---|---|---|
-| Lossless | 2D default; mandatory for pixel art | High VRAM at large sizes (a 4096×4096 texture: ~85 MiB vs ~21 MiB VRAM-compressed) |
-| Lossy | Large 2D assets where disk size matters | Compression artifacts; VRAM as high as Lossless |
-| VRAM Compressed | 3D default — the docs call it "a must-have for 3D games with high-resolution textures" | "Should be avoided for 2D as it exhibits noticeable artifacts"; even in 3D, pixel-art textures disable it |
-| VRAM Uncompressed | Raw floating-point formats only | Maximum memory |
-| Basis Universal | Smaller files at VRAM-Compressed memory cost | Lower quality, slower import, no float formats |
+| Lossless | 2D. Required for pixel art | much video memory: about 85 MiB for 4096×4096, against 21 MiB for VRAM Compressed |
+| Lossy | large 2D images, when disk size matters | artifacts, and as much video memory as Lossless |
+| VRAM Compressed | 3D, except pixel art | "noticeable artifacts" in 2D |
+| VRAM Uncompressed | raw floating-point data only | the most memory |
+| Basis Universal | smaller files with the memory cost of VRAM Compressed | lower quality, slow import, no float formats |
 
-Mipmaps: on for 3D (prevents distance graininess), off in 2D unless visibly beneficial (same source). Mobile targets need different compressed formats than desktop (ETC1/ETC2 vs S3TC), which is why mobile export presets are separate CI matrix entries with their own import output — owned by [../operations/ci-and-release.md](../operations/ci-and-release.md).
+Turn mipmaps on in 3D, where they prevent grain at a distance. Leave them off in 2D unless they visibly help. Mobile needs ETC2 or ASTC and desktop S3TC, so a [mobile preset](../operations/ci-and-release.md#per-platform-concerns) has its own import output.
 
-### Audio Import
+### Audio Format
 
-The official recommendation is the rule: "Consider using WAV for short and repetitive sound effects, and Ogg Vorbis for music, speech, and long sound effects. MP3 is useful for mobile and web projects where CPU resources are limited" (`docs.godotengine.org/en/stable/tutorials/assets_pipeline/importing_audio_samples.html`).
+The [import guide](https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/importing_audio_samples.html) recommends:
 
-- **WAV for SFX**: cheap to decode — "hundreds of simultaneous voices in this format are fine" — at the price of disk size; IMA ADPCM or Quite OK Audio compression recovers most of that.
-- **Ogg Vorbis for music and long clips**: smallest files, highest decode cost; one or two streaming music voices, not dozens of gunshots.
-- **Loop points**: WAV supports forward, ping-pong, and backward looping with explicit loop points; Ogg Vorbis and MP3 only loop forward from the start. A seamlessly looping ambience with a lead-in must be WAV or restructured.
-- Bus routing, mixing, and player lifetime are owned by [../systems/audio.md](../systems/audio.md); this doc owns only the format decision at import.
+| Format | Use for | Reason |
+|---|---|---|
+| WAV | short, repeated effects | cheap to decode: "hundreds of simultaneous voices in this format are fine". Large files. Keep the default Quite OK Audio compression. IMA ADPCM is worse in size and quality |
+| Ogg Vorbis | music, speech, long effects | small files, expensive to decode. Play one or two at a time |
+| MP3 | mobile and web, when the CPU is limited | cheaper to decode than Ogg Vorbis |
 
-### Mesh And Scene Import
+WAV loops forward, backward or ping-pong between two points. Ogg Vorbis and MP3 loop forward only, from **Loop Offset** to the end or to the last beat. A lead-in works in all three formats. [audio.md](../systems/audio.md) owns playback.
 
-- **glTF 2.0 (`.glb`) is the interchange default** — the format the official docs recommend, with the most complete import pipeline (`docs.godotengine.org/en/stable/tutorials/assets_pipeline/importing_3d_scenes/available_formats.html`). FBX imports via ufbx; OBJ and Collada are supported but limited (no skeletons/PBR for OBJ). Committing `.blend` files directly means "*all* team members" — and every CI runner — need Blender installed (same source); that is a team-tooling decision recorded in an ADR ([../decisions/architecture-decision-records.md](../decisions/architecture-decision-records.md)), not a default.
-- **Never edit an imported scene in place — edits are lost on reimport.** Customize through a **New Inherited Scene**, where "nodes from the base scene can't be removed, but additional nodes can be added anywhere", so the artist can re-export the source and the game-side additions survive (`docs.godotengine.org/en/stable/tutorials/assets_pipeline/importing_3d_scenes/import_configuration.html`).
-- Per-mesh and per-material overrides go through the Advanced Import Settings dialog; extract materials and textures to external files so each gets its own `.import` settings and reviewable diff (same source).
-- Attach gameplay scripts, collision, and signals to the inherited scene, keeping the imported artifact a pure art asset the DCC tool can regenerate.
+### Models
 
-### Import Presets And Project-Wide Defaults
-
-Per-type baselines are set once, before assets accumulate: the **Preset...** menu in the Import dock saves and applies named option sets, and the **Import Defaults** tab in Project Settings changes the project-wide baseline per resource type (`docs.godotengine.org/en/stable/tutorials/assets_pipeline/import_process.html`). A pixel-art project sets its texture defaults (Lossless, filtering off) on day one in [../checklists/new-project.md](../checklists/new-project.md) territory; retrofitting a default later means a mass-reimport diff across every `.import` file. Importer defaults are stored in `project.godot`, so they are reviewed like any settings change per [../templates/project-settings-conventions.md](../templates/project-settings-conventions.md). Land a default change plus its mechanical `.import` fallout as one dedicated commit, separate from feature work.
-
-### Reimport In CI
-
-Because `.godot/` is never committed, a fresh clone or CI runner has a cold import cache; the import stage (`godot --headless --import`) rebuilds it before tests and exports run. The stage ordering, the exact command, and the "missing resource means cold cache" failure mode are owned by [../operations/ci-and-release.md](../operations/ci-and-release.md) — do not restate the pipeline here. The local corollary: a clean clone must import headless with no errors, or the repo is broken for everyone who is not the author's machine.
-
-## Common Mistakes And Forbidden Patterns
-
-- `.import` files missing from a commit that adds or retunes an asset — the author's import settings silently diverge from everyone else's.
-- VRAM Compressed on 2D or pixel-art textures (visible artifacts), or Lossless on high-resolution 3D textures (VRAM blowout) — inverting the table above.
-- Music or long ambience shipped as WAV (disk bloat for nothing), or dozens of simultaneous SFX as Ogg Vorbis (decode cost the profiler will find later).
-- Editing an imported 3D scene directly instead of through an inherited scene, then losing the work on the next artist export.
-- Committing `.blend` sources as the shipped format without the ADR making Blender a team-and-CI-wide dependency.
-- Retrofitting import defaults months in and burying the mass `.import` diff inside a feature PR.
-- Hand-editing a `.import` file without reimporting, leaving the sidecar claiming settings the cached artifact does not have.
-- Adding binary assets before Git LFS covers their types — owned by [project-setup.md](project-setup.md), broken most often by asset-pipeline work.
+- Exchange models as [glTF 2.0](https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/importing_3d_scenes/available_formats.html), `.glb`. It has the most complete import. FBX works through ufbx. OBJ has no skeletons and no PBR materials. Collada is limited.
+- A committed `.blend` file needs Blender on each developer machine and each CI runner. That is a decision for an ADR.
+- Never edit an imported scene. The next import removes the edit. Create a **New Inherited Scene**, and add scripts, collision and signals there. In it, "nodes from the base scene can't be removed, but additional nodes [can be added anywhere](https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/importing_3d_scenes/import_configuration.html)". The artist can then export the model again.
+- Change single meshes and materials in **Advanced Import Settings**. Extract materials and textures to files, so that each has its own settings and diff.
 
 ## Verification And Proof
 
 ```bash
-git check-ignore .godot                                  # cache ignored
-git ls-files --others --exclude-standard '*.import'      # expect empty: no untracked sidecars
-git status --porcelain '*.import'                        # expect empty after a reimport: no drift
-godot --headless --import                                # clean clone imports without errors
+./verify.sh import                    # no ERROR line, no untracked .import or .uid file
+git status --porcelain '*.import'     # prints nothing after the import
 ```
 
-The pipeline is healthy when a fresh clone imports headless with zero errors, every imported asset has a committed `.import` sidecar and no sidecar is dirty after reimport, texture and audio choices match the tables above (spot-check `compress/mode` in `.import` diffs at review), and every customized 3D asset is an inherited scene rather than an edited import.
-
-## Where To Go Next
-
-- [../operations/ci-and-release.md](../operations/ci-and-release.md) — the headless import and export stages this doc's CI behavior lives in.
-- [project-setup.md](project-setup.md) — VCS hygiene, Git LFS, `.gdignore`, and where assets live.
-- [../systems/audio.md](../systems/audio.md) — what happens to a sound after import: buses, players, mixing.
-- [../operations/performance-and-profiling.md](../operations/performance-and-profiling.md) — evidence before changing compression or pooling decode-heavy audio.
-- [../templates/project-settings-conventions.md](../templates/project-settings-conventions.md) — the committed home of importer defaults.
+- In review, compare `compress/mode` in each changed `.import` file with the table.
+- Each customized model is an inherited scene.

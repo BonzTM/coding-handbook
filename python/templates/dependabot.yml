@@ -1,28 +1,41 @@
-# Dependency update automation. Destination: .github/dependabot.yml.
+# Destination: .github/dependabot.yml. Update pull requests run the same gate as any other.
 version: 2
 updates:
-  - package-ecosystem: "uv"
-    directory: "/"
+  - package-ecosystem: uv
+    directory: /
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
+      interval: weekly
     commit-message:
-      prefix: "chore(deps)"
-      include: "scope"
+      prefix: chore
+      include: scope
     groups:
       python-minor-patch:
-        applies-to: version-updates
-        update-types: ["minor", "patch"]
+        update-types: [minor, patch]
 
-  - package-ecosystem: "github-actions"
-    directory: "/"
+  - package-ecosystem: github-actions
+    directory: /
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5
+      interval: weekly
     commit-message:
-      prefix: "chore(ci)"
-      include: "scope"
+      prefix: chore
+      include: scope
     groups:
-      actions-minor-patch:
-        applies-to: version-updates
-        update-types: ["minor", "patch"]
+      actions:
+        update-types: [minor, patch]
+
+  # Base images carry most operating-system fixes.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope

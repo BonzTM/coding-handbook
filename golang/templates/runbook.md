@@ -1,148 +1,90 @@
-<!--
-Destination: docs/runbook.md
+<!-- Installed as docs/runbook.md. Fill each <placeholder>, and delete what does not apply.
+A person who has never seen the service must be able to act on an alert with this file alone.
+Change it in the pull request that changes the deployment, an alert or a dependency. -->
 
-Operational runbook for <SERVICE_NAME>. Contract:
-- Every service ships this file and keeps it current; a stale runbook is a release defect.
-- A new on-call engineer must be able to resolve any alert below using ONLY this file,
-  without paging the owner. If they cannot, the runbook has a gap — fix it.
-- Update this file in the SAME change that alters deploy, rollback, alerts, SLOs, or behavior.
-- See golang/operations/operability.md for the SLO/alerting contract this template implements.
-- Replace every <PLACEHOLDER>. Delete sections that genuinely do not apply, and say why.
--->
+# Runbook: <app>
 
-# Runbook: <SERVICE_NAME>
+- **Purpose:** <what it does and for whom>
+- **Owner and escalation:** <who to call, in order>
+- **Environments:** <name, address>
+- **Dashboards, logs, traces:** <links>
 
-One-line purpose: <WHAT THIS SERVICE DOES AND FOR WHOM>.
+## Objectives
 
-## Overview And Owners
+| Indicator | Target | Window |
+|---|---|---|
+| requests without a 5xx | <99.9%> | 30 days |
+| requests under <250 ms> | <99%> | 30 days |
+| age of the oldest unsent event | <60 s> | 30 days |
 
-- **Shape:** <service | worker/consumer | CLI | library>
-- **Repo:** <REPO_URL>
-- **Owner (primary):** <PERSON OR ROTATION>
-- **On-call rotation:** <ROTATION NAME + LINK>
-- **Escalation:** <WHO TO PAGE WHEN STUCK, IN ORDER> — see [On-Call And Escalation](#on-call-and-escalation)
-- **Environments:** <prod / staging / ...> at <URLS OR REGIONS>
-- **Entrypoints:** `cmd/<APP>` — <WHAT IT LISTENS ON / CONSUMES>
+When the error budget is spent: <what stops until it recovers>.
 
-## SLOs And Dashboards
+Acknowledge a page in <15 minutes>. Observe for <one hour> after a fix. Write the review in <five working days>.
 
-SLOs follow `target over rolling window`; the gap is the error budget. Owner decides budget-exhaustion policy. See operability for the contract.
+## Alerts
 
-| SLI | SLO (target / window) | Error budget | Owner |
-|---|---|---|---|
-| Availability (non-5xx ÷ valid requests) | <99.9% / 30d> | <~43 min/30d> | <OWNER> |
-| Latency (served under <300ms> ÷ valid requests) | <99% / 30d> | <...> | <OWNER> |
-| <Worker freshness / lag, if applicable> | <99% within deadline / 7d> | <...> | <OWNER> |
+### Requests Fail (page)
 
-- **Error-budget policy:** when the budget is exhausted, <FREEZE RISKY CHANGE / WHAT THE OWNER DOES>.
-- **Dashboards (as code in repo):** <PATH TO DASHBOARD DEFINITIONS> rendered at <DASHBOARD URLS>.
-- **Metrics / logs / traces:** <LINKS TO QUERIES OR SAVED VIEWS>.
+- **Fires when:** the error budget burns 14 times too fast for one hour.
+- **Meaning:** <what users see>
+- **Check:** 1. the time of the last deployment, 2. the `error_type` of the failed requests, 3. `/readyz` and each dependency.
+- **Act:** [roll back](#roll-back) if it began with a deployment. For a dependency, see [the table](#dependencies). For `overloaded`, [scale](#scale).
+- **Escalate:** <after 30 minutes, to whom>
 
-## On-Call And Escalation
+### Requests Are Slow (ticket)
 
-1. **First responder:** <ON-CALL ROTATION / HOW TO REACH>.
-2. **Escalate to:** <SECONDARY / DOMAIN EXPERT> after <TIME OR CONDITION>.
-3. **Last resort:** <MANAGER / INCIDENT COMMANDER>.
-4. **Declare an incident when:** <THRESHOLD, e.g. fast-burn page + customer impact>. Process: <LINK>.
+- **Fires when:** the latency budget burns faster than planned for three days.
+- **Check:** 1. the wait time of the database pool, 2. the slowest spans, 3. the duration of each dependency.
+- **Act:** <fix the query, or scale within the limits>
 
-## Common Alerts: Diagnosis And Remediation
+### Messages Wait (page)
 
-Each alert is a SYMPTOM tied to an SLO burn rate, not a cause. Diagnose from signals, then remediate.
+- **Fires when:** the oldest message or the outbox is older than <60 s>, or the consumer is paused.
+- **Check:** 1. `catalog.consumer.paused`: the database does not answer. 2. The outcome of the processed messages. 3. A long attempt on one subject.
+- **Act:** restore the database. The worker continues by itself, and no message is lost. For load, [scale](#scale).
 
-### Alert: <ALERT NAME — e.g. Availability fast burn>
+### Dead Letters (ticket)
 
-- **Fires when:** <BURN-RATE CONDITION AGAINST WHICH SLO>.
-- **User impact:** <WHAT USERS SEE>.
-- **Diagnose:**
-  1. Check <DASHBOARD/QUERY> for error-class breakdown.
-  2. Check recent deploys: <HOW TO SEE LAST DEPLOY/RELEASE TAG>.
-  3. Check dependency health: <DOWNSTREAM CHECKS> — see [Dependencies And Failure Modes](#dependencies-and-failure-modes).
-- **Remediate:**
-  - If caused by the latest release: [Rollback](#rollback).
-  - If a downstream dependency is down: <FALLBACK / DEGRADE STEP>.
-  - If load-driven: [Scale](#scale).
-- **Escalate if:** <CONDITION UNRESOLVED AFTER X>.
+- **Act:** [send dead letters again](#send-dead-letters-again) after you fixed the cause.
 
-### Alert: <ALERT NAME — e.g. Latency slow burn (ticket)>
-
-- **Fires when:** <CONDITION>.
-- **Diagnose:** <STEPS>.
-- **Remediate:** <STEPS>.
-
-### Alert: <WORKER: Backlog/lag>
-
-- **Fires when:** <BACKLOG AGE EXCEEDS THRESHOLD>.
-- **Diagnose:** <QUEUE DEPTH, CONSUMER HEALTH, DLQ COUNT>.
-- **Remediate:** <SCALE CONSUMERS / DRAIN DLQ / FIX POISON MESSAGE>.
-
-<!-- Add one block per alert. Every page in the alerting backend MUST have a block here. -->
-
-## Key Operations
+## Operations
 
 ### Deploy
 
-```bash
-<DEPLOY COMMAND OR PIPELINE TRIGGER>
-```
+1. Run the migration job of the new digest and wait for it.
+2. Apply the deployment with the same digest: <one instance for 30 minutes, then half, then all>. Observe for <24 hours>.
+3. Confirm that `/readyz` returns 200 on each instance and that the error rate is stable. [Roll back](#roll-back) when the burn rate is above <14.4 for 5 minutes> or data is wrong.
 
-- Release tagging: `v<MAJOR>.<MINOR>.<PATCH>` (v prefix required). Triggered by <WHO/WHAT>.
-- Pre-deploy gate: `make verify` must pass. Post-deploy: <SMOKE CHECK / READINESS CONFIRMATION>.
+### Roll Back
 
-### Rollback
-
-```bash
-<ROLLBACK COMMAND — redeploy previous tag, revert, or feature-flag off>
-```
-
-- Previous good version: <HOW TO IDENTIFY>. Expected recovery time: <RTO>.
-- Data/migration caveats: <FORWARD-ONLY MIGRATIONS? HOW TO HANDLE>.
+1. Apply the deployment with the previous digest: <where to find it>.
+2. Do not run a down migration. The previous version works with the new schema.
 
 ### Scale
 
-```bash
-<SCALE COMMAND — replicas / pool size / consumer count>
-```
+<Command and limits. The sum of all connection pools must stay below the server limit.>
 
-- Safe bounds: <MIN..MAX>. Connection-pool limits: <SEE database.md GUIDANCE; POOL SIZE = ?>.
+### Send Dead Letters Again
 
-### Drain
+1. Read the class and the reason of the messages in `dead_letters`.
+2. Fix the cause.
+3. Run `/app -redrive 100` in the image of the current release.
+4. If the exit code is not 0, read the log of the command:
+   - `the broker refuses a dead letter; it stays`: the others are sent. The record names the message with `event_id` and `dead_letter`, its position in the table. Correct the cause in `error_message`, for example the size limit of the broker, and run the command again.
+   - No such record: the broker or the database does not answer. Restore it and run the command again. No message is lost.
 
-```bash
-<DRAIN / GRACEFUL-SHUTDOWN STEP>
-```
+## Dependencies
 
-- The service drains in-flight work on SIGTERM; see graceful-shutdown contract. Drain timeout: <SECONDS>.
-- For workers: <STOP CONSUMING, FINISH IN-FLIGHT, ACK/NACK BEHAVIOR>.
+| Dependency | When it fails | Action |
+|---|---|---|
+| PostgreSQL | `/readyz` returns 503 and requests fail | <action> |
+| identity provider | known tokens still work; a new instance is not ready until it has the keys | <action> |
+| telemetry collector | nothing for users; signals are missing | <action> |
+| <other> | <symptom> | <action> |
 
-## Dependencies And Failure Modes
+## Recovery
 
-| Dependency | Purpose | If it fails | Mitigation |
-|---|---|---|---|
-| <DATABASE> | <PRIMARY STORE> | <SYMPTOM> | <RETRY/TIMEOUT/READ-REPLICA — see resilience> |
-| <DOWNSTREAM API> | <WHAT IT PROVIDES> | <SYMPTOM> | <CIRCUIT BREAKER / FALLBACK / DEGRADE> |
-| <QUEUE/BROKER> | <ASYNC WORK> | <SYMPTOM> | <DLQ / REPLAY> |
-
-- Readiness (`/readyz`) reflects critical-dependency health and goes red when <X> is unavailable.
-
-## Configuration And Secrets
-
-- **Config source:** `internal/config`, loaded from env + flags, validated fail-fast at startup. Required keys: <LIST OR LINK `.env.example`>.
-- **Where config lives:** <DEPLOY CONFIG LOCATION>.
-- **Where secrets live:** <SECRET STORE + PATHS + SCOPE>. Access granted by <WHO>.
-- **Rotation:** <PROCEDURE PER SECRET, WHO OWNS IT>. See operations/security.md.
-
-## Recovery Procedures
-
-- **Service won't start:** <DIAGNOSE: config validation failure, missing secret, port conflict; FIX>.
-- **Data corruption / bad write:** <RESTORE-FROM-BACKUP STEPS, BACKUP LOCATION, RPO>.
-- **Stuck/poison work item:** <IDENTIFY, REMOVE/REPLAY, SKIP>.
-- **Full outage:** <COLD-START / DISASTER-RECOVERY STEPS, DEPENDENCIES TO BRING UP FIRST>.
-- **Backups:** location <...>, retention <...>, last verified restore <DATE>.
-
-## Related
-
-- Operational contract this runbook implements: golang/operations/operability.md
-- Signals behind the SLIs: golang/operations/observability.md
-- Failure handling: golang/operations/resilience.md
-- Deploy/rollback packaging: golang/operations/deployment.md
-- Taking over operations: golang/onboarding-and-handoff.md
+- **Secrets:** <where they are, who can read them, how to rotate each one>
+- **Backup:** <location, retention>. Last tested restore: <date and duration>.
+- **Restore:** <steps>
+- **Full loss:** <the order in which to start things>

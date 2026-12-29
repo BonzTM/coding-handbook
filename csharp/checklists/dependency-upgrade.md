@@ -1,44 +1,32 @@
 # Dependency Upgrade Checklist
 
-The periodic maintenance pass that drains the update queue and keeps the toolchain current. This is the recurring sweep; for a single bump use [recipes/bump-dependency.md](../recipes/bump-dependency.md), and for the automation that feeds the queue see [operations/ci-and-release.md](../operations/ci-and-release.md).
+The regular pass over all updates. [bump-dependency.md](../recipes/bump-dependency.md) has the steps for one package.
 
-## Cadence & Scope
+## Each Month
 
-- [ ] Review the Dependabot queue on a fixed schedule (the committed [dependabot.yml](../templates/dependabot.yml) opens grouped PRs weekly); do not let it bank up until an incident forces it.
-- [ ] Batch the mechanical patch/minor updates into the grouped PR and merge them together once green.
-- [ ] Split every major version bump into its own PR — it earns a changelog read and a rationale, not a grouped checkmark.
-- [ ] Split the `global.json` SDK bump into its own reviewed PR; it never rides along inside a grouped dependency PR.
+- [ ] Go through the open pull requests of [Dependabot](../templates/dependabot.yml). Do not let them wait for an incident.
+- [ ] Merge the grouped minor and patch updates after you read the lock files.
+- [ ] Give each major version its own pull request, with its changelog and a reason.
+- [ ] Update `global.json` in its own pull request. New analyzer findings appear there.
+- [ ] Update the image digests and the actions.
+- [ ] Look for packages without a release for a long time, or with a new license.
 
-## Per Update
+## Each Year
 
-- [ ] Read the upstream changelog/release notes for any major before touching code; note breaking changes, behavior changes, and any new minimum target framework.
-- [ ] Bump the version in `Directory.Packages.props` (the single pin point under Central Package Management), then regenerate lock files with `dotnet restore --force-evaluate` so `packages.lock.json` settles the transitive graph.
-- [ ] Inspect the diff with `git diff Directory.Packages.props '**/packages.lock.json'`; understand every transitive line that moved and reject a surprise target-framework or SDK requirement that snuck in.
-- [ ] Update callers and tests for any changed API; cover the changed surface with real tests at any DB/external boundary the dependency touches.
+- [ ] Move to the new .NET within one quarter of its release ([0001](../decisions/0001-current-stable-dotnet.md)). Read the breaking changes that the record links.
+- [ ] Update PostgreSQL and the broker while their versions still have support. Test a restore on the new version.
 
-## Toolchain
+## For Every Update
 
-- [ ] Raise the `global.json` SDK pin to a current supported line on the same cadence (`rollForward: latestFeature` absorbs feature bands, but the pinned baseline still needs a periodic reviewed bump); don't let it rot while only app packages move.
-- [ ] Keep the `TargetFramework` on the current LTS; moving to a new major is a planned migration with its own ADR per [../decisions/architecture-decision-records.md](../decisions/architecture-decision-records.md), never a rider on a dependency PR.
-- [ ] Re-run `pwsh ./verify.ps1` after an SDK or analyzer bump; new analyzer warnings surface here as build errors (`AnalysisLevel=latest-all` + warnings-as-errors), not in production.
-
-## Safety
-
-- [ ] Every PR passes the full `pwsh ./verify.ps1` gate — restore (locked), format-check, build (warnings-as-errors), test, audit — before merge; bot PRs included, no fast lane.
-- [ ] No floating version (`*` or open range), local package source, or `nuget.config` edit is introduced to paper over a break (forbidden for production builds).
-- [ ] No auto-merge of a PR that bumped the `global.json` SDK pin or `TargetFramework` unreviewed; security-relevant bumps are confirmed against [operations/security.md](../operations/security.md).
+- [ ] The complete gate passes, also for a robot.
+- [ ] No floating version, no local package source and no `VersionOverride`.
+- [ ] No automatic merge for the SDK, the target framework or a major version.
 
 ## Verification
 
 ```powershell
-# the bot queue is drained on cadence (no stale open dependency PRs)
 gh pr list --label dependencies --state open
-
-# the gate is green (restore (locked), format-check, build (warnings-as-errors), test, audit)
-pwsh ./verify.ps1
-dotnet restore --locked-mode
+dotnet list package --outdated
 dotnet list package --vulnerable --include-transitive
-
-# the toolchain is not stale: the SDK pin is a current supported release line
-Get-Content global.json
+pwsh ./verify.ps1 -Integration
 ```

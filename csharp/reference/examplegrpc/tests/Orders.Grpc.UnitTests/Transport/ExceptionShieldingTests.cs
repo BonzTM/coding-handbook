@@ -1,7 +1,12 @@
+using System.Diagnostics.Metrics;
+
 using Grpc.Core;
 
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.Metrics.Testing;
 using Microsoft.Extensions.Logging;
 
+using Orders.Grpc.Api.Telemetry;
 using Orders.Grpc.Api.V1;
 using Orders.Grpc.UnitTests.Fakes;
 
@@ -24,6 +29,8 @@ public sealed class ExceptionShieldingTests
         using var factory = new OrdersGrpcFactory(
             new ThrowingOrderStore(() => new InvalidOperationException("secret internals")));
         using var channel = factory.CreateGrpcChannel();
+        using var durations = new MetricCollector<double>(
+            factory.Services.GetRequiredService<IMeterFactory>(), OrdersGrpcMetrics.MeterName, "rpc.server.call.duration");
         var client = new OrdersService.OrdersServiceClient(channel);
 
         var exception = await Assert.ThrowsAsync<RpcException>(async () =>
@@ -31,15 +38,16 @@ public sealed class ExceptionShieldingTests
                 new GetOrderRequest { Id = Guid.CreateVersion7().ToString("D") },
                 cancellationToken: TestContext.Current.CancellationToken));
 
+        // The HTTP status is 200, so only this metric shows the failure.
+        await durations.WaitForMeasurementsAsync(1, TestContext.Current.CancellationToken);
+        Assert.Equal("INTERNAL", durations.LastMeasurement?.Tags["rpc.status_code"]);
+        Assert.Equal("orders.v1.OrdersService/GetOrder", durations.LastMeasurement?.Tags["rpc.method"]);
         Assert.Equal(StatusCode.Internal, exception.StatusCode);
         Assert.Equal("internal error", exception.Status.Detail);
         Assert.DoesNotContain("secret", exception.ToString(), StringComparison.OrdinalIgnoreCase);
 
-        // Logged once, server-side, with the method that failed.
-        var unexpected = Assert.Single(factory.Logs.Snapshot(), record =>
-            record.Level == LogLevel.Error
-            && record.Message.Contains("unexpected exception", StringComparison.Ordinal));
-        Assert.Contains("/orders.v1.OrdersService/GetOrder", unexpected.Message, StringComparison.Ordinal);
+        var logged = Assert.Single(factory.Logs.Snapshot(), record => record.Level == LogLevel.Error);
+        Assert.IsType<InvalidOperationException>(logged.Exception);
     }
 
     [Fact]
@@ -47,7 +55,7 @@ public sealed class ExceptionShieldingTests
     {
         // The store throws OperationCanceledException while the CLIENT's call
         // token is not cancelled - exactly what the RpcDeadlineGuard ceiling
-        // produces when a client sent no deadline.
+        // produces.
         using var factory = new OrdersGrpcFactory(
             new ThrowingOrderStore(() => new OperationCanceledException()));
         using var channel = factory.CreateGrpcChannel();

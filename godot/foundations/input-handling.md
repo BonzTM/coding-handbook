@@ -1,48 +1,46 @@
 # Input Handling
 
-Input boundary defaults for the current Godot 4.x stable line: InputMap actions as the only input vocabulary gameplay code sees, a fixed consumption order so UI and gameplay never fight over events, and rebinding support designed in from day one.
+Game code sees named actions, never keys, buttons or axes. Then one script works with every device, and a player can change the bindings.
 
 ## Default Approach
 
-- Gameplay code reads named InputMap actions, never raw keycodes, buttons, or axes.
-- UI gets first refusal on every event; gameplay listens in `_unhandled_input()` so a focused Control consuming a click or keypress silently wins.
-- Poll `Input` for continuous state each tick; use event callbacks for discrete, edge-triggered gameplay events.
-- Treat the action list in `project.godot` as a contract surface: adding, renaming, or removing an action follows [../recipes/add-an-input-action.md](../recipes/add-an-input-action.md).
+### Actions
 
-### InputMap Actions Only
+- Define each input as an action in the [InputMap](https://docs.godotengine.org/en/stable/tutorials/inputs/inputevent.html). Scripts use only its name.
+- Name it as a snake_case verb phrase: `jump`, `move_left`, `open_inventory`.
+- Give each action a keyboard or mouse binding and a gamepad binding when you create it. If the design excludes a device, say so in the pull request.
+- `keycode`, `physical_keycode` and `button_index` appear only in the rebinding screen and in debug tools.
+- The `ui_*` actions belong to the interface. Do not use them in gameplay. Otherwise a rebound jump key breaks the menus.
+- The actions in `project.godot` are a contract. To add, rename or remove one, follow [add-an-input-action.md](../recipes/add-an-input-action.md).
 
-Define every player-facing input as a named action under Project Settings > Input Map, and reference only the action name in scripts. The official docs call this out directly: "it is cleaner and more flexible to use the provided InputMap feature, which allows you to define input actions and assign them different keys" — actions let "the same code to work on different devices with different inputs (e.g., keyboard on PC, Joypad on console)" and allow "Input to be reconfigured at runtime" (`docs.godotengine.org/en/stable/tutorials/inputs/inputevent.html`).
+### Event Order
 
-Rules for the action list:
+An event passes these stages. A consumer stops it with `set_input_as_handled()`, or with `accept_event()` in a `Control`. Outside the `Control` tree, the deepest node gets it first.
 
-- Action names are `snake_case` verb phrases (`jump`, `move_left`, `open_inventory`) — a convention this handbook adopts to match GDScript identifier casing in [gdscript-style-and-typing.md](gdscript-style-and-typing.md), not an official mandate.
-- Every action ships with both a keyboard/mouse binding and a joypad binding unless the design explicitly excludes a device class; document the exclusion in the PR.
-- Checking a raw `keycode`, `button_index`, or scancode in gameplay code is forbidden. The only place raw events are inspected is the rebinding capture flow below and engine-level debug tooling.
-- Engine defaults like `ui_accept` and `ui_cancel` belong to the UI layer; do not overload them as gameplay actions. Gameplay defines its own action names so [../systems/ui-and-theming.md](../systems/ui-and-theming.md) screens and gameplay can be rebound independently.
+| Stage | Use it for |
+|---|---|
+| 1. `_input()` | global capture before the interface: the pause key, a screenshot key, the rebinding screen. Almost nothing else, because it takes events away from focused controls |
+| 2. `_gui_input()` | behavior inside one `Control` |
+| 3. `_shortcut_input()` | keyboard shortcuts of a tool |
+| 4. `_unhandled_key_input()` | keys that nothing took |
+| 5. `_unhandled_input()` | gameplay events. What a menu or a text field took does not arrive here |
+| 6. physics picking | clicks on 2D and 3D objects |
 
-### Event Flow And Consumption
+One node acts on an event, and it marks the event as handled at once. If two systems need the same event, the deeper one takes it and emits a [signal](signals-and-decoupling.md).
 
-The Viewport delivers each event through a fixed pipeline, and a consumer at any stage stops it. Per the stable docs, the order is: `Node._input()` overrides, then the GUI (Control `_gui_input()`), then `Node._shortcut_input()`, then `Node._unhandled_key_input()`, then `Node._unhandled_input()`, then physics object picking. "If any function consumes the event, it can call Viewport.set_input_as_handled(), and the event will not spread any more"; a Control consumes with `Control.accept_event()` instead (`docs.godotengine.org/en/stable/tutorials/inputs/inputevent.html`). Outside the Control hierarchy, propagation is reverse depth-first — deepest nodes see the event first.
+### Poll Or Event
 
-Route by layer, not by convenience:
+Choose one for each action.
 
-- `_input()` — global capture only: pause toggles, screenshot keys, the rebinding capture flow. Almost nothing else earns this stage, because it runs before the GUI and steals events from focused Controls.
-- `_gui_input()` — Control-internal behavior only; owned by [../systems/ui-and-theming.md](../systems/ui-and-theming.md).
-- `_shortcut_input()` — editor-style keyboard shortcuts on tool UIs.
-- `_unhandled_input()` — the default home for discrete gameplay input. Anything the GUI consumed never arrives here, which is exactly the behavior you want when a menu is open.
-- A node that acts on an event calls `set_input_as_handled()` in the same frame. Never let two systems both act on one event; if two systems appear to need the same event, the deeper one owns it and signals upward per [signals-and-decoupling.md](signals-and-decoupling.md).
-
-### Polling Versus Events
-
-Two access patterns, chosen by the shape of the input, never mixed for one action:
-
-- **Continuous state** (movement, aiming, held modifiers): poll `Input.is_action_pressed()` inside `_physics_process()` so the value is sampled once per physics tick, in step with the movement it drives — see [../systems/physics-and-movement.md](../systems/physics-and-movement.md) for the tick model.
-- **Discrete events** (jump, interact, confirm): handle the `InputEvent` in `_unhandled_input()` with `event.is_action_pressed("jump")`, then consume it. Event handling fires exactly once per press regardless of frame rate; polling a discrete action in `_process()` can double-fire or drop presses across frame-rate changes.
+| Input | Read it with |
+|---|---|
+| continuous: movement, aim, held modifier | `Input` in `_physics_process()`, once in each [physics tick](../systems/physics-and-movement.md) |
+| single: jump, interact, confirm | `event.is_action_pressed()` in `_unhandled_input()`. It fires once for each press at any frame rate. Polling in `_process()` can miss a press or count it twice |
 
 ```gdscript
-func _physics_process(delta: float) -> void:
-	if Input.is_action_pressed("move_left"):
-		_velocity.x = -_speed
+func _physics_process(_delta: float) -> void:
+	velocity.x = Input.get_axis("move_left", "move_right") * SPEED
+	move_and_slide()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -51,32 +49,24 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 ```
 
-Do not poll from deep scene-tree leaves for state a parent already owns; inject input-derived intent downward per [scene-and-node-architecture.md](scene-and-node-architecture.md) so leaf scenes stay testable without a live input device.
+Read the input at one node, and pass the intent down. Then the other scenes work in a test without a device.
 
-### Rebinding Support
+### Rebinding
 
-Rebinding is a default capability, not a stretch goal — the InputMap-only rule exists precisely so bindings can change without touching gameplay code. The `InputMap` singleton mutates actions at runtime: `action_erase_events()` clears an action's bindings, `action_add_event()` assigns a captured event, `action_get_events()` reads current bindings for the settings UI, and `has_action()` guards against typos (`docs.godotengine.org/en/stable/classes/class_inputmap.html`).
+Every gameplay action can be rebound, on keyboard, mouse and gamepad. This is part of the [accessibility floor](../systems/accessibility.md).
 
-- Capture the new binding in a dedicated settings screen using `_input()`, store the raw `InputEvent`, and call `set_input_as_handled()` so the captured press does not leak into the game.
-- Runtime InputMap changes are in-memory only; `InputMap.load_from_project_settings()` "Clears all InputEventAction in the InputMap and load it anew from ProjectSettings" (`docs.godotengine.org/en/stable/classes/class_inputmap.html`). Persist player bindings yourself — serialize per action, apply on boot, and reset to defaults by reloading from project settings. Storage format and location are owned by [../systems/save-and-load.md](../systems/save-and-load.md).
-- Never rebind the UI-navigation actions (`ui_*`) from the same screen that gameplay rebinding uses; a broken `ui_accept` binding can lock the player out of the menu that fixes it.
-- Reject a capture that collides with an existing action's binding, or surface the conflict for explicit confirmation — silent duplicate bindings are a support-ticket generator.
+1. Capture the new event in `_input()` of the settings screen. Mark it as handled, so that it does not reach the game.
+2. If another action uses the binding, reject it or ask for confirmation.
+3. Show the current bindings with `action_get_events()`. Change the [`InputMap`](https://docs.godotengine.org/en/stable/classes/class_inputmap.html) with `action_erase_events()` and `action_add_event()`.
+4. Store the bindings in the [settings file](../systems/save-and-load.md), because `InputMap` changes exist only in memory. Store the action, the event type and a number: `{"jump": [{"type": "key", "physical_keycode": 32}]}`. Never store an `InputEvent` object. Build the event from these fields at start.
+5. Reset with `InputMap.load_from_project_settings()`.
 
-## Common Mistakes And Forbidden Patterns
-
-- Matching raw keycodes or joypad button indices in gameplay scripts instead of action names — it breaks device portability and makes rebinding impossible.
-- Reading gameplay input in `_input()` so it fires even while a menu, text field, or console has focus.
-- Polling a discrete action every frame instead of handling its event — double-fires on high frame rates, drops presses on low ones.
-- Acting on an event without calling `set_input_as_handled()`, so a deeper node and an ancestor both respond to one press.
-- Overloading `ui_accept`/`ui_cancel` as gameplay actions, coupling menu navigation to gameplay rebinds.
-- Shipping actions with keyboard bindings only and bolting on joypad support later — every action gets both device bindings at creation.
-- Treating runtime `InputMap` mutations as persistent — they vanish on restart unless the save layer writes them.
-- Scattering `Input` polls across leaf nodes instead of deriving intent once and passing it down.
+Do not offer the `ui_*` actions on the same screen. A broken `ui_accept` locks the player out of the menu that repairs it.
 
 ## Verification And Proof
 
-- `grep` the scripts directory for `keycode`, `button_index`, and `physical_keycode`: hits outside the rebinding capture flow are violations.
-- Every action referenced in code exists in `project.godot` and vice versa — a headless script asserting `InputMap.has_action()` for each name catches drift; wire it into the test suite per [../quality/testing.md](../quality/testing.md).
-- A unit test drives discrete behavior by synthesizing `InputEventAction` events rather than real device events, proving gameplay depends only on action names.
-- Manual proof for consumption order: open the pause menu and confirm gameplay input is dead while it has focus, with no `set_input_as_handled()` calls added ad hoc to make it so.
-- Rebind an action in the settings screen, restart the game, and confirm the binding survives; then reset to defaults and confirm `project.godot` bindings return.
+- `grep -rnE --exclude-dir=addons --include='*.gd' 'keycode|button_index' .` prints only the rebinding screen and debug tools.
+- A test asserts `InputMap.has_action()` for each action that the code uses. No action in `project.godot` is unused.
+- A test sends an `InputEventAction` and checks the effect in the game.
+- Open the pause menu. Confirm that gameplay input does nothing, without a `set_input_as_handled()` that was added only for this.
+- Rebind an action and restart. The binding is still there. Reset, and the binding from `project.godot` returns.

@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
-    "target": "ES2022",
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "target": "ES2023",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "rootDir": ".",
@@ -17,7 +17,7 @@
     "skipLibCheck": true,
     "sourceMap": true,
     "declaration": true,
-    "types": ["vite/client", "jest", "@testing-library/jest-dom/jest-globals"],
+    "types": ["vite/client", "@testing-library/jest-dom/vitest"],
     "allowImportingTsExtensions": false
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.ts"],

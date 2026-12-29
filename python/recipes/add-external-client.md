@@ -1,34 +1,35 @@
 # Recipe: Add External Client
 
-Use this when the application calls an outbound HTTP service.
+Use this for a new outbound HTTP dependency. Copy [`clients/catalog.py`](../reference/exampleservice/src/exampleservice/clients/catalog.py).
 
 ## Files To Touch
 
-- core-owned consumer `Protocol`
-- `src/<app>/clients/<upstream>.py`
-- settings/lifespan composition and fake/stub-server tests
+- a `Protocol` in `src/<app>/core/ports.py`
+- `src/<app>/clients/<dependency>.py`
+- `src/<app>/config.py` and `src/<app>/main.py`
+- `tests/unit/clients/`
 
 ## Steps
 
-1. Define the port from the consumer's domain perspective; return domain values, not HTTPX responses.
-2. Create one lifespan-owned `httpx.AsyncClient` with validated base URL, bounded limits, and explicit `httpx.Timeout` values.
-3. Map request/response schemas inside the adapter and close/consume responses deterministically.
-4. Add a small bounded exponential-backoff loop with full jitter, explicit retryable outcomes, and injected sleep/random seams.
-5. Constrain destinations against the SSRF policy; instrument attempt, latency, outcome, and trace propagation without secrets.
+1. Define the port in domain terms. Return core values.
+2. Create one `httpx2.AsyncClient` in `main.py` with a base URL, a connection limit and [the attempt timeout](../../platform/operations.md#deadlines). Close it in the lifespan.
+3. Read the body with `get_bounded()`.
+4. Enter the total timeout first, then the semaphore, then the attempts.
+5. Retry only an idempotent call, and only 429, 502, 503, 504 or a transport error.
+6. Parse with a tolerant model. An enum in it has [a member for unknown values](../foundations/serialization.md#unknown-enum-values). Map every failure to `DependencyUnavailableError` or a domain error.
+7. Call `telemetry.instrument_client()`, and wrap the logical call in `DependencyMetrics.measure()`.
+8. For another service of the suite, get a client-credentials token as in [service-to-service](../../platform/security.md#service-to-service). Do not store a static token. The reference shows only a vendor API key.
 
 ## Invariants To Preserve
 
-- No per-call client, implicit timeout, unbounded body, or retry of unsafe effects without idempotency.
-- Caller cancellation and deadline remain authoritative.
-- Redirects and operator-supplied destinations cannot escape the approved host/scheme policy.
-- Core imports neither HTTPX nor upstream wire DTOs.
+- The host comes from settings. A caller never chooses it. Redirects stay off.
+- A value in a path is quoted, and `.` or `..` cannot be a value.
+- The total is shorter than the request deadline.
 
 ## Proof
 
 ```bash
-uv run pytest tests/clients -k '<upstream>'
-uv run pytest tests/clients -k 'timeout or cancel or retry or malformed'
-make verify
+uv run pytest tests/unit/clients -k '<dependency>'
 ```
 
-Use an in-process transport or stub server and prove timeout, cancellation, retry exhaustion, auth failure, malformed/oversized response, and SSRF rejection. Governing doc: [resilience](../operations/resilience.md).
+Use `httpx2.MockTransport` with an injected clock and sleep. Prove retry, exhaustion, `Retry-After`, a permanent status, a malformed body, an unknown enum value, an oversized body and a full semaphore. Prove that a failure writes no response value or credential to the log, as `test_catalog.py` does.

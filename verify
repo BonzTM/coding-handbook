@@ -6,59 +6,155 @@ import logging
 import os
 import subprocess
 import sys
+import tomllib
+from collections.abc import Callable
 from pathlib import Path
 
-from checks.handbook import GATES, projects, verify_docs
-from checks.probes import check_csharp, check_python, check_typescript
+from checks.bootstrap import check_templates
+from checks.commands import run
+from checks.handbook import blocks, find_problems, projects, suite_packages
+from checks.languages import LANGUAGES
+from checks.new_projects import check_new_project, shapes
+from checks.parts import Part, run_languages, run_part
+from checks.repeat import repeat_language
 
 
-def run(folder: Path, *args: str) -> None:
-    logging.info("[%s] %s", folder.name, " ".join(args))
-    env = os.environ.copy()
-    if folder.parent.parent.name == "golang":
-        env["GOWORK"] = "off"
-    # Commands come from fixed package gates. No shell or user-provided flags.
-    subprocess.run(args, cwd=folder, env=env, check=True, timeout=900)  # noqa: S603 -- fixed argument lists above
-
-
-def references(domain: Path) -> None:
-    for package in projects(domain):
-        if domain.name == "typescript":
-            run(package, "npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund")
-        run(package, *GATES[domain.name].split())
-    probes = {"typescript": check_typescript, "csharp": check_csharp, "python": check_python}
-    if domain.name in probes:
+def run_fixtures(domain: Path, probe: Callable[[Path], None], part: str) -> None:
+    if part == "fixtures":
         logging.info("[%s] architecture fixtures", domain.name)
-        probes[domain.name](domain)
-    if domain.name == "python":
-        tools = domain / "reference/exampleservice/.venv/bin"
-        files = ("checks", "verify")
-        for mode in ("check", "format"):
-            flags = ("--check",) if mode == "format" else ()
-            run(
-                domain.parent,
-                str(tools / "ruff"),
-                mode,
-                "--config",
-                "checks/ruff.toml",
-                *flags,
-                *files,
-            )
-        run(domain.parent, str(tools / "mypy"), "--strict", "--python-version", "3.11", *files)
+        probe(domain)
+        if domain.name == "python":
+            check_own_code(domain)
+
+
+def references(domain: Path, part: str) -> None:
+    """Run one part: package/<name>, fixtures, templates or shape/<name>."""
+    language = LANGUAGES[domain.name]
+    defaults = language.environment(domain)
+    for package in projects(domain):
+        if part != f"package/{package.name}":
+            continue
+        for command in (*language.install, language.gate):
+            run(package, command, defaults=defaults)
+    if language.probe:
+        run_fixtures(domain, language.probe, part)
+    if part == "templates":
+        check_templates(domain, language)
+    if part.startswith("shape/"):
+        check_new_project(domain, language, part.removeprefix("shape/"))
+
+
+def followers(domain: Path) -> list[Part]:
+    """List the parts that need the installed packages of a language."""
+    language = LANGUAGES[domain.name]
+    names = ["fixtures"] if language.probe else []
+    names += ["templates"] if language.compile else []
+    names += [f"shape/{shape}" for shape in shapes(domain, language)]
+    return [Part(domain.name, name) for name in names]
+
+
+def packages(domain: Path) -> list[Part]:
+    return [Part(domain.name, f"package/{folder.name}") for folder in projects(domain)]
+
+
+def run_selected_part(domain: Path, part: str) -> None:
+    if Part(domain.name, part) not in [*packages(domain), *followers(domain)]:
+        raise ValueError(f"{domain.name} has no part {part}")
+    references(domain, part)
+
+
+def integration(domain: Path) -> None:
+    language = LANGUAGES[domain.name]
+    suite = language.suite
+    folders = suite_packages(domain, language)
+    if suite is None or not folders:
+        raise ValueError(f"{domain.name} has no integration suite")
+    if suite.variable and not os.environ.get(suite.variable):
+        raise ValueError(f"set {suite.variable}, or the {domain.name} suite skips its tests")
+    for package in folders:
+        for command in (*language.install, suite.command):
+            run(package, command, defaults=language.environment(domain))
+
+
+def repeat(root: Path, selected: list[str], count: int) -> None:
+    failures = [
+        f"{name} {failure}"
+        for name in selected
+        for failure in repeat_language(projects(root / name), LANGUAGES[name], count)
+    ]
+    if failures:
+        raise ValueError("\n".join(["these unit tests are not reliable", *failures]))
+    logging.info("No unit test failed in %d runs of each reference", count)
+
+
+def check_own_code(python: Path) -> None:
+    """Lint and type-check this script and checks/ with the pinned Python tools."""
+    root = python.parent
+    tools = python / "reference/exampleservice/.venv/bin"
+    settings = tomllib.loads((root / "checks/ruff.toml").read_text(encoding="utf-8"))
+    floor = settings["target-version"].replace("py3", "3.")
+    for command in (
+        "ruff check --config checks/ruff.toml",
+        "ruff format --check --config checks/ruff.toml",
+        f"mypy --strict --python-version {floor} --exclude parse_yaml",
+    ):
+        run(root, f"{tools}/{command} checks verify")
+
+
+def verify(root: Path, selected: list[str]) -> None:
+    """Report every finding. Run the stages of each language that has none in its own scope."""
+    run(root, f"{sys.executable} -B -m unittest discover -s checks")
+    problems = find_problems(root)
+    for problem in problems:
+        logging.error("%s", problem)
+    clean = []
+    for name in selected:
+        if blocking := sum(blocks(problem, name) for problem in problems):
+            logging.error("[%s] stages skipped: %d findings in its scope", name, blocking)
+        else:
+            clean.append(root / name)
+    first = [part for domain in clean for part in packages(domain)]
+    after = [part for domain in clean for part in followers(domain)]
+    failures = run_languages(first, after, lambda part: run_part(root, part))
+    if problems:
+        failures.append(f"{len(problems)} findings, listed above")
+    if failures:
+        raise ValueError("\n".join(failures))
+
+
+def positive(text: str) -> int:
+    if (number := int(text)) < 1:
+        raise ValueError(text)
+    return number
 
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("scope", choices=["docs", *GATES, "all"], default="docs", nargs="?")
-    scope = parser.parse_args().scope
+    parser.add_argument("scope", choices=["docs", *LANGUAGES, "all"], default="docs", nargs="?")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--integration", action="store_true", help="run only the database suites of the scope"
+    )
+    mode.add_argument(
+        "--repeat", type=positive, metavar="N", help="run only the unit tests of the scope, N times"
+    )
+    mode.add_argument("--part", help=argparse.SUPPRESS)
+    options = parser.parse_args()
     root = Path(__file__).resolve().parent
-    run(root, sys.executable, "-B", "-m", "unittest", "discover", "-s", "checks")
-    verify_docs(root)
-    for name in GATES:
-        if scope in (name, "all"):
-            references(root / name)
-    logging.info("Handbook verification passed (%s)", scope)
+    selected = [name for name in LANGUAGES if options.scope in (name, "all")]
+    if (options.integration or options.repeat) and not selected:
+        parser.error("--integration and --repeat need a language")
+    if options.repeat:
+        repeat(root, selected, options.repeat)
+    elif options.integration:
+        for name in selected:
+            integration(root / name)
+    elif options.part:
+        run_selected_part(root / options.scope, options.part)
+    else:
+        verify(root, selected)
+        logging.info("Handbook verification passed (%s)", options.scope)
 
 
 if __name__ == "__main__":

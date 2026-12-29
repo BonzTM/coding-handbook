@@ -1,15 +1,14 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
+using Orders.Core.Identity;
 using Orders.Core.Orders;
 
 namespace Orders.Infrastructure.Data.Configurations;
 
 /// <summary>
-/// Mapping for the orders aggregate: explicit lengths on every string column,
-/// enum stored as text, xmin as the concurrency token, a unique constraint per
-/// tenant on the external reference, and the composite keyset index that backs
-/// cursor pagination (csharp/services/database.md).
+/// Mapping for the orders aggregate. The naming convention supplies the
+/// snake_case names (csharp/services/database.md, Naming).
 /// </summary>
 internal sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
 {
@@ -34,12 +33,12 @@ internal sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
             .HasMaxLength(Order.MaxCustomerIdLength)
             .IsRequired();
 
-        // Enum as text: "shipped" in a psql session is debuggable, 3 is not
-        // (csharp/foundations/serialization.md applies the same rule on the wire).
-        builder.Property(o => o.Status)
-            .HasConversion<string>()
-            .HasMaxLength(32)
-            .IsRequired();
+        builder.ComplexProperty(o => o.Total, total =>
+        {
+            total.Property(m => m.AmountMinor);
+            total.Property(m => m.Currency).HasMaxLength(Money.CurrencyLength).IsFixedLength();
+        });
+
 
         // PostgreSQL xmin: zero-schema-cost concurrency token, bumped by every
         // write (csharp/services/database.md, Concurrency Tokens).

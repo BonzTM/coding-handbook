@@ -1,180 +1,100 @@
 # Serialization
 
-Rules for translating untrusted wire representations into typed domain values without losing meaning.
+From untrusted wire values to typed domain values, and back.
 
 ## Default Approach
 
-Treat every decoded value as `unknown`, parse it with Zod 4, and map it into a domain-owned type.
+Decode to `unknown`, parse with Zod, and map to a domain type. The [HTTP contract](../../platform/http-contract.md) and the [event contract](../../platform/events.md) own the JSON rules.
 
-### JSON Boundaries
+### Boundaries
 
-Define an explicit schema for request bodies, responses, messages, configuration files, and third-party payloads. Set size limits before parsing. Reject malformed JSON, invalid encodings, excessive nesting where relevant, and values outside documented bounds.
+- Write a schema for each request, response, message, configuration file and third-party payload.
+- Check the size before you parse. Bound the values and the nesting.
+- The producer owns the contract. Each consumer validates its input.
+- Infer the transport type from the schema. The inferred type does not replace the parse.
 
-Choose unknown-key behavior deliberately. Public requests should normally reject unexpected keys when they may indicate a client error or security issue; compatibility-oriented readers may strip or preserve them only by contract.
+### Unknown Members
 
-### Wire Types
+| Constructor | Unknown member | Use for |
+|---|---|---|
+| `z.strictObject` | rejected | request bodies that this service owns, and configuration |
+| `z.object` | dropped | responses, events, claims and provider metadata |
+| `z.looseObject` | kept | a relay that must forward members that it does not know |
 
-JSON supports null, booleans, numbers, strings, arrays, and objects. It does not preserve `Date`, `bigint`, `Map`, `Set`, `undefined`, class identity, or numeric precision beyond interoperable bounds.
+A strict response or event parser turns every added property into an outage of the consumer. With `z.looseObject`, state who owns the unknown members. Do not use it to avoid a schema change.
 
-- Encode timestamps as RFC 3339 UTC strings and parse them explicitly.
-- Encode integers outside the safe JavaScript range as canonical decimal strings.
-- Encode bytes as a documented base64 variant.
-- Encode maps with non-string keys as arrays of entries or a defined object mapping.
-- Omit optional fields only when omission is part of the contract; never rely on `JSON.stringify` silently dropping `undefined`.
+### Unknown Enum Values
 
-### Schema Ownership
+`z.enum` in a response or an event rejects the complete document when the producer adds a value. Read it with [tolerantEnum](../reference/examplefrontend/src/lib/api/tolerant-enum.ts), for example `tolerantEnum(["active", "retired"], "unknown")`. Choose a fallback that is safe to show and that permits no action. Keep `z.enum` for requests and configuration. See the [HTTP contract](../../platform/http-contract.md#versions-and-compatibility).
 
-The producer owns the published wire contract; each consumer validates at ingress. Infer transport types from the Zod schema when that keeps one source of truth, but map them before domain use. An inferred compile-time type does not replace runtime parsing.
+### Values That JSON Does Not Have
 
-### Zod DTO And Domain Mapping
+JSON has no `Date`, `bigint`, `Map`, `Set`, bytes, class or `undefined`. Convert each one in a mapper.
 
-Keep the wire schema, inferred DTO, and explicit domain mapper together. This example accepts an RFC 3339 timestamp with an offset and a canonical non-negative integer string:
+- `JSON.stringify` drops an `undefined` property without an error. Use `null` for a known empty value.
+- `JSON.stringify` throws on a `bigint`. Send it, and every integer above the safe range, as a decimal string.
+- Send bytes in a documented base64 variant.
+- Send a map with other than string keys as an array of entries.
+
+### Schema And Mapper
+
+Keep the schema, the DTO type and the mappers in one file:
 
 ```ts
-import { z } from "zod";
-
 const decimalBigInt = z
   .string()
   .regex(/^(0|[1-9]\d*)$/)
   .transform((value) => BigInt(value));
 
-export const widgetDtoSchema = z.strictObject({
+export const widgetDtoSchema = z.object({
   id: z.uuid(),
-  name: z.string().min(1).max(100),
   createdAt: z.iso.datetime({ offset: true }),
   sequence: decimalBigInt,
-  description: z.string().max(500).nullable(),
 });
 
 export type WidgetWireDto = z.input<typeof widgetDtoSchema>;
-export type WidgetDto = z.infer<typeof widgetDtoSchema>;
-
-export type Widget = Readonly<{
-  id: WidgetId;
-  name: string;
-  createdAt: Date;
-  sequence: bigint;
-  description: string | null;
-}>;
-
-export function mapWidgetDto(dto: WidgetDto): Widget {
-  return {
-    id: parseWidgetId(dto.id),
-    name: dto.name,
-    createdAt: new Date(dto.createdAt),
-    sequence: dto.sequence,
-    description: dto.description,
-  };
-}
 
 export function parseWidget(input: unknown): Widget {
-  return mapWidgetDto(widgetDtoSchema.parse(input));
+  const dto = widgetDtoSchema.parse(input);
+  return {
+    id: parseWidgetId(dto.id),
+    createdAt: new Date(dto.createdAt),
+    sequence: dto.sequence,
+  };
 }
 
 export function encodeWidget(widget: Widget): WidgetWireDto {
   return {
     id: widget.id,
-    name: widget.name,
     createdAt: widget.createdAt.toISOString(),
     sequence: widget.sequence.toString(10),
-    description: widget.description,
   };
 }
 ```
 
-The transform output makes `WidgetDto["sequence"]` a `bigint`; `WidgetWireDto["sequence"]` remains the JSON decimal string. Encoding maps the domain value back explicitly.
+- Parse first, then build the domain value. A failure then names the correct boundary.
+- Normalize only what the contract documents. A silent trim, case change, zone change or coercion changes the intent of the user. Keep form coercion inside the form.
+- Return safe problem details. Do not log the payload.
 
-### Unknown-Key Policy In Zod 4
+### Large Payloads
 
-Zod 4 exposes object policy through top-level constructors. Use strict objects for commands and public writes where unexpected keys should identify a client error:
-
-```ts
-const createWidgetSchema = z.strictObject({
-  name: z.string().min(1).max(100),
-});
-
-createWidgetSchema.parse({ name: "Meter", admin: true }); // throws
-```
-
-Use a loose object only for an intentionally forward-compatible reader that must retain additive fields:
-
-```ts
-const eventEnvelopeSchema = z.looseObject({
-  id: z.uuid(),
-  type: z.literal("widget.created"),
-  occurredAt: z.iso.datetime({ offset: true }),
-});
-
-const envelope = eventEnvelopeSchema.parse({
-  id: "550e8400-e29b-41d4-a716-446655440000",
-  type: "widget.created",
-  occurredAt: "2026-08-08T12:00:00Z",
-  futureField: "preserved",
-});
-```
-
-Do not select loose mode merely to avoid updating a schema. The contract must state who owns retained unknown fields and whether they may be re-emitted.
-
-### Mapping And Errors
-
-Keep schema parsing separate from domain construction so failures identify the correct boundary. Return safe, stable problem details to callers; do not echo the entire rejected payload or internal schema diagnostics into production logs.
-
-Normalize only documented equivalences. Avoid silent trimming, case folding, timezone conversion, or numeric coercion that changes user intent. If coercion is accepted for form input, constrain it to that adapter.
-
-### Golden And Round-Trip Proof
-
-Commit small, human-readable golden fixtures for stable public shapes. Round-trip tests are useful when both encoding and decoding are owned, but also assert the exact wire representation so two mutually wrong functions cannot pass together.
-
-Test older supported fixtures against current readers. Contract fixtures contain synthetic data only, never production records or secrets.
-
-A golden test pins the wire representation independently of the decoder:
-
-```ts
-import { describe, expect, it } from "@jest/globals";
-
-describe("widget JSON", () => {
-  it("uses UTC time and decimal-string sequence", () => {
-    const json = JSON.stringify({
-      id: "550e8400-e29b-41d4-a716-446655440000",
-      name: "Meter",
-      createdAt: "2026-08-08T12:00:00.000Z",
-      sequence: "9007199254740993",
-      description: null,
-    });
-
-    const golden =
-      '{"id":"550e8400-e29b-41d4-a716-446655440000","name":"Meter","createdAt":"2026-08-08T12:00:00.000Z","sequence":"9007199254740993","description":null}';
-
-    const decoded: unknown = JSON.parse(json);
-    expect(json).toBe(golden);
-    expect(parseWidget(decoded)).toMatchObject({
-      sequence: 9007199254740993n,
-    });
-  });
-});
-```
-
-### Streaming And Large Payloads
-
-Do not buffer unbounded input. Define maximum bytes, record counts, and processing deadlines. For streams, propagate `AbortSignal`, handle partial records explicitly, and release the reader on success, failure, and cancellation.
+Set maximum bytes, records and time. For a stream, pass the signal, handle a truncated record and release the reader on every path.
 
 ## Common Mistakes And Forbidden Patterns
 
-- `JSON.parse(value) as T` or trusting generic response typing.
-- Serializing domain classes and assuming constructors or methods survive.
-- Dates without timezone offsets, locale-specific date strings, or implicit local-time parsing.
-- `bigint` passed directly to JSON or large identifiers represented as numbers.
-- Logging rejected bodies, authorization headers, or schema values containing secrets.
-- Schema coercion that accepts ambiguous or surprising representations.
-- Round-trip tests without exact-shape or compatibility fixtures.
+- `JSON.parse(value) as T`, or trust in a generic response type.
+- A domain class in `JSON.stringify`. Its methods do not survive.
+- A date without an offset, or in a locale format.
+- `z.enum` for a value that another service owns.
+- A large identifier as a number.
 
 ## Verification And Proof
 
-- Valid, malformed, oversized, missing, null, extra-key, and boundary-value tests exist.
-- Golden fixtures pin field names, omission rules, timestamp form, and large-number representation.
-- Supported old fixtures parse with current code; incompatible changes follow the deprecation process.
-- Fuzz or property tests target custom parsers with large input spaces.
-- Stream tests cover abort, truncated input, size limits, and resource cleanup.
-- Logs and returned errors contain no rejected sensitive payload.
+- Tests cover valid, malformed, oversized, missing, `null`, boundary and unknown members, and an unknown enum value in a response or event.
+- A golden fixture pins the names, the omission rules, the time format and large numbers. Assert the exact text. A round trip alone passes when both functions are wrong.
+- Fixtures are small and synthetic. An old supported fixture still parses.
+- A custom parser has property or fuzz tests with bounded input.
+- Stream tests cover abort, truncation, the size limit and cleanup.
+- No log and no error contains the rejected payload.
 
-Related: [data-modeling.md](data-modeling.md), [contracts-and-compatibility.md](contracts-and-compatibility.md), and [../quality/testing.md](../quality/testing.md). API anchor: [Zod 4 object schemas and ISO datetimes](https://zod.dev/api).
+Related: [data modeling](data-modeling.md), [compatibility](contracts-and-compatibility.md), [testing](../quality/testing.md), and [Zod](https://zod.dev/api).

@@ -1,0 +1,23 @@
+[package]
+name = "examplegrpc-api"
+description = "Client and server types generated from the widget contract"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+prost.workspace = true
+prost-types.workspace = true
+tonic.workspace = true
+tonic-prost.workspace = true
+
+[build-dependencies]
+prost.workspace = true
+protox.workspace = true
+tonic-prost-build.workspace = true
+
+# Generated code does not follow the workspace lints.
+[lints.clippy]
+all = "allow"

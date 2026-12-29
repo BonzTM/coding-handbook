@@ -1,298 +1,266 @@
+// Package messaging delivers events exactly once in effect: it consumes with an
+// inbox and publishes from an outbox. The rules are in platform/events.md.
 package messaging
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"log/slog"
-	"math/rand/v2"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/example/exampleworker/internal/core"
+	"github.com/example/exampleworker/internal/events"
 	"github.com/example/exampleworker/internal/telemetry"
 )
 
-// Decoder turns a raw message body into a domain event. It is a seam so the
-// consumer is payload-format-neutral; the reference uses JSON.
-type Decoder func(msg Message) (core.WidgetEvent, error)
+const instrumentation = "github.com/example/exampleworker/internal/messaging"
 
-// JSONDecoder decodes the message body as a JSON WidgetEvent. A malformed body
-// is a non-retryable ErrInvalidEvent: replaying unparseable bytes will never
-// succeed, so it moves to the DLQ rather than retrying forever.
-func JSONDecoder(msg Message) (core.WidgetEvent, error) {
-	var e core.WidgetEvent
-	if err := json.Unmarshal(msg.Body, &e); err != nil {
-		return core.WidgetEvent{}, fmt.Errorf("%w: decode body: %s", core.ErrInvalidEvent, err.Error())
-	}
-	return e, nil
+// receivePause limits the loop when the broker does not answer.
+const receivePause = time.Second
+
+// durationBounds are the boundaries of the semantic conventions for a duration
+// in seconds. The default of the SDK starts at 0, 5 and 10.
+var durationBounds = []float64{0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10}
+
+// Delivery is one message that the broker handed to this process.
+type Delivery interface {
+	Topic() string
+	Body() []byte
+	// Ack removes the message from the broker.
+	Ack(ctx context.Context) error
+	// Return gives the message back. The broker delivers it again after the delay.
+	Return(delay time.Duration) error
 }
 
-// ConsumerConfig is the consume loop's retry/backoff policy and dependencies.
-type ConsumerConfig struct {
-	// Topic is the subscription topic.
-	Topic string
-	// MaxAttempts is the total delivery attempts (including the first) before a
-	// message is dead-lettered. Must be >= 1.
-	MaxAttempts int
-	// BaseBackoff and MaxBackoff bound the exponential backoff ceiling.
-	BaseBackoff time.Duration
-	MaxBackoff  time.Duration
+// Receiver waits for the next message until ctx ends.
+type Receiver interface {
+	Receive(ctx context.Context) (Delivery, error)
 }
 
-// Consumer is the consume loop bound to a context. It subscribes to a topic and
-// for each message: decodes, dedupes via the inbox (exactly-once), calls the
-// domain Processor, and settles. A transient failure retries IN-PLACE with
-// bounded exponential backoff + full jitter computed from the injected clock
-// (no real sleeps in tests); a non-retryable failure or an exhausted retry
-// budget dead-letters the message. Every settled message is Ack'd so the broker
-// does not redeliver it after the consumer has made its terminal decision.
+// Inbox counts the attempts of each event and runs its change once.
+type Inbox interface {
+	// Count adds one attempt and returns the new number, in its own transaction.
+	// Call it before the work, so a crash of the process counts too.
+	Count(ctx context.Context, source, id string) (attempt int, processed bool, err error)
+	// TakeBack removes one attempt that an outage ended.
+	TakeBack(ctx context.Context, source, id string) error
+	// ProcessOnce marks the event and runs apply in one transaction. It returns
+	// duplicate=true, without a call of apply, when the event has the mark. An
+	// error of apply removes the mark, so the next delivery runs apply again.
+	//
+	// One method owns the transaction on purpose. With two methods, an
+	// implementation could keep the mark of a failed change and lose the event.
+	ProcessOnce(ctx context.Context, source, id string, apply func(context.Context, core.Tx) error) (duplicate bool, err error)
+}
+
+// Pinger reports whether the store answers. It must not wait for a connection of the
+// work, or a busy worker looks like an outage.
+type Pinger interface {
+	Ping(ctx context.Context) error
+}
+
+// message is a parsed delivery on its way to a worker.
+type message struct {
+	delivery Delivery
+	event    events.Event
+	invalid  error
+}
+
+// Consumer handles deliveries. It implements runtime.Server.
 //
-// Idempotency contract: the inbox is recorded BEFORE the side effect is
-// considered durable here, and processing is guarded so a duplicate delivery of
-// an already-processed id is dropped without re-invoking the Processor.
+// One loop receives and hands each message to the worker of its subject, so two
+// events of one subject never run at the same time in this process. The same
+// loop stops receiving while the store is down.
 type Consumer struct {
-	broker    Broker
-	processor core.Processor
-	inbox     InboxStore
-	dlq       DeadLetterStore
-	clock     core.Clock
-	waiter    Waiter
-	decode    Decoder
-	metrics   telemetry.Metrics
-	logger    *slog.Logger
-	cfg       ConsumerConfig
-	backoff   backoffPolicy
+	receiver    Receiver
+	inbox       Inbox
+	deadLetters DeadLetters
+	store       Pinger
+	workers     []chan message
+	logger      *slog.Logger
+	tracer      trace.Tracer
+	processed   metric.Int64Counter
+	duration    metric.Float64Histogram
 
-	// inflight is incremented while a message is being processed and decremented
-	// when it settles, so a test can observe the graceful drain finishing
-	// in-flight work. It is atomic so a probe/test can read it concurrently with
-	// the single consume goroutine that mutates it.
-	inflight atomic.Int64
+	outage    atomic.Bool
+	mu        sync.Mutex
+	uncounted []events.Event // attempts to take back after the outage
+
+	stopping chan struct{}
+	stop     sync.Once
+	stopped  chan struct{}
 }
 
-// ConsumerDeps bundles the consumer's collaborators so the constructor stays
-// stable as the layer grows.
+// ConsumerDeps are the collaborators of a Consumer.
 type ConsumerDeps struct {
-	Broker    Broker
-	Processor core.Processor
-	Inbox     InboxStore
-	DLQ       DeadLetterStore
-	Clock     core.Clock
-	// Waiter pauses between retries. Production wires SleepWaiter; tests wire a
-	// clock-driven fake so no real time passes.
-	Waiter Waiter
-	// Decode turns a message into a domain event. nil defaults to JSONDecoder.
-	Decode Decoder
-	// Metrics records consume outcomes. nil defaults to NopMetrics.
-	Metrics telemetry.Metrics
-	// Logger is required.
-	Logger *slog.Logger
-	// Rand is the jitter source. nil uses the package default.
-	Rand *rand.Rand
+	Receiver    Receiver
+	Inbox       Inbox
+	DeadLetters DeadLetters
+	Store       Pinger
+	// Workers is the number of subjects that are processed at the same time.
+	Workers int
+	Logger  *slog.Logger
+	Tracer  trace.TracerProvider
+	Meter   metric.MeterProvider
 }
 
-// NewConsumer constructs a Consumer. Required deps (Broker, Processor, Inbox,
-// DLQ, Clock, Waiter, Logger) must be non-nil.
-func NewConsumer(cfg ConsumerConfig, deps ConsumerDeps) *Consumer {
-	decode := deps.Decode
-	if decode == nil {
-		decode = JSONDecoder
+// NewConsumer returns a Consumer.
+func NewConsumer(d ConsumerDeps) (*Consumer, error) {
+	c := &Consumer{
+		receiver: d.Receiver, inbox: d.Inbox, deadLetters: d.DeadLetters, store: d.Store, logger: d.Logger,
+		workers:  make([]chan message, d.Workers),
+		tracer:   d.Tracer.Tracer(instrumentation),
+		stopping: make(chan struct{}), stopped: make(chan struct{}),
 	}
-	var metrics telemetry.Metrics = telemetry.NopMetrics{}
-	if deps.Metrics != nil {
-		metrics = deps.Metrics
+	for i := range c.workers {
+		c.workers[i] = make(chan message)
 	}
-	return &Consumer{
-		broker:    deps.Broker,
-		processor: deps.Processor,
-		inbox:     deps.Inbox,
-		dlq:       deps.DLQ,
-		clock:     deps.Clock,
-		waiter:    deps.Waiter,
-		decode:    decode,
-		metrics:   metrics,
-		logger:    deps.Logger,
-		cfg:       cfg,
-		backoff: backoffPolicy{
-			base: cfg.BaseBackoff,
-			max:  cfg.MaxBackoff,
-			rng:  deps.Rand,
-		},
+	meter := d.Meter.Meter(instrumentation)
+	var err1, err2, err3 error
+	c.processed, err1 = meter.Int64Counter("catalog.message.processed", metric.WithUnit("{message}"))
+	c.duration, err2 = meter.Float64Histogram("messaging.process.duration", metric.WithUnit("s"),
+		metric.WithExplicitBucketBoundaries(durationBounds...))
+	_, err3 = meter.Int64ObservableGauge("catalog.consumer.paused", metric.WithInt64Callback(c.observePause))
+	if err := errors.Join(err1, err2, err3); err != nil {
+		return nil, fmt.Errorf("register the consumer metrics: %w", err)
 	}
+	return c, nil
 }
 
-// Run subscribes and consumes until ctx is cancelled or the broker closes the
-// subscription. It is the errgroup member for the consume loop. Cancelling ctx
-// stops pulling NEW messages (the subscription channel closes and the range
-// ends); a message already pulled is finished and settled before Run returns,
-// which is the graceful-drain contract.
-func (c *Consumer) Run(ctx context.Context) error {
-	msgs, err := c.broker.Subscribe(ctx, c.cfg.Topic)
-	if err != nil {
-		return fmt.Errorf("subscribe %q: %w", c.cfg.Topic, err)
-	}
-	c.logger.InfoContext(ctx, "consumer started", "topic", c.cfg.Topic, "max_attempts", c.cfg.MaxAttempts)
-
-	for msg := range msgs {
-		// Drain semantics: finish the message we already pulled even if ctx was
-		// cancelled mid-range, using a detached context so the terminal settle
-		// (ack + inbox + dlq) is not aborted by the cancelled drain context. A
-		// real broker bounds this with its visibility timeout; main bounds the
-		// whole drain with ShutdownGrace.
-		c.handle(ctx, msg)
-	}
-	c.logger.InfoContext(ctx, "consumer stopped", "topic", c.cfg.Topic)
-	return nil
-}
-
-// handle processes one delivery to a terminal outcome (ack-after-process,
-// ack-after-dedupe-drop, or ack-after-dead-letter). It Acks in every terminal
-// case so the broker does not redeliver a message the consumer has already
-// decided on.
-func (c *Consumer) handle(ctx context.Context, msg Message) {
-	c.inflight.Add(1)
-	defer c.inflight.Add(-1)
-
-	// Decode first. A decode failure is non-retryable: dead-letter immediately.
-	event, err := c.decode(msg)
-	if err != nil {
-		c.deadLetter(ctx, msg, 1, FailureInvalid, err)
-		return
-	}
-
-	// Bounded retry loop. Attempt is 1-based. A non-retryable error breaks to the
-	// DLQ; a transient error waits (jittered backoff) and retries until the
-	// budget is exhausted, then dead-letters.
-	var lastErr error
-	for attempt := 1; attempt <= c.cfg.MaxAttempts; attempt++ {
-		procErr := c.processOnce(ctx, msg, event)
-		if procErr == nil {
-			c.metrics.IncConsumed(msg.Type, "ack")
-			c.ack(ctx, msg)
-			return
+// Serve processes messages until Stop. The end of ctx cancels the attempts.
+func (c *Consumer) Serve(ctx context.Context) error {
+	defer close(c.stopped)
+	receive, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-c.stopping:
+		case <-receive.Done():
 		}
-		// Context cancellation during processing is not a message failure: stop
-		// retrying and Nack so the message is redelivered (not lost, not DLQ'd).
-		if errors.Is(procErr, context.Canceled) || errors.Is(procErr, context.DeadlineExceeded) {
-			c.nack(ctx, msg)
-			return
-		}
-		lastErr = procErr
-
-		// Non-retryable (validation/schema): dead-letter now, do not burn the
-		// remaining budget.
-		if errors.Is(procErr, core.ErrInvalidEvent) {
-			c.deadLetter(ctx, msg, attempt, FailureInvalid, procErr)
-			return
-		}
-
-		// Transient: if attempts remain, wait the jittered backoff then retry.
-		if attempt < c.cfg.MaxAttempts {
-			delay := c.backoff.delay(attempt)
-			c.metrics.IncConsumed(msg.Type, "retry")
-			c.logger.WarnContext(ctx, "retrying message",
-				"message_id", msg.ID, "event_type", msg.Type,
-				"attempt", attempt, "backoff", delay.String(), "error", procErr.Error(),
-			)
-			if werr := c.waiter.Wait(ctx, delay); werr != nil {
-				// Drain/cancel during backoff: Nack for redelivery, do not DLQ.
-				c.nack(ctx, msg)
-				return
+		cancel()
+	}()
+	var workers sync.WaitGroup
+	for _, inbound := range c.workers {
+		workers.Go(func() {
+			for m := range inbound {
+				c.handle(ctx, m)
 			}
-		}
+		})
 	}
-
-	// Budget exhausted on transient failures.
-	c.deadLetter(ctx, msg, c.cfg.MaxAttempts, FailureExhausted, lastErr)
-}
-
-// processOnce runs the inbox dedupe guard and, on first sight, the domain
-// Processor. A duplicate delivery (id already recorded) returns nil without
-// re-invoking Process, which is the exactly-once guarantee. The dedupe record
-// is written before Process so a crash after Process but before ack still
-// drops the redelivery — matching the inbox-in-the-same-transaction contract a
-// SQL implementation provides.
-func (c *Consumer) processOnce(ctx context.Context, msg Message, event core.WidgetEvent) error {
-	already, err := c.inbox.MarkProcessed(ctx, msg.ID)
-	if err != nil {
-		// Inbox failure is transient (the store is a dependency): let the retry
-		// loop handle it.
-		return fmt.Errorf("inbox mark: %w", err)
+	c.dispatch(receive)
+	for _, inbound := range c.workers {
+		close(inbound)
 	}
-	if already {
-		c.metrics.IncConsumed(msg.Type, "dropped_duplicate")
-		c.logger.InfoContext(ctx, "duplicate delivery dropped",
-			"message_id", msg.ID, "event_type", msg.Type)
-		return nil
-	}
-	if err := c.processor.Process(ctx, event); err != nil {
-		// The id was recorded but the side effect failed. Roll the dedupe record
-		// back so a retry re-attempts the domain logic; an exhausted/invalid
-		// message is dead-lettered and never re-seen. (A SQL inbox achieves this
-		// by writing the record and the side effect in one transaction that rolls
-		// back together.)
-		c.rollbackInbox(ctx, msg.ID)
-		return err
-	}
+	workers.Wait()
 	return nil
 }
 
-// rollbackInbox best-effort removes a dedupe record after a failed side effect
-// so a retry is not mistaken for a duplicate. The in-memory inbox exposes this
-// via a type assertion; a SQL inbox rolls back the transaction instead.
-func (c *Consumer) rollbackInbox(ctx context.Context, id string) {
-	type remover interface {
-		remove(id string)
+// Stop stops receiving and waits for the messages in progress.
+func (c *Consumer) Stop(ctx context.Context) error {
+	c.stop.Do(func() { close(c.stopping) })
+	select {
+	case <-c.stopped:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("stop the consumer: %w", ctx.Err())
 	}
-	if r, ok := c.inbox.(remover); ok {
-		r.remove(id)
+}
+
+// dispatch hands each message to the worker of its subject until ctx ends. It
+// waits while that worker is busy, so the process holds at most one message
+// more than it has workers.
+func (c *Consumer) dispatch(ctx context.Context) {
+	for {
+		c.awaitStore(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		delivery, err := c.receiver.Receive(ctx)
+		if err != nil {
+			c.pauseAfter(ctx, err)
+			continue
+		}
+		event, invalid := events.Parse(delivery.Body())
+		select {
+		case c.workers[c.partition(event)] <- message{delivery, event, invalid}:
+		case <-ctx.Done():
+			c.giveBack(withEvent(ctx, event), delivery, 0)
+			return
+		}
+	}
+}
+
+func (c *Consumer) partition(e events.Event) int {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(e.TenantID + "\x00" + e.Subject)) // a hash never fails
+	return int(h.Sum32() % uint32(len(c.workers)))          //nolint:gosec // the number of workers is small
+}
+
+func (c *Consumer) pauseAfter(ctx context.Context, err error) {
+	if ctx.Err() != nil {
 		return
 	}
-	_ = ctx
-}
-
-func (c *Consumer) ack(ctx context.Context, msg Message) {
-	if err := msg.Ack(); err != nil {
-		c.logger.ErrorContext(ctx, "ack failed", "message_id", msg.ID, "error", err.Error())
+	c.warn(ctx, "receive failed", err)
+	select {
+	case <-ctx.Done():
+	case <-time.After(receivePause):
 	}
 }
 
-func (c *Consumer) nack(ctx context.Context, msg Message) {
-	if err := msg.Nack(); err != nil {
-		c.logger.ErrorContext(ctx, "nack failed", "message_id", msg.ID, "error", err.Error())
+// handle runs one attempt and settles the message.
+func (c *Consumer) handle(ctx context.Context, m message) {
+	start := time.Now()
+	topic := m.delivery.Topic()
+	ctx = withEvent(ctx, m.event)
+	ctx, span := c.tracer.Start(m.event.Context(ctx), "process "+topic,
+		trace.WithSpanKind(trace.SpanKindConsumer), trace.WithAttributes(attribute.String("messaging.message.id", m.event.ID)))
+	defer span.End()
+	outcome, err := c.process(ctx, m)
+	if err != nil {
+		// The text of an error stays in the log.
+		span.SetAttributes(attribute.String("error.type", telemetry.ErrorType(err)), attribute.String("outcome", outcome))
+		span.SetStatus(codes.Error, "")
+	}
+	labels := metric.WithAttributes(attribute.String("messaging.destination.name", topic), attribute.String("outcome", outcome))
+	c.processed.Add(ctx, 1, labels)
+	c.duration.Record(ctx, time.Since(start).Seconds(), labels)
+}
+
+// withEvent puts the names of the event into every log record. A message that is not
+// an event has none.
+func withEvent(ctx context.Context, e events.Event) context.Context {
+	if e.ID == "" {
+		return ctx
+	}
+	return telemetry.WithFields(ctx,
+		slog.String("event_id", e.ID), slog.String("event_type", e.Type), slog.String("event_subject", e.Subject))
+}
+
+// acknowledge only warns on an error. The broker then delivers the message
+// again, and the inbox drops it.
+func (c *Consumer) acknowledge(ctx context.Context, d Delivery) {
+	if err := d.Ack(ctx); err != nil {
+		c.warn(ctx, "acknowledge failed", err)
 	}
 }
 
-// deadLetter parks the message and Acks it so the broker does not redeliver a
-// message the consumer has terminally given up on. A DLQ write failure is
-// logged; the message is still Ack'd because re-delivering it would loop.
-func (c *Consumer) deadLetter(ctx context.Context, msg Message, attempts int, class string, cause error) {
-	reason := ""
-	if cause != nil {
-		reason = cause.Error()
+// giveBack only warns on an error. The broker delivers a message again when its
+// acknowledgement does not arrive in time.
+func (c *Consumer) giveBack(ctx context.Context, d Delivery, delay time.Duration) {
+	if err := d.Return(delay); err != nil {
+		c.warn(ctx, "return failed", err)
 	}
-	dl := DeadLetter{
-		Message:        msg,
-		Topic:          c.cfg.Topic,
-		Attempts:       attempts,
-		FailureClass:   class,
-		Reason:         reason,
-		DeadLetteredAt: c.clock.Now().UTC(),
-	}
-	if err := c.dlq.Add(ctx, dl); err != nil {
-		c.logger.ErrorContext(ctx, "dead-letter write failed",
-			"message_id", msg.ID, "error", err.Error())
-	}
-	c.metrics.IncConsumed(msg.Type, "dead_lettered")
-	c.logger.WarnContext(ctx, "message dead-lettered",
-		"message_id", msg.ID, "event_type", msg.Type,
-		"attempts", attempts, "failure_class", class, "reason", reason)
-	c.ack(ctx, msg)
 }
 
-// InFlight reports the number of messages currently being processed. It is
-// safe to read concurrently (used by tests to observe the drain and could back
-// a gauge metric).
-func (c *Consumer) InFlight() int { return int(c.inflight.Load()) }
+func (c *Consumer) warn(ctx context.Context, text string, err error) {
+	c.logger.LogAttrs(ctx, slog.LevelWarn, text, telemetry.ErrorAttrs(err)...)
+}

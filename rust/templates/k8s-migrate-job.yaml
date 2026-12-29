@@ -1,0 +1,48 @@
+# Database migration of one release. Destination: k8s/migrate-job.yaml
+#
+# Run it to completion before you apply deployment.yaml:
+#
+#   job="$(kubectl create -f k8s/migrate-job.yaml -o name)"
+#   kubectl wait --for=condition=complete --timeout=10m "$job"
+#
+# A Job is immutable, so each release needs a new name. `kubectl create` makes
+# one from generateName. `kubectl apply` cannot use this file.
+# Contract: <HANDBOOK_URL>/operations/deployment.md
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: <app>-migrate-
+  labels: { app.kubernetes.io/name: <app>, app.kubernetes.io/component: migrate }
+spec:
+  # A migration that fails twice needs a person.
+  backoffLimit: 1
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: <app>, app.kubernetes.io/component: migrate }
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: migrate
+          # The same digest as in deployment.yaml.
+          image: ghcr.io/<org>/<repo>@sha256:<digest>
+          args: ["migrate"]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                # This user owns the schema. The user of the Deployment does not.
+                secretKeyRef: { name: <app>-migrate, key: database-url }
+          resources:
+            requests: { cpu: 100m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }

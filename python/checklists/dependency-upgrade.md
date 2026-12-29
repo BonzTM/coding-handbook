@@ -1,47 +1,38 @@
 # Dependency Upgrade Checklist
 
-Recurring maintenance gate for Python, direct/transitive packages, tooling, and automation. For one bump, follow [the dependency recipe](../recipes/bump-dependency.md); automation posture lives in [CI and release](../operations/ci-and-release.md).
+The recurring review of packages, tools, the interpreter and images. For one update, follow [bump dependency](../recipes/bump-dependency.md).
 
-## Cadence & Scope
+## Queue
 
-- [ ] Review Dependabot/Renovate on the owned cadence; the committed [dependabot template](../templates/dependabot.yml) does not accumulate an ignored queue.
-- [ ] Group compatible patch/minor updates only when their lock diff and proof remain reviewable.
-- [ ] Split each major, Python floor/current-pin change, build backend change, or lint/type policy change into its own PR.
-- [ ] Security updates follow exposure/urgency, not the ordinary batch schedule.
+- [ ] Somebody reads the Dependabot pull requests every week. No ignored queue grows.
+- [ ] A security update does not wait for the weekly batch.
+- [ ] Small updates share a pull request only when the lock diff stays readable.
+- [ ] A major version, the interpreter, the build backend and a lint or type policy each get their own pull request.
 
-## Per Update
+## Each Update
 
-- [ ] Read official changelog/release/security notes; record breaking behavior, deprecations, Python floor, typing, migration, and operational changes.
-- [ ] Update the direct requirement with `uv add <package>@<constraint>` or `uv add --dev <package>@<constraint>`; do not hand-edit the resolved graph.
-- [ ] Run `uv lock`, then inspect `git diff -- pyproject.toml uv.lock`; explain every direct change and material transitive/build change.
-- [ ] Reject unrelated package, source/index, Python requirement, or resolution changes and investigate them separately.
-- [ ] Update callers, config, adapters, docs, and tests; real DB/HTTP/broker boundaries prove changed semantics.
+- [ ] The release notes were read for breaking changes, deprecations, the Python floor, types and operation.
+- [ ] `uv.lock` was changed by uv, not by hand. Every direct change and important transitive change has an explanation.
+- [ ] An unrelated package, source or resolution change was rejected.
+- [ ] No Git branch, local path, unknown index or credential entered `pyproject.toml` or `uv.lock`.
+- [ ] Code, settings, documents and tests match the new behavior.
 
-## Runtime And Tools
+## Interpreter And Tools
 
-- [ ] `.python-version` remains a current stable pin and code still runs at `requires-python = ">=3.11"`; a floor change has ADR and compatibility notes.
-- [ ] Ruff, mypy, pytest/pytest-asyncio, Import Linter, pip-audit invocation, uv/build backend, and CI actions/images are reviewed on cadence.
-- [ ] New Ruff/mypy diagnostics are fixed or narrowly justified; rules/gates are not disabled to land an upgrade.
-- [ ] Native wheels/build requirements are checked for all supported OS/architectures and do not silently add compilers/system libraries to runtime.
-
-## Safety
-
-- [ ] `make verify` passes from a frozen sync; bot PRs have no fast lane.
-- [ ] `uv run pytest -m integration` and artifact/container smoke tests cover the dependency's affected boundary.
-- [ ] `pip-audit` is clean; security exceptions are explicit, owned, expiring, and reviewed against reachable code.
-- [ ] No unreviewed index/source override, editable/path dependency, VCS branch, or credential entered `pyproject.toml`/`uv.lock`.
-- [ ] Major/runtime changes include rollout, rollback, compatibility, changelog, and observability evidence.
+- [ ] The interpreter follows [ADR 0001](../decisions/0001-python-versions.md). `.python-version`, both `Dockerfile` stages and the digest moved together.
+- [ ] Every compiled package has a wheel for the interpreter and the platforms of the project.
+- [ ] uv, Ruff, mypy, pytest, Import Linter, pip-audit, the build backend, the actions and the images were reviewed too.
+- [ ] New diagnostics are fixed, or suppressed on one line with a reason. No rule was turned off for the update.
 
 ## Verification
 
 ```bash
-uv lock --check
-uv sync --frozen
-uv run --with pip-audit pip-audit
-uv run pytest -m integration
 make verify
-git diff -- pyproject.toml uv.lock
+make test-integration
+docker compose up --build --wait
+git diff pyproject.toml uv.lock
 ```
 
-- [ ] The dependency queue has named owners and no stale untriaged security update.
-- [ ] The lock diff, upstream notes, verification output, and rollback constraint are attached to the PR.
+- [ ] An update by a bot passed the same gate.
+- [ ] A security exception names the reachable code, an owner and an end date.
+- [ ] A major or interpreter change has a rollout, a rollback and a changelog entry.

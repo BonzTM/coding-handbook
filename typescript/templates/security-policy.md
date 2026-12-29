@@ -2,10 +2,10 @@
 
 ## Supported Versions
 
-| Version | Supported |
-|---|---|
-| <CURRENT_VERSION_RANGE> | Yes |
-| <OLDER_VERSION_RANGE> | <YES_NO> |
+| Version                 | Supported |
+| ----------------------- | --------- |
+| <CURRENT_VERSION_RANGE> | Yes       |
+| <OLDER_VERSION_RANGE>   | <YES_NO>  |
 
 ## Report A Vulnerability
 

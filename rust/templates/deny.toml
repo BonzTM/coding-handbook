@@ -1,0 +1,47 @@
+# Dependency policy. Contract: rust/operations/security.md
+
+[graph]
+# Check only the platforms this repository ships.
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+
+[advisories]
+yanked = "deny"
+# The default for these two looks only at direct dependencies.
+unmaintained = "all"
+unsound = "all"
+# To accept an advisory, add its id with a reason and a removal condition.
+ignore = []
+
+[licenses]
+# Permissive licenses only. A copyleft license needs a decision record.
+allow = [
+  "Apache-2.0",
+  "BSD-3-Clause",
+  "CDLA-Permissive-2.0",
+  "ISC",
+  "MIT",
+  "Unicode-3.0",
+  "Zlib",
+]
+unused-allowed-license = "allow"
+confidence-threshold = 0.93
+
+[bans]
+# Duplicates are normal in a large graph. Review them with `cargo tree --duplicates`.
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+  # Use one TLS stack and one crypto provider.
+  { crate = "native-tls", use-instead = "rustls" },
+  { crate = "openssl-sys", use-instead = "rustls" },
+  { crate = "ring", use-instead = "aws-lc-rs" },
+  # Adapters stay out of the core crate.
+  { crate = "axum", wrappers = ["<app>"] },
+  { crate = "reqwest", wrappers = ["<app>", "opentelemetry-http", "opentelemetry-otlp"] },
+  { crate = "sqlx", wrappers = ["<app>", "jiff-sqlx"] },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

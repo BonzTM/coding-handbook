@@ -1,4 +1,9 @@
-import { Outlet, useRouteError, Link } from "react-router-dom";
+import {
+  isRouteErrorResponse,
+  Link,
+  Outlet,
+  useRouteError,
+} from "react-router";
 import type { ReactNode } from "react";
 import { RouteErrorBoundary } from "./route-error-boundary.js";
 
@@ -20,8 +25,8 @@ export function AppLayout(): ReactNode {
 }
 
 export function RouterErrorPage(): ReactNode {
-  const error: unknown = useRouteError();
-  const notFound = isNotFoundResponse(error);
+  const error = useRouteError();
+  const notFound = isRouteErrorResponse(error) && error.status === 404;
   return (
     <main>
       <h1>{notFound ? "Page not found" : "Something went wrong"}</h1>
@@ -33,8 +38,4 @@ export function RouterErrorPage(): ReactNode {
       <Link to="/">Return to widgets</Link>
     </main>
   );
-}
-
-function isNotFoundResponse(error: unknown): boolean {
-  return error instanceof Response && error.status === 404;
 }

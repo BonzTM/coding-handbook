@@ -1,37 +1,35 @@
 # Recipe: Add gRPC Method
 
-Use this when a versioned gRPC service adds or changes one RPC.
+Use this when a gRPC service gets or changes one method. [gRPC services](../services/grpc-services.md) has the layout and settings.
 
 ## Files To Touch
 
-- `api/<service>/v<N>/<service>.proto`
-- generated Python modules/type stubs under the repo's generated-code path
-- `src/<app>/api/grpc/` servicer and error mapping
-- core use case and transport/core tests
+- `api/proto/<domain>/v<N>/<domain>.proto`
+- `src/<app>/generated/`, only through `make proto`
+- `src/<app>/api/grpc/<resource>.py`
+- the use case in `core/`, and tests
 
 ## Steps
 
-1. Add the RPC/messages under a versioned package; assign new field numbers and reserve removed names/numbers.
-2. Regenerate with the repo-pinned `grpcio-tools` command and review the complete diff.
-3. Keep the servicer thin: validate/map protobuf values, call core once, map domain errors to stable status/details, map response.
-4. Propagate context cancellation/deadline and impose a server work bound when the caller supplies none.
-5. Confirm interceptors cover recovery, auth, logging, tracing, metrics, and message-size limits.
+1. Add the method and messages. Give new fields new numbers. Reserve the name and number of a removed field.
+2. Run `make proto`. Review the complete diff.
+3. Write the servicer method: parse, call one use case, map the result.
+4. Add each new core exception to the status table.
+5. Confirm that the use case checks the role.
 
 ## Invariants To Preserve
 
-- Generated/protobuf types stay out of core; generated files are never hand-edited.
-- Existing field numbers are never renumbered or reused.
-- Errors are mapped and logged once at the transport boundary.
-- Metric labels use method and status only.
+- Generated types stay out of `core`.
+- An existing field keeps its number, type and meaning.
+- Status messages are stable codes, not exception text.
+- Metric attributes are the method and the status only.
 
 ## Proof
 
 ```bash
-uv run python -m grpc_tools.protoc <repo-pinned-arguments>
-git diff --exit-code -- <generated-path>
-uv run pytest tests/api/grpc -k '<method>'
-grpcurl -plaintext -d '{<request>}' localhost:<port> <package>.<Service>/<Method>
+make proto && git diff --exit-code src
+uv run pytest tests/unit/api/grpc
 make verify
 ```
 
-Include compatibility, cancellation/deadline, auth rejection, and error-mapping tests. Governing doc: [gRPC services](../services/grpc-services.md).
+Test through a loopback channel: success, invalid input, another tenant, no token, a missing role and a deadline.

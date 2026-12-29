@@ -8,93 +8,74 @@ import (
 	"github.com/example/exampleworker/internal/config"
 )
 
-func TestLoadDefaults(t *testing.T) {
-	// Not parallel: Load reads the process environment, which other tests set.
-	cfg, err := config.Load(nil)
+const attemptTimeout = 10 * time.Second
+
+func valid() map[string]string {
+	return map[string]string{
+		"APP_ENV": "production", "DATABASE_URL": "postgres://db.example.com/app?sslmode=verify-full", "NATS_URL": "tls://nats.example.com",
+	}
+}
+
+func set(t *testing.T, values map[string]string) {
+	t.Helper()
+	for key, value := range values {
+		t.Setenv(key, value)
+	}
+}
+
+func TestLoadInProduction(t *testing.T) {
+	set(t, valid())
+	cfg, err := config.Load(attemptTimeout)
 	if err != nil {
-		t.Fatalf("Load: %v", err)
+		t.Fatal(err)
 	}
-	if cfg.HTTP.Addr != ":8080" {
-		t.Errorf("Addr = %q, want :8080", cfg.HTTP.Addr)
-	}
-	if cfg.Consumer.MaxAttempts != 5 {
-		t.Errorf("MaxAttempts = %d, want 5", cfg.Consumer.MaxAttempts)
-	}
-	if cfg.Topic != "widget.events" {
-		t.Errorf("Topic = %q, want widget.events", cfg.Topic)
+	if cfg.Workers != 4 || cfg.ProbeAddr != "127.0.0.1:8080" || cfg.Broker.Stream != "EVENTS" {
+		t.Errorf("config = %+v", cfg)
 	}
 }
 
-func TestLoadFlagsOverride(t *testing.T) {
-	cfg, err := config.Load([]string{
-		"-http-addr=:9100",
-		"-consumer-max-attempts=3",
-		"-consumer-base-backoff=50ms",
-		"-consumer-max-backoff=5s",
-		"-topic=orders",
-	})
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.HTTP.Addr != ":9100" {
-		t.Errorf("Addr = %q, want :9100", cfg.HTTP.Addr)
-	}
-	if cfg.Consumer.MaxAttempts != 3 {
-		t.Errorf("MaxAttempts = %d, want 3", cfg.Consumer.MaxAttempts)
-	}
-	if cfg.Topic != "orders" {
-		t.Errorf("Topic = %q, want orders", cfg.Topic)
-	}
-}
-
-func TestLoadEnvMalformed(t *testing.T) {
-	t.Setenv("CONSUMER_MAX_ATTEMPTS", "not-a-number")
-	_, err := config.Load(nil)
-	if err == nil {
-		t.Fatal("Load: want error for malformed CONSUMER_MAX_ATTEMPTS, got nil")
-	}
-	if !strings.Contains(err.Error(), "CONSUMER_MAX_ATTEMPTS") {
-		t.Errorf("error %q must name the offending key", err)
-	}
-}
-
-func TestValidate(t *testing.T) {
-	t.Parallel()
-
-	base := func() config.Config {
-		return config.Config{
-			HTTP:          config.HTTPConfig{Addr: ":8080", ReadHeaderTimeout: time.Second},
-			Consumer:      config.ConsumerConfig{MaxAttempts: 3, BaseBackoff: time.Millisecond, MaxBackoff: time.Second},
-			Outbox:        config.OutboxConfig{PollInterval: time.Second, BatchSize: 10},
-			Telemetry:     config.TelemetryConfig{TraceSampleRatio: 1.0},
-			Topic:         "t",
-			ShutdownGrace: time.Second,
-		}
-	}
-
-	tests := []struct {
-		name    string
-		mutate  func(*config.Config)
-		wantErr bool
-	}{
-		{name: "valid", mutate: func(*config.Config) {}, wantErr: false},
-		{name: "empty addr", mutate: func(c *config.Config) { c.HTTP.Addr = "" }, wantErr: true},
-		{name: "empty topic", mutate: func(c *config.Config) { c.Topic = "" }, wantErr: true},
-		{name: "zero attempts", mutate: func(c *config.Config) { c.Consumer.MaxAttempts = 0 }, wantErr: true},
-		{name: "backoff inverted", mutate: func(c *config.Config) { c.Consumer.MaxBackoff = 0 }, wantErr: true},
-		{name: "bad sample ratio", mutate: func(c *config.Config) { c.Telemetry.TraceSampleRatio = 2 }, wantErr: true},
-		{name: "zero outbox batch", mutate: func(c *config.Config) { c.Outbox.BatchSize = 0 }, wantErr: true},
-		{name: "zero grace", mutate: func(c *config.Config) { c.ShutdownGrace = 0 }, wantErr: true},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			cfg := base()
-			tc.mutate(&cfg)
-			err := cfg.Validate()
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("Validate() err = %v, wantErr = %v", err, tc.wantErr)
+func TestLoadRejects(t *testing.T) {
+	for name, tc := range map[string]struct{ key, value, want string }{
+		"no database":                  {"DATABASE_URL", "", "DATABASE_URL is required"},
+		"database without TLS":         {"DATABASE_URL", "postgres://db.example.com/app?sslmode=prefer", "sslmode=verify-full"},
+		"no broker":                    {"NATS_URL", "", "NATS_URL is required"},
+		"plaintext broker":             {"NATS_URL", "nats://nats.example.com", "only tls:// URLs"},
+		"one plaintext broker of two":  {"NATS_URL", "tls://a.example.com,nats://b.example.com", "only tls:// URLs"},
+		"broker without a scheme":      {"NATS_URL", "nats.example.com:4222", "a list of tls:// URLs"},
+		"broker with a password":       {"NATS_URL", "tls://user:hunter2@nats.example.com", "must not hold credentials"},
+		"second broker with a token":   {"NATS_URL", "tls://a.example.com, tls://hunter2@b.example.com", "must not hold credentials"},
+		"too few connections":          {"DATABASE_MAX_OPEN_CONNS", "5", "at least WORKER_CONCURRENCY + 2"},
+		"grace shorter than a message": {"SHUTDOWN_GRACE", "10s", "longer than one attempt"},
+		"no workers":                   {"WORKER_CONCURRENCY", "0", "WORKER_CONCURRENCY must be positive"},
+		"interval without a unit":      {"OUTBOX_RELAY_INTERVAL", "1", "OUTBOX_RELAY_INTERVAL must be a duration"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			set(t, valid())
+			t.Setenv(tc.key, tc.value)
+			_, err := config.Load(attemptTimeout)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "hunter2") {
+				t.Fatalf("Load() error = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// A password in the address is an error in development too, so nobody ships the habit.
+func TestLoadInDevelopment(t *testing.T) {
+	for address, valid := range map[string]bool{
+		"nats://localhost:4222": true, "nats://user:hunter2@localhost:4222": false, "user:hunter2@localhost:4222": false,
+	} {
+		set(t, map[string]string{"APP_ENV": "development", "DATABASE_URL": "postgres://localhost/app", "NATS_URL": address})
+		if _, err := config.Load(attemptTimeout); (err == nil) != valid || (err != nil && strings.Contains(err.Error(), "hunter2")) {
+			t.Errorf("%s: Load() error = %v", address, err)
+		}
+	}
+}
+
+func TestErrorsDoNotPrintTheValue(t *testing.T) {
+	set(t, valid())
+	t.Setenv("WORKER_CONCURRENCY", "hunter2")
+	if _, err := config.Load(attemptTimeout); err == nil || strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("Load() error = %v", err)
 	}
 }

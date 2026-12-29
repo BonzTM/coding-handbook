@@ -1,46 +1,39 @@
 # Recipe: Add Event Consumer
 
-Use this when a process handles at-least-once message delivery.
+Use this when a process handles a new event type. The [event contract](../../platform/events.md) owns the envelope, retries and dead letters. [Eventing](../services/eventing-and-messaging.md) explains the implementation.
 
 ## Files To Touch
 
-- envelope and payload Zod schemas
-- core handler and consumer-owned ports
-- broker adapter under `src/lib/`
-- `src/db/` inbox/dedupe SQL and migration
-- lifecycle, retry/DLQ, telemetry, replay, and integration tests
+- the type and payload schema in `src/messaging/cloud-event.ts`
+- the domain event in `src/core/events.ts`, and its handler
+- the migration of the inbox and attempt tables, with the consumer name in both keys, if the database has none
+- tests, alert and runbook
 
 ## Steps
 
-1. Document delivery, ordering, duplication, version, maximum size, and acknowledgement semantics.
-2. Parse envelope and versioned payload from `unknown` before dispatch.
-3. Bound prefetch and concurrent handlers; pass the process `AbortSignal`.
-4. Make the durable effect idempotent using event ID plus consumer identity.
-5. Commit inbox receipt and PostgreSQL effect in one transaction when possible.
-6. Acknowledge only after the required durable effect completes.
-7. Classify permanent, validation, authorization, transient, and cancellation failures.
-8. Retry only transient failures with bounded backoff; route poison messages to an owned DLQ.
-9. Define alert, inspection, repair, rate-limited replay, and retention.
+1. Find the payload schema that the producer published. Do not guess it from a sample.
+2. Parse with `z.object`, and each enum with `tolerantEnum`. Map the event to a domain event.
+3. Write only through the repository that `process` receives. It belongs to the inbox transaction. For a new table, add it to [the projection](../reference/exampleworker/src/db/postgres-projection.ts).
+4. Compare the entity `version` with the stored one. Ignore an event that is not newer.
+5. Throw `PermanentError` only when a domain rule rejects the event.
+6. Add an alert for dead letters, and add the inspection, the repair and `node dist/redrive.js <limit>` to the runbook.
 
 ```bash
-npm run test:integration -- --runInBand
-npm test -- --runInBand src/lib/<broker>/<name>-consumer.test.ts
+npm test -- src/messaging
+npm run test:integration
 npm run verify
 ```
 
 ## Invariants To Preserve
 
-- Exactly-once delivery is never claimed from broker settings.
-- Duplicate and concurrent duplicate delivery produce one effect.
-- Intake stops before in-flight handlers drain during shutdown.
-- Retry and replay preserve the original stable event ID.
-- DLQ is not disposal; it has owner, alert, repair, and age objective.
-- Trace context is propagated but never trusted for authorization.
+- Two deliveries of one event cause one effect. Two consumers in one database both get it.
+- The acknowledgement comes after the commit or the stored dead letter.
+- Shutdown returns unfinished work without the use of an attempt.
+- A replay keeps the event ID. Trace context never authorizes anything.
 
 ## Proof
 
-- Tests cover success, duplicate, concurrent duplicate, transient retry, exhaustion, and poison input.
-- Broker integration proves acknowledgement, redelivery, ordering scope, and DLQ behavior.
-- Abort and shutdown tests prove no early acknowledgement or abandoned owned promise.
-- Replay of a representative batch is bounded, observable, and idempotent.
+- Tests cover a duplicate, a lost acknowledgement, a late event, an unknown property, a retry that succeeds, exhaustion, a hung attempt, a failed dead-letter write and an outage longer than the retry schedule.
+- The integration suite covers the real broker and database.
+- A redrive applies the event once, and another consumer does not get a second effect.
 - `npm run verify` is green.

@@ -7,7 +7,8 @@ Step-by-step implementation guides for common Python changes. Each recipe is a f
 - [add-http-endpoint.md](add-http-endpoint.md) — FastAPI route, DTO mapping, core call, and tests.
 - [add-http-middleware.md](add-http-middleware.md) — ASGI middleware or dependency at the correct boundary.
 - [add-grpc-method.md](add-grpc-method.md) — versioned proto, generated stubs, servicer, and proof.
-- [add-idempotent-write.md](add-idempotent-write.md) — tenant-scoped write dedupe and byte-identical replay.
+- [add-authentication.md](add-authentication.md) — identity provider, roles and deny tests.
+- [add-idempotent-write.md](add-idempotent-write.md) — claim, change and stored response in one transaction.
 
 ## Data And Migrations
 
@@ -25,17 +26,17 @@ Step-by-step implementation guides for common Python changes. Each recipe is a f
 
 ## Workers And Scheduled Jobs
 
-- [add-background-worker.md](add-background-worker.md) — TaskGroup-owned worker with bounded shutdown.
-- [add-scheduled-job.md](add-scheduled-job.md) — interval loop with jitter, non-overlap, and deterministic tests.
+- [add-background-worker.md](add-background-worker.md) — one pass inside the supervised polling loop.
+- [add-scheduled-job.md](add-scheduled-job.md) — polling worker or Kubernetes CronJob.
 
 ## External Clients
 
-- [add-external-client.md](add-external-client.md) — HTTPX adapter with deadlines, retries, and a core-owned port.
+- [add-external-client.md](add-external-client.md) — httpx2 adapter with deadlines, retries, and a core-owned port.
 
 ## Config And Metrics
 
 - [add-config-key.md](add-config-key.md) — pydantic-settings field, example, deployment wiring, and tests.
-- [add-metric.md](add-metric.md) — Prometheus instrument with reviewed cardinality.
+- [add-metric.md](add-metric.md) — OpenTelemetry instrument with bounded attributes.
 
 ## Contracts, Dependencies, And Releases
 

@@ -1,77 +1,86 @@
-// Package auth verifies inbound bearer tokens and resolves the authenticated
-// core.Principal the rest of the service authorizes against. It is the one
-// default the handbook ships for identity: a JWT validated against a JWKS key
-// source, with issuer/audience pinned from config.
-//
-// The SCHEME choice (JWT + JWKS, bearer in the Authorization header) is an ADR;
-// this package is the single copyable implementation of that decision. The
-// Verifier seam keeps the transport layer independent of the JWT library and
-// lets offline tests sign with a local key instead of reaching a real JWKS URL.
-//
-// It depends only on internal/core (for the Principal type) and the JWT/JWKS
-// libraries; it imports no transport package, so the dependency direction in
-// golang/foundations/package-design.md holds.
+// Package auth validates OAuth 2.0 access tokens in JWT form. The rules come
+// from platform/security.md, RFC 9068 and RFC 8725.
 package auth
 
 import (
-	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/example/exampleservice/internal/core"
 )
 
-// ErrInvalidToken is returned for any token that fails verification: missing,
-// malformed, expired, wrong issuer/audience, unverifiable signature, or missing
-// required claims. The transport maps it to 401. A single sentinel keeps the
-// boundary mapping simple and avoids leaking which check failed to the client.
-var ErrInvalidToken = errors.New("invalid token")
+// ErrInvalidToken covers every validation failure. The caller must not learn
+// which check failed. The wrapped error is for the log.
+var ErrInvalidToken = errors.New("invalid access token")
 
-// Verifier validates a raw bearer token string and returns the authenticated
-// principal. It is the consumer-defined seam the auth middleware depends on:
-// production wires JWKSVerifier (JWT + remote JWKS); tests wire a StaticVerifier
-// backed by a local key so no network is touched. Any verification failure is
-// reported as ErrInvalidToken (wrapped with detail for logs).
-type Verifier interface {
-	// Verify parses and validates raw and returns the resolved principal, or an
-	// ErrInvalidToken-wrapping error. It honors ctx for cancellation/timeouts.
-	Verify(ctx context.Context, raw string) (core.Principal, error)
-}
+const clockSkew = time.Minute
 
-// Claims is the JWT claim set the service requires beyond the registered
-// claims (iss/aud/exp validated by the parser). tenant_id and roles are the
-// custom claims that drive multi-tenancy and RBAC.
-type Claims struct {
+// The token never selects the algorithm. This list closes "alg": "none" and the
+// attack that signs an HMAC token with the public key.
+var allowedAlgorithms = []string{"RS256", "ES256"}
+
+type claims struct {
 	jwt.RegisteredClaims
 
-	// TenantID scopes every request to one tenant. A token without it cannot be
-	// authorized (the service would not know which tenant's data to touch), so
-	// it is required.
-	TenantID string `json:"tenant_id"`
-	// Roles are the caller's RBAC roles. May be empty (authenticated but
-	// unprivileged); the boundary authorization check rejects missing roles.
-	Roles []string `json:"roles"`
+	TenantID string   `json:"tenant_id"`
+	Roles    []string `json:"roles"`
 }
 
-// principalFromClaims maps validated claims to a core.Principal. It requires sub
-// and tenant_id; a token missing either is unusable for a tenant-scoped,
-// subject-identified operation and is rejected as an invalid token.
-func principalFromClaims(c *Claims) (core.Principal, error) {
-	if c.Subject == "" {
-		return core.Principal{}, fmt.Errorf("%w: missing sub claim", ErrInvalidToken)
+// validator checks one token against the keys of a key source.
+type validator struct {
+	parser *jwt.Parser
+}
+
+func newValidator(issuer, audience string, now func() time.Time) validator {
+	return validator{jwt.NewParser(
+		jwt.WithValidMethods(allowedAlgorithms),
+		jwt.WithIssuer(issuer),
+		jwt.WithAudience(audience),
+		jwt.WithExpirationRequired(),
+		jwt.WithLeeway(clockSkew),
+		jwt.WithTimeFunc(now),
+	)}
+}
+
+// reason returns the fixed error of the library for a failure. The complete text can
+// quote a claim or the key ID of the token.
+func reason(err error) error {
+	for _, known := range []error{
+		jwt.ErrTokenExpired, jwt.ErrTokenNotValidYet, jwt.ErrTokenUsedBeforeIssued, jwt.ErrTokenInvalidIssuer, jwt.ErrTokenInvalidAudience,
+		jwt.ErrTokenRequiredClaimMissing, jwt.ErrTokenSignatureInvalid, jwt.ErrTokenUnverifiable, jwt.ErrTokenMalformed, jwt.ErrTokenInvalidClaims,
+	} {
+		if errors.Is(err, known) {
+			return known
+		}
 	}
-	if c.TenantID == "" {
-		return core.Principal{}, fmt.Errorf("%w: missing tenant_id claim", ErrInvalidToken)
+	return errors.New("the token does not pass the validation")
+}
+
+func (v validator) validate(raw string, key jwt.Keyfunc) (core.Principal, error) {
+	var c claims
+	token, err := v.parser.ParseWithClaims(raw, &c, key)
+	if err != nil {
+		return core.Principal{}, fmt.Errorf("%w: %w", ErrInvalidToken, reason(err))
 	}
-	roles := make([]core.Role, 0, len(c.Roles))
-	for _, r := range c.Roles {
-		roles = append(roles, core.Role(r))
+	if !isAccessToken(token) {
+		return core.Principal{}, fmt.Errorf("%w: typ is not at+jwt", ErrInvalidToken)
 	}
-	return core.Principal{
-		Subject:  c.Subject,
-		TenantID: c.TenantID,
-		Roles:    roles,
-	}, nil
+	if c.Subject == "" || c.TenantID == "" {
+		return core.Principal{}, fmt.Errorf("%w: sub or tenant_id is missing", ErrInvalidToken)
+	}
+	roles := make([]core.Role, len(c.Roles))
+	for i, role := range c.Roles {
+		roles[i] = core.Role(role)
+	}
+	return core.Principal{Subject: c.Subject, TenantID: c.TenantID, Roles: roles}, nil
+}
+
+// isAccessToken rejects an ID token of the same provider.
+func isAccessToken(token *jwt.Token) bool {
+	typ, ok := token.Header["typ"].(string)
+	return ok && (strings.EqualFold(typ, "at+jwt") || strings.EqualFold(typ, "application/at+jwt"))
 }

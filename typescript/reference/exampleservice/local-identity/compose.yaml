@@ -1,0 +1,20 @@
+# The local identity provider. Never deploy it: its secrets are public.
+services:
+  identity:
+    image: quay.io/keycloak/keycloak:26.8.4@sha256:d6fa62cdbf02f731d58ecc23d26dc90d3696a7bd839d6452189ad19b454bb165
+    mem_limit: 1g
+    command: ["start-dev", "--import-realm"]
+    environment:
+      # The issuer in every token. The container uses the same port as the host,
+      # so that the address is correct on both sides.
+      KC_HOSTNAME: http://localhost:8090
+      KC_HTTP_PORT: "8090"
+      KC_HEALTH_ENABLED: "true"
+    ports: ["127.0.0.1:8090:8090"]
+    volumes: ["./suite-realm.json:/opt/keycloak/data/import/suite-realm.json:ro"]
+    healthcheck:
+      # The image has no curl. This is the check from the Keycloak health guide.
+      test: ["CMD", "bash", "-c", "{ printf 'HEAD /health/ready HTTP/1.0\\r\\n\\r\\n' >&0; grep 'HTTP/1.0 200'; } 0<>/dev/tcp/localhost/9000"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
