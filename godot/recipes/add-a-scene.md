@@ -31,5 +31,5 @@ Use this when a feature adds one self-contained scene (a character, prop, level 
 
 - standalone launch of the scene shows no errors in the debugger output
 - a unit test instantiates the scene headless, injects fakes for its dependencies, and asserts on emitted signals
-- `gdformat --check` and `gdlint` pass on the new script
+- `./verify.sh` passes, with the new `.uid` file in the commit
 - the owner-scene test (or a smoke run) shows the instance spawning and its signals firing

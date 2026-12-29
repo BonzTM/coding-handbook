@@ -28,7 +28,7 @@ repo/
     integration/
 ```
 
-All folder and file names are `snake_case` (C# scripts excepted); the exported PCK filesystem is case-sensitive while Windows and macOS filesystems typically are not, so inconsistent casing breaks exported builds, not editor runs. Compiling reference projects embodying this layout are a planned later phase; until they land, [foundations/project-setup.md](foundations/project-setup.md) is the authority on layout details.
+All folder and file names are `snake_case` (C# scripts excepted); the exported PCK filesystem is case-sensitive while Windows and macOS filesystems typically are not, so inconsistent casing breaks exported builds, not editor runs. [foundations/project-setup.md](foundations/project-setup.md) owns the layout. [examplegame](reference/examplegame/README.md) shows it.
 
 ## Two-Speed Documentation Model
 
@@ -45,7 +45,8 @@ Use the fast path for most tasks. Use this file when a change crosses scenes, in
 | `autoload/` | cross-scene systems that own their data (scene transitions, save orchestration, event bus if adopted) | per-scene state, anything a single scene could own, pooled resources sized for one scene |
 | `characters/`, `levels/` | self-contained feature scenes with their scripts and assets co-located | reaching out of their own subtree; external context arrives by dependency injection from the parent |
 | `ui/` | Control scenes, the project-wide Theme, type variations | game logic beyond presentation and input forwarding |
-| `data/` | `class_name` Resource scripts and shipped `.tres` instances (stats, items, config) | runtime save files, user-writable data |
+| `data/` | `class_name` Resource scripts and the generated `.tres` files | runtime save files, user-writable data |
+| `persistence/` | save and settings schemas, the verified JSON write | scene logic |
 | `addons/` | third-party plugins as imported | local patches; fork upstream instead |
 | `test/` | GUT or gdUnit4 suites and test doubles | production scripts or assets |
 
@@ -73,18 +74,17 @@ Ordering and notification semantics: `docs.godotengine.org/en/stable/tutorials/b
 | scene-runner / simulated-input tests | `test/unit/`; `test/integration/` when simulating physics ticks | input actions drive the expected state transitions frame by frame |
 | integration tests | `test/integration/` | multi-scene interaction, physics-tick behavior, save/load round-trips, autoload-backed systems |
 | C# tests | `test/` via gdUnit4Net | C# gameplay logic with IDE test-adapter integration |
-| headless smoke run | CI job | the project boots and exports under `--headless` with the pinned engine version |
+| full-disk test | `test/full_disk/` | a failed write keeps the previous save |
+| boot of the export | `./verify.sh` | the shipped build starts without an error |
 
-Default framework: GUT (9.x targets Godot 4.x) for GDScript-only projects; gdUnit4 when C# tests or IDE integration matter — both run headless in CI (`github.com/bitwes/Gut`, `github.com/godot-gdunit-labs/gdUnit4`). The important principle is not "more tests"; it is the right tests at the right boundary — a unit test on a stats Resource does not replace a scene test proving the HUD actually reacts to `health_changed`. Selection rationale and structure are owned by [quality/testing.md](quality/testing.md).
+Default framework: GUT for GDScript-only projects. Each GUT release supports one Godot minor; gdUnit4 when C# tests or IDE integration matter — both run headless in CI (`github.com/bitwes/Gut`, `github.com/godot-gdunit-labs/gdUnit4`). The important principle is not "more tests"; it is the right tests at the right boundary — a unit test on a stats Resource does not replace a scene test proving the HUD actually reacts to `health_changed`. Selection rationale and structure are owned by [quality/testing.md](quality/testing.md).
 
 ## Runtime Contracts Worth Remembering
 
-- Every signal connection must have an owner and a declared payload shape; signals respond to what happened, they do not command what happens next.
-- Every autoload must justify its wide scope and must never be freed at runtime.
-- Every physics-interacting movement must run in `_physics_process` and scale by `delta`.
-- Every file path must be `snake_case`, because the exported PCK is case-sensitive and the editor filesystem may not be.
-- Loading a `.tres`/`.tscn`/`.res`/`.scn` file can execute embedded GDScript; never `ResourceLoader.load()` a file a user can modify — user-writable saves use JSON, `ConfigFile`, or `store_var` with validation (`github.com/godotengine/godot/pull/98168`).
-- GDScript and C# cannot inherit across the language boundary, and C# projects cannot export to the web platform (`docs.godotengine.org/en/stable/tutorials/scripting/c_sharp/index.html`).
+The [repo-wide invariants](AGENTS.md#repo-wide-invariants) are the list. Two more rules follow from them:
+
+- Every signal connection has an owner and a declared payload shape.
+- GDScript and C# cannot inherit from each other.
 
 ## Contract Surfaces
 
@@ -97,12 +97,9 @@ Default framework: GUT (9.x targets Godot 4.x) for GDScript-only projects; gdUni
 
 ## Engine Version Policy
 
-- Pin one 4.x minor per project and record it; the current stable release is listed at `godotengine.org/download/archive/`. Editor, export templates, and CI must use the identical version — templates are version-matched.
-- Minor releases (one 4.x minor to the next) add features, and "minor compatibility breakage in very specific areas *may* happen"; treat a minor upgrade as a change with its own verification pass, not a drive-by. Patch releases fix bugs without breaking compatibility and are safe to take promptly.
-- A stable branch is supported "at least until the next stable branch is released and has received its first patch update" — do not sit more than one minor behind stable.
-- Godot 3.x is the long-term-supported branch; this handbook targets 4.x only.
-
-Source: `docs.godotengine.org/en/stable/about/release_policy.html`. Upgrade mechanics and CI pinning are owned by [operations/ci-and-release.md](operations/ci-and-release.md).
+- `tools/pins.env` is the only home. The editor, the export templates and GUT move together. [ci-and-release.md](operations/ci-and-release.md#move-the-engine-pin) has the procedure.
+- The release policy says that a minor release does "not break compatibility in a major way for the vast majority of projects", with exceptions (`docs.godotengine.org/en/stable/about/release_policy.html`). Treat it as a change with its own pull request.
+- Do not stay more than one minor behind the stable release.
 
 ## Common Failure Modes
 
@@ -114,7 +111,10 @@ Source: `docs.godotengine.org/en/stable/about/release_policy.html`. Upgrade mech
 | scene breaks when instanced in a new context | hidden external dependency (`get_node("/root/...")` or hard-coded sibling paths) | invert it: parent injects the dependency at instantiation |
 | jittery or framerate-dependent movement | physics movement in `_process`, or `delta` not applied | move to `_physics_process(delta)` and scale by `delta` |
 | noisy diffs, unmergeable repo | `.godot/` committed, binary assets not in LFS | gitignore `.godot/` and `*.translation`; add LFS patterns before committing binaries |
-| arbitrary code execution via shared saves or mods | `ResourceLoader.load()` on user-writable files | switch to JSON/`ConfigFile`/`store_var` with validation |
+| arbitrary code execution via shared saves or mods | `ResourceLoader.load()` or `ConfigFile.load()` on user-writable files | switch to JSON with validation |
+| CI is green and the game is broken | a bare Godot command as the gate; its exit code is 0 after most failures | run `./verify.sh` |
+| textures are missing only in CI builds | checkout without `lfs: true` | add it |
+| data file is missing only in the export | a `.csv` that Godot imported as a translation | generate a `.tres` file from it |
 | GUI swallows gameplay input or vice versa | gameplay listening in `_input` ahead of Controls | move gameplay to `_unhandled_input`; consume with `set_input_as_handled()` |
 
 ## Primary Sources Behind These Defaults
@@ -128,7 +128,7 @@ Source: `docs.godotengine.org/en/stable/about/release_policy.html`. Upgrade mech
 - process vs physics tick: `https://docs.godotengine.org/en/stable/tutorials/scripting/idle_and_physics_processing.html`
 - input event flow: `https://docs.godotengine.org/en/stable/tutorials/inputs/inputevent.html`
 - GDScript style and static typing: `https://docs.godotengine.org/en/stable/tutorials/scripting/gdscript/gdscript_styleguide.html`, `https://docs.godotengine.org/en/stable/tutorials/scripting/gdscript/static_typing.html`
-- saving games and the untrusted-resource caveat: `https://docs.godotengine.org/en/stable/tutorials/io/saving_games.html`, `https://github.com/godotengine/godot/pull/98168`
+- saving games: `https://docs.godotengine.org/en/stable/tutorials/io/saving_games.html`
 - headless export: `https://docs.godotengine.org/en/stable/tutorials/export/exporting_projects.html`
 - version control: `https://docs.godotengine.org/en/stable/tutorials/best_practices/version_control_systems.html`
 - multiplayer contracts: `https://docs.godotengine.org/en/stable/tutorials/networking/high_level_multiplayer.html`

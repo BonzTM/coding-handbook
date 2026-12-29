@@ -12,7 +12,7 @@ The scene tree has exactly one current scene plus a small, fixed set of persiste
 - **Know the teardown order before writing code after the call.** The docs specify: "The current scene node is immediately removed from the tree. From that point, Node.get_tree() called on the current (outgoing) scene will return null. current_scene will be null too" — the old scene is freed and the new one added only "at the end of the frame," which "ensures that both scenes aren't running at the same time, while still freeing the previous scene in a safe way similar to Node.queue_free()" (`docs.godotengine.org/en/stable/classes/class_scenetree.html`). Consequence: in the outgoing scene, nothing after the `change_scene_*` call may touch `get_tree()`, groups, or tree-dependent state.
 - **Manual swap under a persistent root is for transitions that must render across the change** — a fade, an animated wipe, a HUD that stays up. The pattern is the official scene-switcher example (`docs.godotengine.org/en/stable/tutorials/scripting/singletons_autoload.html`): the transition autoload defers the swap (`_deferred_goto_scene.call_deferred(path)`) because "Deleting the current scene at this point is a bad idea, because it may still be executing code"; the deferred function frees the current scene, instantiates the new `PackedScene`, adds it under `get_tree().root`, and reassigns `get_tree().current_scene` so the built-in `change_scene_*` API and `reload_current_scene()` keep working.
 - **One owner for manual swaps.** If the project adopts the manual pattern, the transition autoload is the only code that frees or replaces `current_scene`; gameplay scenes request a transition by calling it (or signaling an event bus per [../foundations/signals-and-decoupling.md](../foundations/signals-and-decoupling.md)) and never swap scenes themselves.
-- **Removing is not the only option.** The manual-change tutorial's trade-off table applies: freeing the scene releases memory and CPU but "returning requires reloading"; hiding keeps data live at a memory cost; `remove_child()` detaches without deleting but the node gets no delta, input, or group updates while outside the tree (`docs.godotengine.org/en/stable/tutorials/scripting/change_scenes_manually.html`). Pick per scene and write the choice down; a detached scene someone forgot to re-add or free is a leak.
+- **Removing is not the only option.** The manual-change tutorial's trade-off table applies: freeing the scene releases memory and CPU but the return needs a reload; hiding keeps data live at a memory cost; `remove_child()` detaches without deleting but the node gets no delta, input, or group updates while outside the tree (`docs.godotengine.org/en/stable/tutorials/scripting/change_scenes_manually.html`). Pick per scene and write the choice down; a detached scene someone forgot to re-add or free is a leak.
 
 ### The Persistent Set: What Survives A Transition
 
@@ -33,11 +33,15 @@ The scene tree has exactly one current scene plus a small, fixed set of persiste
 The blocking pattern — `load()` on the main thread — freezes the frame; a loading screen requires the threaded API (`docs.godotengine.org/en/stable/tutorials/io/background_loading.html`):
 
 ```gdscript
-const NEXT := "res://levels/level_02.tscn"
+const NEXT: String = "res://levels/level_02.tscn"
 
-func start_load() -> void:
-	var err := ResourceLoader.load_threaded_request(NEXT)
-	assert(err == OK)
+@onready var _bar: ProgressBar = %ProgressBar
+
+
+func _ready() -> void:
+	if ResourceLoader.load_threaded_request(NEXT) != OK:
+		_fail_to_menu()
+
 
 func _process(_delta: float) -> void:
 	var progress: Array = []
@@ -46,14 +50,21 @@ func _process(_delta: float) -> void:
 			_bar.value = progress[0]  # 0.0 .. 1.0
 		ResourceLoader.THREAD_LOAD_LOADED:
 			var scene: PackedScene = ResourceLoader.load_threaded_get(NEXT)
-			get_tree().change_scene_to_packed(scene)
+			if get_tree().change_scene_to_packed(scene) != OK:
+				_fail_to_menu()
 		_:
-			_fail_to_menu()  # THREAD_LOAD_FAILED / THREAD_LOAD_INVALID_RESOURCE
+			_fail_to_menu()  # THREAD_LOAD_FAILED or THREAD_LOAD_INVALID_RESOURCE
+
+
+func _fail_to_menu() -> void:
+	set_process(false)
+	if get_tree().change_scene_to_file("res://ui/main_menu/main_menu.tscn") != OK:
+		push_error("the main menu did not load")
 ```
 
 - **Poll status; never call `load_threaded_get()` early.** The docs are explicit that if it is called before loading finishes, "the calling thread will be blocked until the resource has finished loading" (`docs.godotengine.org/en/stable/classes/class_resourceloader.html`) — exactly the freeze the loading screen exists to avoid. `load_threaded_get_status()` fills an optional one-element progress array with the completion ratio for the progress bar.
 - **Handle both failure states.** `THREAD_LOAD_FAILED` and `THREAD_LOAD_INVALID_RESOURCE` are real outcomes (`docs.godotengine.org/en/stable/classes/class_resourceloader.html`); a loading screen that only handles success spins forever on a broken path.
-- **Leave `use_sub_threads` at its default `false`.** The docs sell it as faster but warn it "may affect the main thread (and thus cause game slowdowns)" (`docs.godotengine.org/en/stable/classes/class_resourceloader.html`), and it has a multi-version track record of hangs and deadlocks: silent hangs with no error (`github.com/godotengine/godot/issues/85255`), a `load_threaded_get` deadlock with C# scripts (`github.com/godotengine/godot/issues/103674`), and crashes on scenes with many dependencies (`github.com/godotengine/godot/issues/118185`). Enabling it is a measured, ADR-recorded exception per [../decisions/architecture-decision-records.md](../decisions/architecture-decision-records.md). C# projects loading scripts with generic base classes from worker threads have their own deadlock history (`github.com/godotengine/godot/issues/99839`).
+- **Leave `use_sub_threads` at its default `false`.** The docs sell it as faster but warn it "may affect the main thread (and thus cause game slowdowns)" (`docs.godotengine.org/en/stable/classes/class_resourceloader.html`). Enabling it is a measured, ADR-recorded exception per [../decisions/architecture-decision-records.md](../decisions/architecture-decision-records.md).
 - **The threaded loader is for `res://` content only.** It is still `ResourceLoader`; the untrusted-file rule in [save-and-load.md](save-and-load.md) applies unchanged — no `user://`, mod, or downloaded paths.
 
 ### Quitting Cleanly
@@ -74,7 +85,7 @@ func _process(_delta: float) -> void:
 - **A pause menu on the default `process_mode`**, frozen by the pause it triggered; or gameplay nodes marked `PROCESS_MODE_ALWAYS` to paper over pause bugs.
 - **Leaving `paused = true` across a transition**, delivering a frozen next scene.
 - **Calling `load_threaded_get()` without polling status** — a "loading screen" that blocks exactly like `load()`.
-- **`use_sub_threads = true` by reflex**, buying documented hangs and deadlocks for an unmeasured speedup, with no ADR.
+- **`use_sub_threads = true` by reflex**, with no measurement and no ADR.
 - **Quit buttons calling `get_tree().quit()` directly**, skipping every node's close-request path including the save flush.
 - **Multiple systems flipping `paused`, swapping scenes, or handling quit** — each of the three has exactly one owner.
 

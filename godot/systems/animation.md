@@ -64,7 +64,7 @@ grep -rn --include="*.gd" -B 2 "create_tween" . | grep "func _process\|func _phy
 grep -rn --include="*.gd" -E '\$AnimationPlayer.*\.play\(|animation_player\.play\(' .
 ```
 
-- Root motion and `AnimatableBody` animation: prove framerate independence the same way as [physics-and-movement.md](physics-and-movement.md) — traversal distance per wall-clock second is identical under `godot --fixed-fps 30` and `--fixed-fps 120`, and the mixer's `callback_mode_process` is physics in the scene file.
+- Root motion and `AnimatableBody` animation: prove framerate independence the same way as [physics-and-movement.md](physics-and-movement.md) — traversal distance per second is identical under `godot --max-fps 30` and `--max-fps 120`, and the mixer's `callback_mode_process` is physics in the scene file.
 - Method tracks: a headless scene test (see [../quality/testing.md](../quality/testing.md)) plays the animation with manual processing and `advance()`, asserting the tracked method's observable effect fires — editor preview cannot prove this, because preview suppresses method tracks.
 - State machines: a test drives `parameters/playback` through the expected `travel()` sequence and asserts `get_current_node()` at each step, so an added convenience transition that reroutes A* fails loudly.
 

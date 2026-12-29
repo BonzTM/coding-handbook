@@ -63,7 +63,7 @@ Nodes are cheap to create, but "the more complex their behavior though, the larg
 
 ### Autoloads Versus Regular Nodes
 
-- Default to no autoload. The official position: global state makes "one object ... responsible for all objects' data" — a centralized failure point — and once "any object can call Sound.play() from anywhere, there's no longer an easy way to find the source of a bug" (`docs.godotengine.org/en/stable/tutorials/best_practices/autoloads_versus_regular_nodes.html`).
+- Default to no autoload. The official position: global state makes one object "responsible for all objects' data", and when any object can call it "from anywhere, there's no longer an easy way to find the source of a bug" (`docs.godotengine.org/en/stable/tutorials/best_practices/autoloads_versus_regular_nodes.html`).
 - Prefer, in order: keeping the capability inside the scene that uses it (e.g. per-scene `AudioStreamPlayer`s), `static` functions on a `class_name` script, or a shared custom `Resource` — all named by the same page as the alternatives to reach for first.
 - An autoload is legitimate for a wide-scope system that owns its own data and no other object's — quest systems, dialogue systems: "autoloaded nodes can simplify your code for systems with a wide scope."
 - An autoload is not a true singleton — it can still be instanced again — and it "must not be removed using `free()` or `queue_free()` at runtime, or the engine will crash" (`docs.godotengine.org/en/stable/tutorials/scripting/singletons_autoload.html`).

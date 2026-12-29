@@ -58,7 +58,7 @@ Pseudolocalization "simulates changes that might take place during localization"
 git ls-files | grep -E '\.translation$'       # expect no output; sources (.csv/.po) are what is committed
 git ls-files | grep -E '\.(csv|po)$'          # translation sources present and committed
 grep -n 'translations=' project.godot         # every generated .translation registered
-godot --headless --check-only path/to/script  # scripts still parse after key refactors
+./verify.sh                                   # scripts still compile after key refactors
 ```
 
 Localization is done when:

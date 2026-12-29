@@ -28,8 +28,7 @@ Use this only after the decision in [../foundations/scene-and-node-architecture.
 
 ## Proof
 
-- `gdformat --check autoload/` and `gdlint autoload/` exit clean
-- headless test run covering the new public API passes
+- `./verify.sh` passes, including tests of the new public API
 - `git diff project.godot` shows exactly one new `[autoload]` entry and nothing else
 - written rationale exists naming why scene-local, `static` func, and shared `Resource` do not fit
 - project search shows no `free()`/`queue_free()` call targeting the autoload and no manual instancing of its script
