@@ -9,6 +9,7 @@ import (
 
 func set(t *testing.T, values map[string]string) {
 	t.Helper()
+	t.Setenv("APP_ENV", "") // the value of the developer must not reach a test
 	for key, value := range values {
 		t.Setenv(key, value)
 	}
