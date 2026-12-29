@@ -57,4 +57,5 @@ The order from outside to inside is: metrics and trace, request ID, access log, 
 - Tests call the server over an in-memory connection with all interceptors.
 - One test opens a stream without a token and gets `UNAUTHENTICATED`.
 - One table covers each code, the detail and the access record.
+- A failed call appears in `rpc.server.call.duration` with its `rpc.status_code`. An update of `otelgrpc` can rename an attribute, and an alert on the old name then never fires.
 - With a client CA, a client without a certificate cannot connect.
