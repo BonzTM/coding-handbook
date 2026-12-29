@@ -54,7 +54,7 @@ Write one JSON object per line to standard output.
 |---|---|
 | environment | `APP_ENV`: any lowercase name. The default is `production`. Only `development` and `test` relax a security rule. |
 | listener | `HTTP_HOST`, `HTTP_PORT`, `GRPC_PORT` |
-| database | `DATABASE_URL` |
+| database | `DATABASE_URL`: the connection of this process. The migration job uses the same name with the address of the migration user |
 | log level | `LOG_LEVEL` |
 | authentication | `AUTH_ENABLED`, `AUTH_ISSUER`, `AUTH_AUDIENCE`. `AUTH_JWKS_URL` is optional and replaces discovery from the issuer. |
 | telemetry | the [standard `OTEL_*` variables](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/), including `OTEL_SERVICE_NAME` and `OTEL_EXPORTER_OTLP_ENDPOINT` |
