@@ -1,0 +1,20 @@
+# Destination: .github/dependabot.yml
+# Dependabot does not read tools/pins.env. Move the engine and GUT by hand:
+# <HANDBOOK_URL>/operations/ci-and-release.md (## Move The Engine Pin).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: chore
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore

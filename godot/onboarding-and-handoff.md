@@ -24,7 +24,7 @@ Read these in the project repo, not in the handbook. Do not skip ahead; each ste
 | 2 | Project `AGENTS.md` | The repo's invariants, the task loop, and the exact baseline proof commands contributors must pass. |
 | 3 | `decisions/` ADRs | Why the load-bearing choices were made (scene architecture, autoload set, save format, GDScript vs C#), what was rejected, and which decisions are still open. Read newest and any `Proposed`/`Accepted`-but-unimplemented records first. |
 | 4 | Project `AGENTS.md` Change Routing table (or its equivalent) | How a given change routes to files, sync surfaces, and proof steps. |
-| 5 | Run the verify gate locally | Confirm format, lint, headless tests, and a debug export all pass from a clean checkout before you change anything. |
+| 5 | Run `./verify.sh` locally | It passes from a clean clone before you change anything. |
 | 6 | Open the project in the pinned editor version | Confirm the import cache regenerates cleanly (`.godot/` is gitignored and rebuilt on first open; see `docs.godotengine.org/en/stable/tutorials/best_practices/version_control_systems.html`), the main scene runs, and no dependencies are missing. |
 
 Step 5 is the gate between reading and owning. If the verify gate — the same commands CI runs, defined in [operations/ci-and-release.md](operations/ci-and-release.md) and [templates/github-workflows-ci.yml](templates/github-workflows-ci.yml) — does not pass from a clean clone on your machine, you do not yet have a working environment and the handoff is not done. See [quality/linting-and-formatting.md](quality/linting-and-formatting.md) and [quality/testing.md](quality/testing.md) for what each stage enforces.
@@ -42,7 +42,7 @@ You do not own the repo until you can answer every one of these unaided. Treat a
 
 ### Engine Version And Dependencies
 
-- What is the engine upgrade policy, and who decides when to take a minor version? Minor 4.x releases may break compatibility "in very specific areas" (`docs.godotengine.org/en/stable/about/release_policy.html`), so upgrades are deliberate, ADR-recorded events, not routine bumps.
+- What is the engine upgrade policy, and who decides when to take a minor version? A minor upgrade is a deliberate change with an ADR ([operations/ci-and-release.md](operations/ci-and-release.md#move-the-engine-pin)).
 - What lives in `addons/`, where did each addon come from, and what license covers it and every binary asset? (See [foundations/project-setup.md](foundations/project-setup.md).)
 - Which binary asset types go through Git LFS, and is LFS configured on my clone? ([templates/gitignore.txt](templates/gitignore.txt) and the project `.gitattributes`.)
 

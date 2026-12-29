@@ -20,7 +20,7 @@ A feature that satisfies none of the three needs is a candidate for cutting, not
 
 ### Motivation Profiles
 
-For describing audiences, default to the Quantic Foundry Gamer Motivation Model: 12 motivations in 6 correlated pairs (Action, Social, Mastery, Achievement, Immersion, Creativity), derived from survey data on 400,000+ gamers (Yee & Ducheneaut — reference chart `quanticfoundry.com/2015/12/15/handy-reference/`, GDC 2019 "A Deep Dive into the 12 Motivations" `gdcvault.com/play/1025742/A-Deep-Dive-into-the/`).
+For describing audiences, default to the Quantic Foundry Gamer Motivation Model: 12 motivations in 6 correlated pairs (Action, Social, Mastery, Achievement, Immersion, Creativity), derived from a large survey of gamers (Yee & Ducheneaut — reference chart `quanticfoundry.com/2015/12/15/handy-reference/`, GDC 2019 "A Deep Dive into the 12 Motivations" `gdcvault.com/play/1025742/A-Deep-Dive-into-the/`).
 
 Rules of use:
 

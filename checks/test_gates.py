@@ -7,7 +7,7 @@ from pathlib import Path
 
 from checks.gates import check_copies, check_gate, check_mirrors, check_pins
 from checks.handbook import projects
-from checks.languages import CSHARP, GO, TYPESCRIPT, Language
+from checks.languages import CSHARP, GO, GODOT, TYPESCRIPT, Language
 from checks.test_checks import Scratch
 
 MAKE = Language(gate="make verify", stages={"lint": r"linter run", "test": r"runner test"})
@@ -59,6 +59,16 @@ class GateTests(Scratch):
         self.assertIn("restore hides a failure", check_gate(self.root, CSHARP)[0])
         self.write("verify.ps1", "exit 0\n")
         self.assertIn("missing or reordered", check_gate(self.root, CSHARP)[0])
+
+    def test_bash_stages_must_do_their_work(self) -> None:
+        template = Path(__file__).resolve().parents[1] / "godot" / GODOT.starter / "verify.sh"
+        script = template.read_text(encoding="utf-8")
+        self.write("verify.sh", script)
+        self.assertEqual(check_gate(self.root, GODOT), [])
+        self.write("verify.sh", script.replace("xargs -0 gdlint", "xargs -0 gdlint || true"))
+        self.assertIn("lint hides a failure", check_gate(self.root, GODOT)[0])
+        self.write("verify.sh", script.replace("import scripts balance", "import balance"))
+        self.assertIn("missing or reordered", check_gate(self.root, GODOT)[0])
 
 
 class CopyTests(Scratch):

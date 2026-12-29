@@ -6,13 +6,16 @@ If a section overflows, cut detail or move it to a linked deep-dive doc — neve
 a second page. The one-page discipline comes from Stone Librande's "One-Page Designs"
 (GDC 2010, `gdcvault.com/play/1012356/One-Page`): design docs exist to
 communicate ideas efficiently, and "most people only read the first page anyway."
-Governed by [../foundations/design-documentation.md](../foundations/design-documentation.md);
-the fill-in procedure is [../recipes/write-a-one-page-gdd.md](../recipes/write-a-one-page-gdd.md).
+Governed by [foundations/design-documentation.md](<HANDBOOK_URL>/foundations/design-documentation.md);
+the fill-in procedure is [recipes/write-a-one-page-gdd.md](<HANDBOOK_URL>/recipes/write-a-one-page-gdd.md).
 -->
 
 # <Game Or System Name> — One-Page Design
 
 <One sentence: what this is (game concept | system inside <game>) and its current status (concept | prototyping | in production). Owner: <name>. Last updated: <date>.>
+
+<!-- Game concept only: if single-player/multiplayer or premium/live-service was defaulted, say so
+here in bold. The requester must see it first. -->
 
 ## Hook
 
@@ -71,6 +74,14 @@ assumption is not done. -->
 - **Out of scope**: <two or three tempting features this one-pager explicitly excludes.>
 - **Open risks**: <ordered list, worst first; each with the mechanism that retires it (prototype, paper test, spike).>
 
+## Assumptions
+
+<!-- Each answer that came from the defaults table of the concept intake, not from the requester. -->
+
+| Assumption | Default taken | Who can change it |
+|---|---|---|
+| <PLATFORM, AUDIENCE, AGE, REGIONS, ...> | <VALUE> | <NAME> |
+
 ## Success Criteria
 
 <!-- Each criterion must be checkable by a named mechanism — a playtest observation,
@@ -78,7 +89,7 @@ a telemetry read, or a build milestone. "Players have fun" is not a criterion;
 "first-time testers replay the loop unprompted" is. Playtest protocol is owned by
 ../quality/playtesting.md. -->
 
-- [ ] <Criterion tied to the experience goal, verified by playtest — see [../quality/playtesting.md](../quality/playtesting.md).>
+- [ ] <Criterion tied to the experience goal, verified by playtest — see [quality/playtesting.md](<HANDBOOK_URL>/quality/playtesting.md).>
 - [ ] <Criterion tied to the core loop, e.g. "fresh testers complete N loop cycles without prompting".>
 - [ ] <Criterion tied to scope, e.g. "next proof ships by <date> within the stated team/budget".>
 - [ ] <Kill criterion: the observable result that means stop — as concrete as the success lines.>

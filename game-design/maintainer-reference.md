@@ -17,7 +17,7 @@ game-repo/
     decisions/              design decision records (DDRs)
     playtests/              one script + one report per session
     balance/                balance spreadsheet specs and exports
-  data/                     tunable values as data, not code constants
+  data/                     engine data files, generated from balance/
 ```
 
 Skeletons for every artifact above live in [templates/](templates/); [templates/README.md](templates/README.md) maps each template to its destination. Reference exemplar projects (a complete worked design corpus for a small game) are a planned later phase.
@@ -45,6 +45,7 @@ Use the fast path for most tasks. Use this file when a change crosses discipline
 | [disciplines/difficulty-and-balance.md](disciplines/difficulty-and-balance.md) | cost curves, viable-options analysis, difficulty curve shape | telemetry pipeline design |
 | [disciplines/ux-and-onboarding.md](disciplines/ux-and-onboarding.md) | usability, cognitive-load rules, tutorial technique | accessibility tiers and minimum bar |
 | [disciplines/accessibility.md](disciplines/accessibility.md) | Game Accessibility Guidelines tiers, APX patterns, the four-issue minimum bar | general usability rules |
+| [disciplines/ratings-and-compliance.md](disciplines/ratings-and-compliance.md) | questions about ratings, privacy and law; the photosensitivity limit | answers to legal questions |
 | [disciplines/multiplayer-and-social.md](disciplines/multiplayer-and-social.md) | PvP fairness, matchmaking, asymmetric modes, disruptive-behavior prevention, spectator design | netcode and transport, competitive balance rules, motivation models |
 | [quality/prototyping.md](quality/prototyping.md) | prototype fidelity ladder, paper-first default, one-question rule | funding milestones, playtest protocol |
 | [quality/playtesting.md](quality/playtesting.md) | session protocol, Kleenex-tester rule, observation-over-interrogation | telemetry, prototype construction |

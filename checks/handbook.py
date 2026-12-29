@@ -13,7 +13,7 @@ from checks.links import check_links, prose
 from checks.versions import check_versions
 from checks.workflows import check_ci_gate, check_matrix, check_workflow, workflows
 
-DOMAINS = {*LANGUAGES, "game-design", "godot", "platform"}
+DOMAINS = {*LANGUAGES, "game-design", "platform"}
 SUPPORT_FOLDERS = {"checks"}
 PLATFORM_INDEXES = ("decisions", "fixtures")
 FIXTURE_COPIES = "platform-fixtures"
@@ -142,7 +142,7 @@ def check_language(domain: Path, language: Language) -> list[str]:
     ]
     if language.gate not in prose(domain / "AGENTS.md"):
         errors.append(f"{domain.name}/AGENTS.md does not document {language.gate}")
-    errors.extend(check_gate(templates, language))
+    errors.extend(check_gate(domain / language.starter, language))
     errors.extend(check_mirrors(templates, domain / SERVICE, language))
     for folder in projects(domain):
         errors.extend(check_gate(folder, language))

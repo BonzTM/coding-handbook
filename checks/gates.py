@@ -41,7 +41,19 @@ def read_powershell(folder: Path) -> Gate:
     }
 
 
-READERS = {"make": read_make, "npm": read_npm, "pwsh": read_powershell}
+def read_bash(folder: Path) -> Gate:
+    text = (folder / "verify.sh").read_text(encoding="utf-8")
+    plan = re.search(r"^STAGES=\(([^)]*)\)", text, re.MULTILINE)
+    functions = re.findall(r"^stage_(\w+)\(\) \{\n(.*?)^\}", text, re.MULTILINE | re.DOTALL)
+    return (plan[1].split() if plan else []), dict(functions)
+
+
+READERS = {
+    "make": read_make,
+    "npm": read_npm,
+    "pwsh": read_powershell,
+    "./verify.sh": read_bash,
+}
 
 
 def unchecked_commands(body: str) -> bool:

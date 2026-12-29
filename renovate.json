@@ -23,6 +23,11 @@
     { "matchFileNames": ["python/**"], "groupName": "python" },
     { "matchFileNames": ["typescript/**"], "groupName": "typescript" },
     {
+      "description": "A new engine also needs its checksums and the matching GUT release. The gate fails until they move.",
+      "matchFileNames": ["godot/**"],
+      "groupName": "godot"
+    },
+    {
       "description": "These appear in every language. They override the language groups.",
       "matchManagers": ["github-actions"],
       "groupName": "github actions"
@@ -62,8 +67,8 @@
     {
       "customType": "regex",
       "description": "Godot engine version",
-      "managerFilePatterns": ["/(^|/)templates/github-workflows-.+\\.ya?ml$/"],
-      "matchStrings": ["GODOT_VERSION: \"(?<currentValue>[\\d.]+)\""],
+      "managerFilePatterns": ["/(^|/)tools/pins\\.env$/"],
+      "matchStrings": ["GODOT_VERSION=(?<currentValue>[\\d.]+)"],
       "depNameTemplate": "godotengine/godot",
       "datasourceTemplate": "github-releases",
       "extractVersionTemplate": "^(?<version>[\\d.]+)-stable$"

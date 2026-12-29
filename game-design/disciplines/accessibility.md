@@ -8,7 +8,7 @@ Two sources anchor this doc. The **Game Accessibility Guidelines** (`gameaccessi
 
 ### Minimum Bar
 
-The Game Accessibility Guidelines identify the four most commonly complained-about issues as remapping, text size, colorblindness, and subtitle presentation (`gameaccessibilityguidelines.com/why-and-how/`). This handbook treats those four as the shipping minimum for every project, regardless of genre or platform:
+The Game Accessibility Guidelines identify the four most commonly complained-about issues as remapping, text size, colorblindness, and subtitle presentation (`gameaccessibilityguidelines.com/basic/`). This handbook treats those four as the shipping minimum for every project, regardless of genre or platform:
 
 - **Full input remapping.** Every gameplay action is rebindable to any available input; partial remapping (some actions fixed) does not count. The input layer is architected for remapping from the first playable, because a hard-coded input scheme is expensive to unwind later.
 - **Text size.** UI and subtitle text can be scaled up, and every screen still functions at the largest setting. Text is rendered by the UI system, never baked into image assets where a size option cannot reach it.
@@ -25,7 +25,7 @@ Above the minimum bar, adoption follows the Game Accessibility Guidelines tier s
 - **Intermediate tier: decide per project at scoping.** Review the intermediate list during [../checklists/concept-intake.md](../checklists/concept-intake.md) and commit the selected set as scope in [../operations/scoping-and-production.md](../operations/scoping-and-production.md), so accessibility work is planned and costed like any other feature work.
 - **Advanced tier: choose deliberately against the pillars.** Advanced guidelines are picked where they serve the project's [../foundations/design-pillars-and-vision.md](../foundations/design-pillars-and-vision.md) and audience, and tracked as backlog with an owner.
 - **Adoption is a committed artifact.** Keep a per-guideline sheet (adopted / deferred-with-reason / not-applicable-with-reason) in the design docs, reviewed as part of [../checklists/design-review.md](../checklists/design-review.md). An adoption decision that lives in someone's head does not exist.
-- **Console targets add the platform-holder reference.** Microsoft's Xbox Accessibility Guidelines (`learn.microsoft.com/en-us/gaming/accessibility/guidelines`) are the complementary checklist when shipping on or alongside Xbox platforms.
+- **Console targets add the platform-holder reference.** Microsoft's Xbox Accessibility Guidelines (`docs.xbox.com/build/game-principles/accessibility/xbox-accessibility-guidelines`) are the complementary checklist when shipping on or alongside Xbox platforms.
 
 ### Design-Time Not Patch-Time
 
@@ -42,6 +42,8 @@ The APX stance is the rule: accessibility is addressed during design, not retrof
 - **Cheap internal proxies run every milestone.** A muted-audio run and a grayscale/simulation run flush out single-channel signaling violations without special recruiting. Proxies find regressions; they do not certify the experience.
 - **Recruit players with disabilities into the playtest pipeline.** APX patterns come from research with disabled players; direct sessions through the standard protocol in [../quality/playtesting.md](../quality/playtesting.md) are the evidence that accommodations work, and observed failure to complete a task with an accommodation enabled is a defect, not feedback to triage away.
 - **Regression-test accommodations like features.** Remapping, text scale, and subtitle rendering enter the ongoing test surface so a UI rework cannot silently break them; verify against [../checklists/playtest-readiness.md](../checklists/playtest-readiness.md) before each external test.
+
+The Godot implementation of the minimum bar is in [../../godot/systems/accessibility.md](../../godot/systems/accessibility.md). Store tags and the flash limit are in [ratings-and-compliance.md](ratings-and-compliance.md).
 
 ## Common Mistakes And Forbidden Patterns
 

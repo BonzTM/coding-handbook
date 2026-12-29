@@ -31,9 +31,11 @@ A UI screen is a self-contained Control scene under the `GUI` branch of the main
 ### Focus And Navigation
 
 - **Every screen sets initial focus when it opens.** "For keyboard and controller navigation to work correctly, any node must be focused by using code when the scene starts" — call `grab_focus()` on the default control in `_ready()` (or when the screen becomes visible) (`docs.godotengine.org/en/stable/tutorials/ui/gui_navigation.html`). A screen with no focused control is unusable on gamepad.
+- **Set the focus strategy.** `gui/common/auto_focus_strategy` is `Balloon` in new projects. A project that is older than Godot 4.8 keeps the old strategy until you change the setting. Test the navigation again after the change.
 - **Set focus modes deliberately.** Buttons default to All, Labels to None; interactive controls that should never take keyboard focus get Click, decorative controls get None. Fewer focusable nodes means fewer wrong stops on the navigation path.
 - **Wire focus neighbors explicitly** for any non-trivial layout: "If a node has no focus neighbor configured, the engine will try to guess the next control automatically. This may result in unintended behavior" (`gui_navigation.html`). Directional neighbors cover D-pad/arrows; Next/Previous cover Tab order.
 - The built-in `ui_*` actions (`ui_up`, `ui_accept`, `ui_focus_next`, ...) are reserved for UI focus and never reused as gameplay actions; gameplay input lives in project-defined actions handled in `_unhandled_input()`, so the GUI gets first refusal on every event. Ownership of that split is [../foundations/input-handling.md](../foundations/input-handling.md).
+- Text size, control names for screen readers and reduced motion are owned by [accessibility.md](accessibility.md).
 - User-visible strings in UI scenes are translation keys, not literals — owned by [localization.md](localization.md).
 
 ## Common Mistakes And Forbidden Patterns

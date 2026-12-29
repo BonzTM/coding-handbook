@@ -37,6 +37,7 @@ Never invent an answer that is neither in the pitch, nor from the requester, nor
 - [ ] Target platform(s) and input methods are named. Input drives the control-feel budget ([../foundations/game-feel.md](../foundations/game-feel.md)) and the onboarding surface ([../disciplines/ux-and-onboarding.md](../disciplines/ux-and-onboarding.md)).
 - [ ] Expected session length and play context are stated (ten-minute commute sessions and two-hour couch sessions produce different loops and different save models).
 - [ ] The accessibility floor is committed at concept time, not patched later — design-time accessibility is the stated posture of AbleGamers APX (`ablegamers.org/apx/`). Minimum bar: input remapping, readable text size, colorblind-safe signaling, and subtitle presentation — the four most commonly complained-about issues per `gameaccessibilityguidelines.com`. The full tiered guideline set is owned by [../disciplines/accessibility.md](../disciplines/accessibility.md).
+- [ ] The six questions in [../disciplines/ratings-and-compliance.md](../disciplines/ratings-and-compliance.md) are answered: age, regions and stores, communication, payment, data, and the owner of legal questions.
 - [ ] Team size, budget ceiling, and target date are written down. These are design inputs, not production trivia — they bound the loop-versus-content mix below ([../operations/scoping-and-production.md](../operations/scoping-and-production.md)).
 
 ## Scope Signals
@@ -62,6 +63,7 @@ Every box not resolved from the pitch becomes an open question. Batch them into 
 | Platform and input | the team's established platform; with zero signal, PC with full keyboard/mouse and gamepad support | one-pager |
 | Session length | the median session shape of the comparables | one-pager |
 | Accessibility floor | the four-issue minimum bar above, tiered up later per [../disciplines/accessibility.md](../disciplines/accessibility.md) | one-pager |
+| Age, regions and stores | none. Ask, or list it as an open risk with an owner | one-pager |
 | Single vs multiplayer | single-player | DDR, flagged at the top of the one-pager |
 | Premium vs live-service | premium, shipped-complete, no live-ops | DDR, flagged at the top of the one-pager |
 | Milestone ladder | prototype and first playable always; vertical slice only if external funding or greenlight requires one | one-pager |

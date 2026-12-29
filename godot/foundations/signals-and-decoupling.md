@@ -72,7 +72,7 @@ Groups are tag-like membership for one-to-many broadcast where per-receiver sign
 
 An event bus is an autoload whose script contains only signal declarations — a named rendezvous point for events that must cross unrelated scene branches. GDQuest's guidance matches this handbook's ladder: call-down/signal-up for close-proximity nodes, an event bus only for cross-system communication (`gdquest.com/tutorial/godot/best-practices/signals/`).
 
-The official autoload best-practices page documents why this rung is expensive: global access destroys debuggability — "now that any object can call Sound.play() from anywhere, there's no longer an easy way to find the source of a bug" — and global state is "a centralized failure point" (`docs.godotengine.org/en/stable/tutorials/best_practices/autoloads_versus_regular_nodes.html`). The same trade applies to a global signal hub, so the bus is bounded hard:
+The official autoload best-practices page documents why this rung is expensive: global access destroys debuggability — "now that any object can call Sound.play() from anywhere, there's no longer an easy way to find the source of a bug" — and one faulty global object can break every caller (`docs.godotengine.org/en/stable/tutorials/best_practices/autoloads_versus_regular_nodes.html`). The same trade applies to a global signal hub, so the bus is bounded hard:
 
 - **Signals only.** The bus script declares signals and nothing else — no state, no methods with logic, no node references. The moment a bus accumulates state it becomes the centralized failure point the docs warn about; that system belongs in its own autoload with an owned API, routed through [../recipes/add-an-autoload.md](../recipes/add-an-autoload.md).
 - **Cross-system events only.** A bus signal is justified only when emitter and receivers share no ancestor that could reasonably mediate (e.g. `player_died` consumed by UI, audio, and save systems in separate branches). Parent-child and sibling communication never routes through the bus.
@@ -95,7 +95,6 @@ The official autoload best-practices page documents why this rung is expensive: 
 
 ## Verification And Proof
 
-- `gdlint` passes on all scripts, enforcing signal and group naming conventions — see [../quality/linting-and-formatting.md](../quality/linting-and-formatting.md)
 - `grep -rn "get_parent()" --include="*.gd"` returns only call sites with a documented engine-plumbing justification
 - every cross-scene and bus signal appears in the signal contract registry per [../recipes/add-a-signal-contract.md](../recipes/add-a-signal-contract.md)
 - unit tests watch or await the signal and assert both emission and payload for every contract signal — framework specifics in [../quality/testing.md](../quality/testing.md)

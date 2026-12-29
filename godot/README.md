@@ -1,19 +1,18 @@
 # Godot Project Handbook
 
-This handbook is the default engineering contract for new Godot 4.x repositories. It is not a Godot tutorial. It exists to make games and interactive tools converge on the same project layout, scene architecture, scripting discipline, data handling, and proof of correctness. Guidance is pinned to the current 4.x stable line (releases at `godotengine.org/download/archive/`); version-sensitive rules say so explicitly.
+This handbook is the default engineering contract for new Godot 4.x repositories. It is not a Godot tutorial. It exists to make games and interactive tools converge on the same project layout, scene architecture, scripting discipline, data handling, and proof of correctness. The engine version has one home, [pins.env](reference/examplegame/tools/pins.env).
 
 ## Start Here
 
 - Humans: read this file, then follow the reading path for your project shape.
 - Agents: read [AGENTS.md](AGENTS.md) first (it includes the change-routing table), then the relevant topical docs and recipes.
 - Default assumptions unless a repo says otherwise:
-  - Godot 4.x current stable, standard (non-.NET) editor build, version pinned per repo
+  - current stable Godot, standard (non-.NET) editor build, pinned in `tools/pins.env`
   - GDScript with static typing enforced via the `UNTYPED_DECLARATION` warning
   - `snake_case` file and folder names; PascalCase node names (`docs.godotengine.org/en/stable/tutorials/best_practices/project_organization.html`)
   - self-contained scenes; children signal up, parents call down
   - `.godot/` and `*.translation` gitignored; Git LFS for binary assets, configured before the first asset commit
-  - `gdformat` and `gdlint` (gdtoolkit) as the format and lint gate
-  - tests run headless in CI, and exports produced by `godot --headless --export-release`
+  - `./verify.sh` as the only gate, locally and in CI
 
 ## Reading Paths
 
@@ -26,20 +25,11 @@ This handbook is the default engineering contract for new Godot 4.x repositories
 | Multiplayer game | the single-player path above, then [systems/multiplayer.md](systems/multiplayer.md) -> [foundations/resources-and-data.md](foundations/resources-and-data.md) -> [operations/ci-and-release.md](operations/ci-and-release.md) |
 | Mixed GDScript and C# project | [foundations/gdscript-vs-csharp.md](foundations/gdscript-vs-csharp.md) first — it decides whether C# is justified and owns the interop rules — then the path matching your game shape |
 
-Every shape also adopts [quality/linting-and-formatting.md](quality/linting-and-formatting.md), the committed [templates/](templates/) scaffolding ([templates/project-settings-conventions.md](templates/project-settings-conventions.md) governs project settings), and [operations/ci-and-release.md](operations/ci-and-release.md) for headless test and export gates. Reference exemplar projects that compose these patterns end to end are a planned later phase; until they land, the recipes in [recipes/README.md](recipes/README.md) are the concrete implementation guidance.
+Every shape starts from [examplegame](reference/examplegame/README.md) through [new-project.md](checklists/new-project.md). Every shape also follows [systems/accessibility.md](systems/accessibility.md), [operations/ci-and-release.md](operations/ci-and-release.md) and [operations/observability.md](operations/observability.md).
 
 ## Non-Negotiables
 
-- Pin the Godot minor version per repo and upgrade deliberately: the official release policy allows "minor compatibility breakage in very specific areas" between minor versions (`docs.godotengine.org/en/stable/about/release_policy.html`).
-- `snake_case` for all file and folder names. Exported PCK filesystems are case-sensitive while desktop filesystems usually are not; inconsistent casing breaks exported builds (`docs.godotengine.org/en/stable/tutorials/best_practices/project_organization.html`).
-- Static typing everywhere in GDScript, enforced with the `UNTYPED_DECLARATION` warning. Typed GDScript gets optimized opcodes and real autocompletion (`docs.godotengine.org/en/stable/tutorials/scripting/gdscript/static_typing.html`).
-- Scenes are self-contained with no external dependencies; a parent injects what a child needs. Children signal up, parents call down — signals respond to behavior, they do not start it (`docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html`).
-- A new autoload requires an ADR. Global state is a centralized failure point and destroys call-site debuggability; prefer self-contained scenes, `static` functions, or shared Resources first (`docs.godotengine.org/en/stable/tutorials/best_practices/autoloads_versus_regular_nodes.html`).
-- Never `ResourceLoader.load()` a file a user can modify. `.tres`/`.tscn`/`.res` files can embed scripts that execute on load; user-writable saves use JSON, `ConfigFile`, or `store_var` with validation (see [systems/save-and-load.md](systems/save-and-load.md)).
-- Gameplay reads InputMap actions, never raw keycodes; discrete events go through `_unhandled_input()` so GUI gets first refusal (`docs.godotengine.org/en/stable/tutorials/inputs/inputevent.html`).
-- Physics-interacting movement lives in `_physics_process()` and scales by `delta`; `_process()` is not synchronized with physics (`docs.godotengine.org/en/stable/tutorials/scripting/idle_and_physics_processing.html`).
-- Never commit `.godot/` or `*.translation`; binary assets go through Git LFS from the first commit (`docs.godotengine.org/en/stable/tutorials/best_practices/version_control_systems.html`).
-- Never `free()` or `queue_free()` an autoload at runtime — the engine crashes (`docs.godotengine.org/en/stable/tutorials/scripting/singletons_autoload.html`).
+The [repo-wide invariants](AGENTS.md#repo-wide-invariants) apply to every project. An exception needs an ADR.
 
 ## Default Stack
 
@@ -47,13 +37,13 @@ Every shape also adopts [quality/linting-and-formatting.md](quality/linting-and-
 |---|---|---|
 | Scripting language | typed GDScript | compute-heavy systems or .NET library needs justify C# per [foundations/gdscript-vs-csharp.md](foundations/gdscript-vs-csharp.md); C# rules out web export |
 | Cross-node communication | direct calls down, signals up | one-to-many broadcast justifies groups; cross-system decoupling justifies a signal-contract event bus per [foundations/signals-and-decoupling.md](foundations/signals-and-decoupling.md) |
-| Designer-editable data | custom `Resource` classes with `class_name` and `@export` | hot-path or schemaless data where Dictionary speed measurably matters |
-| Save data | JSON or `ConfigFile` (user settings) with validation on load | binary `store_var` when file size or non-JSON types dominate; never resource files for user-writable data |
+| Tuning data | typed `Resource` files that a script generates from the balance workbook | hot-path or schemaless data where Dictionary speed measurably matters |
+| Saves and user settings | JSON with validation on load | binary `store_var` when file size dominates; never resource or `ConfigFile` files for user-writable data |
 | Testing | GUT, run headless in CI | C# tests or IDE test-adapter integration justify gdUnit4 |
-| Lint and format | `gdlint` + `gdformat` from gdtoolkit, configured via [templates/gdlintrc.txt](templates/gdlintrc.txt) | almost never; editor-side plugins supplement, not replace, the CI gate |
+| Lint and format | `gdlint` + `gdformat` from gdtoolkit | almost never; editor-side plugins supplement, not replace, the CI gate |
 | UI consistency | one project-wide `Theme` resource plus type variations | branch-level themes for distinct sections; local overrides only for one-off tweaks |
 | Multiplayer transport | high-level `MultiplayerAPI` over `ENetMultiplayerPeer` | web targets need `WebSocketMultiplayerPeer`; P2P needs WebRTC |
-| CI export | `godot --headless --export-release` in GitHub Actions, per [templates/github-workflows-ci.yml](templates/github-workflows-ci.yml) | the org mandates a different CI system; keep the same headless stages |
+| CI | GitHub Actions runs `./verify.sh`, per [templates/github-workflows-ci.yml](templates/github-workflows-ci.yml) | a different CI system runs the same script |
 
 ## Handbook Map
 
@@ -62,11 +52,11 @@ Every shape also adopts [quality/linting-and-formatting.md](quality/linting-and-
 - `foundations/` - [project setup](foundations/project-setup.md), [asset pipeline](foundations/asset-pipeline.md), [scene and node architecture](foundations/scene-and-node-architecture.md), [signals and decoupling](foundations/signals-and-decoupling.md), [resources and data](foundations/resources-and-data.md), [GDScript style and typing](foundations/gdscript-style-and-typing.md), [GDScript vs C#](foundations/gdscript-vs-csharp.md), and [input handling](foundations/input-handling.md)
 - `quality/` - [testing.md](quality/testing.md) and [linting-and-formatting.md](quality/linting-and-formatting.md), the proof commands every repo runs
 - `systems/` - gameplay-facing subsystems: [UI and theming](systems/ui-and-theming.md), [audio](systems/audio.md), [animation](systems/animation.md), [game flow](systems/game-flow.md), [physics and movement](systems/physics-and-movement.md), [save and load](systems/save-and-load.md), [localization](systems/localization.md), and [multiplayer](systems/multiplayer.md)
-- `operations/` - [ci-and-release.md](operations/ci-and-release.md) (headless test and export pipeline) and [performance-and-profiling.md](operations/performance-and-profiling.md)
+- `operations/` - [ci-and-release.md](operations/ci-and-release.md), [observability.md](operations/observability.md) and [performance-and-profiling.md](operations/performance-and-profiling.md)
 - `decisions/` ([README.md](decisions/README.md)) - [architecture decision records](decisions/architecture-decision-records.md); ADRs gate autoloads, C# adoption, and new addons
 - `checklists/` ([README.md](checklists/README.md)) and `recipes/` ([README.md](recipes/README.md)) - executable startup and implementation guidance, including [new-project.md](checklists/new-project.md), [pr-review.md](checklists/pr-review.md), [release.md](checklists/release.md), and [handoff.md](checklists/handoff.md)
-- `templates/` ([README.md](templates/README.md)) - committed copy-paste scaffolding: [gitignore](templates/gitignore.txt), [gdlintrc](templates/gdlintrc.txt), [CI workflow](templates/github-workflows-ci.yml), [project settings conventions](templates/project-settings-conventions.md), and [PR template](templates/pull_request_template.md)
-- `reference/` - complete exemplar projects composing these patterns end to end; planned for a later phase and not yet available
+- `templates/` ([README.md](templates/README.md)) - workflows and project documents that the example does not contain
+- `reference/` - [examplegame](reference/examplegame/README.md), the smallest project that passes the gate
 - Team process (human-facing; not read during app builds): [onboarding-and-handoff.md](onboarding-and-handoff.md) for ownership transfer, [glossary.md](glossary.md) as a term lookup, and [CONTRIBUTING.md](CONTRIBUTING.md) for changing the handbook itself
 
 ## What This Handbook Optimizes For
@@ -84,9 +74,7 @@ Every shape also adopts [quality/linting-and-formatting.md](quality/linting-and-
 - Routing a change quickly: [AGENTS.md](AGENTS.md) (## Change Routing)
 - Deciding GDScript vs C#: [foundations/gdscript-vs-csharp.md](foundations/gdscript-vs-csharp.md)
 - Recording an architecture decision: [decisions/architecture-decision-records.md](decisions/architecture-decision-records.md)
-- Copy-paste scaffolding for a new repo: [templates/README.md](templates/README.md)
 - Taking over or handing off a project: [onboarding-and-handoff.md](onboarding-and-handoff.md)
-- Lint and format policy: [quality/linting-and-formatting.md](quality/linting-and-formatting.md)
 - Setting up headless CI export: [recipes/set-up-ci-export.md](recipes/set-up-ci-export.md)
 - Implementing a specific change step by step: [recipes/README.md](recipes/README.md)
 - Looking up a handbook term: [glossary.md](glossary.md)

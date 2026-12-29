@@ -25,7 +25,8 @@ def references(domain: Path) -> None:
         language.probe(domain)
     if domain.name == "python":
         check_own_code(domain)
-    check_templates(domain, language)
+    if language.compile:
+        check_templates(domain, language)
 
 
 def integration(domain: Path) -> None:

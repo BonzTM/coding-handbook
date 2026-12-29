@@ -41,17 +41,17 @@ Beyond routing, three sets of files are load-bearing and drift silently. When yo
 
 - **[AGENTS.md](AGENTS.md) <-> [maintainer-reference.md](maintainer-reference.md) <-> recipes.** An invariant added to the fast path needs its rationale in the slow path and its procedure in a recipe; a new recipe needs a routing row and, if it introduces a rule, a fast-path line. None of the three may contradict the others.
 - **Topic docs and the templates that scaffold them.** If you change a default that `templates/` embodies — a `.gdlintrc` rule, a `.gitignore` entry, a CI workflow stage, a project-settings convention — update the template and its governing doc together.
-- **The verify gate.** The canonical stage list lives once in [AGENTS.md](AGENTS.md) (## Baseline Verification); every other doc links to it or names a single stage, never restates the full command list. Duplicated command sequences are how gates drift.
+- **The verify gate.** The stages live once in [verify.sh](reference/examplegame/verify.sh). [operations/ci-and-release.md](operations/ci-and-release.md) describes them. No other doc lists them.
 
-There is no `reference/` exemplar project yet — compiling reference projects are a planned later phase. Saying they are planned is fine; a link is a broken promise.
+The gate and the shared tools live in [examplegame](reference/examplegame/README.md). A handbook command that the example does not run is unproven. When you add a check to `verify.sh`, add a broken case to [probe_gate.sh](reference/probe_gate.sh).
 
 ### Engine Version Updates
 
-This handbook is pinned to the current stable Godot 4.x line, and all `docs.godotengine.org/en/stable/` citations track the newest stable release. Godot's release policy is that minor releases (4.x) add features but "minor compatibility breakage in very specific areas *may* happen", patch releases fix bugs without breaking compatibility, and a stable branch is supported "at least until the next stable branch is released and has received its first patch update" (`https://docs.godotengine.org/en/stable/about/release_policy.html`). That policy dictates the update procedure:
+All `docs.godotengine.org/en/stable/` citations follow the newest stable release, so a new minor can change a page that this handbook quotes.
 
-- **Exact pins live only in `templates/`.** The engine version in [templates/github-workflows-ci.yml](templates/github-workflows-ci.yml) and any toolchain pin (gdtoolkit, test-framework version) are the single place a version number is written. Prose says "Godot 4.x", or names a minor only when a rule depends on a feature that landed in it. A patch version in prose is a defect.
-- **On a new 4.x minor release**: bump the template pins, re-check every `en/stable` citation still says what the handbook claims (the stable channel now serves the new minor), confirm the lint and test toolchain pins support it, and sweep prose for minor-version-flagged claims. Verify any new pin against its upstream source before committing it.
-- **On a patch release**: bump the CI template pin; no prose sweep is required by policy.
+- **Exact versions have one home each:** [pins.env](reference/examplegame/tools/pins.env) for Godot and GUT, [requirements-dev.in](reference/examplegame/requirements-dev.in) for gdtoolkit. Prose names a version only to explain a feature.
+- **On a new minor:** follow [Move The Engine Pin](operations/ci-and-release.md#move-the-engine-pin) in examplegame. Read the upgrade page and check each affected doc. Check that each quotation is still on its page. Update [project-settings-conventions.md](templates/project-settings-conventions.md) with the new Project Manager defaults (`EditorNode::get_initial_settings()` in the engine source).
+- **On a patch release:** move the pin and the checksums.
 - **Godot 3.x is the long-term-supported previous major** per the release policy; it is out of scope here. Do not add 3.x guidance or dual-version instructions — a repo stuck on 3.x is not governed by this handbook.
 
 ### Changing An Invariant Requires An ADR
@@ -64,7 +64,7 @@ The repo-wide invariants in [AGENTS.md](AGENTS.md) and the Non-Negotiables in [R
 - Adding a new doc without touching the routing surfaces: README reading paths or map, the AGENTS Change Routing table, and the owning directory's README index.
 - Weakening a fast-path invariant in passing instead of through an ADR.
 - Inventing a new document shape instead of using the house template for that doc type.
-- Cross-linking a file that does not exist yet, or linking `reference/` before that phase lands.
+- Cross-linking a file that does not exist yet.
 - Writing an engine or toolchain version into prose, or restating the verify-gate stages instead of linking the Baseline Verification table in [AGENTS.md](AGENTS.md).
 - Citing a `docs.godotengine.org` URL without confirming it resolves on the `en/stable` channel — pages move between releases (the autoloads best-practices page's pre-4.x URL now 404s).
 - Turning a contract doc into a Godot tutorial — explaining nodes, signals, or GDScript syntax instead of stating the standardized decision and citing the primary source.
@@ -76,8 +76,9 @@ The repo-wide invariants in [AGENTS.md](AGENTS.md) and the Non-Negotiables in [R
 - All internal cross-links resolve to files that exist after the change, and every cited `### anchor` exists in its target file (grep for the heading).
 - Every added or renamed doc is reachable from [README.md](README.md), routed in [AGENTS.md](AGENTS.md), and indexed by its directory README.
 - AGENTS.md, maintainer-reference.md, and the affected recipe(s) tell one consistent story; no rule contradicts another.
-- No version pin appears outside `templates/`; any changed pin was verified upstream; every external citation resolves on `en/stable`.
+- `GODOT=<path> reference/examplegame/verify.sh` and `GODOT=<path> reference/probe_gate.sh` pass.
+- Every external citation resolves on `en/stable`, and each quotation is on the page that it cites.
 - Any change to a repo-wide invariant references an ADR in the PR.
-- The PR itself uses [templates/pull_request_template.md](templates/pull_request_template.md): small, one logical change, green CI, one review.
+- The PR itself uses [templates/pull_request_template.md](templates/pull_request_template.md): small, one logical change, green CI.
 
 Related: [decisions/architecture-decision-records.md](decisions/architecture-decision-records.md) for the ADR shape, [templates/README.md](templates/README.md) for the template index and filename conventions, and [onboarding-and-handoff.md](onboarding-and-handoff.md) for ownership changes.

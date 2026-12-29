@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from checks.probes import check_csharp, check_python, check_typescript
+from checks.probes import check_csharp, check_godot, check_python, check_typescript
 
 Commands = tuple[str, ...]
 
@@ -42,7 +42,12 @@ class Language:
     relock: Commands = ()
     """Commands that refresh lock files after the templates replace a manifest."""
     compile: Commands = ()
-    """Commands that compile the installed source templates, which replace `{sources}`."""
+    """Commands that compile the installed source templates, which replace `{sources}`.
+
+    Without them, the probe must create and verify a new project.
+    """
+    starter: str = "templates"
+    """Folder that holds the gate file which a new project copies."""
     ci_gate: str = ""
     """The gate as the CI template writes it, when it differs from `gate`."""
     copies: tuple[str, ...] = ()
@@ -186,9 +191,27 @@ TYPESCRIPT = Language(
     probe=check_typescript,
 )
 
+GODOT = Language(
+    gate="./verify.sh",
+    starter="reference/examplegame",
+    stages={
+        "format": r"gdformat --check",
+        "lint": r"gdlint",
+        "import": r"--headless --import",
+        "scripts": r"check_scripts\.gd",
+        "balance": r"generate_balance\.gd -- --check",
+        "test": r"run_gut",
+        "full_disk": r"run_gut small_files",
+        "export": r"--export-release",
+        "boot": r"--headless --quit",
+    },
+    probe=check_godot,
+)
+
 LANGUAGES: Mapping[str, Language] = {
     "golang": GO,
     "python": PYTHON,
     "csharp": CSHARP,
     "typescript": TYPESCRIPT,
+    "godot": GODOT,
 }
