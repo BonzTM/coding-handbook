@@ -12,7 +12,7 @@ Who owns each piece of state in a React application.
 | anything that other state determines | nobody. Compute it during the render. |
 | client state that features share | a narrow context, after the need is proven |
 
-Do not copy query data into local state. Redux or a state machine needs an [ADR](../decisions/architecture-decision-records.md).
+Do not copy query data into local state. Redux or a state machine needs an [ADR](../../platform/process/decision-records.md).
 
 ### API Client
 

@@ -53,4 +53,4 @@ Count hits, misses, stale reads, errors, evictions, fill time and parallel fills
 - An outage test proves the chosen behavior and the protection of the source.
 - A load test stays inside the memory and size limits.
 
-Related: [resilience](../operations/resilience.md) and [data handling](../operations/data-handling.md).
+Related: [resilience](../operations/resilience.md) and [data handling](../../platform/process/data-handling.md).

@@ -12,7 +12,7 @@ Start with one npm package, one deployable, ESM, the newest Node.js line with LT
 - Pin the exact release in `.nvmrc`. CI reads that file. The Dockerfile uses the same release.
 - Commit one `package-lock.json`. CI and release builds use `npm ci`, and people review every lockfile change.
 - Pin tools in `devDependencies` and run them through npm scripts, never from a global installation.
-- Use no workspace, shared package or build orchestrator without an [ADR](../decisions/architecture-decision-records.md).
+- Use no workspace, shared package or build orchestrator without an [ADR](../../platform/process/decision-records.md).
 - Node.js can run TypeScript, but it only removes the types. It ignores `tsconfig.json` and checks nothing. Use this for development commands only. Production runs the output of `tsc`.
 
 ### Source Layout

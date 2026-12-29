@@ -7,7 +7,7 @@ Use this for an HTTP, event, library, configuration or storage contract. Rules: 
 - the schema, the package exports or the migration
 - the producer, the consumers and the fixtures
 - telemetry of the use, changelog, migration guide and release notes
-- an issue for the removal, and an [ADR](../decisions/architecture-decision-records.md) for the break
+- an issue for the removal, and an [ADR](../../platform/process/decision-records.md) for the break
 
 ## Steps
 

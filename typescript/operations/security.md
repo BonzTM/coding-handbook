@@ -115,4 +115,4 @@ A public service or package has a `SECURITY.md`: supported versions, a private c
 - Exercise a rotation and the private report channel.
 - Confirm that a clean `npm ci` reports no unreviewed install script.
 
-Related: [data handling](data-handling.md), [configuration](../foundations/configuration.md), and [HTTP services](../services/http-services.md).
+Related: [data handling](../../platform/process/data-handling.md), [configuration](../foundations/configuration.md), and [HTTP services](../services/http-services.md).

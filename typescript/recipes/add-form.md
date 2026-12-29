@@ -27,7 +27,7 @@ npm run verify
 - The server validates and authorizes again.
 - The page never shows a server detail or a rejected sensitive value.
 - A mutation retries only with an idempotency key.
-- The browser storage does not keep the input without a [data review](../operations/data-handling.md).
+- The browser storage does not keep the input without a [data review](../../platform/process/data-handling.md).
 
 ## Proof
 

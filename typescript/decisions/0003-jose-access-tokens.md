@@ -1,8 +1,8 @@
-# ADR-0003: jose Verifies Access Tokens
+# 0003. jose Verifies Access Tokens
 
 - Date: 2026-12-29
 - Owners: handbook maintainers
-- Status: Accepted
+- Status: accepted
 - Supersedes: the static token in the first service reference
 
 ## Context And Forces

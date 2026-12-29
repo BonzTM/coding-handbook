@@ -4,7 +4,7 @@ The default engineering contract for TypeScript: Node.js services, workers, CLIs
 
 ## Start Here
 
-- **New project:** [spec intake](checklists/spec-intake.md), then [the new-project checklist](checklists/new-project.md). It generates a working repository.
+- **New project:** [spec intake](../platform/process/spec-intake.md), then [the new-project checklist](checklists/new-project.md). It generates a working repository.
 - **Change in a project:** route it in [AGENTS.md](AGENTS.md), then follow the [recipe](recipes/README.md).
 - **New dependency:** [framework selection](decisions/framework-selection.md). It also holds the default stack.
 - **Contract between services:** [platform/AGENTS.md](../platform/AGENTS.md). It wins over this handbook.
@@ -13,7 +13,7 @@ The rules that never bend are the [repo-wide invariants](AGENTS.md#repo-wide-inv
 
 ## Reading Paths
 
-Read [linting](quality/linting.md), [data modeling](foundations/data-modeling.md), [serialization](foundations/serialization.md) and [time](foundations/time.md) for every shape. A networked process also needs [resilience](operations/resilience.md), [deployment](operations/deployment.md) and [operability](operations/operability.md).
+Read [linting](quality/linting.md), [data modeling](foundations/data-modeling.md), [serialization](foundations/serialization.md) and [time](foundations/time.md) for every shape. A networked process also needs [resilience](operations/resilience.md), [deployment](operations/deployment.md) and [operability](../platform/process/operability.md).
 
 | Shape | Read in this order | Example |
 |---|---|---|
@@ -36,4 +36,4 @@ Read [linting](quality/linting.md), [data modeling](foundations/data-modeling.md
 | [templates](templates/README.md) | files and the project generator; the home of every exact version |
 | [decisions](decisions/README.md) | the default stack and the ADRs |
 | `reference/` | three packages that pass the gate |
-| [glossary](glossary.md), [onboarding and handoff](onboarding-and-handoff.md), [contributing](CONTRIBUTING.md) | words, ownership, and changes to this handbook |
+| [glossary](glossary.md), [onboarding and handoff](../platform/process/handoff.md), [contributing](CONTRIBUTING.md) | words, ownership, and changes to this handbook |

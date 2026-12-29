@@ -50,4 +50,4 @@ The rules for a suppression are in [linting.md](../quality/linting.md#suppressio
 - Every function above the target has a reason.
 - The API documentation matches the exports and the tests.
 
-Related: [module design](module-design.md) and [git workflow](git-workflow.md).
+Related: [module design](module-design.md) and [git workflow](../../platform/process/git-workflow.md).

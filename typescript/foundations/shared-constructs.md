@@ -31,7 +31,7 @@ Share only a stable concept that has an owner and at least two real consumers.
 
 ### Packages
 
-A shared npm package needs its own owner, versions, compatibility, release, security and consumer tests. Avoiding a copy is not a reason. A workspace or a package across repositories needs an [ADR](../decisions/architecture-decision-records.md).
+A shared npm package needs its own owner, versions, compatibility, release, security and consumer tests. Avoiding a copy is not a reason. A workspace or a package across repositories needs an [ADR](../../platform/process/decision-records.md).
 
 ## Common Mistakes And Forbidden Patterns
 

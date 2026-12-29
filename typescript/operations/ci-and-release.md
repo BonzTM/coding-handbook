@@ -61,4 +61,4 @@ The [operations contract](../../platform/operations.md#release-evidence) owns th
 - The packed library works in a clean consumer.
 - A rollback exercise covers the artifact, configuration, schema, messages and caches.
 
-Related: [deployment](deployment.md), [security](security.md), and [git workflow](../foundations/git-workflow.md).
+Related: [deployment](deployment.md), [security](security.md), and [git workflow](../../platform/process/git-workflow.md).

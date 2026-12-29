@@ -1,8 +1,8 @@
-# ADR-0002: TypeScript 7 Compiles, TypeScript 6 Serves The Tools
+# 0002. TypeScript 7 Compiles, TypeScript 6 Serves The Tools
 
 - Date: 2026-12-29
 - Owners: handbook maintainers
-- Status: Accepted
+- Status: accepted
 - Supersedes: none
 
 ## Context And Forces

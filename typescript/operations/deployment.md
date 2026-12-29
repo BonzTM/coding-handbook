@@ -35,7 +35,7 @@ The application delays its own drain, so the manifest needs no `preStop` hook.
 
 ### Local Stack
 
-[docker-compose.yml](../templates/docker-compose.yml) starts the service with PostgreSQL, an identity provider and a collector. CI starts the same stack and calls the probes. This proves that the published port answers.
+[docker-compose.yml](../templates/docker-compose.yml) starts the service with PostgreSQL, the [local identity provider](../../platform/local-identity/README.md) and a collector. CI starts the same stack and calls the probes. This proves that the published port answers.
 
 ### Frontend
 

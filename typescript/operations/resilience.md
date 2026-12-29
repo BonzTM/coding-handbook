@@ -65,4 +65,4 @@ Use `@fastify/rate-limit`. Register it after authentication, and count by tenant
 - Breaker tests cover closed, open, half-open, recovery and a failed fallback.
 - The dashboard shows saturation, retries, shed work, fallbacks and the result of each dependency.
 
-Related: [async and cancellation](../foundations/async-and-cancellation.md), [caching](../services/caching.md), and [operability](operability.md).
+Related: [async and cancellation](../foundations/async-and-cancellation.md), [caching](../services/caching.md), and [operability](../../platform/process/operability.md).

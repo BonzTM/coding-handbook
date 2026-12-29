@@ -6,13 +6,13 @@ The fast-path contract for an agent that works in a TypeScript repository. Read 
 
 - The topic pages add detail to this file. They never weaken it.
 - [platform/AGENTS.md](../platform/AGENTS.md) owns every value that crosses a process boundary: HTTP bodies, tokens, events, logs, metrics, ports, configuration names and deadlines. It wins over this handbook.
-- [framework-selection.md](decisions/framework-selection.md) owns the stack. An exception that is hard to reverse needs an [ADR](decisions/architecture-decision-records.md).
+- [framework-selection.md](decisions/framework-selection.md) owns the stack. An exception that is hard to reverse needs an [ADR](../platform/process/decision-records.md).
 - The worked examples are [exampleservice](reference/exampleservice/), [exampleworker](reference/exampleworker/) and [examplefrontend](reference/examplefrontend/).
 - [maintainer-reference.md](maintainer-reference.md) explains the architecture and lists common failures.
 
 ## Fast Path
 
-1. For new work, resolve [spec-intake.md](checklists/spec-intake.md) and choose the shape in [README.md](README.md).
+1. For new work, resolve [spec-intake.md](../platform/process/spec-intake.md) and choose the shape in [README.md](README.md).
 2. Find your row in [Change Routing](#change-routing). Read the pages that it names.
 3. Keep an exception that the repository already made. Otherwise use these defaults.
 4. Prove the narrow behavior first. Then run `npm run verify`.
@@ -51,7 +51,7 @@ The fast-path contract for an agent that works in a TypeScript repository. Read 
 | Clock, timezone, timer, or schedule | [foundations/time.md](foundations/time.md) | Clock seam, fake timers, storage/wire mapping | deterministic tests; no sleeps |
 | Shared helper or cross-cutting construct | [foundations/shared-constructs.md](foundations/shared-constructs.md) | consumers and composition | ownership statement; no cycles |
 | Naming, comments, JSDoc, or review heuristics | [foundations/style-and-review.md](foundations/style-and-review.md) | public docs and review checklist | format, lint, API readability |
-| Git, commit, branch, or changelog | [foundations/git-workflow.md](foundations/git-workflow.md), [operations/ci-and-release.md](operations/ci-and-release.md) | changelog, PR template | convention and release-note review |
+| Git, commit, branch, or changelog | [git-workflow.md](../platform/process/git-workflow.md), [operations/ci-and-release.md](operations/ci-and-release.md) | changelog, PR template | convention and release-note review |
 | HTTP endpoint or response | `src/api/`, [services/http-services.md](services/http-services.md), [recipes/add-http-endpoint.md](recipes/add-http-endpoint.md) | core use case, schemas, telemetry | `app.inject()` tests; smoke test |
 | HTTP hook, plugin, or middleware | [services/http-services.md](services/http-services.md), [recipes/add-http-middleware.md](recipes/add-http-middleware.md) | registration scope/order, auth, tests | encapsulation and negative tests |
 | Idempotent HTTP write | [services/http-services.md](services/http-services.md), [recipes/add-idempotent-write.md](recipes/add-idempotent-write.md) | dedupe store, replay contract, metrics | duplicates yield one effect |
@@ -70,20 +70,20 @@ The fast-path contract for an agent that works in a TypeScript repository. Read 
 | Logs, metrics, traces, or health endpoints | [operations/observability.md](operations/observability.md), [recipes/add-metric.md](recipes/add-metric.md) | dashboards, alerts, route hooks | `/livez`, `/readyz`, export smoke test |
 | Timeout, retry, breaker, rate limit, or load shedding | [operations/resilience.md](operations/resilience.md) | clients/consumers, telemetry, idempotency | fault and load tests |
 | Container, runtime limits, signals, or rollout | [operations/deployment.md](operations/deployment.md), [templates/Dockerfile](templates/Dockerfile) | CI image, probes, config | non-root image and shutdown smoke |
-| SLO, alert, runbook, or on-call | [operations/operability.md](operations/operability.md), [templates/runbook.md](templates/runbook.md) | dashboards, ownership, error budget | symptom alert and runbook exercise |
+| SLO, alert, runbook, incident, or rollout | [operability.md](../platform/process/operability.md), [rollout-readiness.md](../platform/process/rollout-readiness.md), [incident-response.md](../platform/process/incident-response.md), [templates/runbook.md](templates/runbook.md) | dashboards, ownership, error budget | symptom alert and runbook exercise |
 | Security-sensitive boundary | [operations/security.md](operations/security.md), [checklists/security-review.md](checklists/security-review.md) | validation, authz, secrets, release note | negative tests; audit; SSRF/injection review |
 | Audit logging | [operations/security.md](operations/security.md) (### Audit) | event schema, sink access, retention | action emits tamper-resistant audit record |
-| PII, classification, retention, export, or deletion | [operations/data-handling.md](operations/data-handling.md) | schemas, redaction, jobs, access controls | deletion/retention proof; no telemetry leak |
+| PII, classification, retention, export, or deletion | [data-handling.md](../platform/process/data-handling.md) | schemas, redaction, jobs, access controls | deletion/retention proof; no telemetry leak |
 | Access token, role, tenant, or browser session | [operations/security.md](operations/security.md), [platform/security.md](../platform/security.md) | configuration, audit, deny tests | token, role and tenant tests; unsafe start exits |
 | CI, dependency automation, publishing, or release | [operations/ci-and-release.md](operations/ci-and-release.md) | lockfile, changelog, artifacts, rollback | clean checkout `npm run verify` |
 | New dependency or framework | [decisions/framework-selection.md](decisions/framework-selection.md), [recipes/bump-dependency.md](recipes/bump-dependency.md) | adapter, lockfile, security review | rationale and dependency diff |
 | ESLint, Prettier, or type-check policy | [quality/linting.md](quality/linting.md) | scripts, CI, suppressions | lint, format check, typecheck |
 | Test taxonomy, fixtures, mocks, or coverage | [quality/testing.md](quality/testing.md) | changed boundary and CI stage | deterministic relevant suite |
-| Architecture decision | [decisions/architecture-decision-records.md](decisions/architecture-decision-records.md) | new/superseded ADR and affected docs | accepted record before implementation |
+| Architecture decision | [decision-records.md](../platform/process/decision-records.md) | new/superseded ADR and affected docs | accepted record before implementation |
 | CLI command or flag | [recipes/add-cli-command.md](recipes/add-cli-command.md) | config, help, exit codes | command tests, `--help`, smoke run |
 | Package/library version release | [recipes/release-library-version.md](recipes/release-library-version.md), [checklists/release.md](checklists/release.md) | exports, types, changelog, consumers | pack/install smoke and compatibility |
 | New repository scaffold | [checklists/new-project.md](checklists/new-project.md), [templates/README.md](templates/README.md) | placeholders, ownership, CI | gate, integration tests and running container |
-| Ownership transfer | [onboarding-and-handoff.md](onboarding-and-handoff.md), [checklists/handoff.md](checklists/handoff.md) | CODEOWNERS, access, runbooks, decisions | new owner verifies and deploys unaided |
+| Ownership transfer | [handoff.md](../platform/process/handoff.md) | CODEOWNERS, access, runbooks, decisions | new owner verifies and deploys unaided |
 
 ## Module Owners
 

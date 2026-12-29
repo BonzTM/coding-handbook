@@ -1,8 +1,8 @@
-# ADR-0001: Vitest Replaces Jest
+# 0001. Vitest Replaces Jest
 
 - Date: 2026-12-29
 - Owners: handbook maintainers
-- Status: Accepted
+- Status: accepted
 - Supersedes: the Jest default in the first framework-selection document
 
 ## Context And Forces

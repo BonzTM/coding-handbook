@@ -23,6 +23,8 @@ Some pins differ from the newest release on purpose:
 
 ## Template Index
 
+`docker-compose.yml` includes [local-identity](../reference/exampleservice/local-identity/). Copy that folder with it, and write the name of the service into its audience.
+
 ### Tool Files
 
 | Template | Destination | Governing doc |
@@ -58,12 +60,12 @@ A React application takes its tool files from [examplefrontend](../reference/exa
 | [github-workflows-ci.yml](github-workflows-ci.yml) | `.github/workflows/ci.yml` | [CI and release](../operations/ci-and-release.md) |
 | [github-workflows-release.yml](github-workflows-release.yml) | `.github/workflows/release.yml` | [CI and release](../operations/ci-and-release.md) |
 | [dependabot.yml](dependabot.yml) | `.github/dependabot.yml` | [CI and release](../operations/ci-and-release.md) |
-| [codeowners.md](codeowners.md) | `.github/CODEOWNERS` | [Handoff](../onboarding-and-handoff.md) |
+| [codeowners.md](codeowners.md) | `.github/CODEOWNERS` | [Handoff](../../platform/process/handoff.md) |
 | [pull_request_template.md](pull_request_template.md) | `.github/pull_request_template.md` | [PR review](../checklists/pr-review.md) |
-| [adr-template.md](adr-template.md) | `decisions/NNNN-<SHORT_TITLE>.md` | [ADRs](../decisions/architecture-decision-records.md) |
+| [adr-template.md](adr-template.md) | `decisions/NNNN-<SHORT_TITLE>.md` | [ADRs](../../platform/process/decision-records.md) |
 | [changelog.md](changelog.md) | `CHANGELOG.md` | [CI and release](../operations/ci-and-release.md) |
 | [project-readme.md](project-readme.md) | `README.md` | [Project setup](../foundations/project-setup.md) |
 | [project-agents.md](project-agents.md) | `AGENTS.md` | [Handbook contract](../AGENTS.md) |
-| [project-contributing.md](project-contributing.md) | `CONTRIBUTING.md` | [Git workflow](../foundations/git-workflow.md) |
-| [runbook.md](runbook.md) | `docs/runbook.md` | [Operability](../operations/operability.md) |
+| [project-contributing.md](project-contributing.md) | `CONTRIBUTING.md` | [Git workflow](../../platform/process/git-workflow.md) |
+| [runbook.md](runbook.md) | `docs/runbook.md` | [Operability](../../platform/process/operability.md) |
 | [security-policy.md](security-policy.md) | `SECURITY.md` | [Security](../operations/security.md) |
