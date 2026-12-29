@@ -19,6 +19,7 @@ WARNING: The Python reference has no outbox or broker. The transaction and the p
 4. Run the pass in [the polling worker](add-background-worker.md). A broker or database outage fails the pass, and the loop backs off and resumes. Do not mark a row as failed for an outage. If the broker answers but refuses one row five times, [move it to the dead letters](../../platform/events.md#publish) and alert. Otherwise it blocks every row behind it.
 5. Delete sent rows after a retention time.
 6. Record the age of the oldest unsent row as a metric. Alert on it.
+7. Put `event_id`, `event_type` and `event_subject` into each log record about one event.
 
 ## Invariants To Preserve
 

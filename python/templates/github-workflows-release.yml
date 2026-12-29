@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE: ghcr.io/<org>/<repo> # suite: ghcr.io/<org>/<service>
+  IMAGE: ghcr.io/<org>/<repo> # suite: ghcr.io/<org>/<repo>/<service>
 
 defaults:
   run:

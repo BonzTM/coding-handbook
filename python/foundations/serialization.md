@@ -58,6 +58,22 @@ The generator derives the wire name from the Python name, so a rename in Python 
 - A polymorphic body needs a discriminated union. Do not guess from the fields that are present. Add a member only after consumers handle an unknown one.
 - If a custom validator accepts less than the generated schema says, describe the rule in the field description and test it.
 
+### Unknown Enum Values
+
+A new value from another service must not break this one. [Map it to a safe default](../../platform/http-contract.md#versions-and-compatibility), and never treat it as a success or a permission. An enum of our own request model keeps rejecting it.
+
+```python
+class StockState(StrEnum):
+    AVAILABLE = "available"
+    SOLD_OUT = "sold_out"
+    UNKNOWN = "unknown"
+
+    @classmethod
+    @override
+    def _missing_(cls, value: object) -> Self | None:
+        return cls.UNKNOWN if isinstance(value, str) else None
+```
+
 ### Validation Failures
 
 `api/http/problems.py` translates Pydantic error types to the shared field codes. Add a row to its table when you use a new constraint. Never return Pydantic's own errors.

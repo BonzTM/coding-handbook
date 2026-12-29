@@ -101,6 +101,6 @@ Rows carry `tenant_id`, and repositories filter by it. PostgreSQL row-level secu
 make test-integration
 ```
 
-The suite starts PostgreSQL from the image in `docker-compose.yml`, applies the migrations, and runs each test on empty tables. For new SQL, prove the round trip, another tenant, a constraint failure, a rollback and the query plan.
+The suite starts PostgreSQL from the image in `docker-compose.yml`, applies the migrations as another user, and runs each test on empty tables. For new SQL, prove the round trip, another tenant, a constraint failure, a rollback and the query plan.
 
 Related: [add database feature](../recipes/add-database-feature.md), [add migration](../recipes/add-migration.md), [testing](../quality/testing.md).
