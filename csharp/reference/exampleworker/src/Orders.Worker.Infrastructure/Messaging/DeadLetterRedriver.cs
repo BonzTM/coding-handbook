@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 
 using Orders.Worker.Core.Events;
 using Orders.Worker.Core.Messaging;
@@ -8,66 +9,131 @@ using Orders.Worker.Infrastructure.Data;
 namespace Orders.Worker.Infrastructure.Messaging;
 
 /// <summary>
-/// Handles stored dead letters again (`--redrive`). It applies a received event
-/// here and does not publish it, because the other consumers already have it. An
-/// event that the broker refused goes back to the outbox. The inboxes make a second
-/// run safe.
+/// The result of one run. <see cref="Remaining"/> names each letter that stayed.
+/// <see cref="IsStopped"/> is true when an outage ended the run early.
 /// </summary>
-internal sealed class DeadLetterRedriver(
-    WorkerDbContext db, ConsumerName consumer, ShipmentRequester requester, TimeProvider time)
+public sealed record RedriveResult(int Applied, IReadOnlyList<string> Remaining, bool IsStopped);
+
+/// <summary>
+/// Handles stored dead letters again (`--redrive`), one at a time and oldest first
+/// (platform/events.md, Retry And Dead Letters). It applies a received event here and
+/// does not publish it, because the other consumers already have it. Only the inbox
+/// row of this consumer changes. An event that the broker refused goes to the broker,
+/// so the operator sees at once whether the broker takes it now.
+/// </summary>
+internal sealed partial class DeadLetterRedriver(
+    WorkerDbContext db,
+    DatabasePing database,
+    IEventPublisher publisher,
+    ConsumerName consumer,
+    ShipmentRequester requester,
+    TimeProvider time,
+    ILogger<DeadLetterRedriver> logger)
 {
-    /// <summary>Returns how many were applied and how many still fail. A failed one keeps its record.</summary>
-    public async Task<(int Applied, int Failed)> RedriveAsync(
-        DeadLetterClass deadLetterClass, CancellationToken cancellationToken)
+    private static readonly TimeSpan _brokerTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// A letter that still fails keeps its record and does not stop the later ones, or
+    /// one broken event would block them in every run. Only an outage stops the run.
+    /// </summary>
+    public async Task<RedriveResult> RedriveAsync(DeadLetterClass deadLetterClass, CancellationToken cancellationToken)
     {
-        var keys = await db.DeadLetters
+        var letters = await ReadWaitingAsync(deadLetterClass, cancellationToken).ConfigureAwait(false);
+        var remaining = new List<string>();
+        for (int i = 0; i < letters.Count; i++)
+        {
+            try
+            {
+                await RedriveOneAsync(letters[i], cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                LogFailed(exception, letters[i].Queue, letters[i].Fingerprint);
+                if (await IsOutageAsync(letters[i]).ConfigureAwait(false))
+                {
+                    int applied = i - remaining.Count;
+                    return new RedriveResult(applied, [.. remaining, .. letters.Skip(i).Select(Name)], IsStopped: true);
+                }
+
+                remaining.Add(Name(letters[i]));
+            }
+        }
+
+        return new RedriveResult(letters.Count - remaining.Count, remaining, IsStopped: false);
+    }
+
+    /// <summary>The key of the row. An invalid message has no event ID.</summary>
+    private static string Name(LetterKey letter) => $"{letter.Queue} {letter.Fingerprint}";
+
+    private Task<List<LetterKey>> ReadWaitingAsync(DeadLetterClass deadLetterClass, CancellationToken cancellationToken)
+        => db.DeadLetters
             .Where(d => d.Class == deadLetterClass && d.RedrivenAt == null)
             .Where(d => d.Queue == consumer.Value || d.Queue == DeadLetterRecord.Outbox)
-            .OrderBy(d => d.CreatedAt)
-            .Select(d => new { d.Queue, d.Fingerprint })
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
-        int applied = 0;
-        foreach (var key in keys)
-        {
-            applied += await TryApplyAsync(key.Queue, key.Fingerprint, cancellationToken).ConfigureAwait(false) ? 1 : 0;
-        }
+            .OrderBy(d => d.CreatedAt).ThenBy(d => d.Fingerprint)
+            .Select(d => new LetterKey(d.Queue, d.Fingerprint))
+            .ToListAsync(cancellationToken);
 
-        return (applied, keys.Count - applied);
+    private Task RedriveOneAsync(LetterKey letter, CancellationToken cancellationToken)
+        => letter.Queue == DeadLetterRecord.Outbox
+            ? PublishAsync(letter, cancellationToken)
+            : db.Database.CreateExecutionStrategy().ExecuteAsync(token => ApplyAsync(letter, token), cancellationToken);
+
+    /// <summary>
+    /// The mark follows the answer of the broker. A crash between them publishes the
+    /// event again, and the inboxes of the consumers handle that. The message ID is
+    /// new, or the broker could drop the event as a duplicate and it would be lost.
+    /// </summary>
+    private async Task PublishAsync(LetterKey letter, CancellationToken cancellationToken)
+    {
+        byte[] body = await Row(letter).Select(d => d.Body).SingleAsync(cancellationToken).ConfigureAwait(false);
+        using var timeout = new CancellationTokenSource(_brokerTimeout, time);
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancellationToken);
+        await publisher.PublishAsync(
+            Guid.CreateVersion7().ToString(), CloudEvent.Parse(body).Type, body, either.Token).ConfigureAwait(false);
+        await MarkAsync(letter, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<bool> TryApplyAsync(string queue, string fingerprint, CancellationToken cancellationToken)
+    /// <summary>The effect and the mark commit together, so a second run repeats nothing and loses nothing.</summary>
+    private async Task ApplyAsync(LetterKey letter, CancellationToken cancellationToken)
     {
-        var letters = db.DeadLetters.Where(d => d.Queue == queue && d.Fingerprint == fingerprint);
-        var letter = await letters.SingleAsync(cancellationToken).ConfigureAwait(false);
+        db.ChangeTracker.Clear();
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        byte[] body = await Row(letter).Select(d => d.Body).SingleAsync(cancellationToken).ConfigureAwait(false);
+        await requester.HandleAsync(CloudEvent.Parse(body), cancellationToken).ConfigureAwait(false);
+        await MarkAsync(letter, cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task MarkAsync(LetterKey letter, CancellationToken cancellationToken)
+    {
+        var now = time.GetUtcNow();
+        await Row(letter).ExecuteUpdateAsync(row => row.SetProperty(d => d.RedrivenAt, now), cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private IQueryable<DeadLetterRecord> Row(LetterKey letter)
+        => db.DeadLetters.Where(d => d.Queue == letter.Queue && d.Fingerprint == letter.Fingerprint);
+
+    /// <summary>The exception alone cannot tell whether this letter or a dependency failed.</summary>
+    private async Task<bool> IsOutageAsync(LetterKey letter)
+    {
+        using var timeout = new CancellationTokenSource(_brokerTimeout, time);
         try
         {
-            var stored = CloudEvent.Parse(letter.Body);
-            await (queue == DeadLetterRecord.Outbox
-                ? ReturnToOutboxAsync(stored, letter.Body, cancellationToken)
-                : requester.HandleAsync(stored, cancellationToken)).ConfigureAwait(false);
+            return !await database.AnswersAsync(timeout.Token).ConfigureAwait(false)
+                || (letter.Queue == DeadLetterRecord.Outbox
+                    && !await publisher.IsReachableAsync(timeout.Token).ConfigureAwait(false));
         }
-        catch (Exception exception) when (exception is InvalidEventException or RejectedEventException)
+#pragma warning disable CA1031 // A check that fails is an answer.
+        catch (Exception)
+#pragma warning restore CA1031
         {
-            return false;
+            return true;
         }
-
-        var now = time.GetUtcNow();
-        await letters
-            .ExecuteUpdateAsync(row => row.SetProperty(d => d.RedrivenAt, now), cancellationToken)
-            .ConfigureAwait(false);
-        return true;
     }
 
-    private async Task ReturnToOutboxAsync(CloudEvent stored, byte[] body, CancellationToken cancellationToken)
-    {
-        db.OutboxMessages.Add(new OutboxMessage
-        {
-            EventId = stored.Id,
-            EventType = stored.Type,
-            Body = body,
-            CreatedAt = time.GetUtcNow(),
-        });
-        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-    }
+    [LoggerMessage(Level = LogLevel.Error, Message = "dead letter still fails")]
+    private partial void LogFailed(Exception exception, string queue, string fingerprint);
+
+    private sealed record LetterKey(string Queue, string Fingerprint);
 }

@@ -49,7 +49,7 @@ Every page has a section here.
 ### Dead letters
 
 - **Fires when:** a dead letter waits.
-- **Do:** Read `class` and `reason` in the table `dead_letters`. Repair the cause. Then run the image with `--redrive <class>`.
+- **Do:** Read `class` and `reason` in the table `dead_letters`. Repair the cause. Then run the image with `--redrive <class>`. Exit code 1 means that a letter stayed. The output names it with `queue` and `fingerprint`.
 <!-- endregion -->
 
 ## Operations

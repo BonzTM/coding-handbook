@@ -35,6 +35,7 @@ internal static class OrdersGrpcExtensions
         app.UseTrustedProxies();
         app.UseMiddleware<RequestIdMiddleware>();
         app.UseMiddleware<RpcAccessLogMiddleware>();
+        app.UseMiddleware<ConcurrencyLimitMiddleware>();
         app.Use(AnswerUnavailableWithoutKeysAsync);
         app.UseAuthentication();
         app.UseAuthorization();

@@ -123,7 +123,7 @@ builder.Services.AddAuthorizationBuilder()
 
 ### Database Connection
 
-Outside Development and Test, the connection string needs `SSL Mode=VerifyFull` ([reason](../../platform/operations.md#data)). `DatabaseOptionsValidator` stops the start without it, because the default mode of Npgsql is `Prefer`. For a private authority, add `Root Certificate=<path>`.
+Outside Development and Test, the connection string needs `SSL Mode=VerifyFull` ([reason](../../platform/operations.md#data)). `DatabaseOptionsValidator` stops the start without it, because the default mode of Npgsql is `Prefer`. For a private authority, add `Root Certificate=<path>`. The broker needs [the same](../services/eventing-and-messaging.md#broker-connection).
 
 ### Secrets
 

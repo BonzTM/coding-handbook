@@ -16,17 +16,17 @@ nats pub orders.order.placed.v1 "$(cat ../../../platform/fixtures/event.json)"
 docker compose exec postgres psql -U owner -d worker -c 'select * from shipments'
 ```
 
-Every other environment needs `ConnectionStrings__Default`, `Broker__Servers` and `Broker__CredentialsFile`. The worker does not start without them. The platform team creates the stream. [appsettings.json](src/Orders.Worker/appsettings.json) documents every key.
+Every other environment needs `ConnectionStrings__Default`, `Broker__Servers` and `Broker__CredentialsFile`. The worker does not start without them, or with an address that is not `tls://`. The platform team creates the stream. [appsettings.json](src/Orders.Worker/appsettings.json) documents every key.
 
 ## Redrive Dead Letters
 
 WARNING: Repair the cause first. A message that still fails keeps its record.
 
-1. Read the waiting records: `select queue, class, reason, attempts, created_at from dead_letters where redriven_at is null`.
+1. Read the waiting records: `select queue, fingerprint, class, reason, attempts, created_at from dead_letters where redriven_at is null`.
 2. Repair the cause.
 3. Run the image with `--redrive invalid`, `--redrive permanent` or `--redrive exhausted`.
 
-The command applies a received event in this worker only. Other consumers do not receive it again. An event that the broker refused (`queue` is `outbox`) goes back to the outbox. The inboxes make a second run safe.
+The command applies a received event in this worker only. Other consumers do not receive it again. An event that the broker refused (`queue` is `outbox`) goes to the broker. The command prints `queue` and `fingerprint` of each record that stayed, and returns 1. It stops early only when the database or the broker does not answer. A second run is safe.
 
 ## Verify It
 
@@ -51,7 +51,7 @@ After an intended change of a payload, run the unit tests with `UPDATE_GOLDEN=1`
 | `src/Orders.Worker.Infrastructure/Messaging/OutboxRelay.cs` | One relay at a time, in order, with a limit for each pass and for refused rows |
 | `src/Orders.Worker.Infrastructure/Messaging/NatsBroker.cs` | The only file that knows the broker |
 | `src/Orders.Worker.Infrastructure/Telemetry/` | Lag, outbox age and dead-letter depth |
-| `src/Orders.Worker/` | Host, probes, `--migrate` and `--redrive` |
+| `src/Orders.Worker/` | Host, probes, `--migrate`, and `--redrive` with its exit code |
 
 ## Limits
 

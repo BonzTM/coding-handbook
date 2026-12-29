@@ -93,6 +93,21 @@ public sealed class AuthTests : IDisposable
         Assert.Empty(_factory.Logs.AuditRecords());
     }
 
+    /// <summary>A client that balances the load asks gRPC health, and the platform asks /readyz.</summary>
+    [Fact]
+    public async Task HealthService_AgreesWithReadyz_WithoutKeysAndWithThem()
+    {
+        await using var keyless = new JwtFactory();
+        keyless.Issuer.IsAvailable = false;
+
+        var before = await ProbeBothAsync(keyless);
+        await ListAsync(_factory.Issuer.CreateToken()); // It waits for the first signing keys.
+        var after = await ProbeBothAsync(_factory);
+
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, HealthCheckResponse.Types.ServingStatus.NotServing), before);
+        Assert.Equal((HttpStatusCode.OK, HealthCheckResponse.Types.ServingStatus.Serving), after);
+    }
+
     [Theory]
     [InlineData("10.1.2.3", "203.0.113.7")]
     [InlineData("192.0.2.1", "192.0.2.1")]
@@ -142,6 +157,18 @@ public sealed class AuthTests : IDisposable
     }
 
     public void Dispose() => _factory.Dispose();
+
+    private static async Task<(HttpStatusCode Http, HealthCheckResponse.Types.ServingStatus Grpc)> ProbeBothAsync(
+        JwtFactory factory)
+    {
+        var token = TestContext.Current.CancellationToken;
+        using var http = factory.CreateClient();
+        using var channel = factory.CreateGrpcChannel();
+        using var ready = await http.GetAsync(new Uri("/readyz", UriKind.Relative), token);
+        var health = await new Health.HealthClient(channel).CheckAsync(
+            new HealthCheckRequest(), cancellationToken: token);
+        return (ready.StatusCode, health.Status);
+    }
 
     private async Task ListAsync(string? token)
     {

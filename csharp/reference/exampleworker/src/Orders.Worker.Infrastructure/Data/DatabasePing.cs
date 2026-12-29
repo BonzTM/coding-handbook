@@ -1,32 +1,42 @@
-using System.Data;
 using System.Data.Common;
 
-using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.Options;
+
+using Npgsql;
 
 namespace Orders.Worker.Infrastructure.Data;
 
-internal static class DatabasePing
+/// <summary>
+/// Asks PostgreSQL over one connection of its own (platform/operations.md, Probes).
+/// A check in the pool of the application would wait while all connections are in
+/// use, and a busy replica would look like a broken one. The query does not go
+/// through EF Core, which would retry it for up to a minute.
+/// </summary>
+internal sealed class DatabasePing : IAsyncDisposable
 {
-    /// <summary>
-    /// One query on a connection of the pool. <c>CanConnectAsync</c> opens a new
-    /// connection each time, and EF Core retries it, so it needs up to a minute to
-    /// say no. This method does not go through EF Core.
-    /// </summary>
-    public static async Task<bool> AnswersAsync(this DatabaseFacade database, CancellationToken cancellationToken)
+    private readonly NpgsqlDataSource _source;
+
+    public DatabasePing(IOptions<DatabaseOptions> options)
     {
-        ArgumentNullException.ThrowIfNull(database);
-        var connection = database.GetDbConnection();
-        bool isOwner = connection.State == ConnectionState.Closed;
+        ArgumentNullException.ThrowIfNull(options);
+        var connection = new NpgsqlConnectionStringBuilder(options.Value.Default)
+        {
+            ApplicationName = "readiness",
+            MinPoolSize = 0,
+            MaxPoolSize = 1,
+            Timeout = 2,
+            CommandTimeout = 2,
+        };
+        _source = new NpgsqlDataSourceBuilder(connection.ConnectionString) { Name = "readiness" }
+            .ConfigureTracing(tracing => tracing.ConfigureCommandFilter(_ => false)) // no trace for each probe
+            .Build();
+    }
+
+    public async Task<bool> AnswersAsync(CancellationToken cancellationToken)
+    {
         try
         {
-            if (isOwner)
-            {
-                await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
-            }
-
-            await using var command = connection.CreateCommand();
-            command.CommandText = "SELECT 1";
+            await using var command = _source.CreateCommand("SELECT 1");
             await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
             return true;
         }
@@ -34,12 +44,7 @@ internal static class DatabasePing
         {
             return false;
         }
-        finally
-        {
-            if (isOwner)
-            {
-                await connection.CloseAsync().ConfigureAwait(false);
-            }
-        }
     }
+
+    public ValueTask DisposeAsync() => _source.DisposeAsync();
 }

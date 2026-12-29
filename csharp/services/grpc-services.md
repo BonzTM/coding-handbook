@@ -41,6 +41,7 @@ builder.Services.AddGrpc(options => options.Interceptors.Add<ExceptionMappingInt
 
 app.UseMiddleware<RequestIdMiddleware>();
 app.UseMiddleware<RpcAccessLogMiddleware>();
+app.UseMiddleware<ConcurrencyLimitMiddleware>();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapGrpcService<OrdersGrpcService>();
@@ -62,9 +63,17 @@ Override all four server handlers. [InterceptorCoverageTests](../reference/examp
 - Pass its token to Core and to every I/O call.
 - Register a client for another service with `AddGrpcClient` and `EnableCallContextPropagation()`. The deadline then continues.
 
+- The interceptor maps a cancellation that the client did not cause to `DEADLINE_EXCEEDED`.
+
+### Limits
+
+- `Server:MaxConcurrentCalls` limits the calls in progress. The next one gets `RESOURCE_EXHAUSTED` at once, before authentication. An open stream counts for its whole life.
+- `Server:MaxConnections` limits the connections. Kestrel counts them for each port, so clients cannot lock out the probes.
+- Health and the probes skip the limit for calls. Size both values with a load test.
+
 ### Health And Reflection
 
-- `AddGrpcHealthChecks` uses the checks of `/readyz`, also the drain gate. Without a registered check, it answers `UNKNOWN`.
+- `AddGrpcHealthChecks` uses every registered check, and `/readyz` only those with the tag `ready`. Give each check the tag, or the two answers differ. Without a registered check, gRPC health answers `UNKNOWN`.
 - Health and reflection are anonymous, because the kubelet and `grpcurl` send no token.
 - Map reflection only in Development. It publishes the complete schema.
 
@@ -99,7 +108,9 @@ A status with a text does not tell a client which field is wrong. Send a `google
 
 - A call without a token fails for **each** call type, on a service without its own policy ([CallTypeSecurityTests](../reference/examplegrpc/tests/Orders.Grpc.UnitTests/Transport/CallTypeSecurityTests.cs)).
 - Each mapped exception has a test for its status. A validation test decodes `BadRequest` and does not compare text.
-- A call without a deadline ends at the server limit.
+- A call without a deadline, and one with a longer deadline, end at the server limit with `DEADLINE_EXCEEDED` ([LimitTests](../reference/examplegrpc/tests/Orders.Grpc.UnitTests/Transport/LimitTests.cs)).
+- A call over the limit gets `RESOURCE_EXHAUSTED`, and health still answers.
+- gRPC health and `/readyz` agree without signing keys, with them, and during the drain.
 - A method that throws gives a measurement with the status `INTERNAL`.
 - The start fails with a broken key pair, and with plaintext in Production. A client without a valid certificate is refused.
 - With the running service:

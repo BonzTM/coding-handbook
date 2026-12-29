@@ -154,7 +154,8 @@ func (q *Queries) MarkProcessed(ctx context.Context, arg MarkProcessedParams) (i
 }
 
 const nextDeadLetters = `-- name: NextDeadLetters :many
-SELECT position, topic, body FROM dead_letters ORDER BY position LIMIT $1 FOR UPDATE SKIP LOCKED
+SELECT position, topic, body FROM dead_letters WHERE position > $1
+ORDER BY position LIMIT 1 FOR UPDATE SKIP LOCKED
 `
 
 type NextDeadLettersRow struct {
@@ -163,8 +164,9 @@ type NextDeadLettersRow struct {
 	Body     []byte
 }
 
-func (q *Queries) NextDeadLetters(ctx context.Context, limit int32) ([]NextDeadLettersRow, error) {
-	rows, err := q.db.QueryContext(ctx, nextDeadLetters, limit)
+// At most one, behind the last one that the redrive looked at.
+func (q *Queries) NextDeadLetters(ctx context.Context, after int64) ([]NextDeadLettersRow, error) {
+	rows, err := q.db.QueryContext(ctx, nextDeadLetters, after)
 	if err != nil {
 		return nil, err
 	}

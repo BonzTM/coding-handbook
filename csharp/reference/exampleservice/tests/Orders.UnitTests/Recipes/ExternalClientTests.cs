@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Http.Resilience;
@@ -15,6 +16,7 @@ namespace Orders.UnitTests.Recipes;
 /// <summary>The client of csharp/recipes/add-external-client.md, and the tests that it asks for.</summary>
 public sealed class ExternalClientTests
 {
+    private readonly ShiftedTime _time = new();
     private int _calls;
 
     [Theory]
@@ -27,6 +29,29 @@ public sealed class ExternalClientTests
         await using var services = CreateServices((_, _) => Task.FromResult(new HttpResponseMessage(status)));
 
         await Assert.ThrowsAnyAsync<Exception>(() => CallAsync(services, isRead, TestContext.Current.CancellationToken));
+
+        Assert.Equal(expectedCalls, _calls);
+    }
+
+    /// <summary>The total timeout is nine seconds, and the first attempt has already used some of them.</summary>
+    [Theory]
+    [InlineData(0, 0, 3)]
+    [InlineData(60, 0, 1)]
+    [InlineData(8, 2, 1)]
+    public async Task RetryAfter_IsFollowedOnlyWhenItFits(int seconds, int elapsed, int expectedCalls)
+    {
+        await using var services = CreateServices((_, _) =>
+        {
+            _time.Shift += TimeSpan.FromSeconds(elapsed);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            {
+                Headers = { RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(seconds)) },
+            });
+        });
+
+        await Assert.ThrowsAsync<DependencyUnavailableException>(
+            () => CallAsync(services, isRead: true, TestContext.Current.CancellationToken)
+                .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
 
         Assert.Equal(expectedCalls, _calls);
     }
@@ -91,6 +116,7 @@ public sealed class ExternalClientTests
         Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond)
     {
         var services = new ServiceCollection();
+        services.AddSingleton<TimeProvider>(_time);
         services.AddPaymentGateway();
         services.Configure<PaymentGatewayOptions>(options => options.BaseAddress = new Uri("https://payments.test"));
         services.ConfigureHttpClientDefaults(http => http.ConfigurePrimaryHttpMessageHandler(() => new StubHandler(
@@ -106,6 +132,14 @@ public sealed class ExternalClientTests
         });
         return services.BuildServiceProvider();
     }
+}
+
+/// <summary>The handler waits on the clock of the container, so a clock that stands still would stop its retries.</summary>
+internal sealed class ShiftedTime : TimeProvider
+{
+    public TimeSpan Shift { get; set; }
+
+    public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + Shift;
 }
 
 public interface IPaymentGateway
@@ -157,6 +191,8 @@ public sealed class PaymentGatewayClient(HttpClient client) : IPaymentGateway
 
 public static class PaymentGatewayExtensions
 {
+    private static readonly ResiliencePropertyKey<DateTimeOffset> _endsAt = new("total-timeout-ends-at");
+
     public static void AddPaymentGateway(this IServiceCollection services)
     {
         services.AddHttpClient<IPaymentGateway, PaymentGatewayClient>((provider, client) =>
@@ -164,15 +200,41 @@ public static class PaymentGatewayExtensions
                 client.BaseAddress = provider.GetRequiredService<IOptions<PaymentGatewayOptions>>().Value.BaseAddress;
                 client.Timeout = Timeout.InfiniteTimeSpan; // the handler below owns every timeout
             })
-            .AddStandardResilienceHandler(options =>
+            .AddStandardResilienceHandler()
+            .Configure((options, provider) =>
             {
                 options.AttemptTimeout.Timeout = TimeSpan.FromSeconds(3);
                 options.TotalRequestTimeout.Timeout = TimeSpan.FromSeconds(9); // inside the deadline of the request
                 options.Retry.MaxRetryAttempts = 2; // after the first attempt: three in total
                 options.Retry.Delay = TimeSpan.FromMilliseconds(200);
-                options.Retry.DisableForUnsafeHttpMethods();
+                options.RetryInsideTheTotalTimeout(provider.GetRequiredService<TimeProvider>());
+                options.Retry.DisableForUnsafeHttpMethods(); // last, because it wraps the rule above
             });
     }
+
+    /// <summary>
+    /// The handler follows every Retry-After. A wait that ends after the total timeout
+    /// holds the request for nothing, so such an answer ends the call at once.
+    /// </summary>
+    private static void RetryInsideTheTotalTimeout(this HttpStandardResilienceOptions options, TimeProvider time)
+    {
+        options.TotalRequestTimeout.TimeoutGenerator = args =>
+        {
+            args.Context.Properties.Set(_endsAt, time.GetUtcNow() + options.TotalRequestTimeout.Timeout);
+            return ValueTask.FromResult(options.TotalRequestTimeout.Timeout);
+        };
+        options.Retry.ShouldHandle = args => ValueTask.FromResult(
+            HttpClientResiliencePredicates.IsTransient(args.Outcome)
+            && time.GetUtcNow() + RequestedWait(args.Outcome.Result, time) < args.Context.Properties.GetValue(_endsAt, default));
+    }
+
+    private static TimeSpan RequestedWait(HttpResponseMessage? response, TimeProvider time)
+        => response?.Headers.RetryAfter switch
+        {
+            { Delta: { } delta } => delta,
+            { Date: { } date } => date - time.GetUtcNow(),
+            _ => TimeSpan.Zero,
+        };
 }
 
 internal sealed class StubHandler(

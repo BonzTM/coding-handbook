@@ -22,6 +22,7 @@ public static class WorkerInfrastructureExtensions
         AddOptions(services);
         services.AddDbContextPool<WorkerDbContext>((provider, options) =>
             options.UseWorkerDatabase(provider.GetRequiredService<IOptions<DatabaseOptions>>().Value.Default));
+        services.AddSingleton<DatabasePing>();
         services.AddSingleton(provider =>
             new ConsumerName(provider.GetRequiredService<IOptions<BrokerOptions>>().Value.Consumer));
         services.AddScoped<IShipmentStore, ShipmentStore>();
@@ -63,8 +64,8 @@ public static class WorkerInfrastructureExtensions
             .Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>`--redrive invalid|permanent|exhausted`: applies stored dead letters again.</summary>
-    public static async Task<(int Applied, int Failed)> RedriveDeadLettersAsync(
+    /// <summary>`--redrive invalid|permanent|exhausted`: handles stored dead letters again.</summary>
+    public static async Task<RedriveResult> RedriveDeadLettersAsync(
         this IHost host, string deadLetterClass, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(host);

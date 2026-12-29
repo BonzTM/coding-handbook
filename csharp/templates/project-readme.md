@@ -72,10 +72,12 @@ pwsh ./verify.ps1 -Integration   # with real dependencies; needs Docker
 <!-- endregion -->
 <!-- region grpc -->
 | `Server__MaxRpcDuration` | no | `00:00:10` | no | Longest time for one RPC. |
+| `Server__MaxConcurrentCalls` | no | `200` | no | More calls in progress get `RESOURCE_EXHAUSTED`. Size it with a load test. |
+| `Server__MaxConnections` | no | `1000` | no | Connections for each port. |
 | `Tls__CertPath`, `Tls__KeyPath` | yes | | no | Server certificate. `Tls__AllowPlaintext=true` replaces it behind a mesh. |
 <!-- endregion -->
 <!-- region broker -->
-| `Broker__Servers` | yes | | no | NATS addresses. |
+| `Broker__Servers` | yes | | no | NATS addresses with `tls://`, without credentials. |
 | `Broker__CredentialsFile` | yes | | no | Path of the mounted credentials file. |
 <!-- endregion -->
 | `OTEL_SERVICE_NAME` | no | in the code | no | Name in logs, traces and metrics. |

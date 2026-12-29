@@ -20,6 +20,8 @@ type Message struct {
 	ID    string
 	Topic string
 	Body  []byte
+	// DeadLetter is the position of a dead letter in its table, or 0.
+	DeadLetter int64
 }
 
 // context returns ctx with the names of the event for the log.
@@ -139,22 +141,30 @@ func (r *Relay) drain(ctx context.Context) error {
 	}
 }
 
-// publish sends one message. After a failure it asks the broker, because the
-// error alone does not show whether the broker is down or refuses the message.
 func (r *Relay) publish(ctx context.Context, m Message) error {
 	outcome := "sent"
-	err := within(ctx, func(ctx context.Context) error { return r.publisher.Publish(ctx, m) })
-	if err != nil {
+	err := send(ctx, r.publisher, m)
+	switch {
+	case errors.Is(err, ErrRefused):
+		outcome = "refused"
+		r.logger.LogAttrs(m.context(ctx), slog.LevelWarn, "the broker refuses an event", telemetry.ErrorAttrs(err)...)
+	case err != nil:
 		outcome = "failed"
-		if within(ctx, r.publisher.Answers) == nil {
-			outcome = "refused"
-			err = fmt.Errorf("%w: %w", ErrRefused, err)
-			r.logger.LogAttrs(m.context(ctx), slog.LevelWarn, "the broker refuses an event", telemetry.ErrorAttrs(err)...)
-		}
 	}
 	r.published.Add(ctx, 1, metric.WithAttributes(
 		attribute.String("messaging.destination.name", m.Topic), attribute.String("outcome", outcome)))
 	return err
+}
+
+// send publishes one message. After a failure it asks the broker, because the error
+// alone does not show whether the broker is down or refuses the message. It returns
+// ErrRefused only when the broker answers.
+func send(ctx context.Context, p Publisher, m Message) error {
+	err := within(ctx, func(ctx context.Context) error { return p.Publish(ctx, m) })
+	if err == nil || within(ctx, p.Answers) != nil {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrRefused, err)
 }
 
 func within(ctx context.Context, call func(context.Context) error) error {

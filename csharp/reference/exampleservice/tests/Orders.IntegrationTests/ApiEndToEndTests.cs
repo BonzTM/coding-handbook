@@ -5,6 +5,11 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+using Npgsql;
+
+using Orders.Infrastructure.Data;
 
 using Xunit;
 
@@ -63,6 +68,32 @@ public sealed class ApiEndToEndTests(PostgresFixture postgres)
         Assert.Equal(HttpStatusCode.OK, await ProbeAsync(healthyClient, "/readyz"));
         Assert.Equal(HttpStatusCode.ServiceUnavailable, await ProbeAsync(brokenClient, "/readyz"));
         Assert.Equal(HttpStatusCode.OK, await ProbeAsync(brokenClient, "/livez"));
+    }
+
+    /// <summary>
+    /// A check that waits for the pool of the requests makes a busy replica fail, and
+    /// a check that skips a full pool hides a dead database
+    /// (platform/operations.md, Probes).
+    /// </summary>
+    [Fact]
+    public async Task Readiness_IgnoresAFullPool_AndSeesADeadDatabaseBehindIt()
+    {
+        var target = new NpgsqlConnectionStringBuilder(postgres.ConnectionString);
+        await using var proxy = new DatabaseProxy(target.Host!, target.Port);
+        (target.Host, target.Port, target.MaxPoolSize) = ("127.0.0.1", proxy.Port, 2);
+        await using var factory = new DatabaseFactory(target.ConnectionString);
+        using var client = factory.CreateClient();
+        await using var first = factory.Services.CreateAsyncScope();
+        await using var second = factory.Services.CreateAsyncScope();
+        await first.ServiceProvider.GetRequiredService<OrdersDbContext>().Database.OpenConnectionAsync(Token);
+        await second.ServiceProvider.GetRequiredService<OrdersDbContext>().Database.OpenConnectionAsync(Token);
+
+        var busy = await ProbeAsync(client, "/readyz");
+        await proxy.CutAsync();
+        await Task.Delay(TimeSpan.FromSeconds(2.1), Token); // The result is cached for two seconds.
+        var dead = await ProbeAsync(client, "/readyz");
+
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.ServiceUnavailable), (busy, dead));
     }
 
     private static async Task<HttpStatusCode> ProbeAsync(HttpClient client, string path)

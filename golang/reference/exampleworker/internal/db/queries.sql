@@ -51,7 +51,9 @@ UPDATE outbox_events SET refusals = refusals + 1 WHERE position = $1 RETURNING r
 INSERT INTO dead_letters (topic, body, class, reason, attempts) VALUES ($1, $2, $3, $4, $5);
 
 -- name: NextDeadLetters :many
-SELECT position, topic, body FROM dead_letters ORDER BY position LIMIT $1 FOR UPDATE SKIP LOCKED;
+-- At most one, behind the last one that the redrive looked at.
+SELECT position, topic, body FROM dead_letters WHERE position > sqlc.arg(after)
+ORDER BY position LIMIT 1 FOR UPDATE SKIP LOCKED;
 
 -- name: DeleteDeadLetter :exec
 DELETE FROM dead_letters WHERE position = $1;

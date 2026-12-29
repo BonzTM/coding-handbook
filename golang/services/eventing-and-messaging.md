@@ -59,7 +59,7 @@ Parallel workers and retries both change the order.
 
 - The store is a table, so it survives a broker problem and an operator can query it.
 - A stored dead letter resets the attempts, and only for its own consumer. The other consumers keep their mark and drop the second copy.
-- `-redrive N` publishes the oldest messages again, one in each transaction. After a failure, run it again: the letters that are left stay in the table. Each message gets a new broker ID. With the ID of the event, the broker drops it as a duplicate, and the event is lost. Document it in the [runbook](../templates/runbook.md).
+- `-redrive N` publishes up to N messages again, the oldest first, one in each transaction. If the broker answers but refuses a message, that one stays, the log names it, and the command continues. It then ends with exit code 1. If the broker does not answer, the command stops at once. Run it again: the letters that are left stay in the table. Each message gets a new broker ID. With the ID of the event, the broker drops it as a duplicate, and the event is lost. Document it in the [runbook](../templates/runbook.md).
 - Delete inbox records after the longest time that the broker keeps a message.
 
 ### Metrics
@@ -96,5 +96,6 @@ Write another `internal/broker` that implements `messaging.Receiver`, `messaging
 - One unit test counts the events of one subject that run at the same time.
 - Two consumers with one database both apply an event. A refused outbox event becomes a dead letter, and an outage of the broker does not create one.
 - One integration test lets a redrive fail on its second message, with and without a stored copy in the broker, and runs it again at once. Every event arrives, and the other consumer applies none again.
+- With three dead letters and a refused first one, the other two arrive, and the log names the first one. Without a broker, the redrive stops after one call.
 - Integration tests prove the rollback, two concurrent deliveries, the versions in random order, two relays and a late commit on a real database.
 - Stop the database for three minutes while messages arrive. No dead letter may appear, and every event must have exactly one effect.
