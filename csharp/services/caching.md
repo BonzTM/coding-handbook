@@ -64,7 +64,7 @@ A miss, a stale entry or an outage of the store makes a read slower, never wrong
 
 - The result of an authorization check. A revoked permission would continue to work. Cache the data that it reads, when a measurement asks for it.
 - Tokens, keys, passwords and one-time codes.
-- Personal data in a shared store without the protection and retention of the source ([data-handling.md](../operations/data-handling.md)).
+- Personal data in a shared store without the protection and retention of the source ([data-handling.md](../../platform/process/data-handling.md)).
 
 ### Output Cache
 

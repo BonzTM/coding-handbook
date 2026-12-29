@@ -38,7 +38,7 @@ Before adding a dependency, answer all of these:
 | dependency injection | built-in `Microsoft.Extensions.DependencyInjection` with constructor injection | a third-party container via ADR (see ## Mandated Frameworks) | service locator; property injection; container-specific attributes in Core |
 | logging | `ILogger<T>` with source-generated `[LoggerMessage]` and structured templates; log once at the boundary that can act (see [../foundations/errors-and-logging.md](../foundations/errors-and-logging.md)) | Serilog via ADR only when its sinks are required — still consumed through `ILogger<T>` | bespoke logging abstractions; `Console.WriteLine`; string-interpolated log messages |
 | metrics / tracing | OpenTelemetry over `Meter` and `ActivitySource`, OTLP to a collector ([observability.md](../operations/observability.md)) | — | the Prometheus exporter for ASP.NET Core, which has only prerelease versions; vendor SDK calls in Core |
-| health | `Microsoft.Extensions.Diagnostics.HealthChecks` with `/livez` (always cheap) and `/readyz` (dependency checks) — see [../operations/operability.md](../operations/operability.md) | — | liveness probes that touch dependencies; health endpoints that fan out on every scrape without caching |
+| health | `Microsoft.Extensions.Diagnostics.HealthChecks` with `/livez` (always cheap) and `/readyz` (dependency checks) — see [operability.md](../../platform/process/operability.md) | — | liveness probes that touch dependencies; health endpoints that fan out on every scrape without caching |
 | serialization | `System.Text.Json` with source generators (`JsonSerializerContext`) at trust boundaries; strict number handling; explicit unknown-field policy (see [../foundations/serialization.md](../foundations/serialization.md)) | — | Newtonsoft.Json in new code (forbidden below); two serializers with divergent date/null/unknown-field behavior in one service |
 | money | integer minor units with a currency code, in the domain, in JSON and in the database ([serialization.md](../foundations/serialization.md#numbers-and-money)); `decimal` inside a calculation | a money library via ADR for allocation or exchange rules | `double` or `float`; a decimal number in JSON |
 | time | injected `TimeProvider`; `DateTimeOffset`/`DateOnly`/`TimeOnly` for storage and wire; `FakeTimeProvider` in tests (see [../foundations/time.md](../foundations/time.md)) | — | `DateTime.Now`/`DateTime.UtcNow` read directly in logic; Windows time-zone IDs on the wire |
@@ -101,11 +101,11 @@ A dependency choice is proven, not asserted. Before a dependency lands, demonstr
 - The Approval Questions above are answered in writing, in the PR description or the ADR — not left implicit.
 - The `Directory.Packages.props` and `packages.lock.json` diff is reviewed and understood: every added direct and transitive package is accounted for, and the size of the blast radius is acceptable.
 - The restore audit is clean against the new dependency set: NuGetAudit reports no high or critical advisories — this runs in the restore (locked) stage of `pwsh ./verify.ps1`.
-- An ADR is recorded for any choice that departs from the Default Choices By Concern table, cross-linking [architecture-decision-records.md](architecture-decision-records.md).
+- An ADR is recorded for any choice that departs from the Default Choices By Concern table, cross-linking [architecture-decision-records.md](../../platform/process/decision-records.md).
 
 ### Decision Record
 
-When a repo chooses an exception, the ADR (see [architecture-decision-records.md](architecture-decision-records.md)) must write down:
+When a repo chooses an exception, the ADR (see [architecture-decision-records.md](../../platform/process/decision-records.md)) must write down:
 
 - the package name and why the default was insufficient
 - which solution area is allowed to depend on it

@@ -4,7 +4,7 @@ From an empty directory to a service that passes its gate and starts in a contai
 
 ## Create It
 
-- [ ] Finish [spec-intake.md](spec-intake.md). Choose the shape: `http`, `grpc`, `worker` or `library`. Several services form a [suite](../../platform/suite.md).
+- [ ] Finish [spec-intake.md](../../platform/process/spec-intake.md). Choose the shape: `http`, `grpc`, `worker` or `library`. Several services form a [suite](../../platform/suite.md).
 - [ ] Install PowerShell 7, Docker, and the SDK that [global.json](../templates/global.json) names.
 - [ ] Choose the handbook revision: a tag or a commit SHA ([why](../../platform/README.md#point-a-project-at-this-handbook)).
 - [ ] Run the command. It ends with `verify: OK`:

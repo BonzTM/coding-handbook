@@ -51,6 +51,18 @@ The Prometheus exporter for ASP.NET Core has only prerelease versions ([NuGet](h
 - Continue the trace of an event from its `traceparent` ([eventing-and-messaging.md](../services/eventing-and-messaging.md#observability)).
 - The standard `OTEL_TRACES_SAMPLER` variables set the ratio. Keep it parent-based, so that a trace is complete or absent. Development samples everything.
 
+### Runtime Diagnosis
+
+Use these tools after an alert. Do not build an alert on them.
+
+| Tool | Shows |
+|---|---|
+| `dotnet-counters`, first | heap size, GC pause, thread-pool queue, exceptions and requests of the running process. A slow service with a growing thread-pool queue has blocked threads. |
+| `dotnet-trace` | CPU and allocation samples without a restart. Read the file later. |
+| `dotnet-dump`, or `dotnet-gcdump` for the heap only | leaks, deadlocks and stuck tasks |
+
+The image has no shell. Attach a debug container that shares the process namespace and runs as the same user. The tools search for the socket in their own temporary folder, so point `TMPDIR` to the one of the service. The [runbook](../templates/runbook.md#runtime-deep-dive-tools) has the commands. Try them once before you need them.
+
 ### Health Endpoints
 
 Follow [http-services.md](../services/http-services.md#health-endpoints). A worker has the same two endpoints.

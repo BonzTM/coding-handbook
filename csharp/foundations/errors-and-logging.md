@@ -76,7 +76,38 @@ private partial void LogPlaced(OrderId orderId, int lineCount);
 - Write each log call with `[LoggerMessage]`. CA1848 finds the others.
 - The message is fixed text. Each parameter becomes a field, without a placeholder in the text. The [.editorconfig](../templates/.editorconfig) allows that (SYSLIB1015). Never build the message with `$"..."`.
 - `PlatformLogFormatter` adds the request ID, the trace and the service ([observability.md](../operations/observability.md#logging)). It reads only `request_id` from a scope. Add a key there before you depend on another one.
-- Never log a secret, a token, a connection string, personal data or a body ([data-handling.md](../operations/data-handling.md)).
+- Never log a secret, a token, a connection string, personal data or a body ([data-handling.md](../../platform/process/data-handling.md)).
+
+#### Restricted Data
+
+Mark each [`restricted`](../../platform/process/data-handling.md#classification) property with a classification attribute. The generated log code then erases it. It needs the packages `Microsoft.Extensions.Compliance.Redaction` and `Microsoft.Extensions.Telemetry`.
+
+```csharp
+public static class DataTaxonomy
+{
+    public static DataClassification Restricted { get; } = new("Orders", nameof(Restricted));
+}
+
+public sealed class RestrictedAttribute() : DataClassificationAttribute(DataTaxonomy.Restricted);
+
+public sealed record Customer(string Id, [property: Restricted] string Email);
+
+internal static partial class CustomerLog
+{
+    [LoggerMessage(LogLevel.Information, "customer updated")]
+    public static partial void CustomerUpdated(ILogger logger, [LogProperties] Customer customer);
+}
+```
+
+```csharp
+builder.Logging.EnableRedaction();
+builder.Services.AddRedaction(redaction =>
+    redaction.SetRedactor<ErasingRedactor>(new DataClassificationSet(DataTaxonomy.Restricted)));
+```
+
+- `customer.Email` as a message argument, or inside an interpolated string, bypasses the redaction.
+- `HmacRedactor` keeps values comparable between log lines. It is experimental and raises `EXTEXP0002` ([Microsoft](https://learn.microsoft.com/en-us/dotnet/core/extensions/data-redaction)).
+- Test it with the fake redactor from `Microsoft.Extensions.Compliance.Testing`.
 
 ### Log Levels Contract
 

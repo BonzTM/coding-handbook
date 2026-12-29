@@ -30,6 +30,10 @@
          retry + circuit breaker + timeout in one pipeline. Every outbound
          HTTP client gets one (../operations/resilience.md). -->
     <PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="11.1.0" />
+    <!-- Erases restricted data in logs
+         (../foundations/errors-and-logging.md, Restricted Data). -->
+    <PackageVersion Include="Microsoft.Extensions.Compliance.Redaction" Version="11.1.0" />
+    <PackageVersion Include="Microsoft.Extensions.Telemetry" Version="11.1.0" />
     <!-- HybridCache: in-proc L1 by default, distributed L2 (Redis/Valkey)
          when configured. The handbook's default cache (../services/caching.md). -->
     <PackageVersion Include="Microsoft.Extensions.Caching.Hybrid" Version="11.1.0" />

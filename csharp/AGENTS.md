@@ -4,7 +4,7 @@ The rules that hold in every C# repository, and the page that each change needs.
 
 ## Fast Path
 
-1. For a new build, finish [checklists/spec-intake.md](checklists/spec-intake.md). It says which decisions come from the specification, which to ask about, and which have a default.
+1. For a new build, finish [spec-intake.md](../platform/process/spec-intake.md). It says which decisions come from the specification, which to ask about, and which have a default.
 2. Find your change in [Change Routing](#change-routing). Read the pages of that row. Do not guess where code belongs.
 3. Use the defaults of the handbook, unless the repository documents an exception.
 4. Prove the change with the narrowest test first. Then run `pwsh ./verify.ps1`.
@@ -34,7 +34,7 @@ The rules that hold in every C# repository, and the page that each change needs.
 | Change Type | Start Here | Also Update | Verify Or Confirm |
 |---|---|---|---|
 | New repository | [checklists/new-project.md](checklists/new-project.md), [templates/README.md](templates/README.md) | the placeholders that `new-project.ps1` lists | the command ends with `verify: OK`; both probes answer in a container |
-| Scope and acceptance before a build | [checklists/spec-intake.md](checklists/spec-intake.md) | acceptance criteria, defaults that you assumed | every open question is answered, asked or disclosed |
+| Scope and acceptance before a build | [spec-intake.md](../platform/process/spec-intake.md) | acceptance criteria, defaults that you assumed | every open question is answered, asked or disclosed |
 | SDK, repository layout, solution | [foundations/project-setup.md](foundations/project-setup.md) | `global.json`, `Directory.Build.props`, `Dockerfile` | locked restore, gate |
 | HTTP endpoint, request or response | [services/http-services.md](services/http-services.md), [recipes/add-http-endpoint.md](recipes/add-http-endpoint.md) | `Contracts/`, `api/openapi.json`, `ProblemKinds` | endpoint tests, OpenAPI diff |
 | HTTP middleware | [services/http-services.md](services/http-services.md), [recipes/add-http-middleware.md](recipes/add-http-middleware.md) | `Program.cs` | tests for a success, a rejection and an unmatched route |
@@ -60,12 +60,12 @@ The rules that hold in every C# repository, and the page that each change needs.
 | Cache | [services/caching.md](services/caching.md) | invalidation, metrics | tests for a stale read and a stampede |
 | Logs, metrics, traces, probes | [operations/observability.md](operations/observability.md), [recipes/add-metric.md](recipes/add-metric.md) | dashboards, alerts | log fixture, metric test |
 | Authentication, authorization, input, secrets, audit | [operations/security.md](operations/security.md), [checklists/security-review.md](checklists/security-review.md) | policies, audit records | a test for each rejection |
-| Personal data, retention, deletion | [operations/data-handling.md](operations/data-handling.md) | redaction, retention jobs | export and deletion tests |
+| Personal data, retention, deletion | [data-handling.md](../platform/process/data-handling.md) | redaction, retention jobs | export and deletion tests |
 | CI, release, dependency automation | [operations/ci-and-release.md](operations/ci-and-release.md) | workflows, changelog | CI on three systems, a test tag |
 | Library version | [recipes/release-library-version.md](recipes/release-library-version.md) | changelog, validation baseline | package validation |
 | Service release | [checklists/release.md](checklists/release.md) | changelog | `gh attestation verify` |
 | Container, limits, rollout | [operations/deployment.md](operations/deployment.md) | `Dockerfile`, manifests | the image starts; both probes answer |
-| SLOs, alerts, runbook | [operations/operability.md](operations/operability.md), [templates/runbook.md](templates/runbook.md) | dashboards, error budget | each page alert has a runbook entry |
+| SLOs, alerts, runbook | [operability.md](../platform/process/operability.md), [templates/runbook.md](templates/runbook.md) | dashboards, error budget | each page alert has a runbook entry |
 | New dependency or framework | [decisions/framework-selection.md](decisions/framework-selection.md) | `Directory.Packages.props`, lock files | written reason, clean audit |
 | Dependency update | [recipes/bump-dependency.md](recipes/bump-dependency.md), [checklists/dependency-upgrade.md](checklists/dependency-upgrade.md) | lock files | gate, integration tests |
 | Analyzers, severities, formatting | [quality/linting.md](quality/linting.md) | `.editorconfig` | gate |
@@ -73,9 +73,9 @@ The rules that hold in every C# repository, and the page that each change needs.
 | Naming, comments, API shape, review | [foundations/style-and-review.md](foundations/style-and-review.md), [checklists/pr-review.md](checklists/pr-review.md) | XML comments | review |
 | CLI command | [recipes/add-cli-command.md](recipes/add-cli-command.md) | help text, README | exit codes, `--help` |
 | Shared construct | [foundations/shared-constructs.md](foundations/shared-constructs.md) | `Program.cs` | it states what it owns |
-| Hard-to-reverse decision | [decisions/architecture-decision-records.md](decisions/architecture-decision-records.md) | the superseded record | the record exists before the merge |
-| Branches, commits, changelog | [foundations/git-workflow.md](foundations/git-workflow.md) | changelog | commit format |
-| Ownership or onboarding | [onboarding-and-handoff.md](onboarding-and-handoff.md), [checklists/handoff.md](checklists/handoff.md) | code owners, secrets, on-call | the new owner deploys alone |
+| Hard-to-reverse decision | [decision-records.md](../platform/process/decision-records.md) | the superseded record | the record exists before the merge |
+| Branches, commits, changelog | [git-workflow.md](../platform/process/git-workflow.md) | changelog | commit format |
+| Ownership or onboarding | [handoff.md](../platform/process/handoff.md), [handoff.md](../platform/process/handoff.md) | code owners, secrets, on-call | the new owner deploys alone |
 
 ## High-Value Boundaries
 

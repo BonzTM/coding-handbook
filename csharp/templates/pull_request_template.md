@@ -29,7 +29,7 @@ Delete this comment block when installing.
 - [ ] Tests added or updated that prove the actual behavior change; if this ships a feature it meets every gate in [feature-definition-of-done.md](<HANDBOOK_URL>/checklists/feature-definition-of-done.md).
 - [ ] Docs and the README config table updated for any new or changed config key.
 - [ ] `CHANGELOG.md` entry added for every operator-visible change (behavior, config, migration, contract).
-- [ ] ADR linked below if this change is architectural or shifts a contract (per [architecture-decision-records.md](<HANDBOOK_URL>/decisions/architecture-decision-records.md)).
+- [ ] ADR linked below if this change is architectural or shifts a contract (per [architecture-decision-records.md](<HANDBOOK_URL>/../platform/process/decision-records.md)).
 - [ ] Compatibility / migration impact noted below if public API, wire, schema, or event payloads changed.
 
 ## Compatibility / Migration

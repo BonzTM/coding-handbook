@@ -10,7 +10,7 @@ Start from the [Dockerfile](../templates/Dockerfile) and the [manifests](../temp
 
 - The SDK image builds, and the chiseled ASP.NET image runs. Both are pinned by digest. Never use `latest`.
 - Copy the project files, the lock files and `.editorconfig` first, and restore in locked mode. A source change then reuses that layer.
-- Publish framework-dependent. The runtime is already in the base image, so a self-contained build ships it twice. Native AOT and ReadyToRun change trimming, reflection and diagnosis. They need an [ADR](../decisions/architecture-decision-records.md) with a measurement.
+- Publish framework-dependent. The runtime is already in the base image, so a self-contained build ships it twice. Native AOT and ReadyToRun change trimming, reflection and diagnosis. They need an [ADR](../../platform/process/decision-records.md) with a measurement.
 - Pass `VERSION` without a `v`, and `COMMIT`. The logs, the image labels and the tag then agree.
 - Keep `.dockerignore`. Copy only the publish output into the last stage: no source, no package cache, no SDK.
 
@@ -75,7 +75,7 @@ The [deadlines](../../platform/operations.md#deadlines) set the order and the bu
 
 ### Windows Dev, Linux Containers
 
-- Production runs Linux containers. The chiseled images have no Windows variant. Windows containers need an [ADR](../decisions/architecture-decision-records.md).
+- Production runs Linux containers. The chiseled images have no Windows variant. Windows containers need an [ADR](../../platform/process/decision-records.md).
 - The gate passes on three systems, but the container is the truth. Build and start the image before you blame it. Path case, line endings and open files differ ([cross-platform.md](../foundations/cross-platform.md)).
 
 ### Orchestration

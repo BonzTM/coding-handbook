@@ -56,7 +56,7 @@ Exact versions live in `templates/`, and `reference/` repeats them. `./verify` c
 
 ### Changing An Invariant Requires An ADR
 
-The repo-wide invariants in [AGENTS.md](AGENTS.md) and the Non-Negotiables in [README.md](README.md) are not edited by opinion. To change one — to relax a default, swap a platform-first choice, or alter the verification bar — record an Architecture Decision Record first per [decisions/architecture-decision-records.md](decisions/architecture-decision-records.md), using [templates/adr-template.md](templates/adr-template.md). The ADR captures the alternatives and consequences; only then do the fast path, slow path, recipes, and templates move together to match it. Library and framework picks are deferred to [decisions/framework-selection.md](decisions/framework-selection.md) — route the choice there rather than hard-coding a vendor into a topic doc.
+The repo-wide invariants in [AGENTS.md](AGENTS.md) and the Non-Negotiables in [README.md](README.md) are not edited by opinion. To change one — to relax a default, swap a platform-first choice, or alter the verification bar — record an Architecture Decision Record first per [decision-records.md](../platform/process/decision-records.md), using [templates/adr-template.md](templates/adr-template.md). The ADR captures the alternatives and consequences; only then do the fast path, slow path, recipes, and templates move together to match it. Library and framework picks are deferred to [decisions/framework-selection.md](decisions/framework-selection.md) — route the choice there rather than hard-coding a vendor into a topic doc.
 
 ## Common Mistakes And Forbidden Patterns
 
@@ -77,6 +77,6 @@ The repo-wide invariants in [AGENTS.md](AGENTS.md) and the Non-Negotiables in [R
 - AGENTS.md, maintainer-reference.md, and the affected recipe(s) tell one consistent story; no rule contradicts another.
 - No version pin appears outside `templates/`; any changed pin was verified upstream.
 - Any change to a repo-wide invariant references an ADR in the PR.
-- The PR itself follows [foundations/git-workflow.md](foundations/git-workflow.md): small, Conventional Commits subject, one logical change and green CI. With a second maintainer, it also needs a review.
+- The PR itself follows [git-workflow.md](../platform/process/git-workflow.md): small, Conventional Commits subject, one logical change and green CI. With a second maintainer, it also needs a review.
 
-Related: [foundations/git-workflow.md](foundations/git-workflow.md) for branch/commit/PR mechanics, [templates/project-contributing.md](templates/project-contributing.md) for the downstream-repo CONTRIBUTING template, and [onboarding-and-handoff.md](onboarding-and-handoff.md) for ownership changes.
+Related: [git-workflow.md](../platform/process/git-workflow.md) for branch/commit/PR mechanics, [templates/project-contributing.md](templates/project-contributing.md) for the downstream-repo CONTRIBUTING template, and [handoff.md](../platform/process/handoff.md) for ownership changes.

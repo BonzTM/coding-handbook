@@ -7,7 +7,7 @@ Canonical vocabulary for this handbook. Every term below has exactly one meaning
 Terms are alphabetical.
 
 ## ADR (Architecture Decision Record)
-A short, immutable document stating one decision, the context that forced it, and the consequences accepted; once accepted it is frozen and only superseded, never edited. Owned by [decisions/architecture-decision-records.md](decisions/architecture-decision-records.md).
+A short, immutable document stating one decision, the context that forced it, and the consequences accepted; once accepted it is frozen and only superseded, never edited. Owned by [decision-records.md](../platform/process/decision-records.md).
 
 ## Chiseled image
 The distroless-style `aspnet` runtime container base — no shell, no SDK, no package manager, non-root — that production services run on, built by the multi-stage Dockerfile. Owned by [operations/deployment.md](operations/deployment.md); the committed copy is [templates/Dockerfile](templates/Dockerfile).
@@ -37,7 +37,7 @@ A route group (`MapGroup`) plus its handlers and request/response DTOs, register
 A stable metadata wrapper around a message payload (event ID, type, source, time, correlation/trace context), CloudEvents-style even where CloudEvents is not adopted literally. It carries the fields delivery and dedupe logic key on, separate from the business payload. Owned by [services/eventing-and-messaging.md](services/eventing-and-messaging.md).
 
 ## Error budget
-The agreed allowance of failure: `(1 - target) × valid events` over an SLO window. It is spent deliberately on releases and risk, and its named owner decides what happens when it is exhausted. Owned by [operations/operability.md](operations/operability.md).
+The agreed allowance of failure: `(1 - target) × valid events` over an SLO window. It is spent deliberately on releases and risk, and its named owner decides what happens when it is exhausted. Owned by [operability.md](../platform/process/operability.md).
 
 ## Expand/contract migration
 The staged pattern for destructive schema changes across releases: add the new shape and dual-write, backfill, switch reads, then drop the old shape only in a later release once no running version references it. Never drop, rename, or narrow in the same release as code that still reads the old shape. Owned by [services/database.md](services/database.md).
@@ -79,10 +79,10 @@ The asynchronous worker that reads committed outbox rows and publishes them to t
 The point at which a consumer durably finalizes a message — acknowledge or commit offset — performed only after durable side effects, never after mere parsing. Owned by [services/eventing-and-messaging.md](services/eventing-and-messaging.md).
 
 ## SLI (Service Level Indicator)
-A ratio of good events to valid events, computed entirely from telemetry the service already emits; one SLI measures one user-visible promise. Owned by [operations/operability.md](operations/operability.md).
+A ratio of good events to valid events, computed entirely from telemetry the service already emits; one SLI measures one user-visible promise. Owned by [operability.md](../platform/process/operability.md).
 
 ## SLO (Service Level Objective)
-A target for an SLI over a rolling window, always stated as `target over window` (e.g. "99.9% over 30 rolling days"); both halves are load-bearing. Owned by [operations/operability.md](operations/operability.md).
+A target for an SLI over a rolling window, always stated as `target over window` (e.g. "99.9% over 30 rolling days"); both halves are load-bearing. Owned by [operability.md](../platform/process/operability.md).
 
 ## Telemetry seam (`AddServiceTelemetry()`)
 The `src/<App>.Api/Telemetry/` extension that owns logging, OpenTelemetry, and health wiring in one call — the construction point observability and SLIs build on, and nothing more. Owned by [operations/observability.md](operations/observability.md) and [foundations/shared-constructs.md](foundations/shared-constructs.md).

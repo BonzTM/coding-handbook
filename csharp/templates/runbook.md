@@ -31,7 +31,7 @@ SLOs follow `target over rolling window`; the gap is the error budget. Owner dec
 | SLI | SLO (target / window) | Error budget | Owner |
 |---|---|---|---|
 | Availability (non-5xx ÷ valid requests) | <99.9% / 30d> | <~43 min/30d> | <OWNER> |
-| Latency (served under <300ms> ÷ valid requests) | <99% / 30d> | <...> | <OWNER> |
+| Latency (served under <250 ms> ÷ valid requests) | <99% / 30d> | <...> | <OWNER> |
 | <Worker freshness / lag, if applicable> | <99% within deadline / 7d> | <...> | <OWNER> |
 
 - **Error-budget policy:** when the budget is exhausted, <FREEZE RISKY CHANGE / WHAT THE OWNER DOES>.
@@ -54,9 +54,21 @@ Each alert is a SYMPTOM tied to an SLO burn rate, not a cause. Diagnose from sig
 When dashboards do not explain the symptom, go to the process (see
 <HANDBOOK_URL>/operations/observability.md):
 
-- **Live counters:** `dotnet-counters monitor --process-id <PID>` — CPU, GC pause/heap, ThreadPool queue length, Kestrel connections/requests. First stop for latency and memory alerts.
-- **Dump capture:** `dotnet-dump collect -p <PID>` then `dotnet-dump analyze <dump>` (`clrstack`, `dumpheap -stat`) — hangs, leaks, deadlocks.
-- **In-cluster:** the chiseled runtime image has no shell; use `kubectl debug <pod> --image=<SDK_IMAGE_FROM_DOCKERFILE> --target=<container>` to attach an ephemeral container that carries the tools, or run `dotnet monitor` as a sidecar if the platform standardizes on it.
+The image has no shell. Attach a container that shares the processes of the service and runs as the same user:
+
+```bash
+kubectl debug pod/<POD> -it --profile=restricted --target=app --image=<SDK_IMAGE_FROM_DOCKERFILE> -- bash
+```
+
+Then, in that container:
+
+```bash
+export HOME=/tmp/home && mkdir -p "$HOME"
+dotnet tool install dotnet-counters --tool-path /tmp/tools
+TMPDIR=/proc/1/root/tmp /tmp/tools/dotnet-counters monitor --process-id 1
+```
+
+Without `TMPDIR`, the tools find no process, because the socket is in the `/tmp` of the service. `dotnet-counters` comes first for latency and memory. For a leak, a deadlock or a hang, install `dotnet-dump` in the same way: `collect -p 1`, then `analyze` with `clrstack` and `dumpheap -stat`. A dump contains data of users. Treat it like the database.
 
 ### Alert: <ALERT NAME — e.g. Availability fast burn>
 

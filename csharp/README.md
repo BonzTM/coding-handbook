@@ -28,9 +28,9 @@ This handbook is the default engineering contract for new C#/.NET repositories. 
 
 To start a project, run [new-project.ps1](templates/README.md#create-a-project). It copies the matching reference, renames it and runs the gate.
 
-Every shape also adopts [quality/linting.md](quality/linting.md), [foundations/cross-platform.md](foundations/cross-platform.md), and the committed [templates/](templates/) scaffolding, runs `pwsh ./verify.ps1` as its proof gate, and follows [foundations/data-modeling.md](foundations/data-modeling.md), [foundations/serialization.md](foundations/serialization.md), and [foundations/time.md](foundations/time.md) for type, wire-shape, and clock decisions. Networked services additionally follow [operations/resilience.md](operations/resilience.md), [operations/deployment.md](operations/deployment.md), and [operations/operability.md](operations/operability.md).
+Every shape also adopts [quality/linting.md](quality/linting.md), [foundations/cross-platform.md](foundations/cross-platform.md), and the committed [templates/](templates/) scaffolding, runs `pwsh ./verify.ps1` as its proof gate, and follows [foundations/data-modeling.md](foundations/data-modeling.md), [foundations/serialization.md](foundations/serialization.md), and [foundations/time.md](foundations/time.md) for type, wire-shape, and clock decisions. Networked services additionally follow [operations/resilience.md](operations/resilience.md), [operations/deployment.md](operations/deployment.md), and [operability.md](../platform/process/operability.md).
 
-Cross-cutting concerns apply across shapes: [services/caching.md](services/caching.md) and [foundations/configuration.md](foundations/configuration.md) (feature flags) affect most services, and [foundations/git-workflow.md](foundations/git-workflow.md) governs commits, branches, and changelog discipline everywhere.
+Cross-cutting concerns apply across shapes: [services/caching.md](services/caching.md) and [foundations/configuration.md](foundations/configuration.md) (feature flags) affect most services, and [git-workflow.md](../platform/process/git-workflow.md) governs commits, branches, and changelog discipline everywhere.
 
 ## Non-Negotiables
 
@@ -71,7 +71,7 @@ The full table, escalation rules, and forbidden packages live in [decisions/fram
 
 - [AGENTS.md](AGENTS.md) - fast-path contract and change routing for autonomous agents and reviewers
 - [maintainer-reference.md](maintainer-reference.md) - architecture, rationale, and deeper guidance
-- `foundations/` - solution layout, project boundaries, contracts, config, errors, [cancellation and async](foundations/cancellation-and-async.md), time, data modeling, serialization, [cross-platform rules](foundations/cross-platform.md), [shared constructs](foundations/shared-constructs.md), and [git-workflow.md](foundations/git-workflow.md) (commits, branches, changelog)
+- `foundations/` - solution layout, project boundaries, contracts, config, errors, [cancellation and async](foundations/cancellation-and-async.md), time, data modeling, serialization, [cross-platform rules](foundations/cross-platform.md), [shared constructs](foundations/shared-constructs.md), and [git-workflow.md](../platform/process/git-workflow.md) (commits, branches, changelog)
 - `quality/` - test strategy, analyzers/format policy, and proof commands
 - `services/` - transport, eventing, persistence, [caching.md](services/caching.md), and [web-apps.md](services/web-apps.md) guidance for HTTP, gRPC, server-rendered web, messaging, database, and cache work
 - `operations/` - telemetry, security, audit logging, resilience, deployment, operability/SLOs, data handling/PII, CI, releases, and runtime expectations
@@ -80,7 +80,7 @@ The full table, escalation rules, and forbidden packages live in [decisions/fram
 - `templates/` ([README.md](templates/README.md)) - the files of a new project and the command that installs them; exact versions live here and in the references
 - `reference/` - three compiled services: [exampleservice](reference/exampleservice/README.md), [examplegrpc](reference/examplegrpc/README.md) and [exampleworker](reference/exampleworker/README.md)
 - [platform/](../platform/README.md) - the contracts that all languages share
-- Team process (human-facing; not read during app builds): [onboarding-and-handoff.md](onboarding-and-handoff.md) for ownership transfer, [checklists/incident-response.md](checklists/incident-response.md) for on-call, [glossary.md](glossary.md) as a term lookup, and [CONTRIBUTING.md](CONTRIBUTING.md) for changing the handbook itself
+- Team process (human-facing; not read during app builds): [handoff.md](../platform/process/handoff.md) for ownership transfer, [incident-response.md](../platform/process/incident-response.md) for on-call, [glossary.md](glossary.md) as a term lookup, and [CONTRIBUTING.md](CONTRIBUTING.md) for changing the handbook itself
 
 ## What This Handbook Optimizes For
 
@@ -93,16 +93,16 @@ The full table, escalation rules, and forbidden packages live in [decisions/fram
 ## Where To Go Next
 
 - New repo bootstrap: [checklists/new-project.md](checklists/new-project.md)
-- Resolving WHAT decisions before a build (take from spec, ask, or default): [checklists/spec-intake.md](checklists/spec-intake.md)
+- Resolving WHAT decisions before a build (take from spec, ask, or default): [spec-intake.md](../platform/process/spec-intake.md)
 - Active agent work: [AGENTS.md](AGENTS.md)
 - Routing a change quickly: [AGENTS.md](AGENTS.md) (## Change Routing)
 - Choosing third-party libraries: [decisions/framework-selection.md](decisions/framework-selection.md)
-- Recording an architecture decision: [decisions/architecture-decision-records.md](decisions/architecture-decision-records.md)
+- Recording an architecture decision: [decision-records.md](../platform/process/decision-records.md)
 - The files of a new project: [templates/README.md](templates/README.md)
-- Taking over or handing off a project: [onboarding-and-handoff.md](onboarding-and-handoff.md)
+- Taking over or handing off a project: [handoff.md](../platform/process/handoff.md)
 - Analyzer and format policy: [quality/linting.md](quality/linting.md)
-- Making a networked service production-ready: [operations/resilience.md](operations/resilience.md), [operations/deployment.md](operations/deployment.md), [operations/operability.md](operations/operability.md)
+- Making a networked service production-ready: [operations/resilience.md](operations/resilience.md), [operations/deployment.md](operations/deployment.md), [operability.md](../platform/process/operability.md)
 - Implementing a specific change step by step: [recipes/README.md](recipes/README.md)
 - Looking up a handbook term: [glossary.md](glossary.md)
-- Changing the handbook itself, commits, or the changelog: [CONTRIBUTING.md](CONTRIBUTING.md), [foundations/git-workflow.md](foundations/git-workflow.md)
+- Changing the handbook itself, commits, or the changelog: [CONTRIBUTING.md](CONTRIBUTING.md), [git-workflow.md](../platform/process/git-workflow.md)
 - Building several services as one product: [platform/suite.md](../platform/suite.md)

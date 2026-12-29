@@ -45,7 +45,7 @@ The command reads the first two columns.
 | [nuget.config](nuget.config) | `nuget.config` | [project-setup.md](../foundations/project-setup.md) |
 | [.editorconfig](.editorconfig) | `.editorconfig` | [linting.md](../quality/linting.md) |
 | [.gitattributes](.gitattributes) | `.gitattributes` | [cross-platform.md](../foundations/cross-platform.md) |
-| [gitignore](gitignore) | `.gitignore` | [git-workflow.md](../foundations/git-workflow.md) |
+| [gitignore](gitignore) | `.gitignore` | [git-workflow.md](../../platform/process/git-workflow.md) |
 | [verify.ps1](verify.ps1) | `verify.ps1` | [ci-and-release.md](../operations/ci-and-release.md) |
 | [Makefile](Makefile) | `Makefile` | [ci-and-release.md](../operations/ci-and-release.md) |
 | [program-main.cs.txt](program-main.cs.txt) | `src/<App>.Api/Program.cs` | [http-services.md](../services/http-services.md) |
@@ -59,11 +59,11 @@ The command reads the first two columns.
 | [k8s-migrate-job.yaml](k8s-migrate-job.yaml) | `k8s/migrate-job.yaml` | [deployment.md](../operations/deployment.md) |
 | [project-readme.md](project-readme.md) | `README.md` | [configuration.md](../foundations/configuration.md) |
 | [project-agents.md](project-agents.md) | `AGENTS.md` | [AGENTS.md](../AGENTS.md) |
-| [project-contributing.md](project-contributing.md) | `CONTRIBUTING.md` | [git-workflow.md](../foundations/git-workflow.md) |
+| [project-contributing.md](project-contributing.md) | `CONTRIBUTING.md` | [git-workflow.md](../../platform/process/git-workflow.md) |
 | [codeowners.md](codeowners.md) | `.github/CODEOWNERS` | [AGENTS.md](../AGENTS.md) |
-| [adr-template.md](adr-template.md) | `decisions/NNNN-<slug>.md` | [architecture-decision-records.md](../decisions/architecture-decision-records.md) |
+| [adr-template.md](adr-template.md) | `decisions/NNNN-<slug>.md` | [architecture-decision-records.md](../../platform/process/decision-records.md) |
 | [changelog.md](changelog.md) | `CHANGELOG.md` | [ci-and-release.md](../operations/ci-and-release.md) |
-| [runbook.md](runbook.md) | `docs/runbook.md` | [operability.md](../operations/operability.md) |
+| [runbook.md](runbook.md) | `docs/runbook.md` | [operability.md](../../platform/process/operability.md) |
 | [security-policy.md](security-policy.md) | `.github/SECURITY.md` | [security.md](../operations/security.md) |
 | [pull_request_template.md](pull_request_template.md) | `.github/pull_request_template.md` | [pr-review.md](../checklists/pr-review.md) |
 

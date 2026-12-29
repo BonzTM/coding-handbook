@@ -78,7 +78,7 @@ Outside Development and Test, the connection string needs `SSL Mode=VerifyFull` 
 
 ### Data Protection
 
-Use the Data Protection API for what the service must read back later: authentication cookies, antiforgery tokens, reset links, refresh tokens. Encryption of user data in columns is in [data-handling.md](data-handling.md).
+Use the Data Protection API for what the service must read back later: authentication cookies, antiforgery tokens, reset links, refresh tokens. Encryption of user data in columns is in [data-handling.md](../../platform/process/data-handling.md).
 
 - Set `SetApplicationName`, and keep the key ring in shared storage. The default is a file in the container, so a second replica or a restart cannot read the cookies.
 - Protect the key ring with a key service or a certificate.

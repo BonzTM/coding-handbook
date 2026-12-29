@@ -26,4 +26,4 @@ A pull request needs a green CI run. When the project has a second maintainer, i
 
 - Bugs and ideas: <issue tracker>
 - Security: do not open an issue. Follow the [security policy](.github/SECURITY.md).
-- A change of an architecture decision: write an [ADR](<HANDBOOK_URL>/decisions/architecture-decision-records.md) first.
+- A change of an architecture decision: write an [ADR](<HANDBOOK_URL>/../platform/process/decision-records.md) first.

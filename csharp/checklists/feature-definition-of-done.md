@@ -28,7 +28,7 @@ The author-facing bar a feature must clear before it is "done" — the scattered
 
 - [ ] Logs and metrics are added where an operator would need them to answer "is it working" and "why did it fail," using `[LoggerMessage]` templates and low-cardinality labels per [../operations/observability.md](../operations/observability.md).
 - [ ] Readiness reflects any new dependency the feature requires to serve traffic; liveness stays distinct and does not gate on dependencies.
-- [ ] If the feature changes an SLO surface, the relevant alert and runbook are updated per [../operations/operability.md](../operations/operability.md).
+- [ ] If the feature changes an SLO surface, the relevant alert and runbook are updated per [operability.md](../../platform/process/operability.md).
 
 ## Proof & Release
 

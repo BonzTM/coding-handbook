@@ -6,16 +6,16 @@ For routing a change to its related obligations, see the Change Routing table in
 
 ## Lifecycle
 
-- [spec-intake.md](spec-intake.md) - pre-flight checklist resolving the WHAT decisions (shape, auth, tenancy, data, integration, runtime, SLOs) before any code is written — from the spec, by asking, or from its documented defaults — so any spec yields a one-shot.
+- [spec-intake.md](../../platform/process/spec-intake.md) - pre-flight checklist resolving the WHAT decisions (shape, auth, tenancy, data, integration, runtime, SLOs) before any code is written — from the spec, by asking, or from its documented defaults — so any spec yields a one-shot.
 - [new-project.md](new-project.md) - bootstrapping a fresh repo from the templates to a `pwsh ./verify.ps1`-green start.
 - [pr-review.md](pr-review.md) - reviewing or self-reviewing a change before merge.
 - [release.md](release.md) - cutting a release with a canonical tag, changelog, and verified artifacts.
-- [handoff.md](handoff.md) - transferring project ownership so the new owner can operate it unaided.
+- [handoff.md](../../platform/process/handoff.md) - transferring project ownership so the new owner can operate it unaided.
 
 ## Operations
 
-- [incident-response.md](incident-response.md) - working an active incident from detection through resolution and follow-up.
-- [rollout-and-slo-readiness.md](rollout-and-slo-readiness.md) - confirming a service is safe to roll out and has SLOs, alerts, and a runbook.
+- [incident-response.md](../../platform/process/incident-response.md) - working an active incident from detection through resolution and follow-up.
+- [rollout-and-slo-readiness.md](../../platform/process/rollout-readiness.md) - confirming a service is safe to roll out and has SLOs, alerts, and a runbook.
 - [dependency-upgrade.md](dependency-upgrade.md) - upgrading dependencies safely with an understood diff and clean proof.
 
 ## Quality And Security

@@ -7,7 +7,7 @@ Process: <HANDBOOK_URL>/decisions/architecture-decision-records.md
 
 # NNNN. Short Imperative Title
 
-- **Status:** Proposed | Accepted | Superseded by NNNN | Deprecated
+- **Status:** Proposed | Accepted | Rejected | Superseded by NNNN | Deprecated
 - **Date:** YYYY-MM-DD
 
 ## Context

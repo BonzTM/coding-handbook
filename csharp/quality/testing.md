@@ -155,7 +155,7 @@ dotnet test --project tests/Orders.UnitTests --coverage --coverage-output-format
 | Does it hold the target load? | a load tool that an ADR names | Before a new objective, a launch or a change of the hot path. Measure percentiles and errors with a realistic mix. |
 | Does it leak slowly? | the same load for hours | Watch the queue of the thread pool, the timers, the heap and the working set. A flat line is the proof. |
 
-Run them on demand, outside the test projects. Write the numbers next to the [objectives](../operations/operability.md).
+Run them on demand, outside the test projects. Write the numbers next to the [objectives](../../platform/process/operability.md).
 
 ### End-To-End Tests
 

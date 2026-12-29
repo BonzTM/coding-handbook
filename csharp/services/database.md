@@ -49,7 +49,7 @@ src/Orders.Infrastructure/Data/
 - A list has a page size and a stable order. Read the next page by key, as the repository of the reference does, and add an index for the filter and the sort.
 - Write raw SQL only with `FromSql` or `SqlQuery` and interpolation, which makes parameters. Never join strings, and never pass input to `FromSqlRaw`.
 - Compile a query with `EF.CompileAsyncQuery` only on a path that you measured.
-- Dapper needs an [ADR](../decisions/architecture-decision-records.md) with a measurement. It stays behind the same port, with parameters, on the schema of the migrations.
+- Dapper needs an [ADR](../../platform/process/decision-records.md) with a measurement. It stays behind the same port, with parameters, on the schema of the migrations.
 
 ### Transaction Rules
 
