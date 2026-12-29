@@ -1,6 +1,7 @@
+using System.Runtime.CompilerServices;
+using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Options;
-
 using Xunit;
 
 namespace Orders.Grpc.UnitTests.Transport;
@@ -56,6 +57,21 @@ public sealed class SecureStartTests
 
         Assert.NotNull(client);
     }
+
+    /// <summary>`dotnet run` has the rules of Production without this profile, and stops.</summary>
+    [Fact]
+    public void LaunchProfile_IsDevelopment()
+    {
+        string profile = File.ReadAllText(ProjectFile("Orders.Grpc.Api/Properties/launchSettings.json"));
+
+        Assert.Equal(
+            "Development",
+            JsonElement.Parse(profile).GetProperty("profiles").GetProperty("development")
+                .GetProperty("environmentVariables").GetProperty("ASPNETCORE_ENVIRONMENT").GetString());
+    }
+
+    private static string ProjectFile(string path, [CallerFilePath] string thisFile = "")
+        => Path.Combine(Path.GetDirectoryName(thisFile)!, "../../../src", path);
 
     private sealed class EnvironmentFactory(string environment, params (string Key, string Value)[] settings)
         : OrdersGrpcFactory

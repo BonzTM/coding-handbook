@@ -58,10 +58,10 @@ function Write-Text([string]$Path, [string]$Text) {
 }
 
 # Orders.Api becomes Shop.Api and OrdersMetrics becomes ShopMetrics. The sample
-# resource keeps its name: Order, ListOrders, /orders and orders.reader.
+# resource keeps its name: Order, OrdersService, ListOrders, /orders and orders.reader.
 function Rename-Text([string]$Text) {
     $Text = $Text -creplace '(?<![\w.])Orders\.(?=[A-Z]|slnx)', "$Name."
-    $Text = $Text -creplace '(?<!List|Stream)Orders(?=[A-Z])', $Name
+    $Text = $Text -creplace '(?<!List|Stream)Orders(?=[A-Z])(?!Service)', $Name
     return $Text.Replace('DefaultName = "orders', "DefaultName = `"$($Name.ToLowerInvariant())")
 }
 
@@ -71,9 +71,11 @@ function Copy-Reference {
         Where-Object { $_.FullName -notmatch '[\\/](bin|obj|artifacts|TestResults|\.git)[\\/]' }
     foreach ($file in $files) {
         $relative = [IO.Path]::GetRelativePath($source, $file.FullName)
-        if ($relative -ne 'README.md') {
-            Write-Text (Join-Path $project (Rename-Text $relative)) (Rename-Text ([IO.File]::ReadAllText($file.FullName)))
-        }
+        # Recipes/ proves samples of the handbook. The region in the project file names its packages.
+        if ($relative -eq 'README.md' -or $relative -match '[\\/]Recipes[\\/]') { continue }
+        $text = [IO.File]::ReadAllText($file.FullName)
+        if ($file.Extension -eq '.csproj') { $text = Select-Region $text }
+        Write-Text (Join-Path $project (Rename-Text $relative)) (Rename-Text $text)
     }
 }
 
@@ -135,7 +137,7 @@ function Write-LibraryStarter {
     <IsPackable>true</IsPackable>
     <PackageId>$Name</PackageId>
     <Description>TODO: one sentence for the package page.</Description>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageLicenseExpression>TODO: license</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <RepositoryUrl>https://github.com/$Repository</RepositoryUrl>
     <IncludeSymbols>true</IncludeSymbols>
@@ -208,6 +210,15 @@ if ((Test-Path -LiteralPath $project) -and @(Get-ChildItem -LiteralPath $project
 
 if ($plan.Reference) { Copy-Reference } else { Write-LibraryStarter }
 Install-Template
+if ($Shape -eq 'library') {
+    # Other people read its comments, and can call it with a synchronization context.
+    $path = Join-Path $project '.editorconfig'
+    $text = [IO.File]::ReadAllText($path)
+    foreach ($rule in 'CS1591', 'CA2007') { # only the first one; the section for tests keeps "none"
+        $text = [regex]::new("(?m)^(dotnet_diagnostic\.$rule\.severity =) none$").Replace($text, '$1 warning', 1)
+    }
+    Write-Text $path $text
+}
 
 Push-Location $project
 try {
@@ -222,6 +233,7 @@ finally { Pop-Location }
 Write-Host "`nCreated $project. Replace these placeholders:" -ForegroundColor Green
 Get-ChildItem -LiteralPath $project -Recurse -File -Force -Include '*.md', '*.yml', '*.yaml', 'CODEOWNERS', '*.csproj' |
     Select-String -Pattern '<[A-Za-z][^<>=/"]*>|TODO:' -CaseSensitive |
-    Where-Object { $_.Path -notmatch '[\\/]artifacts[\\/]' -and $_.Line -notmatch '^\s*<' } |
+    Where-Object { $_.Path -notmatch '[\\/]artifacts[\\/]' } |
+    Where-Object { $_.Line -match 'TODO:' -or $_.Path -notlike '*.csproj' } | # an XML element is no placeholder
     Group-Object Path | ForEach-Object { Write-Host "  $([IO.Path]::GetRelativePath($project, $_.Name)): $($_.Count)" }
 Write-Host 'Add a LICENSE file. Then continue with csharp/checklists/new-project.md.'

@@ -11,9 +11,8 @@ docker compose up --build            # PostgreSQL, one migration job, the servic
 To run it on the host:
 
 ```bash
-docker compose up -d postgres
-dotnet run --project src/Orders.Api -- --migrate
-dotnet run --project src/Orders.Api
+docker compose run --build --rm migrate   # starts PostgreSQL and applies the migrations
+dotnet run --project src/Orders.Api       # as Development, from Properties/launchSettings.json
 ```
 
 Development uses a synthetic local caller, so these requests need no token:
@@ -64,8 +63,10 @@ After an intended contract change, run the unit tests with `UPDATE_GOLDEN=1`. Re
 | `src/Orders.Api/Auth/` | Token validation, signing-key cache, fallback policy, secure start | [security.md](../../operations/security.md) |
 | `src/Orders.Api/Lifecycle/` | Probes, drain and shutdown budgets | [deployment.md](../../operations/deployment.md) |
 | `src/Orders.Api/Telemetry/` | JSON logs, audit records, metrics, traces, and the filters that keep data out of them | [observability.md](../../operations/observability.md) |
+| `db/roles.sql` | The second database user: the application cannot change the schema | [deployment.md](../../operations/deployment.md#production-migrations) |
 | `ApiBoundary.targets` | Compiles the API without Infrastructure, so an endpoint can use Core ports only | [project-setup.md](../../foundations/project-setup.md) |
 | `tests/Orders.UnitTests/` | The real host with fakes behind the ports, and the [platform fixtures](../../../platform/fixtures/README.md) | [testing.md](../../quality/testing.md) |
+| `tests/Orders.UnitTests/Recipes/` | Samples of the handbook that this service does not need: external client, worker loop, cache, addresses from a user. A new project does not get them. | [recipes](../../recipes/README.md) |
 | `tests/Orders.IntegrationTests/` | Lost commits, parallel duplicates, a real deadlock, readiness | [testing.md](../../quality/testing.md) |
 
 ## Limits

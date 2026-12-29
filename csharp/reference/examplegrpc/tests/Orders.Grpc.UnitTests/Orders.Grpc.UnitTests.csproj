@@ -42,6 +42,7 @@
     <!-- Generated reflection client. -->
     <PackageReference Include="Grpc.Reflection" />
     <!-- Deterministic time (csharp/foundations/time.md). -->
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.Testing" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
   </ItemGroup>
 

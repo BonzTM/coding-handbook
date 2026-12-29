@@ -1,5 +1,6 @@
 using System.Net;
-
+using System.Runtime.CompilerServices;
+using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -7,10 +8,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-
 using Orders.Worker.Infrastructure;
 using Orders.Worker.Infrastructure.Telemetry;
-
 using Xunit;
 
 namespace Orders.Worker.UnitTests.Host;
@@ -83,6 +82,21 @@ public sealed class WorkerHostTests
     private static bool IsWorkerLoop(ServiceDescriptor service)
         => service.ServiceType == typeof(IHostedService)
             && service.ImplementationType?.Assembly == typeof(WorkerInfrastructureExtensions).Assembly;
+
+    /// <summary>`dotnet run` has the rules of Production without this profile, and stops.</summary>
+    [Fact]
+    public void LaunchProfile_IsDevelopment()
+    {
+        string profile = File.ReadAllText(ProjectFile("Orders.Worker/Properties/launchSettings.json"));
+
+        Assert.Equal(
+            "Development",
+            JsonElement.Parse(profile).GetProperty("profiles").GetProperty("development")
+                .GetProperty("environmentVariables").GetProperty("ASPNETCORE_ENVIRONMENT").GetString());
+    }
+
+    private static string ProjectFile(string path, [CallerFilePath] string thisFile = "")
+        => Path.Combine(Path.GetDirectoryName(thisFile)!, "../../../src", path);
 
     private sealed class WorkerFactory(string environment, params (string Key, string Value)[] settings)
         : WebApplicationFactory<Program>

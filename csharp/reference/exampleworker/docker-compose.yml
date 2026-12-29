@@ -2,19 +2,25 @@
 #   docker compose up --build
 #   docker compose down -v      (-v also deletes the data)
 
+x-worker-environment: &worker-environment
+  ASPNETCORE_ENVIRONMENT: Development
+  ConnectionStrings__Default: "Host=postgres;Port=5432;Database=worker;Username=app;Password=app"
+  Broker__Servers: "nats://nats:4222"
+
 services:
   postgres:
     image: postgres:19.0-alpine
     environment:
-      POSTGRES_USER: worker
-      POSTGRES_PASSWORD: worker
+      POSTGRES_USER: owner # migrations only; db/roles.sql creates the user of the application
+      POSTGRES_PASSWORD: owner
       POSTGRES_DB: worker
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql
+      - ./db/roles.sql:/docker-entrypoint-initdb.d/roles.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U worker -d worker"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U owner -d worker"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -39,10 +45,9 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    environment: &worker-environment
-      ASPNETCORE_ENVIRONMENT: Development
-      ConnectionStrings__Default: "Host=postgres;Port=5432;Database=worker;Username=worker;Password=worker"
-      Broker__Servers: "nats://nats:4222"
+    environment:
+      <<: *worker-environment
+      ConnectionStrings__Default: "Host=postgres;Port=5432;Database=worker;Username=owner;Password=owner"
     restart: "no"
 
   worker:

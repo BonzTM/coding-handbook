@@ -55,7 +55,7 @@ internal sealed partial class DeliveryHandler(
         catch (Exception exception)
 #pragma warning restore CA1031
         {
-            LogOutage(exception);
+            LogOutage(exception, eventId: null, eventType: null, eventSubject: null);
             result = new DeliveryResult(DeliveryResult.Outage);
         }
 
@@ -79,9 +79,11 @@ internal sealed partial class DeliveryHandler(
         }
         catch (InvalidEventException exception)
         {
-            return await DeadLetterAsync(delivery, store, exception, attempt: 1).ConfigureAwait(false);
+            return await DeadLetterAsync(delivery, store, received: null, exception, attempt: 1).ConfigureAwait(false);
         }
 
+        // It covers the settlement too, so that every record of the event has its trace.
+        using var activity = WorkerTelemetry.StartProcess(received);
         int attempt = await WithTimeoutAsync(token => store.BeginAttemptAsync(received, token)).ConfigureAwait(false);
         if (attempt == 0)
         {
@@ -92,7 +94,7 @@ internal sealed partial class DeliveryHandler(
         {
             // The last attempt began and never ended, so the process died in it.
             var cause = new InvalidOperationException("The process ended during the last attempt.");
-            return await DeadLetterAsync(delivery, store, cause, attempt - 1).ConfigureAwait(false);
+            return await DeadLetterAsync(delivery, store, received, cause, attempt - 1).ConfigureAwait(false);
         }
 
         var failure = await TryApplyAsync(received, scope.ServiceProvider.GetRequiredService<ShipmentRequester>())
@@ -105,7 +107,6 @@ internal sealed partial class DeliveryHandler(
     /// <summary>One attempt with its own timeout. Returns the failure, or null.</summary>
     private async Task<Exception?> TryApplyAsync(CloudEvent received, ShipmentRequester requester)
     {
-        using var activity = WorkerTelemetry.StartProcess(received);
         using var timeout = new CancellationTokenSource(AttemptTimeout, time);
         try
         {
@@ -115,7 +116,7 @@ internal sealed partial class DeliveryHandler(
                 audit.Changed(received, "shipments.create", $"shipments/{shipment.Id}");
             }
 
-            LogHandled(received.Id, received.Type, received.TenantId, shipment is not null);
+            LogHandled(received.Id, received.Type, received.Subject, received.TenantId, shipment is not null);
             return null;
         }
 #pragma warning disable CA1031 // This is the boundary: every failure becomes a retry, a dead letter or an outage.
@@ -135,21 +136,21 @@ internal sealed partial class DeliveryHandler(
     {
         if (failure is InvalidEventException or RejectedEventException)
         {
-            return await DeadLetterAsync(delivery, store, failure, attempt).ConfigureAwait(false);
+            return await DeadLetterAsync(delivery, store, received, failure, attempt).ConfigureAwait(false);
         }
 
         if (!await IsAvailableAsync(store).ConfigureAwait(false))
         {
-            LogOutage(failure);
+            LogOutage(failure, received.Id, received.Type, received.Subject);
             return new DeliveryResult(DeliveryResult.Outage, received);
         }
 
         if (!retries.TryGetDelay(attempt, out var delay))
         {
-            return await DeadLetterAsync(delivery, store, failure, attempt).ConfigureAwait(false);
+            return await DeadLetterAsync(delivery, store, received, failure, attempt).ConfigureAwait(false);
         }
 
-        LogRetry(failure, attempt, delay.TotalSeconds);
+        LogRetry(failure, received.Id, received.Type, received.Subject, attempt, delay.TotalSeconds);
         await TrySettleAsync(token => delivery.ReturnAsync(delay, token)).ConfigureAwait(false);
         return new DeliveryResult("retried");
     }
@@ -169,7 +170,7 @@ internal sealed partial class DeliveryHandler(
     }
 
     private async Task<DeliveryResult> DeadLetterAsync(
-        Delivery delivery, IDeliveryStore store, Exception failure, int attempt)
+        Delivery delivery, IDeliveryStore store, CloudEvent? received, Exception failure, int attempt)
     {
         var reason = failure switch
         {
@@ -179,7 +180,8 @@ internal sealed partial class DeliveryHandler(
         };
         var letter = new DeadLetter(reason, $"{failure.GetType().Name}: {failure.Message}", attempt, delivery.Body);
         await WithTimeoutAsync(token => store.AddDeadLetterAsync(letter, token)).ConfigureAwait(false);
-        LogDeadLettered(failure, DeadLetterClassNames.ToName(reason), attempt);
+        LogDeadLettered(
+            failure, received?.Id, received?.Type, received?.Subject, DeadLetterClassNames.ToName(reason), attempt);
         return await AcknowledgeAsync(delivery, "dead_lettered").ConfigureAwait(false);
     }
 
@@ -221,17 +223,26 @@ internal sealed partial class DeliveryHandler(
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "event handled")]
-    private partial void LogHandled(string eventId, string eventType, string tenant, bool applied);
+    private partial void LogHandled(
+        string eventId, string eventType, string eventSubject, string tenant, bool applied);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "event failed and will be retried")]
-    private partial void LogRetry(Exception exception, int attempt, double delaySeconds);
+    private partial void LogRetry(
+        Exception exception, string eventId, string eventType, string eventSubject, int attempt, double delaySeconds);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "event dead-lettered")]
-    private partial void LogDeadLettered(Exception exception, string deadLetterClass, int attempt);
+    private partial void LogDeadLettered(
+        Exception exception,
+        string? eventId,
+        string? eventType,
+        string? eventSubject,
+        string deadLetterClass,
+        int attempt);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "event not settled")]
     private partial void LogNotSettled(Exception exception);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "store unavailable, event returned")]
-    private partial void LogOutage(Exception exception);
+    private partial void LogOutage(
+        Exception exception, string? eventId, string? eventType, string? eventSubject);
 }

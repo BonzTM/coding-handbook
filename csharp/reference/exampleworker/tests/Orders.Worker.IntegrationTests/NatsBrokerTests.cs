@@ -92,7 +92,7 @@ public sealed class NatsBrokerTests(WorkerFixture fixture)
     public async Task RefusedEvent_IsExhausted_AndTheNextOneIsApplied()
     {
         string database = await fixture.CreateDatabaseAsync(Token);
-        await using var setup = WorkerFixture.CreateContext(database);
+        await using var setup = fixture.CreateOwnerContext(database);
         await setup.Database.ExecuteSqlAsync($"ALTER TABLE shipments ADD CHECK (order_id <> 'poison')", Token);
         await using var broker = fixture.CreateBroker(_consumer);
         await using var services = CreateServices(database, broker);

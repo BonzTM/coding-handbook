@@ -13,7 +13,7 @@ The integration tests publish real events. To publish one by hand, use the `nats
 
 ```bash
 nats pub orders.order.placed.v1 "$(cat ../../../platform/fixtures/event.json)"
-docker compose exec postgres psql -U worker -c 'select * from shipments'
+docker compose exec postgres psql -U owner -d worker -c 'select * from shipments'
 ```
 
 Every other environment needs `ConnectionStrings__Default`, `Broker__Servers` and `Broker__CredentialsFile`. The worker does not start without them. The platform team creates the stream. [appsettings.json](src/Orders.Worker/appsettings.json) documents every key.

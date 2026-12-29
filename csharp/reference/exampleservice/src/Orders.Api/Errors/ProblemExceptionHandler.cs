@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Diagnostics;
 
 using Orders.Api.Auth;
 using Orders.Api.Telemetry;
+using Orders.Core;
 using Orders.Core.Identity;
 using Orders.Core.Orders;
 
@@ -60,7 +61,7 @@ internal sealed partial class ProblemExceptionHandler(
         OrderVersionConflictException => ProblemKinds.VersionConflict,
         OrderClosedException => ProblemKinds.OrderClosed,
         PermissionDeniedException => ProblemKinds.Forbidden,
-        SigningKeysUnavailableException => ProblemKinds.DependencyUnavailable,
+        DependencyUnavailableException or SigningKeysUnavailableException => ProblemKinds.DependencyUnavailable,
         _ when IsDatabaseUnavailable(exception) => ProblemKinds.DependencyUnavailable,
         _ => null,
     };

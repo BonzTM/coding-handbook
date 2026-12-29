@@ -1,19 +1,22 @@
 using System.Globalization;
+using System.Text.Json;
 
 using Grpc.Core;
 
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Http.Metadata;
 
+using Orders.Grpc.Api.Telemetry;
+
 namespace Orders.Grpc.Api.Middleware;
 
 /// <summary>
-/// One access record per RPC (platform/operations.md, Logs). It runs outside
+/// One access record and one measurement per RPC (platform/operations.md, Logs and Metrics). It runs outside
 /// authentication, so a rejected call has a record too. An interceptor cannot do
 /// that, because ASP.NET Core rejects the call before the gRPC layer starts.
 /// </summary>
 internal sealed partial class RpcAccessLogMiddleware(
-    RequestDelegate next, ILogger<RpcAccessLogMiddleware> logger, TimeProvider time)
+    RequestDelegate next, OrdersGrpcMetrics metrics, ILogger<RpcAccessLogMiddleware> logger, TimeProvider time)
 {
     private const string StatusTrailer = "grpc-status";
     private const string ClientClosed = "client_closed_request";
@@ -28,11 +31,11 @@ internal sealed partial class RpcAccessLogMiddleware(
         }
         finally
         {
-            Write(context, time.GetElapsedTime(start).TotalMilliseconds);
+            Write(context, time.GetElapsedTime(start));
         }
     }
 
-    private void Write(HttpContext context, double durationMs)
+    private void Write(HttpContext context, TimeSpan duration)
     {
         var endpoint = context.GetEndpoint();
         if (endpoint?.Metadata.GetMetadata<IDisableHttpMetricsMetadata>() is not null)
@@ -40,18 +43,25 @@ internal sealed partial class RpcAccessLogMiddleware(
             return; // a probe
         }
 
-        string route = (endpoint as RouteEndpoint)?.RoutePattern.RawText ?? "unmatched";
-        if (context.RequestAborted.IsCancellationRequested)
+        double durationMs = duration.TotalMilliseconds;
+        string? path = (endpoint as RouteEndpoint)?.RoutePattern.RawText;
+        string route = path ?? "unmatched";
+        bool isGone = context.RequestAborted.IsCancellationRequested;
+        var result = isGone ? StatusCode.Cancelled : Status(context);
+        string grpcStatus = result.ToString();
+        metrics.CallCompleted(
+            path?.TrimStart('/') ?? "_OTHER",
+            JsonNamingPolicy.SnakeCaseUpper.ConvertName(grpcStatus),
+            duration);
+        if (isGone)
         {
             // No response reached the client, whatever status the handler set.
-            string cancelled = nameof(StatusCode.Cancelled);
             int closed = StatusCodes.Status499ClientClosedRequest;
-            LogDisconnect(context.Request.Method, route, closed, cancelled, ClientClosed, durationMs);
+            LogDisconnect(context.Request.Method, route, closed, grpcStatus, ClientClosed, durationMs);
             return;
         }
 
-        string status = Status(context).ToString();
-        LogRequest(context.Request.Method, route, context.Response.StatusCode, status, durationMs);
+        LogRequest(context.Request.Method, route, context.Response.StatusCode, grpcStatus, durationMs);
     }
 
     /// <summary>The gRPC status is in the trailers, or in the headers when the response has no body.</summary>

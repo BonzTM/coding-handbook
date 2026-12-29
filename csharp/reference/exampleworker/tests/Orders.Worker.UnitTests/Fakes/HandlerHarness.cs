@@ -3,7 +3,6 @@ using System.Diagnostics.Metrics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.Metrics.Testing;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
 using Orders.Worker.Core.Messaging;
@@ -37,7 +36,7 @@ internal sealed class HandlerHarness : IDisposable
             new WorkerMetrics(meters, Outage, Time),
             new AuditLogger(_services.GetRequiredService<ILoggerFactory>()),
             Time,
-            NullLogger<DeliveryHandler>.Instance);
+            _services.GetRequiredService<ILogger<DeliveryHandler>>());
     }
 
     public FakeShipmentStore Shipments { get; } = new();

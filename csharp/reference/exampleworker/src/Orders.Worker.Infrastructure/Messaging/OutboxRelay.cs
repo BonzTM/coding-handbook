@@ -9,7 +9,8 @@ namespace Orders.Worker.Infrastructure.Messaging;
 /// The result of one pass. The failure stopped the pass after <see cref="Sent"/>
 /// messages. <see cref="IsRowMoved"/> is true when the refused row is out of the way.
 /// </summary>
-internal sealed record RelayResult(int Sent, Exception? Failure, bool IsRowMoved = false);
+internal sealed record RelayResult(
+    int Sent, Exception? Failure, bool IsRowMoved = false, string? EventId = null, string? EventType = null);
 
 /// <summary>
 /// Publishes the waiting outbox rows in order (platform/events.md, Publish). One
@@ -70,7 +71,8 @@ internal sealed class OutboxRelay(WorkerDbContext db, IEventPublisher publisher,
             .ExecuteUpdateAsync(row => row.SetProperty(m => m.SentAt, now), cancellationToken)
             .ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return new RelayResult(sent.Count, failure, isMoved);
+        var stopped = failure is null ? null : pending[sent.Count];
+        return new RelayResult(sent.Count, failure, isMoved, stopped?.EventId, stopped?.EventType);
     }
 
     /// <summary>

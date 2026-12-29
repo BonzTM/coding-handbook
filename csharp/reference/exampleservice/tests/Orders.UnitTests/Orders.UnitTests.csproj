@@ -26,6 +26,11 @@
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <!-- Deterministic time (csharp/foundations/time.md). -->
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    <!-- region recipes -->
+    <!-- Recipes/ proves samples of the handbook. A new project does not get it. -->
+    <PackageReference Include="Microsoft.Extensions.Caching.Hybrid" />
+    <PackageReference Include="Microsoft.Extensions.Http.Resilience" />
+    <!-- endregion -->
   </ItemGroup>
 
   <ItemGroup>

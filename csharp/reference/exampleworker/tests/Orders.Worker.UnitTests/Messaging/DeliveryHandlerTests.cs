@@ -27,6 +27,23 @@ public sealed class DeliveryHandlerTests : IDisposable
             (audit.Field("source"), audit.Field("tenant"), audit.Field("action"), audit.Field("result")));
     }
 
+    /// <summary>An operator must find the event (platform/operations.md, Logs).</summary>
+    [Theory]
+    [InlineData(0, "event failed and will be retried")]
+    [InlineData(4, "event dead-lettered")]
+    public async Task RecordOfAFailure_NamesTheEvent(int priorAttempts, string message)
+    {
+        _harness.Deliveries.SetAttempts(EventId, priorAttempts);
+        _harness.Shipments.Result = _ => throw new InvalidOperationException("a bug");
+
+        await HandleAsync(TestEvents.Placed(change: json => json["subject"] = "order-7"));
+
+        var record = Assert.Single(_harness.Logs.Snapshot(), record => record.Message == message);
+        Assert.Equal(
+            (EventId, "orders.order.placed.v1", "order-7"),
+            (record.Field("event_id"), record.Field("event_type"), record.Field("event_subject")));
+    }
+
     /// <summary>The change is committed. The next delivery is a duplicate, and nothing is an outage.</summary>
     [Fact]
     public async Task FailedAcknowledgement_IsCounted_AndTheResultStays()

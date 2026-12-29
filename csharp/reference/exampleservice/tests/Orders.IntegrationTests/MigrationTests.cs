@@ -2,6 +2,8 @@ using System.Text.RegularExpressions;
 
 using Microsoft.EntityFrameworkCore;
 
+using Npgsql;
+
 using Orders.Core.Orders;
 
 using Xunit;
@@ -44,6 +46,17 @@ public sealed partial class MigrationTests(PostgresFixture postgres)
         Assert.Equal(order.Version, loaded.Version);
         Assert.Equal(new Money(1999, "USD"), loaded.Total);
         Assert.Equal("pending", status);
+    }
+
+    [Fact]
+    public async Task User_OfTheApplication_CannotChangeTheSchema()
+    {
+        await using var db = postgres.CreateContext();
+
+        var error = await Assert.ThrowsAsync<PostgresException>(() => db.Database.ExecuteSqlRawAsync(
+            "ALTER TABLE orders ADD COLUMN note text", TestContext.Current.CancellationToken));
+
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, error.SqlState);
     }
 
     [GeneratedRegex("^[a-z0-9_]+[.][a-z0-9_]+$")]

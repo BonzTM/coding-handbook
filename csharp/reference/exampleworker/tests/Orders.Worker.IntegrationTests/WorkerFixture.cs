@@ -1,6 +1,10 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Options;
+
+using Npgsql;
 
 using Orders.Worker.Infrastructure.Data;
 using Orders.Worker.Infrastructure.Messaging;
@@ -48,14 +52,30 @@ public sealed class WorkerFixture : IAsyncLifetime
         await _nats.DisposeAsync();
     }
 
-    /// <summary>A new database with the committed migrations.</summary>
+    /// <summary>A new database with the committed migrations, for the user of the application.</summary>
     public async Task<string> CreateDatabaseAsync(CancellationToken cancellationToken)
     {
-        string connectionString = _postgres.GetConnectionString()
-            .Replace("Database=postgres", $"Database=worker_{Guid.NewGuid():N}", StringComparison.Ordinal);
-        await using var db = CreateContext(connectionString);
-        await db.Database.MigrateAsync(cancellationToken);
-        return connectionString;
+        var connection = new NpgsqlConnectionStringBuilder(_postgres.GetConnectionString())
+        {
+            Database = $"worker_{Guid.NewGuid():N}",
+        };
+        await using var owner = CreateContext(connection.ConnectionString);
+        await owner.GetService<IRelationalDatabaseCreator>().CreateAsync(cancellationToken);
+        string roles = await File.ReadAllTextAsync("roles.sql", cancellationToken);
+        await owner.Database.ExecuteSqlRawAsync(roles, cancellationToken);
+        await owner.Database.MigrateAsync(cancellationToken);
+        (connection.Username, connection.Password) = ("app", "app");
+        return connection.ConnectionString;
+    }
+
+    /// <summary>The owner of the schema, for a test that changes it.</summary>
+    public WorkerDbContext CreateOwnerContext(string connectionString)
+    {
+        var owner = new NpgsqlConnectionStringBuilder(_postgres.GetConnectionString())
+        {
+            Database = new NpgsqlConnectionStringBuilder(connectionString).Database,
+        };
+        return CreateContext(owner.ConnectionString);
     }
 
     public static WorkerDbContext CreateContext(string connectionString, params IInterceptor[] interceptors)

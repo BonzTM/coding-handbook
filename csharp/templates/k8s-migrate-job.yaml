@@ -39,7 +39,7 @@ spec:
             # It needs SSL Mode=VerifyFull, and Root Certificate for a private authority.
             - name: ConnectionStrings__Default
               valueFrom:
-                # This user may change the schema. The user of the Deployment may not.
+                # This user may change the schema (db/roles.sql). The user of the Deployment may not.
                 secretKeyRef: { name: <app>-migrate, key: connection-string }
           resources:
             requests: { cpu: 100m, memory: 128Mi }

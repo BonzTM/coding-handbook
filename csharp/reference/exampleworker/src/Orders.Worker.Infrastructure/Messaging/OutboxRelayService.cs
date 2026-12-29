@@ -43,11 +43,11 @@ internal sealed partial class OutboxRelayService(
             var result = await relay.PublishPendingAsync(CancellationToken.None).ConfigureAwait(false);
             if (result.IsRowMoved)
             {
-                LogRowMoved(result.Failure);
+                LogRowMoved(result.Failure, result.EventId, result.EventType);
             }
             else if (result.Failure is not null)
             {
-                LogRelayFailed(result.Failure);
+                LogRelayFailed(result.Failure, result.EventId, result.EventType);
             }
 
             return result;
@@ -56,14 +56,14 @@ internal sealed partial class OutboxRelayService(
         catch (Exception exception)
 #pragma warning restore CA1031
         {
-            LogRelayFailed(exception);
+            LogRelayFailed(exception, eventId: null, eventType: null);
             return new RelayResult(0, exception);
         }
     }
 
     [LoggerMessage(Level = LogLevel.Error, Message = "outbox relay failed")]
-    private partial void LogRelayFailed(Exception exception);
+    private partial void LogRelayFailed(Exception exception, string? eventId, string? eventType);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "outbox event dead-lettered")]
-    private partial void LogRowMoved(Exception? exception);
+    private partial void LogRowMoved(Exception? exception, string? eventId, string? eventType);
 }

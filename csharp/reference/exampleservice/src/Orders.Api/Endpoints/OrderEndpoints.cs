@@ -78,7 +78,7 @@ internal static class OrderEndpoints
         var caller = http.User.RequiredCaller();
         var outcome = await audit.TrackAsync(http, caller, CreateOperation, Collection, () => idempotency.RunAsync(
             new IdempotencyScope(caller, CreateOperation, idempotencyKey),
-            IdempotencyKey.Fingerprint(request, OrdersJsonContext.Default.CreateOrderRequest),
+            IdempotencyKey.Fingerprint(http.Request, request, OrdersJsonContext.Default.CreateOrderRequest),
             async token => Created(await orders.CreateAsync(caller, request.ToDomain(), token)),
             cancellationToken));
         if (outcome is IdempotencyResult.Executed { Response.Location: { } location })

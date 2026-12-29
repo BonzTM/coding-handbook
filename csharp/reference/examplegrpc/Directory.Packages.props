@@ -72,6 +72,7 @@
     <!-- Generated reflection client - proves reflection is registered. -->
     <PackageVersion Include="Grpc.Reflection" Version="2.85.0" />
     <!-- FakeTimeProvider - deterministic time in tests (../foundations/time.md). -->
+    <PackageVersion Include="Microsoft.Extensions.Diagnostics.Testing" Version="11.1.0" />
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
   </ItemGroup>
 

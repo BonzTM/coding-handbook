@@ -5,6 +5,7 @@ using System.Text.Json;
 
 using Microsoft.Extensions.Logging;
 
+using Orders.Core;
 using Orders.UnitTests.Fakes;
 
 using Xunit;
@@ -83,6 +84,18 @@ public sealed class ProblemTests : IDisposable
     public async Task DatabaseOutage_IsUnavailable_AndLoggedOnce()
     {
         _factory.Repository.BeforeEach = _ => throw new InvalidOperationException("retries", new Outage());
+        using var client = _factory.CreateClient();
+
+        using var response = await client.SendAsync(HttpMethod.Get, Order);
+
+        await AssertProblemAsync(response, HttpStatusCode.ServiceUnavailable, "dependency_unavailable");
+        Assert.Single(_factory.Logs.Snapshot(), record => record.Level == LogLevel.Error);
+    }
+
+    [Fact]
+    public async Task DependencyThatTimedOut_IsUnavailable()
+    {
+        _factory.Repository.BeforeEach = _ => throw new DependencyUnavailableException("payments", new TimeoutException());
         using var client = _factory.CreateClient();
 
         using var response = await client.SendAsync(HttpMethod.Get, Order);
