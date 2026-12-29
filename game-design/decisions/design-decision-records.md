@@ -16,7 +16,7 @@ Write the DDR before the change lands and before the design review signs it off.
 | [Economy structure](../disciplines/economy-and-progression.md) | a currency added or removed, faucets and sinks connected differently, a different monetization model |
 | [Difficulty](../disciplines/difficulty-and-balance.md#dynamic-difficulty-policy) | hidden dynamic adjustment, which is forbidden by default |
 | [Accessibility](../disciplines/accessibility.md#minimum-bar) | a dropped item of the minimum bar. A skipped basic guideline goes into the adoption sheet instead |
-| [Scope](../operations/scoping-and-production.md) | each executed cut, a skipped slice, a new system in production |
+| [Scope](../operations/scoping-and-production.md) | a cut that removes a system or a loop, or that a pillar depends on. A skipped slice. A new system in production |
 | [Audience](../foundations/player-psychology.md#motivation-profiles) | a new audience, platform or genre that makes the motivation profile for recruiting invalid |
 | Defaults | each deviation from a default of this handbook. The default of the handbook stays for everyone else |
 

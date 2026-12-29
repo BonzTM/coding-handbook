@@ -34,7 +34,9 @@ JSON has no `Vector2` or `Color`. Encode each one as fields, such as `{"x": 1.0,
 
 ### Version And Migration
 
-- Each file has an integer `version` at the top level. Read it first. A file without it is damaged. Do not guess.
+These rules are for a save. Settings load field by field. An absent or newer `version` does not reject them.
+
+- Each save has an integer `version` at the top level. Read it first. A file without it is damaged. Do not guess.
 - Each change of the shape raises the version by one and comes with a migration, [also for a new field](../decisions/0002-every-save-field-bumps-the-version.md).
 - A migration is a pure function for one step: `_migrate_v1_to_v2(data)`. It takes and returns a `Dictionary`, and it reads no file and no node. Run the steps in order. The version distance bounds the loop.
 - If the version is newer than the game, refuse to load the file and refuse to overwrite it. Ask the player to update the game.

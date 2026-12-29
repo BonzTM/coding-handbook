@@ -31,8 +31,9 @@ The name uses lowercase letters, digits and underscores. `tools/pins.env` names 
 
 - [ ] The [first real scene](../recipes/add-a-scene.md) is in place. The goblin and harvest files, their tests, fixtures and workbook row are deleted.
 - [ ] `main.gd` still prints `<name> <version> ready` at start. The gate reads this line.
-- [ ] `game_state.gd` and `player_settings.gd` have your fields. In a game that never shipped, set `VERSION` to 1, and delete the example migration with its fixture.
-- [ ] Without a balance workbook, delete `tools/generate_balance.gd`, `design/balance/` and `balance` from `STAGES` in `verify.sh`.
+- [ ] `game_state.gd`, `player_settings.gd` and `tools/write_save_fixture.gd` have your fields. In a game that never shipped, set `VERSION` to 1, and delete the example migration with its fixture.
+- [ ] The workbook has at least one row. If the game has no enemies, change the class and the paths in `tools/generate_balance.gd`. Without a workbook, delete that file, `design/balance/` and `balance` from `STAGES` in `verify.sh`.
+- [ ] `localization/text.csv` has your keys and languages, and `project.godot` lists each generated `.translation` file.
 - [ ] The [accessibility settings](../systems/accessibility.md) are in place before content.
 
 ## Export And CI

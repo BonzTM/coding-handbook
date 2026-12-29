@@ -17,6 +17,7 @@ levels/
 ui/            screens; ui/theme/ holds the one project theme
 data/          Resource scripts and generated .tres files
 persistence/   save and settings schemas
+localization/  translation sources
 test/          unit/, integration/, full_disk/
 tools/         gate and generators
 design/        design documents, balance/*.csv
