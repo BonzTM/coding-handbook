@@ -19,20 +19,51 @@ internal sealed class FakeShipmentStore : IShipmentStore
     }
 }
 
-internal sealed class FakeDeadLetterStore : IDeadLetterStore
+internal sealed class FakeFailureStore : IFailureStore
 {
+    private readonly Dictionary<string, int> _attempts = [];
+
     public List<DeadLetter> Letters { get; } = [];
 
-    public bool IsBroken { get; set; }
+    /// <summary>False simulates an outage: no check, no count and no write succeeds.</summary>
+    public bool IsUp { get; set; } = true;
 
-    public Task AddAsync(DeadLetter letter, CancellationToken cancellationToken)
+    /// <summary>True simulates a store that answers the check and refuses the write.</summary>
+    public bool RefusesLetters { get; set; }
+
+    /// <summary>Attempts that an earlier process counted.</summary>
+    public int PriorAttempts { get; set; }
+
+    public int CountedAttempts => _attempts.Values.Sum();
+
+    public int Checks { get; private set; }
+
+    public Task<bool> IsAvailableAsync(CancellationToken cancellationToken)
     {
-        if (IsBroken)
-        {
-            throw new InvalidOperationException("The dead-letter store does not answer.");
-        }
+        Checks++;
+        return Task.FromResult(IsUp);
+    }
 
+    public Task<int> CountAttemptAsync(ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
+    {
+        ThrowWhen(!IsUp);
+        string key = Convert.ToHexString(body.Span);
+        _attempts[key] = _attempts.GetValueOrDefault(key) + 1;
+        return Task.FromResult(PriorAttempts + _attempts[key]);
+    }
+
+    public Task AddDeadLetterAsync(DeadLetter letter, CancellationToken cancellationToken)
+    {
+        ThrowWhen(!IsUp || RefusesLetters);
         Letters.Add(letter);
         return Task.CompletedTask;
+    }
+
+    private static void ThrowWhen(bool isBroken)
+    {
+        if (isBroken)
+        {
+            throw new InvalidOperationException("The failure store does not answer.");
+        }
     }
 }

@@ -23,7 +23,7 @@ public sealed class RetentionOptions
     public TimeSpan SentOutbox { get; init; } = TimeSpan.FromDays(7);
 }
 
-/// <summary>Deletes old inbox rows and sent outbox rows. Waiting rows and dead letters stay.</summary>
+/// <summary>Deletes old inbox rows, attempts and sent outbox rows. Waiting rows and dead letters stay.</summary>
 internal sealed partial class RetentionService(
     IServiceScopeFactory scopes,
     TimeProvider time,
@@ -40,6 +40,8 @@ internal sealed partial class RetentionService(
         var inboxCutoff = now - options.Value.Inbox;
         var outboxCutoff = now - options.Value.SentOutbox;
         await db.InboxMessages.Where(m => m.ProcessedAt <= inboxCutoff)
+            .ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        await db.FailedAttempts.Where(a => a.UpdatedAt <= inboxCutoff)
             .ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
         await db.OutboxMessages.Where(m => m.SentAt <= outboxCutoff)
             .ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);

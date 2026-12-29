@@ -7,7 +7,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace Orders.Worker.Infrastructure.Data.Migrations;
 
 /// <inheritdoc />
-public partial class _20261229181520_InitialCreate : Migration
+public partial class _20261229184256_InitialCreate : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -27,6 +27,19 @@ public partial class _20261229181520_InitialCreate : Migration
             constraints: table =>
             {
                 table.PrimaryKey("pk_dead_letters", x => x.fingerprint);
+            });
+
+        migrationBuilder.CreateTable(
+            name: "failed_attempts",
+            columns: table => new
+            {
+                fingerprint = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
+                attempts = table.Column<int>(type: "integer", nullable: false),
+                updated_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false)
+            },
+            constraints: table =>
+            {
+                table.PrimaryKey("pk_failed_attempts", x => x.fingerprint);
             });
 
         migrationBuilder.CreateTable(
@@ -74,6 +87,11 @@ public partial class _20261229181520_InitialCreate : Migration
             });
 
         migrationBuilder.CreateIndex(
+            name: "ix_failed_attempts_updated_at",
+            table: "failed_attempts",
+            column: "updated_at");
+
+        migrationBuilder.CreateIndex(
             name: "ix_inbox_messages_processed_at",
             table: "inbox_messages",
             column: "processed_at");
@@ -101,6 +119,9 @@ public partial class _20261229181520_InitialCreate : Migration
     {
         migrationBuilder.DropTable(
             name: "dead_letters");
+
+        migrationBuilder.DropTable(
+            name: "failed_attempts");
 
         migrationBuilder.DropTable(
             name: "inbox_messages");

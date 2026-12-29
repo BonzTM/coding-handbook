@@ -17,8 +17,9 @@ internal sealed partial class QueueMonitorService(
     ILogger<QueueMonitorService> logger) : BackgroundService
 {
     private static readonly TimeSpan _interval = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan _timeout = TimeSpan.FromSeconds(5);
 
-    public async Task<QueueSnapshot> MeasureAsync(CancellationToken cancellationToken)
+    public async Task<TableSnapshot> MeasureTablesAsync(CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<WorkerDbContext>();
@@ -28,9 +29,7 @@ internal sealed partial class QueueMonitorService(
             .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
         long deadLetters = await db.DeadLetters.LongCountAsync(d => d.RedrivenAt == null, cancellationToken)
             .ConfigureAwait(false);
-        long pending = await source.CountPendingAsync(cancellationToken).ConfigureAwait(false);
-        return new QueueSnapshot(
-            pending, outbox, oldest is null ? TimeSpan.Zero : time.GetUtcNow() - oldest.Value, deadLetters);
+        return new TableSnapshot(outbox, oldest, deadLetters);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -38,16 +37,26 @@ internal sealed partial class QueueMonitorService(
         using var timer = new PeriodicTimer(_interval, time);
         while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false))
         {
-            try
-            {
-                metrics.QueuesObserved(await MeasureAsync(stoppingToken).ConfigureAwait(false));
-            }
+            // Two steps, so that the backlog stays visible while the database is down.
+            await TryAsync(async token => metrics.BacklogObserved(await source.MeasureAsync(token).ConfigureAwait(false)))
+                .ConfigureAwait(false);
+            await TryAsync(async token => metrics.TablesObserved(await MeasureTablesAsync(token).ConfigureAwait(false)))
+                .ConfigureAwait(false);
+        }
+    }
+
+    private async Task TryAsync(Func<CancellationToken, Task> measure)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(_timeout, time);
+            await measure(timeout.Token).ConfigureAwait(false);
+        }
 #pragma warning disable CA1031 // The loop is the boundary. The next tick measures again.
-            catch (Exception exception) when (exception is not OperationCanceledException)
+        catch (Exception exception)
 #pragma warning restore CA1031
-            {
-                LogFailed(exception);
-            }
+        {
+            LogFailed(exception);
         }
     }
 

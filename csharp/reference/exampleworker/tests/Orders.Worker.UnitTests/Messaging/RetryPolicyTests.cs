@@ -25,6 +25,17 @@ public sealed class RetryPolicyTests
     }
 
     [Fact]
+    public void OutageWaits_GrowToSixtySeconds_AndNeverEnd()
+    {
+        var policy = new RetryPolicy(() => 1.0);
+
+        double[] seconds = [.. Enumerable.Range(0, 6).Select(checks => policy.GetOutageDelay(checks).TotalSeconds)];
+
+        Assert.Equal([1, 4, 16, 60, 60, 60], seconds);
+        Assert.Equal(TimeSpan.FromSeconds(60), policy.GetOutageDelay(int.MaxValue));
+    }
+
+    [Fact]
     public void Jitter_StartsAtZero()
     {
         Assert.True(new RetryPolicy(() => 0.0).TryGetDelay(4, out var delay));

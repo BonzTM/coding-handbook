@@ -22,7 +22,7 @@ internal sealed class HandlerHarness : IDisposable
         _services = new ServiceCollection()
             .AddMetrics()
             .AddSingleton<IShipmentStore>(Shipments)
-            .AddSingleton<IDeadLetterStore>(DeadLetters)
+            .AddSingleton<IFailureStore>(Failures)
             .AddSingleton<TimeProvider>(Time)
             .AddScoped<ShipmentRequester>()
             .BuildServiceProvider();
@@ -30,15 +30,21 @@ internal sealed class HandlerHarness : IDisposable
         Durations = new MetricCollector<double>(meters, WorkerTelemetry.Name, "messaging.process.duration", Time);
         Handler = new DeliveryHandler(
             _services.GetRequiredService<IServiceScopeFactory>(),
-            new RetryPolicy(() => 0.5),
-            new WorkerMetrics(meters),
+            Retries,
+            new WorkerMetrics(meters, Outage, Time),
             Time,
             NullLogger<DeliveryHandler>.Instance);
     }
 
     public FakeShipmentStore Shipments { get; } = new();
 
-    public FakeDeadLetterStore DeadLetters { get; } = new();
+    public FakeFailureStore Failures { get; } = new();
+
+    public OutageState Outage { get; } = new();
+
+    public RetryPolicy Retries { get; } = new(() => 0.5);
+
+    public IServiceScopeFactory Scopes => _services.GetRequiredService<IServiceScopeFactory>();
 
     public FakeTimeProvider Time { get; } = new();
 

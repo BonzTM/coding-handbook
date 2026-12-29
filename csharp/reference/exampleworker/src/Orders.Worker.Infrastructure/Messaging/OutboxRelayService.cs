@@ -2,23 +2,29 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
+using Orders.Worker.Core.Messaging;
+
 namespace Orders.Worker.Infrastructure.Messaging;
 
 /// <summary>Runs the relay until the shutdown. A full batch starts the next pass at once.</summary>
 internal sealed partial class OutboxRelayService(
-    IServiceScopeFactory scopes, TimeProvider time, ILogger<OutboxRelayService> logger) : BackgroundService
+    IServiceScopeFactory scopes, RetryPolicy retries, TimeProvider time, ILogger<OutboxRelayService> logger) : BackgroundService
 {
     private static readonly TimeSpan _pollInterval = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan _passTimeout = TimeSpan.FromSeconds(10);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        int failures = 0;
         while (!stoppingToken.IsCancellationRequested)
         {
-            int sent = await RunPassAsync().ConfigureAwait(false);
-            if (sent < OutboxRelay.BatchSize)
+            var result = await RunPassAsync().ConfigureAwait(false);
+            failures = result.Failure is null ? 0 : failures + 1;
+            if (failures > 0 || result.Sent < OutboxRelay.BatchSize)
             {
-                await Task.Delay(_pollInterval, time, stoppingToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                // The rows wait safely, so the relay never gives up.
+                var delay = failures == 0 ? _pollInterval : _pollInterval + retries.GetOutageDelay(failures - 1);
+                await Task.Delay(delay, time, stoppingToken).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             }
         }
 
@@ -26,7 +32,7 @@ internal sealed partial class OutboxRelayService(
     }
 
     /// <summary>The timeout bounds the pass. The shutdown does not cancel it, so no row is sent twice for that reason.</summary>
-    private async Task<int> RunPassAsync()
+    private async Task<RelayResult> RunPassAsync()
     {
         try
         {
@@ -39,14 +45,14 @@ internal sealed partial class OutboxRelayService(
                 LogRelayFailed(result.Failure);
             }
 
-            return result.Sent;
+            return result;
         }
 #pragma warning disable CA1031 // The loop is the boundary. The rows stay pending for the next pass.
         catch (Exception exception)
 #pragma warning restore CA1031
         {
             LogRelayFailed(exception);
-            return 0;
+            return new RelayResult(0, exception);
         }
     }
 

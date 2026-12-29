@@ -44,6 +44,16 @@ internal sealed class OutboxMessageConfiguration : IEntityTypeConfiguration<Outb
     }
 }
 
+internal sealed class FailedAttemptConfiguration : IEntityTypeConfiguration<FailedAttempt>
+{
+    public void Configure(EntityTypeBuilder<FailedAttempt> builder)
+    {
+        builder.HasKey(a => a.Fingerprint);
+        builder.Property(a => a.Fingerprint).HasMaxLength(64);
+        builder.HasIndex(a => a.UpdatedAt); // for the retention job
+    }
+}
+
 internal sealed class DeadLetterRecordConfiguration : IEntityTypeConfiguration<DeadLetterRecord>
 {
     public const int MaxReasonLength = 1_024;

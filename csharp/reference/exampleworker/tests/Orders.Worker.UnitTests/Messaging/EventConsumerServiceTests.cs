@@ -56,30 +56,97 @@ public sealed class EventConsumerServiceTests : IDisposable
         using var service = CreateService();
         await service.StartAsync(token);
 
-        while (delivery.Settlements.Count == 0)
-        {
-            token.ThrowIfCancellationRequested();
-            _harness.Time.Advance(TimeSpan.FromSeconds(1));
-            await Task.Yield();
-        }
-
+        await WaitUntilAsync(() => delivery.Settlements.Count > 0, step: TimeSpan.FromSeconds(1));
         await service.StopAsync(token);
         Assert.Equal(["acknowledged"], delivery.Settlements);
     }
 
+    /// <summary>
+    /// The store stays down for much longer than the complete retry schedule, and
+    /// messages keep arriving (platform/events.md, Verification And Proof).
+    /// </summary>
+    [Fact]
+    public async Task LongOutage_CreatesNoDeadLetter_AndEveryMessageIsProcessedAfterwards()
+    {
+        var token = TestContext.Current.CancellationToken;
+        _harness.Failures.IsUp = false;
+        _harness.Shipments.Result = _ => _harness.Failures.IsUp
+            ? Task.FromResult(true)
+            : throw new InvalidOperationException("no database");
+        using var service = CreateService();
+        await service.StartAsync(token);
+
+        for (int minute = 0; minute < 60; minute++)
+        {
+            int checks = _harness.Failures.Checks;
+            _source.Add(new FakeDelivery(ValidBody));
+            await WaitUntilAsync(() => _harness.Failures.Checks > checks, step: TimeSpan.FromMinutes(1));
+        }
+
+        await WaitUntilAsync(() => _harness.Outage.IsActive);
+        int fetchedDuringOutage = _source.Fetched;
+        _harness.Failures.IsUp = true;
+        await WaitUntilAsync(() => _source.Acknowledged == 60, step: TimeSpan.FromSeconds(1));
+        await service.StopAsync(token);
+
+        Assert.Equal(1, fetchedDuringOutage);
+        Assert.Empty(_harness.Failures.Letters);
+        Assert.Equal(0, _harness.Failures.CountedAttempts);
+        Assert.False(_harness.Outage.IsActive);
+    }
+
+    [Fact]
+    public async Task StoreThatRefusesWrites_CausesNoBusyLoop()
+    {
+        var token = TestContext.Current.CancellationToken;
+        _harness.Failures.RefusesLetters = true;
+        _source.Add(new FakeDelivery("not an event"));
+        using var service = CreateService();
+        var start = _harness.Time.GetUtcNow();
+        await service.StartAsync(token);
+
+        await WaitUntilAsync(() => _source.Fetched == 6, step: TimeSpan.FromSeconds(1));
+        await service.StopAsync(token);
+
+        // Half of 1, 4, 16, 60 and 60 seconds.
+        Assert.True(_harness.Time.GetUtcNow() - start >= TimeSpan.FromSeconds(70));
+    }
+
     public void Dispose() => _harness.Dispose();
 
-    private EventConsumerService CreateService() => new(
-        _source, _harness.Handler, _harness.Time, NullLogger<EventConsumerService>.Instance);
+    /// <summary>Moves the clock by <paramref name="step"/> until the loop, which runs on other threads, reacts.</summary>
+    private async Task WaitUntilAsync(Func<bool> condition, TimeSpan step = default)
+    {
+        while (!condition())
+        {
+            TestContext.Current.CancellationToken.ThrowIfCancellationRequested();
+            _harness.Time.Advance(step);
+            await Task.Yield();
+        }
+    }
 
+    private EventConsumerService CreateService() => new(
+        _source,
+        _harness.Handler,
+        _harness.Scopes,
+        _harness.Retries,
+        _harness.Outage,
+        _harness.Time,
+        NullLogger<EventConsumerService>.Instance);
+
+    /// <summary>A broker in memory: it delivers a returned message again.</summary>
     private sealed class ChannelSource : IMessageSource
     {
-        private readonly Channel<Delivery> _deliveries = Channel.CreateUnbounded<Delivery>();
+        private readonly Channel<FakeDelivery> _deliveries = Channel.CreateUnbounded<FakeDelivery>();
         private bool _fails;
 
-        public void Add(Delivery delivery) => Assert.True(_deliveries.Writer.TryWrite(delivery));
+        public int Fetched { get; private set; }
 
-        public void FailOnce(Delivery next)
+        public int Acknowledged { get; private set; }
+
+        public void Add(FakeDelivery delivery) => Assert.True(_deliveries.Writer.TryWrite(delivery));
+
+        public void FailOnce(FakeDelivery next)
         {
             _fails = true;
             Add(next);
@@ -97,10 +164,21 @@ public sealed class EventConsumerServiceTests : IDisposable
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                yield return await _deliveries.Reader.ReadAsync(cancellationToken);
+                var delivery = await _deliveries.Reader.ReadAsync(cancellationToken);
+                Fetched++;
+                yield return delivery;
+                if (delivery.Settlements[^1] == "returned")
+                {
+                    Add(delivery);
+                }
+                else
+                {
+                    Acknowledged++;
+                }
             }
         }
 
-        public Task<long> CountPendingAsync(CancellationToken cancellationToken) => Task.FromResult(0L);
+        public Task<Backlog> MeasureAsync(CancellationToken cancellationToken)
+            => Task.FromResult(new Backlog(0, null));
     }
 }

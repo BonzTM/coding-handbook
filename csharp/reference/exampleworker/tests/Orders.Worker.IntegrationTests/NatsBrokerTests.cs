@@ -23,22 +23,26 @@ public sealed class NatsBrokerTests(WorkerFixture fixture)
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task Retry_IsDeliveredAgain_WithTheNextAttempt_BeforeAnyOther()
+    public async Task ReturnedMessage_IsDeliveredAgain_BeforeAnyOther()
     {
         await using var broker = fixture.CreateBroker(_consumer);
         await using var deliveries = broker.ReadAllAsync(Token).GetAsyncEnumerator(Token);
         var (first, second) = (Events.Placed(), Events.Placed());
         await PublishAfterStartAsync(broker, deliveries, first, second);
 
-        Assert.Equal((first.Id, 1), Describe(deliveries.Current));
-        await deliveries.Current.RetryAsync(TimeSpan.FromMilliseconds(200), Token);
+        Assert.Equal(first.Id, Id(deliveries.Current));
+        await deliveries.Current.ReturnAsync(TimeSpan.FromMilliseconds(200), Token);
         await deliveries.MoveNextAsync();
-        Assert.Equal((first.Id, 2), Describe(deliveries.Current));
+        Assert.Equal(first.Id, Id(deliveries.Current));
+        var held = await broker.MeasureAsync(Token);
         await deliveries.Current.AcknowledgeAsync(Token);
         await deliveries.MoveNextAsync();
-        Assert.Equal((second.Id, 1), Describe(deliveries.Current));
+        Assert.Equal(second.Id, Id(deliveries.Current));
         await deliveries.Current.AcknowledgeAsync(Token);
-        Assert.Equal(0, await broker.CountPendingAsync(Token));
+
+        Assert.Equal(2, held.Messages);
+        Assert.InRange(held.Oldest!.Value, DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow);
+        Assert.Equal(new Backlog(0, null), await broker.MeasureAsync(Token));
     }
 
     [Fact]
@@ -51,7 +55,7 @@ public sealed class NatsBrokerTests(WorkerFixture fixture)
         await PublishAfterStartAsync(broker, deliveries, placed, placed);
 
         await deliveries.Current.AcknowledgeAsync(Token);
-        Assert.Equal(0, await broker.CountPendingAsync(Token));
+        Assert.Equal(0, (await broker.MeasureAsync(Token)).Messages);
     }
 
     [Fact]
@@ -68,13 +72,12 @@ public sealed class NatsBrokerTests(WorkerFixture fixture)
         var relayed = await scope.ServiceProvider.GetRequiredService<OutboxRelay>().PublishPendingAsync(Token);
 
         Assert.Equal((1, null), (relayed.Sent, relayed.Failure));
-        Assert.Equal(0, await broker.CountPendingAsync(Token));
+        Assert.Equal(0, (await broker.MeasureAsync(Token)).Messages);
         await using var db = WorkerFixture.CreateContext(database);
         Assert.NotNull((await db.OutboxMessages.SingleAsync(Token)).SentAt);
     }
 
-    private static (string Id, int Attempt) Describe(Delivery delivery)
-        => (CloudEvent.Parse(delivery.Body.Span).Id, delivery.Attempt);
+    private static string Id(Delivery delivery) => CloudEvent.Parse(delivery.Body.Span).Id;
 
     private static ServiceProvider CreateServices(string database, NatsBroker broker)
         => new ServiceCollection()
@@ -83,13 +86,13 @@ public sealed class NatsBrokerTests(WorkerFixture fixture)
             .AddSingleton<IEventPublisher>(broker)
             .AddScoped(_ => WorkerFixture.CreateContext(database))
             .AddScoped<IShipmentStore, ShipmentStore>()
-            .AddScoped<IDeadLetterStore, DeadLetterStore>()
+            .AddScoped<IFailureStore, FailureStore>()
             .AddScoped<ShipmentRequester>()
             .AddScoped<OutboxRelay>()
             .AddSingleton(provider => new DeliveryHandler(
                 provider.GetRequiredService<IServiceScopeFactory>(),
                 new RetryPolicy(() => 0),
-                new WorkerMetrics(provider.GetRequiredService<IMeterFactory>()),
+                new WorkerMetrics(provider.GetRequiredService<IMeterFactory>(), new OutageState(), TimeProvider.System),
                 TimeProvider.System,
                 NullLogger<DeliveryHandler>.Instance))
             .BuildServiceProvider();
@@ -102,7 +105,7 @@ public sealed class NatsBrokerTests(WorkerFixture fixture)
         NatsBroker broker, IAsyncEnumerator<Delivery> deliveries, params CloudEvent[] events)
     {
         var next = deliveries.MoveNextAsync();
-        while (await TryCountPendingAsync(broker) is null)
+        while (await TryMeasureAsync(broker) is null)
         {
             await Task.Delay(TimeSpan.FromMilliseconds(20), Token);
         }
@@ -113,18 +116,18 @@ public sealed class NatsBrokerTests(WorkerFixture fixture)
         }
 
         await next;
-        while (Describe(deliveries.Current).Id != events[0].Id)
+        while (Id(deliveries.Current) != events[0].Id)
         {
             await deliveries.Current.AcknowledgeAsync(Token);
             await deliveries.MoveNextAsync();
         }
     }
 
-    private static async Task<long?> TryCountPendingAsync(NatsBroker broker)
+    private static async Task<Backlog?> TryMeasureAsync(NatsBroker broker)
     {
         try
         {
-            return await broker.CountPendingAsync(Token);
+            return await broker.MeasureAsync(Token);
         }
         catch (NATS.Client.JetStream.NatsJSApiException)
         {

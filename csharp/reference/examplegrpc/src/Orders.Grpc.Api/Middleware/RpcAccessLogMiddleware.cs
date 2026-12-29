@@ -16,6 +16,7 @@ internal sealed partial class RpcAccessLogMiddleware(
     RequestDelegate next, ILogger<RpcAccessLogMiddleware> logger, TimeProvider time)
 {
     private const string StatusTrailer = "grpc-status";
+    private const string ClientClosed = "client_closed_request";
 
     public async Task InvokeAsync(HttpContext context)
     {
@@ -40,6 +41,15 @@ internal sealed partial class RpcAccessLogMiddleware(
         }
 
         string route = (endpoint as RouteEndpoint)?.RoutePattern.RawText ?? "unmatched";
+        if (context.RequestAborted.IsCancellationRequested)
+        {
+            // No response reached the client, whatever status the handler set.
+            string cancelled = nameof(StatusCode.Cancelled);
+            int closed = StatusCodes.Status499ClientClosedRequest;
+            LogDisconnect(context.Request.Method, route, closed, cancelled, ClientClosed, durationMs);
+            return;
+        }
+
         string status = Status(context).ToString();
         LogRequest(context.Request.Method, route, context.Response.StatusCode, status, durationMs);
     }
@@ -69,4 +79,8 @@ internal sealed partial class RpcAccessLogMiddleware(
     [LoggerMessage(Level = LogLevel.Information, Message = "request completed")]
     private partial void LogRequest(
         string httpMethod, string httpRoute, int httpStatus, string grpcStatus, double durationMs);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "request completed")]
+    private partial void LogDisconnect(
+        string httpMethod, string httpRoute, int httpStatus, string grpcStatus, string code, double durationMs);
 }

@@ -17,9 +17,3 @@ public enum DeadLetterClass
 
 /// <summary>A message that needs an operator.</summary>
 public sealed record DeadLetter(DeadLetterClass Class, string Reason, int Attempts, ReadOnlyMemory<byte> Body);
-
-/// <summary>Durable storage of dead letters. A failed write must throw, so that the message is not acknowledged.</summary>
-public interface IDeadLetterStore
-{
-    Task AddAsync(DeadLetter letter, CancellationToken cancellationToken);
-}

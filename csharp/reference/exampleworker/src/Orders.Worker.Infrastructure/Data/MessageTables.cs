@@ -32,6 +32,17 @@ public sealed class OutboxMessage
     public DateTimeOffset? SentAt { get; init; }
 }
 
+/// <summary>How often one message failed. The row goes when the message becomes a dead letter, or by age.</summary>
+public sealed class FailedAttempt
+{
+    /// <summary>SHA-256 of the body, in hex.</summary>
+    public required string Fingerprint { get; init; }
+
+    public required int Attempts { get; init; }
+
+    public required DateTimeOffset UpdatedAt { get; init; }
+}
+
 /// <summary>One message that needs an operator.</summary>
 public sealed class DeadLetterRecord
 {

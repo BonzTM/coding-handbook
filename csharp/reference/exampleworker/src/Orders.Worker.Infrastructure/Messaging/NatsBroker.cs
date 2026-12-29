@@ -56,11 +56,23 @@ internal sealed class NatsBroker : IMessageSource, IEventPublisher, IAsyncDispos
         }
     }
 
-    public async Task<long> CountPendingAsync(CancellationToken cancellationToken)
+    public async Task<Backlog> MeasureAsync(CancellationToken cancellationToken)
     {
         var consumer = await _jetStream.GetConsumerAsync(_options.Stream, _options.Consumer, cancellationToken)
             .ConfigureAwait(false);
-        return (long)consumer.Info.NumPending + consumer.Info.NumAckPending;
+        long messages = (long)consumer.Info.NumPending + consumer.Info.NumAckPending;
+        if (messages == 0)
+        {
+            return new Backlog(0, null);
+        }
+
+        // The first message of this consumer after the ones that are settled.
+        var stream = await _jetStream.GetStreamAsync(_options.Stream, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+        var oldest = await stream.GetAsync(
+            new StreamMsgGetRequest { Seq = consumer.Info.AckFloor.StreamSeq + 1, NextBySubj = OrderPlaced.EventType },
+            cancellationToken).ConfigureAwait(false);
+        return new Backlog(messages, oldest.Message.Time);
     }
 
     public async Task PublishAsync(
@@ -103,19 +115,19 @@ internal sealed class NatsBroker : IMessageSource, IEventPublisher, IAsyncDispos
             AckPolicy = ConsumerConfigAckPolicy.Explicit,
             AckWait = _acknowledgeWait,
             MaxAckPending = _options.MaxInFlight,
-            MaxDeliver = -1, // DeliveryHandler ends the attempts, so that no message disappears in the broker
+            MaxDeliver = -1, // DeliveryHandler counts the attempts. The broker would drop the message without a dead letter.
         };
         return await _jetStream.CreateOrUpdateConsumerAsync(_options.Stream, config, cancellationToken)
             .ConfigureAwait(false);
     }
 
     private sealed class NatsDelivery(INatsJSMsg<byte[]> message)
-        : Delivery(message.Data ?? [], (int)(message.Metadata?.NumDelivered ?? 1))
+        : Delivery(message.Data ?? [])
     {
         public override Task AcknowledgeAsync(CancellationToken cancellationToken)
             => message.AckAsync(new AckOpts { DoubleAck = true }, cancellationToken).AsTask();
 
-        public override Task RetryAsync(TimeSpan delay, CancellationToken cancellationToken)
+        public override Task ReturnAsync(TimeSpan delay, CancellationToken cancellationToken)
             => message.NakAsync(new AckOpts { NakDelay = delay }, cancellationToken).AsTask();
     }
 }

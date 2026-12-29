@@ -1,8 +1,8 @@
 namespace Orders.Worker.Core.Messaging;
 
 /// <summary>
-/// The shared retry schedule (platform/events.md, Retry And Dead Letters): five
-/// attempts, and a random wait from zero to the ceiling of each step.
+/// The shared retry schedule (platform/events.md, Retry And Dead Letters). Each
+/// wait is a random time from zero to its ceiling.
 /// </summary>
 public sealed class RetryPolicy(Func<double> random)
 {
@@ -13,19 +13,16 @@ public sealed class RetryPolicy(Func<double> random)
 
     public static int MaxAttempts => _ceilings.Length + 1;
 
-    public static TimeSpan LongestDelay => _ceilings[^1];
-
-    /// <summary>False when <paramref name="attempt"/> was the last one.</summary>
-    public bool TryGetDelay(int attempt, out TimeSpan delay)
+    /// <summary>For one message. False when <paramref name="attempts"/> used them all.</summary>
+    public bool TryGetDelay(int attempts, out TimeSpan delay)
     {
-        ArgumentOutOfRangeException.ThrowIfLessThan(attempt, 1);
-        if (attempt > _ceilings.Length)
-        {
-            delay = TimeSpan.Zero;
-            return false;
-        }
-
-        delay = _ceilings[attempt - 1] * random();
-        return true;
+        ArgumentOutOfRangeException.ThrowIfLessThan(attempts, 1);
+        bool isLeft = attempts < MaxAttempts;
+        delay = isLeft ? _ceilings[attempts - 1] * random() : TimeSpan.Zero;
+        return isLeft;
     }
+
+    /// <summary>For an outage. The waits grow to the last ceiling and never end.</summary>
+    public TimeSpan GetOutageDelay(int checks)
+        => _ceilings[Math.Clamp(checks, 0, _ceilings.Length - 1)] * random();
 }

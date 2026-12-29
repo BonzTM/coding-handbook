@@ -5,11 +5,11 @@ using Orders.Worker.Core.Messaging;
 namespace Orders.Worker.UnitTests.Fakes;
 
 /// <summary>A delivery that records how it was settled.</summary>
-internal sealed class FakeDelivery(string body, int attempt = 1) : Delivery(Encoding.UTF8.GetBytes(body), attempt)
+internal sealed class FakeDelivery(string body) : Delivery(Encoding.UTF8.GetBytes(body))
 {
     public List<string> Settlements { get; } = [];
 
-    public TimeSpan? RetryDelay { get; private set; }
+    public TimeSpan? ReturnDelay { get; private set; }
 
     public override Task AcknowledgeAsync(CancellationToken cancellationToken)
     {
@@ -17,10 +17,10 @@ internal sealed class FakeDelivery(string body, int attempt = 1) : Delivery(Enco
         return Task.CompletedTask;
     }
 
-    public override Task RetryAsync(TimeSpan delay, CancellationToken cancellationToken)
+    public override Task ReturnAsync(TimeSpan delay, CancellationToken cancellationToken)
     {
-        Settlements.Add("retried");
-        RetryDelay = delay;
+        Settlements.Add("returned");
+        ReturnDelay = delay;
         return Task.CompletedTask;
     }
 }

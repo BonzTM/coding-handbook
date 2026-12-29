@@ -155,6 +155,30 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
     }
 
     [Fact]
+    public async Task Attempts_AreCountedForEachMessage_UntilTheDeadLetter()
+    {
+        byte[] body = Events.Placed().ToJson();
+
+        int[] counts = [await CountAttemptAsync(body), await CountAttemptAsync(body)];
+        int other = await CountAttemptAsync(Events.Placed().ToJson());
+        await AddDeadLetterAsync(DeadLetterClass.Exhausted, body);
+        int afterwards = await CountAttemptAsync(body);
+
+        Assert.Equal([1, 2], counts);
+        Assert.Equal((1, 1), (other, afterwards));
+    }
+
+    [Fact]
+    public async Task Store_ReportsAnOutage()
+    {
+        await using var up = WorkerFixture.CreateContext(_database);
+        await using var down = WorkerFixture.CreateContext("Host=127.0.0.1;Port=1;Database=worker");
+
+        Assert.True(await new FailureStore(up, _time).IsAvailableAsync(Token));
+        Assert.False(await new FailureStore(down, _time).IsAvailableAsync(Token));
+    }
+
+    [Fact]
     public async Task Retention_KeepsWaitingAndRecentRows()
     {
         await HandleAsync(Events.Placed());
@@ -206,7 +230,13 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
     private async Task AddDeadLetterAsync(DeadLetterClass deadLetterClass, byte[] body)
     {
         await using var db = WorkerFixture.CreateContext(_database);
-        await new DeadLetterStore(db, _time).AddAsync(new DeadLetter(deadLetterClass, "reason", 5, body), Token);
+        await new FailureStore(db, _time).AddDeadLetterAsync(new DeadLetter(deadLetterClass, "reason", 5, body), Token);
+    }
+
+    private async Task<int> CountAttemptAsync(byte[] body)
+    {
+        await using var db = WorkerFixture.CreateContext(_database);
+        return await new FailureStore(db, _time).CountAttemptAsync(body, Token);
     }
 
     private async Task<(int Applied, int Failed)> RedriveAsync(DeadLetterClass deadLetterClass)

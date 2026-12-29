@@ -12,8 +12,8 @@ using Orders.Worker.Infrastructure.Data;
 namespace Orders.Worker.Infrastructure.Data.Migrations;
 
 [DbContext(typeof(WorkerDbContext))]
-[Migration("20261229181520_InitialCreate")]
-partial class _20261229181520_InitialCreate
+[Migration("20261229184256_InitialCreate")]
+partial class _20261229184256_InitialCreate
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -99,6 +99,30 @@ partial class _20261229181520_InitialCreate
                 b.ToTable("dead_letters");
             });
 
+        modelBuilder.Entity("Orders.Worker.Infrastructure.Data.FailedAttempt", b =>
+            {
+                b.Property<string>("Fingerprint")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .HasColumnName("fingerprint");
+
+                b.Property<int>("Attempts")
+                    .HasColumnType("integer")
+                    .HasColumnName("attempts");
+
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("updated_at");
+
+                b.HasKey("Fingerprint")
+                    .HasName("pk_failed_attempts");
+
+                b.HasIndex("UpdatedAt")
+                    .HasDatabaseName("ix_failed_attempts_updated_at");
+
+                b.ToTable("failed_attempts");
+            });
+
         modelBuilder.Entity("Orders.Worker.Infrastructure.Data.InboxMessage", b =>
             {
                 b.Property<string>("Source")
@@ -164,7 +188,7 @@ partial class _20261229181520_InitialCreate
                 b.HasIndex("SentAt")
                     .HasDatabaseName("ix_outbox_messages_sent_at");
 
-                b.HasIndex(new[] { "Sequence" }, "ix_outbox_messages_pending")
+                b.HasIndex("Sequence")
                     .HasDatabaseName("ix_outbox_messages_sequence")
                     .HasFilter("sent_at IS NULL");
 

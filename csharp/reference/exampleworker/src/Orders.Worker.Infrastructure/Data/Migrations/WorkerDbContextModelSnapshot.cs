@@ -16,7 +16,7 @@ partial class WorkerDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261229181520_InitialCreate";
+    public override string LastMigrationId => "20261229184256_InitialCreate";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -101,6 +101,30 @@ partial class WorkerDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("dead_letters");
             });
 
+        modelBuilder.Entity("Orders.Worker.Infrastructure.Data.FailedAttempt", b =>
+            {
+                b.Property<string>("Fingerprint")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)")
+                    .HasColumnName("fingerprint");
+
+                b.Property<int>("Attempts")
+                    .HasColumnType("integer")
+                    .HasColumnName("attempts");
+
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("updated_at");
+
+                b.HasKey("Fingerprint")
+                    .HasName("pk_failed_attempts");
+
+                b.HasIndex("UpdatedAt")
+                    .HasDatabaseName("ix_failed_attempts_updated_at");
+
+                b.ToTable("failed_attempts");
+            });
+
         modelBuilder.Entity("Orders.Worker.Infrastructure.Data.InboxMessage", b =>
             {
                 b.Property<string>("Source")
@@ -166,7 +190,7 @@ partial class WorkerDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("SentAt")
                     .HasDatabaseName("ix_outbox_messages_sent_at");
 
-                b.HasIndex(new[] { "Sequence" }, "ix_outbox_messages_pending")
+                b.HasIndex("Sequence")
                     .HasDatabaseName("ix_outbox_messages_sequence")
                     .HasFilter("sent_at IS NULL");
 

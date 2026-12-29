@@ -45,7 +45,8 @@ After an intended change of a payload, run the unit tests with `UPDATE_GOLDEN=1`
 | `src/Orders.Worker.Core/Events/` | The CloudEvents envelope and the payloads |
 | `src/Orders.Worker.Core/Shipments/` | The use case, without broker or database types |
 | `src/Orders.Worker.Infrastructure/Data/ShipmentStore.cs` | Inbox, change and outbox in one transaction |
-| `src/Orders.Worker.Infrastructure/Messaging/DeliveryHandler.cs` | One attempt: apply, retry through the broker, or dead-letter |
+| `src/Orders.Worker.Infrastructure/Messaging/DeliveryHandler.cs` | One attempt: apply, retry through the broker, dead-letter, or report an outage |
+| `src/Orders.Worker.Infrastructure/Messaging/EventConsumerService.cs` | The read loop, which stops fetching during an outage |
 | `src/Orders.Worker.Infrastructure/Messaging/OutboxRelay.cs` | One relay at a time, in order |
 | `src/Orders.Worker.Infrastructure/Messaging/NatsBroker.cs` | The only file that knows the broker |
 | `src/Orders.Worker.Infrastructure/Telemetry/` | Lag, outbox age and dead-letter depth |
@@ -53,6 +54,7 @@ After an intended change of a payload, run the unit tests with `UPDATE_GOLDEN=1`
 
 ## Limits
 
-- `Broker:MaxInFlight` is 1, so all replicas together handle one event at a time and keep the order. A failing event therefore delays the next ones, for about two minutes at most. For more throughput, raise the value when order does not matter, or split the subject into partitions.
-- JetStream counts deliveries. A crash or a killed process therefore uses one attempt. A normal stop does not, because the worker finishes the event that it holds.
+- `Broker:MaxInFlight` is 1, so all replicas together handle one event at a time and keep the order. A failing event therefore delays the next ones, for about two minutes at most. During an outage of the database, all of them wait. For more throughput, raise the value when order does not matter, or split the subject into partitions.
+- The worker counts attempts in PostgreSQL, not with the delivery counter of JetStream. That counter also rises when a message comes back after an outage or a restart.
+- A message that kills the process is never counted. The platform restarts the worker again and again. Alert on the age of the oldest message.
 - Two services that write the same entity in parallel must lock its row first. Otherwise the outbox order can differ from the commit order.

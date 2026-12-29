@@ -14,6 +14,7 @@ internal sealed partial class AccessLogMiddleware(
     RequestDelegate next, ILogger<AccessLogMiddleware> logger, TimeProvider time)
 {
     private const string Unmatched = "unmatched";
+    private const string ClientClosed = "client_closed_request";
 
     public async Task InvokeAsync(HttpContext context)
     {
@@ -30,6 +31,13 @@ internal sealed partial class AccessLogMiddleware(
 
         string route = Template(endpoint);
         double durationMs = time.GetElapsedTime(start).TotalMilliseconds;
+        if (context.RequestAborted.IsCancellationRequested)
+        {
+            // No response reached the client, whatever status the handler set.
+            LogDisconnect(context.Request.Method, route, StatusCodes.Status499ClientClosedRequest, ClientClosed, durationMs);
+            return;
+        }
+
         LogRequest(context.Request.Method, route, context.Response.StatusCode, durationMs);
     }
 
@@ -48,4 +56,8 @@ internal sealed partial class AccessLogMiddleware(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "request completed")]
     private partial void LogRequest(string httpMethod, string httpRoute, int httpStatus, double durationMs);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "request completed")]
+    private partial void LogDisconnect(
+        string httpMethod, string httpRoute, int httpStatus, string code, double durationMs);
 }

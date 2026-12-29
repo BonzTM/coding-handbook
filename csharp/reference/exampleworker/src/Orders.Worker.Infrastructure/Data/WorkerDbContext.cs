@@ -13,6 +13,8 @@ public sealed class WorkerDbContext(DbContextOptions<WorkerDbContext> options) :
 
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
 
+    public DbSet<FailedAttempt> FailedAttempts => Set<FailedAttempt>();
+
     public DbSet<DeadLetterRecord> DeadLetters => Set<DeadLetterRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)

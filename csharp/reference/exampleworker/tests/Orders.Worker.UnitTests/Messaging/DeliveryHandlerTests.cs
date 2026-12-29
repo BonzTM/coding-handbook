@@ -59,61 +59,70 @@ public sealed class DeliveryHandlerTests : IDisposable
     }
 
     [Theory]
-    [InlineData(1, 0.5)]
-    [InlineData(4, 30)]
-    public async Task OtherFailure_IsRetriedByTheBroker(int attempt, double expectedDelaySeconds)
+    [InlineData(0, 0.5)]
+    [InlineData(3, 30)]
+    public async Task OtherFailure_IsRetriedByTheBroker(int priorAttempts, double expectedDelaySeconds)
     {
-        _harness.Shipments.Result = _ => throw new InvalidOperationException("no database");
+        _harness.Failures.PriorAttempts = priorAttempts;
+        _harness.Shipments.Result = _ => throw new InvalidOperationException("a bug");
 
-        var delivery = await HandleAsync(ValidBody, attempt);
+        var delivery = await HandleAsync(ValidBody);
 
-        Assert.Equal(["retried"], delivery.Settlements);
-        Assert.Equal(expectedDelaySeconds, delivery.RetryDelay?.TotalSeconds);
-        Assert.Empty(_harness.DeadLetters.Letters);
+        Assert.Equal(["returned"], delivery.Settlements);
+        Assert.Equal(expectedDelaySeconds, delivery.ReturnDelay?.TotalSeconds);
+        Assert.Empty(_harness.Failures.Letters);
     }
 
     [Fact]
-    public async Task LastFailure_IsExhausted()
+    public async Task FifthFailure_IsExhausted()
     {
-        _harness.Shipments.Result = _ => throw new InvalidOperationException("no database");
+        _harness.Failures.PriorAttempts = RetryPolicy.MaxAttempts - 1;
+        _harness.Shipments.Result = _ => throw new InvalidOperationException("a bug");
 
-        var delivery = await HandleAsync(ValidBody, RetryPolicy.MaxAttempts);
+        var delivery = await HandleAsync(ValidBody);
 
         AssertDeadLetter(delivery, DeadLetterClass.Exhausted, attempts: RetryPolicy.MaxAttempts);
     }
 
-    [Theory]
-    [InlineData(1, "retried")]
-    [InlineData(5, "acknowledged")]
-    public async Task HangingAttempt_EndsAtTheTimeout_AndCounts(int attempt, string settlement)
+    [Fact]
+    public async Task HangingMessage_EndsExhausted_AfterFiveAttempts()
     {
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _harness.Shipments.Result = async token =>
+        FakeDelivery? last = null;
+        for (int attempt = 0; attempt < RetryPolicy.MaxAttempts; attempt++)
         {
-            started.SetResult();
-            await Task.Delay(Timeout.Infinite, token);
-            return true;
-        };
+            last = await HandleHangingAsync();
+        }
 
-        var handling = HandleAsync(ValidBody, attempt);
-        await started.Task.WaitAsync(TestContext.Current.CancellationToken);
-        _harness.Time.Advance(DeliveryHandler.AttemptTimeout);
-        var delivery = await handling;
-
-        Assert.Equal([settlement], delivery.Settlements);
-        Assert.Equal(attempt == 5, _harness.DeadLetters.Letters is [{ Class: DeadLetterClass.Exhausted }]);
+        AssertDeadLetter(last!, DeadLetterClass.Exhausted, attempts: RetryPolicy.MaxAttempts);
     }
 
     [Fact]
-    public async Task FailedDeadLetterWrite_IsNotAcknowledged()
+    public async Task HangingStore_IsAnOutage_AndNotAnAttempt()
     {
-        _harness.DeadLetters.IsBroken = true;
+        _harness.Failures.IsUp = false;
+
+        var delivery = await HandleHangingAsync();
+
+        AssertOutage(delivery);
+    }
+
+    [Fact]
+    public async Task InvalidMessage_DuringAnOutage_ComesBack()
+    {
+        _harness.Failures.IsUp = false;
+
+        AssertOutage(await HandleAsync("not an event"));
+    }
+
+    [Fact]
+    public async Task RefusedDeadLetter_IsNotAcknowledged()
+    {
+        _harness.Failures.RefusesLetters = true;
 
         var delivery = await HandleAsync("not an event");
 
-        Assert.Equal(["retried"], delivery.Settlements);
-        Assert.Equal(RetryPolicy.LongestDelay, delivery.RetryDelay);
-        Assert.Equal("dead_letter_failed", Outcome());
+        Assert.Equal(["returned"], delivery.Settlements);
+        Assert.Equal("outage", Outcome());
     }
 
     [Fact]
@@ -130,21 +139,45 @@ public sealed class DeliveryHandlerTests : IDisposable
 
     public void Dispose() => _harness.Dispose();
 
-    private async Task<FakeDelivery> HandleAsync(string body, int attempt = 1)
+    private async Task<FakeDelivery> HandleAsync(string body)
     {
-        var delivery = new FakeDelivery(body, attempt);
+        var delivery = new FakeDelivery(body);
         await _harness.Handler.HandleAsync(delivery);
         return delivery;
     }
 
+    /// <summary>One attempt that ends only through its timeout.</summary>
+    private async Task<FakeDelivery> HandleHangingAsync()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _harness.Shipments.Result = async token =>
+        {
+            started.SetResult();
+            await Task.Delay(Timeout.Infinite, token);
+            return true;
+        };
+        var handling = HandleAsync(ValidBody);
+        await started.Task.WaitAsync(TestContext.Current.CancellationToken);
+        _harness.Time.Advance(DeliveryHandler.AttemptTimeout);
+        return await handling;
+    }
+
+    private void AssertOutage(FakeDelivery delivery)
+    {
+        Assert.Equal(["returned"], delivery.Settlements);
+        Assert.Equal(0, _harness.Failures.CountedAttempts);
+        Assert.Empty(_harness.Failures.Letters);
+        Assert.Equal("outage", Outcome());
+    }
+
     private void AssertDeadLetter(FakeDelivery delivery, DeadLetterClass expected, int attempts)
     {
-        var letter = Assert.Single(_harness.DeadLetters.Letters);
+        var letter = Assert.Single(_harness.Failures.Letters);
         Assert.Equal((expected, attempts), (letter.Class, letter.Attempts));
         Assert.True(letter.Body.Span.SequenceEqual(delivery.Body.Span));
         Assert.Equal(["acknowledged"], delivery.Settlements);
         Assert.Equal("dead_lettered", Outcome());
     }
 
-    private object? Outcome() => Assert.Single(_harness.Durations.GetMeasurementSnapshot()).Tags["outcome"];
+    private object? Outcome() => _harness.Durations.LastMeasurement?.Tags["outcome"];
 }
