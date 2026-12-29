@@ -100,8 +100,8 @@ Keep the package anatomy explicit and the gate readable:
     "format:check": "prettier --check .",
     "lint": "eslint . --max-warnings 0 && node check-imports.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "jest",
-    "test:integration": "RUN_INTEGRATION=1 jest --selectProjects integration",
+    "test": "vitest run",
+    "test:integration": "vitest run --config vitest.integration.config.mjs",
     "audit": "npm audit --audit-level=high",
     "build": "tsc",
     "verify": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run audit && npm run build"
@@ -132,7 +132,7 @@ Commit `.env.example` with names and safe placeholders, never real values. Parse
 - A clean checkout succeeds with `npm ci` on the pinned Node 24 runtime.
 - `npm run typecheck` reports zero diagnostics under the strict baseline.
 - The backend artifact runs from `dist/`; the frontend production bundle loads directly.
-- `npm run verify` performs format check, lint, typecheck, Jest, audit policy, and build.
+- `npm run verify` performs format check, lint, typecheck, Vitest, audit policy, and build.
 - The lockfile, `.nvmrc`, `engines`, CI image, and container builder agree.
 - No ignored local state or secret appears in the committed tree or artifact.
 

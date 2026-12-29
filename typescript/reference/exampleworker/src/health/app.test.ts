@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "@jest/globals";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { CounterMetrics } from "../telemetry/metrics.js";
 import { Readiness } from "../telemetry/readiness.js";

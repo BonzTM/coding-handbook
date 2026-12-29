@@ -25,7 +25,7 @@ Use this when one Fastify route is added or changed.
 Copy-pasteable proof commands:
 
 ```bash
-npm test -- --runInBand src/api/<feature>-route.test.ts
+npm test -- src/api/<feature>-route.test.ts
 npm run typecheck
 npm run verify
 ```

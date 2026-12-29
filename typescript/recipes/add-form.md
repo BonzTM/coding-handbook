@@ -25,7 +25,7 @@ Reference implementation: [examplefrontend](../reference/examplefrontend/).
 9. Add MSW tests for accepted, rejected, malformed, aborted, and network outcomes.
 
 ```bash
-npm test -- --runInBand src/features/<feature>/<name>-form.test.tsx
+npm test -- src/features/<feature>/<name>-form.test.tsx
 npm run lint
 npm run verify
 ```

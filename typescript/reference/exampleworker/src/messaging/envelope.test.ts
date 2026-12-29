@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@jest/globals";
+import { describe, expect, it } from "vitest";
 
 import { WIDGET_CREATED } from "../core/events.js";
 import { MAX_MESSAGE_BYTES, parseEnvelope, toWidgetEvent } from "./envelope.js";

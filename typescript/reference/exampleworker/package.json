@@ -4,14 +4,14 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": "24.x"
+    "node": "26.x"
   },
   "scripts": {
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "eslint . --max-warnings 0 && node check-imports.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "jest --maxWorkers=2",
+    "test": "vitest run",
     "audit": "npm audit --audit-level=high",
     "build": "tsc --project tsconfig.build.json",
     "start": "node dist/main.js",
@@ -19,23 +19,19 @@
   },
   "dependencies": {
     "fastify": "5.12.10",
-    "pino": "10.3.1",
+    "pino": "10.4.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@babel/core": "7.29.7",
-    "@babel/preset-env": "7.29.7",
-    "@babel/preset-typescript": "7.29.7",
     "@eslint/js": "10.0.1",
-    "@jest/globals": "30.4.1",
-    "@types/node": "24.13.3",
-    "babel-jest": "30.4.1",
-    "eslint": "10.8.0",
-    "eslint-config-prettier": "10.1.8",
-    "globals": "17.7.0",
-    "jest": "30.4.2",
-    "prettier": "3.9.6",
-    "typescript": "6.0.3",
-    "typescript-eslint": "8.65.0"
+    "@types/node": "26.6.12",
+    "@typescript/native": "npm:typescript@7.1.2",
+    "eslint": "10.17.0",
+    "eslint-config-prettier": "10.2.0",
+    "globals": "17.15.1",
+    "prettier": "3.10.3",
+    "typescript": "npm:@typescript/typescript6@6.0.2",
+    "typescript-eslint": "8.79.0",
+    "vitest": "5.1.2"
   }
 }

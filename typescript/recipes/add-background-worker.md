@@ -23,7 +23,7 @@ Use this when a process owns long-running or queued work.
 9. Record backlog, oldest age, latency, result, and saturation with bounded attributes.
 
 ```bash
-npm test -- --runInBand src/core/<feature>-worker.test.ts
+npm test -- src/core/<feature>-worker.test.ts
 npm run build
 npm run verify
 ```

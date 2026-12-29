@@ -23,7 +23,7 @@ Use this for an HTTP, event, library, configuration, or persisted contract.
 9. Remove old code, schemas, tests, flags, telemetry, docs, and persisted shape in the safe order.
 
 ```bash
-npm test -- --runInBand <contract-suite>
+npm test -- <contract-suite>
 npm pack --dry-run
 npm run verify
 ```

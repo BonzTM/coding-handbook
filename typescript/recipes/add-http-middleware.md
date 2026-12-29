@@ -23,7 +23,7 @@ Use this for a Fastify hook, plugin, decorator, or cross-cutting request policy.
 9. Register the plugin at the narrowest scope and document ordering constraints.
 
 ```bash
-npm test -- --runInBand src/api/plugins/<name>.test.ts
+npm test -- src/api/plugins/<name>.test.ts
 npm run lint
 npm run verify
 ```

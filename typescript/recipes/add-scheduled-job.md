@@ -23,7 +23,7 @@ Use this when work runs on a recurring or delayed schedule.
 9. Document safe manual trigger, diagnosis, and replay in the runbook.
 
 ```bash
-npm test -- --runInBand src/core/<name>-job.test.ts
+npm test -- src/core/<name>-job.test.ts
 npm run lint
 npm run verify
 ```
@@ -32,7 +32,7 @@ npm run verify
 
 - UTC instants are used for storage and transport.
 - Local calendar rules always name a zone and daylight-saving policy.
-- Tests use a fixed clock or Jest fake timers, never real sleeps.
+- Tests use a fixed clock or Vitest fake timers, never real sleeps.
 - A timer has one owner and one cleanup path.
 - Missed and duplicate execution cannot silently multiply durable effects.
 - Shutdown never waits without a deadline.

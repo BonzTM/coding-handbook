@@ -1,4 +1,4 @@
-import { expect, it } from "@jest/globals";
+import { expect, it } from "vitest";
 import { HttpResponse, http } from "msw";
 import { z } from "zod/v4";
 import { server } from "../../test/server.js";

@@ -84,14 +84,14 @@ Clock changes, missed runs, duplicate execution, restart, and daylight-saving tr
 
 ### Tests
 
-Use injected clocks for domain behavior and Jest fake timers for timer orchestration. Restore real timers after each test. Advance time deliberately and await scheduled promise work; do not use sleeps.
+Use injected clocks for domain behavior and Vitest fake timers for timer orchestration. Restore real timers after each test. Advance time deliberately and await scheduled promise work; do not use sleeps.
 
 Test boundary instants, leap days, daylight-saving gaps and folds when local schedules matter, expiration equality, and clock movement where relevant.
 
-Use modern Jest fake timers only when timer orchestration itself is the subject:
+Use Vitest fake timers only when timer orchestration itself is the subject:
 
 ```ts
-import { afterEach, describe, expect, it, jest } from "@jest/globals";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 function scheduleOnce(delayMs: number, action: () => void): () => void {
   const handle = setTimeout(action, delayMs);
@@ -99,21 +99,18 @@ function scheduleOnce(delayMs: number, action: () => void): () => void {
 }
 
 afterEach(() => {
-  jest.useRealTimers();
+  vi.useRealTimers();
 });
 
 describe("scheduleOnce", () => {
   it("runs at the configured deadline", async () => {
-    jest.useFakeTimers({
-      now: new Date("2026-08-08T12:00:00Z"),
-      timerLimit: 100,
-    });
-    const action = jest.fn();
+    vi.useFakeTimers({ now: new Date("2026-08-08T12:00:00Z") });
+    const action = vi.fn();
     const cancel = scheduleOnce(1_000, action);
 
-    await jest.advanceTimersByTimeAsync(999);
+    await vi.advanceTimersByTimeAsync(999);
     expect(action).not.toHaveBeenCalled();
-    await jest.advanceTimersByTimeAsync(1);
+    await vi.advanceTimersByTimeAsync(1);
     expect(action).toHaveBeenCalledTimes(1);
 
     cancel();
@@ -142,4 +139,4 @@ Do not fake timers when an injected `Clock` proves the behavior without touching
 - Local-calendar tests name locale, IANA zone, and daylight-saving expectations.
 - Search finds no unexplained `Date.now()`, `new Date()`, or real test sleeps in core logic.
 
-Related: [async-and-cancellation.md](async-and-cancellation.md), [serialization.md](serialization.md), and [../services/eventing-and-messaging.md](../services/eventing-and-messaging.md). Test anchor: [Jest timer mocks](https://jestjs.io/docs/timer-mocks).
+Related: [async-and-cancellation.md](async-and-cancellation.md), [serialization.md](serialization.md), and [../services/eventing-and-messaging.md](../services/eventing-and-messaging.md). Test anchor: [Vitest timers](https://vitest.dev/guide/mocking/timers).

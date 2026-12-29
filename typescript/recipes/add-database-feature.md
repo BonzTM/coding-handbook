@@ -23,7 +23,7 @@ Use this when adding PostgreSQL queries, transactions, or row mapping.
 9. Run production migrations in the integration suite against pinned PostgreSQL.
 
 ```bash
-npm run test:integration -- --runInBand
+npm run test:integration
 npm run typecheck
 npm run verify
 ```

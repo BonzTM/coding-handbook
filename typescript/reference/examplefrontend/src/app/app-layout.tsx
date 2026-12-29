@@ -1,4 +1,4 @@
-import { Outlet, useRouteError, Link } from "react-router-dom";
+import { Outlet, useRouteError, Link } from "react-router";
 import type { ReactNode } from "react";
 import { RouteErrorBoundary } from "./route-error-boundary.js";
 
@@ -20,7 +20,7 @@ export function AppLayout(): ReactNode {
 }
 
 export function RouterErrorPage(): ReactNode {
-  const error: unknown = useRouteError();
+  const error = useRouteError();
   const notFound = isNotFoundResponse(error);
   return (
     <main>

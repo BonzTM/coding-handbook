@@ -23,8 +23,8 @@ Use this when clients may retry a state-changing HTTP request.
 9. Document which operations are idempotent and how clients retry.
 
 ```bash
-npm run test:integration -- --runInBand
-npm test -- --runInBand src/api/<feature>-route.test.ts
+npm run test:integration
+npm test -- src/api/<feature>-route.test.ts
 npm run verify
 ```
 

@@ -21,7 +21,7 @@ Use this after spec intake to create a TypeScript repository.
 
 ## Proof And Operations
 
-- [ ] Jest 30 Babel transform config matches [testing](../quality/testing.md); production remains ESM.
+- [ ] The Vitest config matches [testing](../quality/testing.md).
 - [ ] Unit/component tests are offline; real PostgreSQL is an explicit Testcontainers integration job.
 - [ ] `/livez`, `/readyz`, ownership, SLO/runbook links, and deploy rollback exist for a service.
 - [ ] CI performs `npm ci` then `npm run verify` with least permissions.

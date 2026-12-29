@@ -23,7 +23,7 @@ Use this when a backend calls an external HTTP service.
 9. Inject the client through composition and close any owned resources on shutdown.
 
 ```bash
-npm test -- --runInBand src/lib/http/<name>-client.test.ts
+npm test -- src/lib/http/<name>-client.test.ts
 npm run typecheck
 npm run verify
 ```

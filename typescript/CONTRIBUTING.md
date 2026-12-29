@@ -33,7 +33,7 @@ Voice is terse, opinionated, contract-not-tutorial. Cross-link only files that e
 - **Change Routing rows** point to files that exist and list the real also-update set.
 - **Templates and reference packages** embody the prose. Change them with the rule they scaffold.
 - **README reading paths, recipes index, and checklists index** enumerate the actual files.
-- **Compiler, ESLint, Jest, package scripts, CI, Docker, and `.nvmrc`** must tell one runtime and verification story.
+- **Compiler, ESLint, Vitest, package scripts, CI, Docker, and `.nvmrc`** must tell one runtime and verification story.
 
 ### Keep The Reference Packages Green
 
@@ -58,8 +58,8 @@ Repo-wide invariants in [AGENTS.md](AGENTS.md) and Non-Negotiables in [README.md
 - Inventing a document shape or tutorial voice.
 - Cross-linking absent files or leaving a new file out of its directory index.
 - Publishing unverified package versions, flags, config keys, commands, or URLs.
-- Letting Jest transform behavior define production ESM behavior.
-- Changing tsconfig, ESLint, or Jest prose without byte-consistent templates.
+- Letting a test transform define production ESM behavior.
+- Changing tsconfig, ESLint, or Vitest prose without byte-consistent templates.
 - Claiming reference-package proof without running the applicable package gate.
 
 ## Verification And Proof

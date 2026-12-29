@@ -86,11 +86,11 @@ At-least-once delivery is the messaging assumption. Producers use a transactiona
 | contract | schemas, golden fixtures, packed consumer | independent compatibility and package exports |
 | lifecycle smoke | built process or container | emitted ESM, readiness, signal, drain, resource close |
 
-Jest uses Babel to transform TypeScript to CommonJS only inside the test runtime. Babel performs no type checking, so `tsc --noEmit` remains mandatory. The production-artifact smoke test catches NodeNext problems hidden by the test transform.
+Vitest runs the TypeScript source as ESM through Vite's transform. It performs no type checking, so `tsc --noEmit` remains mandatory. Vite resolves imports that Node rejects, so the production-artifact smoke test proves NodeNext resolution.
 
 ## Verification Model
 
-`npm run verify` is canonical and runs format check, typed lint, typecheck, deterministic Jest tests, audit policy, and build. CI performs `npm ci` before the script. Integration runs separately with pinned real dependencies. The Makefile is a shim and does not duplicate policy.
+`npm run verify` is canonical and runs format check, typed lint, typecheck, deterministic tests, audit policy, and build. CI performs `npm ci` before the script. Integration runs separately with pinned real dependencies. The Makefile is a shim and does not duplicate policy.
 
 The executable proofs are [exampleservice](reference/exampleservice/) for Fastify and PostgreSQL, [exampleworker](reference/exampleworker/) for bounded event processing, and [examplefrontend](reference/examplefrontend/) for React, routing, TanStack Query, accessible forms, MSW, and static assets. Each package owns a committed lockfile and runs the canonical gate independently.
 
@@ -101,9 +101,7 @@ The narrowest meaningful test runs first. Broader proof follows the blast radius
 | Symptom | Likely cause | First fix |
 |---|---|---|
 | `ERR_MODULE_NOT_FOUND` only from `dist/` | NodeNext relative import omitted runtime `.js` extension or points at a source-only alias | inspect emitted import; author the TypeScript relative specifier with `.js`; run built-artifact smoke |
-| Jest passes but emitted app fails | Babel mapper concealed production resolution or export error | build and run `node dist/main.js`; fix NodeNext path/package exports |
-| Jest reports `Cannot use import statement outside a module` | transform/config mode drifted between native ESM and CommonJS | restore `jest.config.cjs`, Babel CommonJS modules, and plain `jest`; remove VM-modules/ESM options |
-| `ts-jest` transform diagnostics or preset conflicts | repository mixed an unapproved transformer with the Babel baseline | remove overlapping transform or record and prove an ADR-governed alternative |
+| tests pass but the emitted app fails | Vite resolved an import that Node rejects | build and run `node dist/main.js`; fix NodeNext path/package exports |
 | a value import disappears at runtime | it was type-only under `verbatimModuleSyntax`, or a type import was used for a runtime side effect | separate `import type`; import runtime initialization explicitly and test it |
 | CommonJS dependency has no expected named export | Node ESM/CJS interop shape differs from its declarations or bundler behavior | inspect the package's documented exports; isolate a default/namespace import in one adapter |
 | ESLint says a file is outside the project service | the file is not included by the relevant tsconfig | include it deliberately or add a non-type-checked config-file override |
@@ -119,8 +117,7 @@ The narrowest meaningful test runs first. Broader proof follows the blast radius
 - [Node.js TypeScript support](https://nodejs.org/download/release/latest-v24.x/docs/api/typescript.html)
 - [TypeScript downloads](https://www.typescriptlang.org/download/)
 - [typescript-eslint typed linting](https://typescript-eslint.io/getting-started/typed-linting/)
-- [Jest TypeScript setup](https://jestjs.io/docs/30.0/getting-started#using-typescript)
-- [Jest ESM status](https://jestjs.io/docs/30.0/ecmascript-modules)
+- [Vitest configuration](https://vitest.dev/config/)
 - [Fastify testing](https://fastify.dev/docs/latest/Guides/Testing/)
 - [React input accessibility](https://react.dev/reference/react-dom/components/input#providing-a-label-for-an-input)
 

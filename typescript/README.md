@@ -47,13 +47,13 @@ Every shape adopts [quality/linting.md](quality/linting.md), [foundations/data-m
 | Persistence | `pg`, handwritten parameterized SQL, Zod row parsing | SQL volume justifies Kysely; an ORM requires an ADR |
 | Migrations | `node-pg-migrate`, run as an explicit deployment step | the platform already mandates another PostgreSQL migrator |
 | Logging | Pino JSON with child loggers and redaction | the hosting platform mandates an adapter; reusable code still accepts an injected logger |
-| Testing | Jest 30, React Testing Library, Testcontainers, MSW | Vite-native transform speed materially dominates and Vitest compatibility is proven, via ADR |
+| Testing | Vitest, React Testing Library, Testcontainers, MSW | an inherited suite uses another runner; see [ADR 0001](decisions/0001-vitest-test-runner.md) |
 | Frontend | React 19, Vite, React Router, TanStack Query | a framework requirement controls rendering or routing, via ADR |
 | Client state | local state, then lifted state/context; TanStack Query for server state | complex client-only event transitions justify a dedicated state machine; Redux is not default |
 | Observability | OpenTelemetry JS traces/metrics, Pino logs, OTLP | the platform requires a compatible exporter or collector topology |
 | Time | injected `Clock`; `Date` at the edge | Temporal is available across every supported runtime or an approved polyfill is adopted |
 
-See [decisions/framework-selection.md](decisions/framework-selection.md) for rationale and escalation rules. Current platform claims are anchored in the [TypeScript download page](https://www.typescriptlang.org/download/), [Node.js 24 documentation](https://nodejs.org/download/release/latest-v24.x/docs/api/), [Fastify reference](https://fastify.dev/docs/latest/Reference/), [Jest 30 ESM guide](https://jestjs.io/docs/30.0/ecmascript-modules), and [React 19 release](https://react.dev/blog/2024/12/05/react-19).
+See [decisions/framework-selection.md](decisions/framework-selection.md) for rationale and escalation rules. Current platform claims are anchored in the [TypeScript download page](https://www.typescriptlang.org/download/), [Node.js 24 documentation](https://nodejs.org/download/release/latest-v24.x/docs/api/), [Fastify reference](https://fastify.dev/docs/latest/Reference/), [Vitest guide](https://vitest.dev/guide/), and [React versions](https://react.dev/versions).
 
 ## Handbook Map
 

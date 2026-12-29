@@ -23,7 +23,7 @@ Use this when a product or operational question needs a metric.
 9. Confirm exporter queue, aggregation, and shutdown remain bounded.
 
 ```bash
-npm test -- --runInBand src/telemetry
+npm test -- src/telemetry
 npm run typecheck
 npm run verify
 ```

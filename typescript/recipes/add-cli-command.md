@@ -23,7 +23,7 @@ Use this when adding a command, subcommand, option, or flag.
 9. Update `--help`, README examples, completion surfaces, and compatibility notes together.
 
 ```bash
-npm test -- --runInBand src/cli/<name>.test.ts
+npm test -- src/cli/<name>.test.ts
 node dist/index.js <name> --help
 npm run verify
 ```

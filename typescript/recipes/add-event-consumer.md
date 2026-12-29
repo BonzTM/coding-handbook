@@ -23,8 +23,8 @@ Use this when a process handles at-least-once message delivery.
 9. Define alert, inspection, repair, rate-limited replay, and retention.
 
 ```bash
-npm run test:integration -- --runInBand
-npm test -- --runInBand src/lib/<broker>/<name>-consumer.test.ts
+npm run test:integration
+npm test -- src/lib/<broker>/<name>-consumer.test.ts
 npm run verify
 ```
 

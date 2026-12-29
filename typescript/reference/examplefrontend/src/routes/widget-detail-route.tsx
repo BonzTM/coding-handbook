@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router";
 import { z } from "zod/v4";
 import { AsyncStatus } from "../components/async-status.js";
 import { useWidget } from "../features/widgets/hooks/widget-queries.js";

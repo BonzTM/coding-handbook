@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { describe, expect, it } from "@jest/globals";
+import { describe, expect, it } from "vitest";
 import { buildWidget } from "../testutil/builders.js";
 import { widgetResponseSchema } from "./schemas.js";
 import { encodeWidget } from "./serialization.js";

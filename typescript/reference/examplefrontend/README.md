@@ -9,7 +9,7 @@ A complete React 19 and Vite widget administration application that proves the T
 - A single typed fetch boundary with URL ownership, JSON headers, a ten-second timeout, caller cancellation, one-megabyte response bounds, safe HTTP error mapping, and Zod-parsed responses.
 - Wire schemas matching [exampleservice](../exampleservice/)'s widget list, create, get, and delete contract without importing backend implementation types.
 - A native create form with Zod validation, associated accessible errors, invalid-field focus, retained input, idempotency keys, and duplicate-submit prevention.
-- Jest 30's Babel transform with jsdom, React Testing Library, user-event, and MSW. Tests use accessible roles and names and reject every unhandled request.
+- Vitest with jsdom, React Testing Library, user-event, and MSW. Tests use accessible roles and names and reject every unhandled request.
 
 ## Requirements
 
@@ -25,7 +25,7 @@ cp .env.example .env
 npm run dev
 ```
 
-Vite proxies `/widgets` to `http://localhost:3000` by default. To work entirely offline, set `VITE_ENABLE_MSW=true`; the browser then starts the committed `public/mockServiceWorker.js` and uses the same contract-validating handlers as the Jest suite. Recreate that generated worker after an MSW upgrade with `npx msw init public --save`.
+Vite proxies `/widgets` to `http://localhost:3000` by default. To work entirely offline, set `VITE_ENABLE_MSW=true`; the browser then starts the committed `public/mockServiceWorker.js` and uses the same contract-validating handlers as the test suite. Recreate that generated worker after an MSW upgrade with `npx msw init public --save`.
 
 `VITE_API_BASE_URL` may point at another public HTTP(S) API origin. Like every Vite-exposed value, it is public configuration and must never contain a secret.
 
@@ -45,7 +45,7 @@ Vite proxies `/widgets` to `http://localhost:3000` by default. To work entirely 
 
 ## Verification
 
-Unit tests run offline. [npm audit](https://docs.npmjs.com/cli/v11/commands/npm-audit/) requires registry access. The canonical gate runs formatting, ESLint with React Hooks and jsx-a11y at zero warnings, strict type checking, Jest with at most two workers, the high-severity npm audit policy, and the Vite production build:
+Unit tests run offline. [npm audit](https://docs.npmjs.com/cli/v11/commands/npm-audit/) requires registry access. The canonical gate runs formatting, ESLint with React Hooks and jsx-a11y at zero warnings, strict type checking, Vitest, the high-severity npm audit policy, and the Vite production build:
 
 ```bash
 npm run verify

@@ -130,7 +130,7 @@ Test older supported fixtures against current readers. Contract fixtures contain
 A golden test pins the wire representation independently of the decoder:
 
 ```ts
-import { describe, expect, it } from "@jest/globals";
+import { describe, expect, it } from "vitest";
 
 describe("widget JSON", () => {
   it("uses UTC time and decimal-string sequence", () => {

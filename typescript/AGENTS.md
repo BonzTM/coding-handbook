@@ -130,7 +130,7 @@ Read this file first; use [maintainer-reference.md](maintainer-reference.md) for
 | formatting | `prettier --check .` | no diff |
 | lint correctness | `npm run lint` | ESLint passes without warnings and the [import check](templates/check-imports.mjs) accepts the module graph |
 | type safety | `tsc --noEmit` or project references/build type gate | zero diagnostics |
-| tests | `jest` | deterministic unit/component suites pass offline |
+| tests | `npm test` | deterministic unit/component suites pass offline |
 | integration | explicit integration flag/script | real dependencies pass where available; CI runs the gated suite |
 | supply chain | `npm audit` with repository threshold | no unaccepted blocking advisories |
 | build | backend `tsc` emit or frontend `vite build` | production artifact builds from a clean install |

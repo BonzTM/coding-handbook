@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@jest/globals";
+import { describe, expect, it } from "vitest";
 import { InvalidCursorError } from "./errors.js";
 import { decodeCursor, encodeCursor } from "./cursor.js";
 import { WIDGET_ID } from "../testutil/builders.js";

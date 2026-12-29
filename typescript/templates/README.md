@@ -27,8 +27,8 @@ Use [exampleservice](../reference/exampleservice/) for the complete backend asse
 | [.nvmrc](.nvmrc) | `.nvmrc` | Exact Node runtime. | [Project setup](../foundations/project-setup.md) |
 | [.dockerignore](.dockerignore) | `.dockerignore` | Image build context exclusions. | [Deployment](../operations/deployment.md) |
 | [.env.example](.env.example) | `.env.example` | Safe configuration names. | [Configuration](../foundations/configuration.md) |
-| [babel.config.cjs](babel.config.cjs) | `babel.config.cjs` | Jest-only TypeScript-to-CJS transform. | [Testing](../quality/testing.md) |
-| [jest.config.cjs](jest.config.cjs) | `jest.config.cjs` | Jest 30 backend configuration. | [Testing](../quality/testing.md) |
+| [vitest.config.mjs](vitest.config.mjs) | `vitest.config.mjs` | Vitest backend configuration. | [Testing](../quality/testing.md) |
+| [vitest.integration.config.mjs](vitest.integration.config.mjs) | `vitest.integration.config.mjs` | Vitest PostgreSQL integration project. | [Testing](../quality/testing.md) |
 | [src-main.ts.txt](src-main.ts.txt) | `src/main.ts` | Thin lifecycle entrypoint. | [Async and cancellation](../foundations/async-and-cancellation.md) |
 | [Makefile](Makefile) | `Makefile` | npm script shims. | [CI and release](../operations/ci-and-release.md) |
 

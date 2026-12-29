@@ -32,7 +32,7 @@ The lockfile diff is part of the review. Package popularity is not a substitute 
 | Data access | `pg`, parameterized handwritten SQL, Zod row parsing | Kysely is approved when query volume makes manual types costly; ORM adoption needs an ADR |
 | ORM | none | Prisma or TypeORM provides measured value worth schema ownership, generated surface, migration coupling, and query opacity; document it in an ADR |
 | Migrations | `node-pg-migrate`, explicit deployment job | an established platform migrator already owns PostgreSQL changes |
-| Test runner | Jest 30 across backend and React for one assertion/mocking ecosystem and mature RTL integration | a Vite-heavy frontend proves Vitest materially simplifies transforms and parity gaps are covered, via ADR |
+| Test runner | Vitest across backend and React: native ESM, one config for the build and the tests ([ADR 0001](0001-vitest-test-runner.md)) | an inherited repository keeps its runner until a planned migration |
 | Component tests | React Testing Library plus user-event | browser-only behavior requires a real-browser suite |
 | External HTTP fakes | MSW on frontend; local HTTP fakes on backend | contract tests require a real sandbox |
 | Server state | TanStack Query for caching, cancellation, mutation state, and invalidation | no remote state exists; use local React state |
@@ -42,13 +42,7 @@ The lockfile diff is part of the review. Package popularity is not a substitute 
 | Telemetry | OpenTelemetry JS for traces and metrics; Pino for logs; OTLP export | the platform requires a compatible exporter; OTel JS logs remain non-default while their SDK status is development |
 | Containers | multi-stage OCI image, Debian slim or distroless runtime, non-root | native dependencies have proven Alpine/musl support and size gains justify the tradeoff |
 
-Fastify’s current reference identifies v5.11.x, while its TypeScript type-provider documentation lists Zod support; Zod 4 is stable. Jest 30 still marks ESM support experimental and requires Node’s VM modules path, so the repository must pin and test its transformer/configuration rather than pretend ESM is transparent. See [Fastify reference](https://fastify.dev/docs/latest/Reference/), [Fastify type providers](https://fastify.dev/docs/latest/Reference/Type-Providers/), [Zod versioning](https://zod.dev/v4/versioning), and [Jest ESM](https://jestjs.io/docs/30.0/ecmascript-modules).
-
-### Jest Versus Vitest
-
-Jest is the handbook default because one runner across service and browser-like tests reduces configuration and review variance, its fake timers and mocking model are mature, and React Testing Library examples commonly target it. This is a consistency decision, not a claim that Jest has the simplest ESM story.
-
-Reach for Vitest when the application is inseparable from Vite, Jest’s ESM transform path is a persistent maintenance cost, and the team demonstrates equivalent coverage, mocking, timer, CI, and editor behavior. Record the change because test semantics are part of the repository contract.
+Fastify’s current reference identifies v5.11.x, while its TypeScript type-provider documentation lists Zod support; Zod 4 is stable. See [Fastify reference](https://fastify.dev/docs/latest/Reference/), [Fastify type providers](https://fastify.dev/docs/latest/Reference/Type-Providers/), and [Zod versioning](https://zod.dev/v4/versioning).
 
 ### pg Versus Query Builders And ORMs
 
@@ -68,7 +62,7 @@ Framework-specific objects stop at adapters. Domain code accepts typed values an
 
 ## Common Mistakes And Forbidden Patterns
 
-- Adding both Jest and Vitest, Zod and another validator, or Pino and another logger without a migration plan.
+- Adding a second test runner, validator, or logger without a migration plan.
 - Choosing Express because it is familiar when no compatibility requirement exists.
 - Introducing Redux for server state already owned by TanStack Query.
 - Treating an ORM’s generated types as validation of untrusted database or wire data.

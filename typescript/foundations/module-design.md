@@ -55,7 +55,7 @@ Production core may use other core modules and approved packages. Keep applicati
 
 Treat exported types, runtime values, subpaths, and error behavior as compatibility contracts. Keep internal files unavailable through `exports`. Produce declarations from the same build that produces JavaScript, and smoke-test a packed artifact from a consumer fixture.
 
-Keep test helpers behind test-only paths and package conditions. Production consumers must not acquire a hidden dependency on fixture builders, Jest globals, or source-only aliases.
+Keep test helpers behind test-only paths and package conditions. Production consumers must not acquire a hidden dependency on fixture builders, test globals, or source-only aliases.
 
 ## Common Mistakes And Forbidden Patterns
 

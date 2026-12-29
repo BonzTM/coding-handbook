@@ -25,7 +25,7 @@ Reference implementation: [examplefrontend](../reference/examplefrontend/).
 9. Verify deployment fallback does not rewrite API or asset failures to HTML success.
 
 ```bash
-npm test -- --runInBand src/routes/<name>-route.test.tsx
+npm test -- src/routes/<name>-route.test.tsx
 npm run build
 npm run verify
 ```

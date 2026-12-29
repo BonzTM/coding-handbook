@@ -10,7 +10,7 @@ Test observable contracts at the narrowest boundary that proves them, then add a
 
 | Test type | Use for | Default tools |
 |---|---|---|
-| unit | pure domain rules, parsers, mappers, retry decisions | Jest 30 |
+| unit | pure domain rules, parsers, mappers, retry decisions | Vitest |
 | transport | Fastify decoding, auth, status and problem mapping | `app.inject()` |
 | component | accessible React behavior and user interactions | React Testing Library, user-event |
 | integration | PostgreSQL, migrations, multi-module behavior | Testcontainers |
@@ -20,61 +20,21 @@ Test observable contracts at the narrowest boundary that proves them, then add a
 
 Keep unit and component tests fast and offline. Put real infrastructure behind an explicit integration script or flag and run it in CI. Do not call a mocked database test “integration.”
 
-### Jest 30 And ESM
+### Vitest
 
-Jest 30 native ESM support remains experimental and requires Node's `--experimental-vm-modules`. The handbook default is therefore a pinned transform-based setup, not a claim that Jest runs TypeScript ESM transparently.
+Vitest is the runner for every package. It runs TypeScript source as native ESM, so the tests and the production build use one module system. [ADR 0001](../decisions/0001-vitest-test-runner.md) records why it replaced Jest.
 
-Pin Jest, its TypeScript transformer, and matching type packages in the lockfile. Keep one committed Jest configuration that transforms `.ts` and `.tsx` for the test runtime, maps source imports consistently, uses `jsdom` only for frontend projects, and clears or restores mocks between tests.
-
-The backend baseline uses Jest 30 with `babel-jest`, `@babel/preset-env`, and `@babel/preset-typescript`. In an ESM package, commit `babel.config.cjs`:
-
-```js
-module.exports = {
-  presets: [
-    ["@babel/preset-env", { targets: { node: "24" }, modules: "commonjs" }],
-    "@babel/preset-typescript",
-  ],
-};
-```
-
-Commit `jest.config.cjs` so the configuration itself has unambiguous CommonJS semantics:
-
-```js
-/** @type {import("jest").Config} */
-module.exports = {
-  testEnvironment: "node",
-  testMatch: ["<rootDir>/src/**/*.test.ts"],
-  transform: { "^.+\\.tsx?$": "babel-jest" },
-  moduleNameMapper: { "^(\\.{1,2}/.*)\\.js$": "$1" },
-  clearMocks: true,
-  restoreMocks: true,
-};
-```
-
-Run this transform-based configuration with plain `jest`; do not set `NODE_OPTIONS=--experimental-vm-modules`, and do not set `extensionsToTreatAsEsm`. Babel emits CommonJS for the Jest runtime and performs no type checking, so `tsc --noEmit` is a separate mandatory gate. The `.js` mapper lets NodeNext-authored relative imports resolve their `.ts` sources in Jest; the production-artifact smoke test proves real emitted resolution.
-
-The frontend variant adds JSX transformation and jsdom. Add `@babel/preset-react` with `{ runtime: "automatic" }`, then use:
-
-```js
-module.exports = {
-  ...require("./jest.config.cjs"),
-  testEnvironment: "jsdom",
-  testMatch: ["<rootDir>/src/**/*.test.{ts,tsx}"],
-  setupFilesAfterEnv: ["<rootDir>/src/test/setup.ts"],
-};
-```
-
-`src/test/setup.ts` imports `@testing-library/jest-dom`. Keep backend and frontend as separate Jest projects when both shapes share one repository.
-
-Production remains ESM and is built by `tsc` for backends or Vite for frontends. The test transform is test infrastructure; it does not define production module behavior. Add a production-artifact smoke test so transform differences cannot conceal bad NodeNext imports or package exports.
-
-If a repository chooses Jest's native ESM path, it must pin the exact working command and config, include `--experimental-vm-modules`, avoid unsupported mocking assumptions, and record why the experimental path is worth its maintenance cost. Vitest remains an ADR-governed alternative for Vite-heavy applications.
+- Copy [vitest.config.mjs](../templates/vitest.config.mjs) and [vitest.integration.config.mjs](../templates/vitest.integration.config.mjs). A React application configures Vitest inside `vite.config.ts` with `environment: "jsdom"`.
+- Import `describe`, `expect`, `it`, and `vi` from `vitest`. Do not enable globals.
+- Vitest performs no type checking. `tsc --noEmit` is a separate mandatory gate.
+- Vite resolves some imports that Node rejects. Start the built artifact in a smoke test.
+- For React, import `@testing-library/jest-dom/vitest` in the setup file.
 
 ### Test Structure And Naming
 
 Name tests by behavior and outcome: `rejects an expired idempotency key`, not `test case 3`. Use arrange/act/assert separation when it improves readability, without ritual comments.
 
-Keep tests beside the module they exercise. Put cross-boundary and infrastructure suites in a named integration directory with a distinct Jest project or script. One command must select one test or suite for fast diagnosis.
+Keep tests beside the module they exercise. Put cross-boundary and infrastructure suites in a named integration directory with a distinct Vitest config and script. One command must select one test or suite for fast diagnosis.
 
 Prefer focused cases over giant parameter tables. Use `test.each` only when setup, action, and assertion are genuinely identical across inputs.
 
@@ -84,7 +44,7 @@ Use small hand-written fakes at consumer-owned ports. A fake clock, in-memory im
 
 Mock only boundaries the test does not own. Do not mock the subject, Zod parsing, SQL semantics, or React hooks merely to make the test easy. Over-specified call order couples tests to refactoring and misses observable defects.
 
-Reset spies and mocks after each test. Avoid `jest.mock` hoisting surprises by keeping module mocking rare and localized. Explicit dependency injection is the preferred seam.
+Reset spies and mocks after each test. Keep `vi.mock` rare and localized. Explicit dependency injection is the preferred seam.
 
 ### React Testing Library
 
@@ -107,7 +67,7 @@ import { SaveButton } from "./save-button.js";
 
 it("submits through the accessible control", async () => {
   const user = userEvent.setup();
-  const onSave = jest.fn<() => Promise<void>>().mockResolvedValue();
+  const onSave = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
   render(<SaveButton onSave={onSave} />);
 
   await user.click(screen.getByRole("button", { name: "Save widget" }));
@@ -127,7 +87,7 @@ MSW does not prove the real service implements the same contract. Pair it with s
 Backend external HTTP clients use a local in-process HTTP server by default so URL resolution, headers, timeout, abort, size bounds, and parsing execute for real. Do not call public sandboxes from the deterministic suite.
 
 ```ts
-import { afterAll, afterEach, beforeAll } from "@jest/globals";
+import { afterAll, afterEach, beforeAll } from "vitest";
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 
@@ -137,7 +97,7 @@ const server = setupServer(
   ),
 );
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 ```
@@ -146,7 +106,7 @@ afterAll(() => server.close());
 
 Database adapters and migrations run against a real, version-pinned PostgreSQL container. Mocked `pg` results cannot prove SQL, types, constraints, locks, transaction behavior, or migration compatibility.
 
-Start the container once per suite or Jest worker according to measured isolation needs. Apply migrations through the same supported migration command used by deployment. Give each test a clean schema, database, or transaction strategy that cannot leak state between tests.
+Start the container once per suite or test worker according to measured isolation needs. Apply migrations through the same supported migration command used by deployment. Give each test a clean schema, database, or transaction strategy that cannot leak state between tests.
 
 Cap startup and query timeouts. Always stop containers and close pools in `finally` or suite teardown. Integration CI needs bounded worker concurrency so parallel containers do not exhaust the runner.
 
@@ -195,7 +155,7 @@ For libraries, `npm pack` and install the tarball into a consumer fixture. Test 
 
 A test dependent on scheduling, wall time, random order, network access, locale, timezone, or shared process state is not proof.
 
-- Inject a fixed clock for decisions and use Jest fake timers only for timer orchestration.
+- Inject a fixed clock for decisions and use Vitest fake timers only for timer orchestration.
 - Never use real sleeps to “let work happen.” Await the owned promise or controlled event.
 - Seed random generators and retain failing seeds.
 - Sort unordered values before comparison when order is not contractual.
@@ -203,7 +163,7 @@ A test dependent on scheduling, wall time, random order, network access, locale,
 - Avoid mutation of `process.env`; when unavoidable, restore it and do not run those tests concurrently.
 - Use unique database identifiers and deterministic cleanup.
 
-Jest workers run tests concurrently across files. Tests must not share ports, mutable singletons, database rows, fake timers, or global handlers. Reduce workers only for a measured infrastructure constraint, not to hide isolation bugs.
+Vitest runs test files concurrently. Tests must not share ports, mutable singletons, database rows, fake timers, or global handlers. Reduce workers only for a measured infrastructure constraint, not to hide isolation bugs.
 
 ### Async And Cancellation Proof
 
@@ -241,13 +201,12 @@ Review every snapshot change. Do not snapshot secret-bearing configuration, real
 
 ### CI Placement
 
-`npm run verify` runs deterministic unit and component Jest suites offline. The explicit integration job provisions pinned PostgreSQL, runs Testcontainers-backed suites, and publishes useful failure artifacts.
+`npm run verify` runs deterministic unit and component suites offline. The explicit integration job provisions pinned PostgreSQL, runs Testcontainers-backed suites, and publishes useful failure artifacts.
 
 Critical end-to-end, load, fuzz, and mutation suites run at a frequency matching their cost and risk. A scheduled suite failure is owned work, not informational noise.
 
 ## Common Mistakes And Forbidden Patterns
 
-- Pretending Jest 30 ESM is transparent or omitting its experimental VM-modules requirement.
 - Tests that pass under a transformer while the production ESM artifact cannot start.
 - Mocking `pg` and calling it database integration.
 - React tests querying implementation classes or asserting hook internals.
@@ -260,8 +219,7 @@ Critical end-to-end, load, fuzz, and mutation suites run at a frequency matching
 
 ## Verification And Proof
 
-- Jest configuration and transformer versions are pinned and documented; the selected ESM path works from a clean checkout.
-- Backend `dist` or the Vite production bundle passes a runtime smoke test outside Jest transforms.
+- Backend `dist` or the Vite production bundle passes a runtime smoke test outside the test transform.
 - Unit and component suites pass offline, in random file order where supported, with no leaked handles.
 - RTL tests use accessible queries and awaited user-event interactions.
 - MSW rejects unhandled requests and covers malformed, error, abort, and retry behavior.
@@ -271,4 +229,4 @@ Critical end-to-end, load, fuzz, and mutation suites run at a frequency matching
 - Coverage review shows critical decisions and error branches are exercised without vanity exclusions.
 - CI runs `npm run verify` plus the explicitly gated integration suite.
 
-Related: [../foundations/async-and-cancellation.md](../foundations/async-and-cancellation.md), [../services/database.md](../services/database.md), and [../operations/ci-and-release.md](../operations/ci-and-release.md). Tool anchors: [Jest 30 ESM](https://jestjs.io/docs/30.0/ecmascript-modules), [Testing Library query priority](https://testing-library.com/docs/queries/about/#priority), [MSW](https://mswjs.io/docs/), and [Testcontainers for Node.js](https://node.testcontainers.org/).
+Related: [../foundations/async-and-cancellation.md](../foundations/async-and-cancellation.md), [../services/database.md](../services/database.md), and [../operations/ci-and-release.md](../operations/ci-and-release.md). Tool anchors: [Vitest](https://vitest.dev/guide/), [Testing Library query priority](https://testing-library.com/docs/queries/about/#priority), [MSW](https://mswjs.io/docs/), and [Testcontainers for Node.js](https://node.testcontainers.org/).

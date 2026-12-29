@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@jest/globals";
+import { describe, expect, it } from "vitest";
 import { ForbiddenError, WidgetNotFoundError } from "./errors.js";
 import { WidgetService } from "./widget-service.js";
 import { FakeClock } from "../testutil/fake-clock.js";

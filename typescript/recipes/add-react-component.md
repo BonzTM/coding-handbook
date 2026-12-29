@@ -25,7 +25,7 @@ Reference implementation: [examplefrontend](../reference/examplefrontend/).
 9. Verify the component under React Strict Mode behavior where effects exist.
 
 ```bash
-npm test -- --runInBand src/components/<name>/<name>.test.tsx
+npm test -- src/components/<name>/<name>.test.tsx
 npm run lint
 npm run build
 ```

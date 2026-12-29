@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "@jest/globals";
+import { afterEach, describe, expect, it } from "vitest";
 import { buildTestHttpApp } from "../testutil/http-app.js";
 import { SECOND_WIDGET_ID, WIDGET_ID } from "../testutil/builders.js";
 
@@ -81,7 +81,7 @@ describe("widget HTTP API", () => {
       title: "Request validation failed",
       status: 400,
       code: "validation_failed",
-      instance: expect.stringMatching(/^urn:request:/),
+      instance: expect.stringMatching(/^urn:request:/) as unknown,
     });
   });
 
@@ -133,7 +133,7 @@ describe("widget HTTP API", () => {
       title: "Widget not found",
       status: 404,
       detail: "the widget was not found",
-      instance: expect.stringMatching(/^urn:request:/),
+      instance: expect.stringMatching(/^urn:request:/) as unknown,
       code: "widget_not_found",
     });
   });

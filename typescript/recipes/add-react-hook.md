@@ -24,7 +24,7 @@ Reference implementation: [examplefrontend](../reference/examplefrontend/).
 9. Confirm Strict Mode setup/cleanup repetition cannot duplicate an irreversible effect.
 
 ```bash
-npm test -- --runInBand src/hooks/use-<name>.test.tsx
+npm test -- src/hooks/use-<name>.test.tsx
 npm run lint
 npm run typecheck
 ```

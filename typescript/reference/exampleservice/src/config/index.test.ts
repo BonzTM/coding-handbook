@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@jest/globals";
+import { describe, expect, it } from "vitest";
 import { ZodError } from "zod/v4";
 import { loadConfig } from "./index.js";
 

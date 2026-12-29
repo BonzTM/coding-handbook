@@ -1,11 +1,4 @@
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-} from "@jest/globals";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   PostgreSqlContainer,
   type StartedPostgreSqlContainer,
@@ -22,7 +15,7 @@ let container: StartedPostgreSqlContainer | undefined;
 let pool: Pool | undefined;
 
 beforeAll(async () => {
-  container = await new PostgreSqlContainer("postgres:17.6").start();
+  container = await new PostgreSqlContainer("postgres:19.0-alpine").start();
   const databaseUrl = container.getConnectionUri();
   await runMigrations(databaseUrl);
   pool = createPool({ databaseUrl, maxConnections: 2, timeoutMs: 5_000 });
@@ -112,7 +105,7 @@ function claim(key: string) {
   return {
     key,
     fingerprint: `${key}-fingerprint`,
-    expiresAt: new Date("2026-08-09T12:00:00.000Z"),
+    expiresAt: new Date(Date.now() + 86_400_000),
   };
 }
 

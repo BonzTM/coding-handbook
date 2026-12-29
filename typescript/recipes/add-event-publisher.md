@@ -23,8 +23,8 @@ Use this when a completed fact must be published reliably.
 9. Observe outbox backlog, oldest age, attempts, result, and publish latency.
 
 ```bash
-npm run test:integration -- --runInBand
-npm test -- --runInBand src/lib/<broker>/<name>-publisher.test.ts
+npm run test:integration
+npm test -- src/lib/<broker>/<name>-publisher.test.ts
 npm run verify
 ```
 

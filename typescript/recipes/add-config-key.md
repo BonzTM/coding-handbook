@@ -23,7 +23,7 @@ Use this when a service or frontend adds one configuration value.
 9. Document rotation, restart, or dynamic-refresh behavior where applicable.
 
 ```bash
-npm test -- --runInBand src/config
+npm test -- src/config
 npm run typecheck
 npm run verify
 ```
