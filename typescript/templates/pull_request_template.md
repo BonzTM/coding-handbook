@@ -19,7 +19,7 @@
 
 - [ ] Targeted success and negative-path tests pass.
 - [ ] Required real-boundary integration proof passes.
-- [ ] `npm run verify` passes on Node 24.
+- [ ] `npm run verify` passes on the pinned Node.
 - [ ] Lockfile, generated, schema, config, changelog, and runbook diffs are reviewed.
 - [ ] Rollout, observation, abort, and recovery are documented.
 

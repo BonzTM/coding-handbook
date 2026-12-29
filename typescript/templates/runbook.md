@@ -12,11 +12,16 @@ Purpose: <USER_VISIBLE_PROMISE>.
 
 ## SLOs And Signals
 
-| SLI | Target/window | Dashboard | Alert |
-|---|---|---|---|
-| <USER_VISIBLE_INDICATOR> | <TARGET_AND_WINDOW> | <LINK> | <LINK> |
+| SLI                    | Target/window      | Dashboard | Alert  |
+| ---------------------- | ------------------ | --------- | ------ |
+| requests without a 5xx | 99.9% over 30 days | <LINK>    | <LINK> |
+| requests below 250 ms  | 99% over 30 days   | <LINK>    | <LINK> |
 
 - Error-budget policy: <OWNER_AND_ACTION>
+- Acknowledge a page in 15 minutes. Observe for one hour after a fix. Write the review in five working days.
+
+These are start values. Change them when you have measurements.
+
 - Logs/traces/metrics: <SAFE_SAVED_QUERIES>
 
 ## Alerts
@@ -37,15 +42,16 @@ Purpose: <USER_VISIBLE_PROMISE>.
 ```
 
 - Migration order: <EXPLICIT_JOB_AND_COMPATIBILITY>
-- Observation/abort: <WINDOW_AND_THRESHOLDS>
+- Steps: one instance for 30 minutes, then half, then all. Observe for 24 hours.
+- Abort: a burn rate above 14.4 for 5 minutes, or wrong data
 - Previous artifact: <HOW_TO_IDENTIFY>
 - Schema/message/cache/config caveats: <CAVEATS>
 
 ## Dependencies And Failure Modes
 
-| Dependency | Timeout/bound | Failure symptom | Safe mitigation |
-|---|---|---|---|
-| <DEPENDENCY> | <TIMEOUT_AND_CAPACITY> | <SYMPTOM> | <MITIGATION> |
+| Dependency   | Timeout/bound          | Failure symptom | Safe mitigation |
+| ------------ | ---------------------- | --------------- | --------------- |
+| <DEPENDENCY> | <TIMEOUT_AND_CAPACITY> | <SYMPTOM>       | <MITIGATION>    |
 
 ## Configuration And Secrets
 

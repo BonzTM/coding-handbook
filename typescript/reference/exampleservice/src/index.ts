@@ -1,134 +1,213 @@
+import { randomUUIDv7 } from "node:crypto";
+import type { FastifyInstance } from "fastify";
 import type { Logger } from "pino";
-import { LocalDevAuthenticator } from "./api/auth.js";
 import { buildHttpApp } from "./api/app.js";
-import type { Config } from "./config/index.js";
-import { SystemClock } from "./core/clock.js";
+import type { AuthConfig, Config } from "./config/index.js";
+import { SystemClock, type Clock } from "./core/clock.js";
+import { shuttingDown } from "./core/errors.js";
+import type { WidgetRepository } from "./core/widget-repository.js";
+import { parseWidgetId } from "./core/widget-id.js";
 import { WidgetService } from "./core/widget-service.js";
 import { createPool } from "./db/pool.js";
 import { PostgresWidgetRepository } from "./db/postgres-widget-repository.js";
-import { PinoAuditSink } from "./telemetry/audit.js";
-import { createAuditLogger } from "./telemetry/logger.js";
-import { Readiness } from "./telemetry/readiness.js";
-import { NoopTelemetry, type TelemetryLifecycle } from "./telemetry/tracing.js";
+import { DevelopmentAuthenticator } from "./lib/auth/development-authenticator.js";
+import { ProviderKeys } from "./lib/auth/provider-keys.js";
+import {
+  TokenAuthenticator,
+  type Authenticator,
+} from "./lib/auth/token-authenticator.js";
+import { Readiness } from "./lib/lifecycle/readiness.js";
+import { repeat } from "./lib/lifecycle/repeat.js";
+import { shutDown } from "./lib/lifecycle/shutdown.js";
+import { settlesWithin } from "./lib/lifecycle/timing.js";
+import { LogAuditSink } from "./telemetry/audit.js";
+import { Instruments } from "./telemetry/instruments.js";
+import { errorFields, type LogIdentity } from "./telemetry/logger.js";
+import type { Telemetry } from "./telemetry/sdk.js";
+
+const KEY_REFRESH_MS = 60 * 60 * 1_000;
+const PURGE_INTERVAL_MS = 10 * 60 * 1_000;
+const RETRY_MS = 5_000;
+const PURGE_BATCH = 1_000;
+const TELEMETRY_FLUSH_MS = 2_000;
 
 export type Application = Readonly<{
   start(): Promise<void>;
-  stop(timeoutMs: number): Promise<void>;
+  /** Skips the drain delay when the process state is unknown. */
+  stop(options?: Readonly<{ immediate: boolean }>): Promise<void>;
 }>;
 
 export type ApplicationOptions = Readonly<{
   config: Config;
+  identity: LogIdentity;
   logger: Logger;
-  signal: AbortSignal;
-  telemetry?: TelemetryLifecycle;
+  telemetry: Telemetry;
 }>;
 
-export function buildApplication(options: ApplicationOptions): Application {
+type Background = Readonly<{
+  logger: Logger;
+  signal: AbortSignal;
+  tasks: Promise<void>[];
+}>;
+
+export async function buildApplication(
+  options: ApplicationOptions,
+): Promise<Application> {
+  const { config, logger, telemetry } = options;
+  const clock = new SystemClock();
+  const lifetime = new AbortController();
+  const requests = new AbortController();
+  const tasks: Promise<void>[] = [];
+  const background = { logger, signal: lifetime.signal, tasks };
   const pool = createPool({
-    databaseUrl: options.config.databaseUrl,
-    maxConnections: options.config.databasePoolSize,
-    timeoutMs: options.config.databaseTimeoutMs,
+    ...config.database,
+    applicationName: config.serviceName,
+    onIdleError: (error) => {
+      logger.warn(errorFields(error), "idle database connection closed");
+    },
   });
   const repository = new PostgresWidgetRepository(pool);
-  const clock = new SystemClock();
-  const readiness = new Readiness();
-  const widgets = new WidgetService(
-    repository,
+  const authenticator = createAuthenticator(config.auth, clock, background);
+  const readiness = new Readiness({
     clock,
-    options.config.idempotencyTtlMs,
-  );
-  const authenticator = new LocalDevAuthenticator(
-    options.config.authEnabled ? options.config.authToken : undefined,
-  );
-  const audit = new PinoAuditSink(createAuditLogger(options.config.logLevel));
-  const telemetry = options.telemetry ?? new NoopTelemetry();
-  const app = buildHttpApp({
-    logger: options.logger,
-    widgets,
-    authenticator,
-    audit,
-    clock,
-    readiness,
-    lifetimeSignal: options.signal,
-    ready: (signal) => repository.ready({ signal }),
-    readinessTimeoutMs: options.config.databaseTimeoutMs,
+    check: async () => {
+      await repository.ping();
+      return authenticator.isReady();
+    },
   });
-  return createApplication(
-    app,
+  const app = await buildHttpApp({
+    logger,
     readiness,
-    telemetry,
-    () => pool.end(),
-    options.config,
-  );
+    authenticator,
+    widgets: new WidgetService({
+      repository,
+      clock,
+      createId: () => parseWidgetId(randomUUIDv7()),
+    }),
+    audit: new LogAuditSink(options.identity),
+    instruments: new Instruments(),
+    cancelSignal: requests.signal,
+    requestTimeoutMs: config.http.requestTimeoutMs,
+    concurrency: config.http.concurrency,
+    trustedProxies: config.http.trustedProxies,
+    rateLimitPerMinute: config.rateLimitPerMinute,
+    telemetryPlugin: telemetry.fastifyPlugin,
+  });
+  return createLifecycle(config, app, readiness, {
+    onStart: () => {
+      tasks.push(purgeExpiredRecords(repository, clock, background));
+    },
+    cancelInFlight: () => {
+      requests.abort(shuttingDown());
+    },
+    closeResources: async () => {
+      lifetime.abort();
+      await Promise.all(tasks);
+      await pool.end();
+      await flushTelemetry(telemetry, logger);
+    },
+  });
 }
 
-function createApplication(
-  app: HttpLifecycle,
-  readiness: Readiness,
-  telemetry: TelemetryLifecycle,
-  closePool: () => Promise<void>,
+/** A collector outage costs at most this long and never fails the stop. */
+async function flushTelemetry(
+  telemetry: Telemetry,
+  logger: Logger,
+): Promise<void> {
+  try {
+    if (await settlesWithin(telemetry.shutdown(), TELEMETRY_FLUSH_MS)) return;
+    logger.warn("telemetry flush timed out");
+  } catch (error: unknown) {
+    logger.warn(errorFields(error), "telemetry flush failed");
+  }
+}
+
+type LifecycleSteps = Readonly<{
+  onStart: () => void;
+  cancelInFlight: () => void;
+  closeResources: () => Promise<void>;
+}>;
+
+function createLifecycle(
   config: Config,
+  app: FastifyInstance,
+  readiness: Readiness,
+  steps: LifecycleSteps,
 ): Application {
-  let stopPromise: Promise<void> | undefined;
+  let stopping: Promise<void> | undefined;
   return {
     start: async () => {
-      await app.listen({ port: config.port, host: config.host });
-      readiness.markReady();
+      steps.onStart();
+      await app.listen({ host: config.http.host, port: config.http.port });
+      readiness.open();
     },
-    stop: (timeoutMs) => {
-      if (stopPromise !== undefined) {
-        return stopPromise;
-      }
-      readiness.markDraining();
-      stopPromise = stopWithinDeadline(app, closePool, telemetry, timeoutMs);
-      return stopPromise;
+    stop: ({ immediate } = { immediate: false }) => {
+      const budgets = immediate
+        ? { ...config.shutdown, drainDelayMs: 0 }
+        : config.shutdown;
+      stopping ??= shutDown(
+        {
+          beginDrain: () => {
+            readiness.drain();
+          },
+          closeListener: () => app.close(),
+          cancelInFlight: steps.cancelInFlight,
+          closeResources: steps.closeResources,
+        },
+        budgets,
+      );
+      return stopping;
     },
   };
 }
 
-async function stopWithinDeadline(
-  app: HttpLifecycle,
-  closePool: () => Promise<void>,
-  telemetry: TelemetryLifecycle,
-  timeoutMs: number,
-): Promise<void> {
-  if (!Number.isInteger(timeoutMs) || timeoutMs < 1) {
-    throw new RangeError("shutdown timeout must be a positive integer");
+function createAuthenticator(
+  auth: AuthConfig,
+  clock: Clock,
+  background: Background,
+): Authenticator {
+  if (!auth.enabled) {
+    background.logger.warn("authentication is off");
+    return new DevelopmentAuthenticator();
   }
-  const controller = new AbortController();
-  let timer: NodeJS.Timeout | undefined;
-  const deadline = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      const error = new Error("shutdown deadline exceeded");
-      controller.abort(error);
-      reject(error);
-    }, timeoutMs);
-  });
-  const shutdown = closeResources(app, closePool, telemetry, controller.signal);
-  try {
-    await Promise.race([shutdown, deadline]);
-  } finally {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-    }
-  }
+  const { issuer, audience, jwksUrl } = auth;
+  const { signal } = background;
+  const keys = new ProviderKeys({ issuer, jwksUrl, clock, signal });
+  background.tasks.push(
+    repeat(() => keys.refresh(), {
+      intervalMs: KEY_REFRESH_MS,
+      retryMs: RETRY_MS,
+      signal,
+      onError: (error) => {
+        background.logger.warn(errorFields(error), "key refresh failed");
+      },
+    }),
+  );
+  return new TokenAuthenticator({ issuer, audience, keys, clock });
 }
 
-async function closeResources(
-  app: HttpLifecycle,
-  closePool: () => Promise<void>,
-  telemetry: TelemetryLifecycle,
-  signal: AbortSignal,
+function purgeExpiredRecords(
+  repository: WidgetRepository,
+  clock: Clock,
+  background: Background,
 ): Promise<void> {
-  await app.close();
-  await closePool();
-  await telemetry.shutdown(signal);
+  return repeat(
+    async (signal) => {
+      let deleted = PURGE_BATCH;
+      while (deleted === PURGE_BATCH && !signal.aborted) {
+        deleted = await repository.purgeExpiredRecords(
+          clock.now(),
+          PURGE_BATCH,
+        );
+      }
+    },
+    {
+      intervalMs: PURGE_INTERVAL_MS,
+      retryMs: PURGE_INTERVAL_MS,
+      signal: background.signal,
+      onError: (error) => {
+        background.logger.warn(errorFields(error), "purge failed");
+      },
+    },
+  );
 }
-
-type HttpLifecycle = Readonly<{
-  listen(options: {
-    readonly port: number;
-    readonly host: string;
-  }): Promise<string>;
-  close(): Promise<void>;
-}>;

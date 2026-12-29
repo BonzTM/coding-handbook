@@ -5,28 +5,36 @@ import type { WidgetId } from "./widget-id.js";
 export type OperationOptions = Readonly<{ signal: AbortSignal }>;
 
 export type IdempotencyClaim = Readonly<{
+  subject: string;
   key: string;
   fingerprint: string;
+  now: Date;
   expiresAt: Date;
 }>;
 
+/** The exact response that a replay returns. */
+export type StoredResponse = Readonly<{ status: number; body: string }>;
+
 export type CreateResult = Readonly<{
-  widget: Widget;
-  replayed: boolean;
+  response: StoredResponse;
+  /** Absent when the response is a replay. */
+  created: Widget | undefined;
 }>;
 
 export interface WidgetRepository {
+  /** Claims the key, writes the widget and stores the response atomically. */
   create(
     tenantId: string,
     input: CreateWidget,
     claim: IdempotencyClaim,
+    respond: (widget: Widget) => StoredResponse,
     options: OperationOptions,
   ): Promise<CreateResult>;
   get(
     tenantId: string,
     id: WidgetId,
     options: OperationOptions,
-  ): Promise<Widget | null>;
+  ): Promise<Widget | undefined>;
   list(
     tenantId: string,
     cursor: WidgetCursor | undefined,
@@ -44,5 +52,7 @@ export interface WidgetRepository {
     id: WidgetId,
     options: OperationOptions,
   ): Promise<void>;
-  ready(options: OperationOptions): Promise<boolean>;
+  /** Deletes at most `limit` expired records and returns the count. */
+  purgeExpiredRecords(now: Date, limit: number): Promise<number>;
+  ping(): Promise<void>;
 }

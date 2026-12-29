@@ -1,145 +1,56 @@
 # Time
 
-Time, timer, timezone, and scheduling rules for deterministic TypeScript systems.
+Clocks, instants, timers and schedules.
 
 ## Default Approach
 
-Use UTC instants for storage and transport, inject a clock for decisions, and keep human calendar rules explicit.
+Store and send UTC instants. Inject the clock. Keep calendar rules explicit.
 
-### Clock Seam
+### Clock
 
-Domain logic receives a narrow clock such as `now(): Date`; production composition supplies `new Date()`, tests supply a fixed or advancing fake. Do not read `Date.now()` throughout business code.
-
-Create timestamps at the boundary that owns the event. Pass the value through one operation so related records do not disagree by milliseconds.
-
-Use one small seam and return a fresh value so callers cannot mutate shared clock state:
-
-```ts
-export interface Clock {
-  now(): Date;
-}
-
-export class SystemClock implements Clock {
-  now(): Date {
-    return new Date();
-  }
-}
-
-export class FixedClock implements Clock {
-  readonly #instant: Date;
-
-  constructor(instant: Date) {
-    this.#instant = new Date(instant.getTime());
-  }
-
-  now(): Date {
-    return new Date(this.#instant.getTime());
-  }
-}
-```
-
-Inject the clock into the use case that owns the time decision:
-
-```ts
-type Token = Readonly<{ expiresAt: Date }>;
-
-export class TokenPolicy {
-  readonly #clock: Clock;
-
-  constructor(clock: Clock) {
-    this.#clock = clock;
-  }
-
-  isExpired(token: Token): boolean {
-    return token.expiresAt.getTime() <= this.#clock.now().getTime();
-  }
-}
-```
-
-Composition creates `new TokenPolicy(new SystemClock())`; tests use `FixedClock`. The equality rule is visible and testable.
+- Core logic takes a [clock](../reference/exampleservice/src/core/clock.ts) with `now(): Date`. Only composition uses the system clock. Tests use the [fake clock](../reference/exampleservice/src/testutil/fake-clock.ts).
+- `now()` returns a new value, so a caller cannot change shared state.
+- Read the time once for each operation and pass it on. Related records then agree.
+- Make the equality rule visible, for example `expiresAt.getTime() <= clock.now().getTime()`.
 
 ### Instants And Calendar Values
 
-An instant is a point on the timeline. A local date, local time, timezone, and recurrence rule are different domain values. Do not store a user's appointment as an instant until the required zone and daylight-saving policy are known.
+- An instant, a local date, a local time, a time zone and a recurrence rule are different types.
+- Do not store an appointment as an instant until its zone and daylight-saving policy are known. Store the IANA zone beside it.
+- Store instants as `timestamptz`. Send them as RFC 3339 UTC. Never depend on the time zone of the host.
 
-Persist instants in PostgreSQL `timestamptz` and serialize as RFC 3339 UTC strings. Preserve original zone identifiers separately when future calendar behavior depends on them. Never depend on host-local timezone.
+### Parse And Format
 
-### Parsing And Formatting
+- Accept only documented formats, through a schema. `new Date(string)` guesses.
+- Format for people at the UI edge, with an explicit locale and zone.
+- `Date` is mutable. Copy a date that you keep, and compare epoch values.
+- Use the `Temporal` API of Node.js for calendar rules: zones, daylight saving and recurrence. Keep `Date` for instants, because `pg` and the libraries return it.
+- `Temporal` needs `ESNext.Temporal` in `lib` of `tsconfig.json`. Do not send it to a browser without a polyfill decision.
 
-Parse with an explicit schema and reject ambiguous locale strings. Accept only documented formats. Formatting for humans belongs at the UI edge with an explicit locale and zone.
+### Durations
 
-JavaScript `Date` is mutable and has legacy parsing traps. Copy retained dates, compare numeric epoch values, and never rely on implementation-defined parsing. Temporal may replace selected handling only when every supported runtime or an accepted polyfill strategy supports it.
-
-### Durations And Deadlines
-
-Represent configured durations in named units and validate bounds. Suffix numeric configuration and fields with the unit, such as `timeoutMs`. Do not mix epoch milliseconds, elapsed milliseconds, and seconds in the same primitive without naming.
-
-Use monotonic elapsed-time facilities for measuring duration where the platform exposes them; wall-clock adjustments must not extend operational deadlines unexpectedly. Cancellation uses `AbortSignal` and a bounded timeout.
+- Put the unit in the name, for example `timeoutMs`. Validate the bounds.
+- Measure elapsed time with `performance.now()`. The wall clock can jump.
 
 ### Timers And Schedules
 
-Every timer has an owner and cleanup path. Avoid long `setTimeout` values as durable scheduling; persist scheduled intent and use an owned scheduler or queue. Recurring work must prevent overlap or define overlap semantics explicitly.
-
-Clock changes, missed runs, duplicate execution, restart, and daylight-saving transitions are part of scheduler behavior. Scheduled work must be idempotent when redelivery or overlap is possible.
-
-### Tests
-
-Use injected clocks for domain behavior and Jest fake timers for timer orchestration. Restore real timers after each test. Advance time deliberately and await scheduled promise work; do not use sleeps.
-
-Test boundary instants, leap days, daylight-saving gaps and folds when local schedules matter, expiration equality, and clock movement where relevant.
-
-Use modern Jest fake timers only when timer orchestration itself is the subject:
-
-```ts
-import { afterEach, describe, expect, it, jest } from "@jest/globals";
-
-function scheduleOnce(delayMs: number, action: () => void): () => void {
-  const handle = setTimeout(action, delayMs);
-  return () => clearTimeout(handle);
-}
-
-afterEach(() => {
-  jest.useRealTimers();
-});
-
-describe("scheduleOnce", () => {
-  it("runs at the configured deadline", async () => {
-    jest.useFakeTimers({
-      now: new Date("2026-08-08T12:00:00Z"),
-      timerLimit: 100,
-    });
-    const action = jest.fn();
-    const cancel = scheduleOnce(1_000, action);
-
-    await jest.advanceTimersByTimeAsync(999);
-    expect(action).not.toHaveBeenCalled();
-    await jest.advanceTimersByTimeAsync(1);
-    expect(action).toHaveBeenCalledTimes(1);
-
-    cancel();
-  });
-});
-```
-
-Do not fake timers when an injected `Clock` proves the behavior without touching global scheduler state.
+- Every timer has an owner and a cleanup path.
+- A long `setTimeout` is not a durable schedule. Persist the intent, and use a scheduler or a queue.
+- Prevent overlap, or define what it means. Decide what happens after a clock change, a missed run, a restart, a duplicate run and a daylight-saving change.
+- Scheduled work is idempotent.
 
 ## Common Mistakes And Forbidden Patterns
 
-- Local time or timezone-free strings in storage and APIs.
-- `new Date(string)` on an undocumented input format.
-- Real sleeps in tests or polling loops.
-- Timers created without cancellation or cleanup.
-- Durable jobs represented only by an in-memory timer.
-- Mixed units in unnamed numeric fields.
-- Mocking the global clock when a narrow injected seam would prove the decision.
+- A timestamp without a zone in storage or in an API.
+- Epoch milliseconds, elapsed milliseconds and seconds in fields without a unit.
+- A fake global clock where the injected clock proves the behavior.
 
 ## Verification And Proof
 
-- Domain tests use a fixed clock and contain no wall-clock dependency.
-- Serialization tests pin RFC 3339 UTC representation and reject ambiguous input.
-- Database integration tests prove `timestamptz` round trips as the same instant.
-- Timer tests cover cancellation, cleanup, overlap, and missed-run policy.
-- Local-calendar tests name locale, IANA zone, and daylight-saving expectations.
-- Search finds no unexplained `Date.now()`, `new Date()`, or real test sleeps in core logic.
+- Core tests use the fake clock. A search finds no unexplained `Date.now()` or `new Date()` in core code.
+- Serialization tests pin the UTC format and reject an ambiguous input.
+- A database test proves that `timestamptz` returns the same instant.
+- Timer tests use Vitest fake timers, only where the timer itself is the subject. They call `vi.advanceTimersByTimeAsync`, never a sleep, and restore real timers after each test. They cover cancellation, cleanup, overlap and a missed run.
+- Tests cover equality at expiry, and leap days and daylight-saving gaps and folds where a local calendar matters. Name the locale and the zone.
 
-Related: [async-and-cancellation.md](async-and-cancellation.md), [serialization.md](serialization.md), and [../services/eventing-and-messaging.md](../services/eventing-and-messaging.md). Test anchor: [Jest timer mocks](https://jestjs.io/docs/timer-mocks).
+Related: [async and cancellation](async-and-cancellation.md), [serialization](serialization.md), and [Vitest timers](https://vitest.dev/guide/mocking/timers).

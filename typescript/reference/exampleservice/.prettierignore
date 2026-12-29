@@ -1,0 +1,5 @@
+api/openapi.yaml
+coverage/
+dist/
+# A copy of the shared files. Keep their format, so that they stay comparable.
+local-identity/

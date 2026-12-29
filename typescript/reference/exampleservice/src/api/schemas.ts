@@ -1,53 +1,65 @@
-import { z } from "zod/v4";
+import { z } from "zod";
+import { DEFAULT_PAGE_SIZE } from "../core/widget-service.js";
+
+const name = z.string().min(1).max(100);
+const description = z.string().max(500).nullable();
 
 export const widgetIdParamsSchema = z.strictObject({ id: z.uuid() });
 
+export const createWidgetHeadersSchema = z.object({
+  "idempotency-key": z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/),
+});
+
 export const createWidgetBodySchema = z.strictObject({
-  id: z.uuid(),
-  name: z.string().min(1).max(100),
-  description: z.string().max(500).nullable().default(null),
+  name,
+  description: description.default(null),
 });
 
 export const updateWidgetBodySchema = z.strictObject({
-  name: z.string().min(1).max(100),
-  description: z.string().max(500).nullable(),
-  expected_version: z.int().positive(),
+  name,
+  description,
+  expectedVersion: z.int().positive(),
 });
 
 export const listWidgetsQuerySchema = z.strictObject({
-  cursor: z.string().max(512).optional(),
-  page_size: z
-    .string()
-    .regex(/^\d+$/)
-    .transform((value) => Number(value))
-    .pipe(z.int().min(1))
-    .optional(),
+  cursor: z.string().min(1).max(512).optional(),
+  pageSize: z.coerce.number().int().min(1).default(DEFAULT_PAGE_SIZE),
 });
 
-export const requestHeadersSchema = z.object({
-  authorization: z.string().max(1024).optional(),
-});
-
-export const createRequestHeadersSchema = requestHeadersSchema.extend({
-  "idempotency-key": z.string().min(1).max(128),
-});
-
-export const widgetResponseSchema = z.strictObject({
+export const widgetResponseSchema = z.object({
   id: z.uuid(),
   name: z.string(),
   description: z.string().nullable(),
-  created_at: z.iso.datetime({ offset: true }),
-  updated_at: z.iso.datetime({ offset: true }),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
   version: z.int().positive(),
 });
 
-export const widgetPageResponseSchema = z.strictObject({
-  items: z.array(widgetResponseSchema).max(100),
-  next_cursor: z.string(),
+export const widgetPageResponseSchema = z.object({
+  items: z.array(widgetResponseSchema),
+  nextCursor: z.string().nullable(),
 });
 
-export const probeResponseSchema = z.strictObject({
-  status: z.enum(["ok", "ready", "not_ready"]),
+export const problemSchema = z.object({
+  type: z.string(),
+  title: z.string(),
+  status: z.int(),
+  detail: z.string(),
+  code: z.string(),
+  requestId: z.string(),
+  errors: z
+    .array(
+      z.object({ field: z.string(), code: z.string(), message: z.string() }),
+    )
+    .optional(),
 });
 
-export const noContentResponseSchema = z.undefined();
+export type Problem = z.infer<typeof problemSchema>;
+export type FieldError = NonNullable<Problem["errors"]>[number];
+export type WidgetResponse = z.infer<typeof widgetResponseSchema>;
+
+/** Every route can fail with the shared error shape. */
+export const problemResponse = {
+  description: "Error",
+  content: { "application/problem+json": { schema: problemSchema } },
+};

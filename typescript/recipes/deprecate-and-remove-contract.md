@@ -1,46 +1,43 @@
 # Recipe: Deprecate And Remove A Contract
 
-Use this for an HTTP, event, library, configuration, or persisted contract.
+Use this for an HTTP, event, library, configuration or storage contract. Rules: [contracts and compatibility](../foundations/contracts-and-compatibility.md).
 
 ## Files To Touch
 
-- controlling schema, package exports, or migration
-- producer and consumer adapters and contract fixtures
-- usage telemetry, changelog, migration guide, and release notes
-- deprecation owner/removal issue
-- ADR when compatibility breaks or an invariant changes
+- the schema, the package exports or the migration
+- the producer, the consumers and the fixtures
+- telemetry of the use, changelog, migration guide and release notes
+- an issue for the removal, and an [ADR](../../platform/process/decision-records.md) for the break
 
 ## Steps
 
-1. Classify the contract and all independently deployed producers and consumers.
-2. Record owner, announcement date, earliest removal, telemetry, and completion criteria.
-3. Introduce an additive replacement or parallel version; do not mutate meaning in place.
-4. Support old producer/new consumer and new producer/old consumer during rollout.
-5. Publish a migration guide and mark library exports or HTTP fields through their supported mechanism.
-6. Measure remaining use without IDs or other high-cardinality metric attributes.
-7. Migrate owned consumers and notify external owners through the approved channel.
-8. Wait until compatibility window and measured removal criteria are satisfied.
-9. Remove old code, schemas, tests, flags, telemetry, docs, and persisted shape in the safe order.
+1. List every producer and consumer that deploys on its own.
+2. Record the owner, the announcement date, the earliest removal date, the condition for the removal, the telemetry and the migration path.
+3. Add the new shape beside the old one. Never change a meaning in place.
+4. Support both directions: old producer with new consumer, and the reverse.
+5. Mark the old shape as deprecated: `deprecated` in OpenAPI, `@deprecated` in JSDoc.
+6. Measure the use, without IDs as attributes.
+7. Move your consumers. Tell the external owners.
+8. Wait until the date has passed **and** the use is zero.
+9. Remove the code, schemas, tests, flags, telemetry and documents. For storage, follow the four releases of the [operations contract](../../platform/operations.md#data).
 
 ```bash
-npm test -- --runInBand <contract-suite>
-npm pack --dry-run
+npm test -- <contract-suite>
 npm run verify
+npm pack --dry-run    # for a library
 ```
 
 ## Invariants To Preserve
 
-- Compile-time shared types do not substitute for wire compatibility proof.
-- Required fields, narrowed values, changed nullability, and status semantics are treated as breaking.
-- Old and new versions coexist through rollout and rollback.
-- Contract migration does not bypass authorization, validation, or retention policy.
-- Removal is evidence-driven, not calendar-only.
-- Accepted ADR history is superseded, never rewritten.
+- Both versions work during a rollout and a rollback.
+- The migration skips no authorization, validation or retention rule.
+- A date alone never causes the removal.
+- A new ADR supersedes the old one. Nobody rewrites history.
 
 ## Proof
 
-- Golden fixtures cover every supported version and additive unknown fields.
-- Compatibility tests cover both mixed-version directions.
-- Usage telemetry shows the removal threshold for the required window.
-- Packed-consumer proof covers library exports and declarations when applicable.
-- `npm run verify` is green after all obsolete surfaces are removed.
+- Fixtures cover each supported version and an added property.
+- Tests cover both mixed directions.
+- The telemetry shows no use for the agreed time.
+- For a library, a consumer imports the packed file.
+- `npm run verify` is green after the removal.

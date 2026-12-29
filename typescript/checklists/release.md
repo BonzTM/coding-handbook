@@ -1,34 +1,33 @@
 # Checklist: Release
 
-Use this for an application deploy or npm library publication.
+Use this for a deployment or a package. Rules: [CI and release](../operations/ci-and-release.md).
 
 ## Candidate
 
-- [ ] Release commit is approved, green, and contains the intended version and lockfile.
-- [ ] Changelog covers config, migration, contract, dependency, security, resource, and manual changes.
-- [ ] Breaking changes include compatibility window and consumer/operator migration.
-- [ ] `npm ci` and `npm run verify` pass on Node 24 from a clean checkout.
-- [ ] Required Testcontainers, contract, accessibility, and security jobs are green.
+- [ ] `npm run verify`, the integration suite, and the contract, accessibility and security jobs are green on the release commit.
+- [ ] The version and the lockfile are correct. A second maintainer approved the commit, when there is one.
+- [ ] The changelog covers configuration, migrations, contracts, dependencies, security, resources and manual steps.
+- [ ] A breaking change has a time window and a migration for consumers and operators.
 
 ## Artifact
 
-- [ ] Backend runs emitted JavaScript; frontend assets come from `vite build`.
-- [ ] Image or tarball contents are inspected for secrets, local files, and unintended source maps.
-- [ ] Library `npm pack` output installs and typechecks in a clean consumer.
-- [ ] Artifact digest maps to source revision, lockfile, build metadata, SBOM/provenance, and scans.
-- [ ] Same immutable artifact will be promoted; no environment-specific rebuild occurs.
+- [ ] The backend runs the output of `tsc`. The frontend comes from `vite build`.
+- [ ] The image or package contains no secret, local file or unwanted source map.
+- [ ] A clean consumer installs the packed library and passes its type check.
+- [ ] The digest leads to the revision, the lockfile, the SBOM, the provenance and the scan.
+- [ ] Every environment gets the same artifact.
 
-## Deployment And Recovery
+## Deployment
 
-- [ ] Protected release environment uses least permissions and short-lived identity.
-- [ ] Migration ordering and mixed-version compatibility are proven.
-- [ ] Stage/canary smoke covers readiness, critical behavior, and telemetry.
-- [ ] Observation window, SLO symptoms, abort thresholds, and accountable operator are named.
-- [ ] Prior artifact, config compatibility, schema/message/cache state, and irreversible effects are in rollback plan.
+- [ ] The release job has the least permission and a short-lived identity.
+- [ ] The migration runs first, and the previous version works with it.
+- [ ] A smoke test in the first stage covers readiness, the critical behavior and telemetry.
+- [ ] The observation time, the symptoms, the stop condition and the responsible person are named.
+- [ ] The rollback names the previous artifact, the state of configuration, schema, messages and caches, and what cannot be undone.
 
 ## Proof
 
-- [ ] Published/deployed version and digest equal the approved candidate.
-- [ ] Post-release smoke and dashboards show expected behavior and no SLO regression.
-- [ ] Registry tag or deployment promotion is auditable.
-- [ ] Release notes and operator communication are published through the approved channel.
+- [ ] The published version and digest are the ones of the candidate.
+- [ ] The smoke test and the dashboard show the expected behavior.
+- [ ] The promotion left an audit trail.
+- [ ] The release notes are published, and the operators know about the release.

@@ -22,11 +22,3 @@ export type UpdateWidget = Readonly<{
   expectedVersion: number;
   updatedAt: Date;
 }>;
-
-export function copyWidget(widget: Widget): Widget {
-  return {
-    ...widget,
-    createdAt: new Date(widget.createdAt.getTime()),
-    updatedAt: new Date(widget.updatedAt.getTime()),
-  };
-}

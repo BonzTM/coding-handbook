@@ -1,48 +1,34 @@
 # Recipe: Add React Component
 
-Use this when adding one reusable React 19 component.
-
-Reference implementation: [examplefrontend](../reference/examplefrontend/).
+Use this when you add one component. Rules: [components](../services/react-applications.md#components-and-hooks) and [accessibility](../services/react-applications.md#accessibility). Copy the pattern of [the widgets feature](../reference/examplefrontend/src/features/widgets/components/).
 
 ## Files To Touch
 
-- `src/components/<name>/<name>.tsx` for shared UI, or `src/features/<feature>/` for feature-owned UI
-- colocated `<name>.test.tsx`
-- owned styles or tokens
-- the consuming route or feature module
-- accessibility documentation when behavior is non-obvious
+- `src/features/<feature>/components/<name>.tsx` and its test, or `src/components/` for a shared component
+- styles, and the route or feature that uses it
 
 ## Steps
 
-1. Keep the component feature-owned until two stable consumers justify promotion.
-2. Define readonly props in domain-facing terms and callbacks as user intent.
-3. Use native semantic HTML before ARIA or custom interaction primitives.
-4. Render loading, empty, error, disabled, and success states that the contract needs.
-5. Keep server state in TanStack Query and complex decisions outside JSX.
-6. Give controls accessible names, visible focus, and keyboard behavior.
-7. Observe async callbacks through an owned handler; do not float promises.
-8. Add React Testing Library tests using roles and accessible names.
-9. Verify the component under React Strict Mode behavior where effects exist.
+1. Keep the component in its feature until a second consumer exists.
+2. Define readonly props in domain words, and callbacks for the intent of the user.
+3. Show each state that applies: loading, empty, error, disabled and success.
+4. Give each control a name, a visible focus and keyboard behavior. Use native HTML before ARIA.
+5. Handle the result of an asynchronous callback.
+6. Document a behavior that is not obvious.
 
 ```bash
-npm test -- --runInBand src/components/<name>/<name>.test.tsx
-npm run lint
-npm run build
+npm test -- <name>.test.tsx
+npm run verify
 ```
 
 ## Invariants To Preserve
 
-- Components are function components unless a render error boundary requires a class.
-- Effects synchronize external systems and always clean up.
-- No unsafe HTML, secret-bearing browser config, or authorization-only UI guard.
-- Test IDs do not replace accessible queries.
-- Props do not expose transport, query-cache, or mutable implementation details.
-- Accessibility lint findings are merge blockers.
+- Props contain no transport, cache or mutable object.
+- Server state stays in TanStack Query. No raw HTML, no secret, and no guard as authorization.
 
 ## Proof
 
-- RTL tests cover pointer and keyboard use through accessible queries.
-- Tests cover each user-visible state and error recovery action.
-- Hook/effect behavior is tested through rerender and unmount when applicable.
-- `eslint-plugin-react-hooks` and `eslint-plugin-jsx-a11y` report zero warnings.
+- Tests use the pointer and the keyboard, find controls by role and name, and cover each state and the way out of an error.
+- An effect is tested with a rerender and an unmount.
+- The hooks and accessibility rules pass without a warning.
 - `npm run verify` is green.

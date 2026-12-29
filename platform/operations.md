@@ -17,6 +17,7 @@ Write one JSON object per line to standard output.
 | `request_id` | on every record for a request |
 | `http_method`, `http_route`, `http_status`, `duration_ms` | on the access record |
 | `error_type`, `error_message`, `error_stack` | on an error record |
+| `event_id`, `event_type`, `event_subject` | on every record about one event, for example a retry or a dead letter. Never use them in a metric |
 | `stream` | `audit` on [audit records](security.md#audit). Absent on others. |
 | `trace_id`, `span_id` | when a span is active. The [OpenTelemetry specification](https://opentelemetry.io/docs/specs/otel/compatibility/logging_trace_context/) defines these names. |
 
@@ -31,6 +32,7 @@ Write one JSON object per line to standard output.
 
 - Use the OpenTelemetry API and [semantic conventions](https://opentelemetry.io/docs/specs/semconv/). HTTP servers emit `http.server.request.duration` in seconds with `http.request.method`, `http.route` and `http.response.status_code`.
 - Export with OTLP to a collector. The collector forwards to the metrics store. An application does not expose `/metrics`.
+- A gRPC server emits `rpc.server.call.duration` with `rpc.method` and `rpc.response.status_code`. gRPC answers HTTP 200 for almost every failure, so an HTTP metric does not show its errors.
 - Count every request, including 401, 404, 429 and 500. Do not count probes.
 - Database pools use `db.client.connection.*` from the same conventions.
 - Name a custom metric `<domain>.<noun>.<measure>`, with a UCUM unit.
@@ -108,6 +110,7 @@ Stop in this order:
 
 - Tables and columns use `snake_case`. Table names are plural.
 - The connection to the database uses TLS and verifies the server (`sslmode=verify-full`, with `sslrootcert` for a private authority) outside development. Several drivers fall back to plaintext without an error, so the service refuses to start with a weaker mode.
+- The migration user owns the schema. The application user cannot change it. Run `ALTER DEFAULT PRIVILEGES` once as the migration user, or the application gets "permission denied" on each new table. Use two users in the integration tests too.
 - The previous application version must run against the new schema. The migration runs before the new code, and old instances still serve during the rollout.
 - Spread a breaking schema change over four releases:
 

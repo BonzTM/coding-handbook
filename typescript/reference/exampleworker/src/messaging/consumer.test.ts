@@ -1,332 +1,465 @@
-import { describe, expect, it } from "@jest/globals";
-import pino from "pino";
-
-import { TransientError, PermanentError } from "../core/errors.js";
-import { WIDGET_CREATED, type EventProcessor, type WidgetEvent } from "../core/events.js";
+import {
+  AggregationTemporality,
+  InMemoryMetricExporter,
+  MeterProvider,
+  PeriodicExportingMetricReader,
+} from "@opentelemetry/sdk-metrics";
+import {
+  context,
+  metrics,
+  propagation,
+  trace,
+  type TextMapPropagator,
+} from "@opentelemetry/api";
+import {
+  InMemorySpanExporter,
+  SimpleSpanProcessor,
+  TracerProvider,
+} from "@opentelemetry/sdk-trace";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PermanentError, type EventProcessor } from "../core/events.js";
+import { Instruments } from "../telemetry/instruments.js";
+import { createLogger } from "../telemetry/logger.js";
+import { buildEvent, WIDGET_ID } from "../testutil/events.js";
 import { FakeClock } from "../testutil/fake-clock.js";
-import { CounterMetrics } from "../telemetry/metrics.js";
-import type { Waiter } from "./backoff.js";
-import { MemoryBroker, type BrokerMessage } from "./broker.js";
-import { Consumer, type ConsumerOptions } from "./consumer.js";
-import { MemoryDeadLetterStore } from "./dlq.js";
-import { MemoryInboxStore } from "./inbox.js";
+import { LogCapture } from "../testutil/log-capture.js";
+import { Consumer } from "./consumer.js";
+import { MemoryDeadLetterStore } from "./dead-letters.js";
+import type { Delivery } from "./broker.js";
+import { MemoryInbox, type Attempt, type EventKey } from "./inbox.js";
+import { MemoryBroker } from "./memory-broker.js";
 
-const eventId = "550e8400-e29b-41d4-a716-446655440000";
-const widgetId = "7d9d1e2e-7239-4b4f-aa48-769a1a886c5d";
+const identity = { service: "test", version: "1", environment: "test" };
 
-class RecordingWaiter implements Waiter {
-  readonly delays: number[] = [];
+beforeEach(() => {
+  vi.useFakeTimers();
+});
 
-  wait(delayMs: number, signal: AbortSignal): Promise<void> {
-    if (signal.aborted) {
-      return Promise.reject(
-        signal.reason instanceof Error ? signal.reason : new Error("recording wait aborted"),
-      );
-    }
-    this.delays.push(delayMs);
-    return Promise.resolve();
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+type Process = EventProcessor["process"];
+
+/** The consumer's database. It fails every call while it is down. */
+class SwitchableInbox extends MemoryInbox {
+  available = true;
+
+  override async beginAttempt(event: EventKey): Promise<Attempt> {
+    await this.check();
+    return super.beginAttempt(event);
+  }
+
+  override async takeBackAttempt(event: EventKey): Promise<void> {
+    await this.check();
+    return super.takeBackAttempt(event);
+  }
+
+  override check(): Promise<void> {
+    return this.available
+      ? Promise.resolve()
+      : Promise.reject(new Error("connection refused"));
   }
 }
 
-class ScriptedProcessor implements EventProcessor {
-  readonly events: WidgetEvent[] = [];
-  readonly #results: readonly (Error | undefined)[];
+/** Loses the first acknowledgements, then delivers the message again. */
+class LossyBroker extends MemoryBroker {
+  acksToLose = 0;
 
-  constructor(results: readonly (Error | undefined)[] = []) {
-    this.#results = results;
-  }
-
-  process(event: WidgetEvent, signal: AbortSignal): Promise<void> {
-    if (signal.aborted) {
-      return Promise.reject(
-        signal.reason instanceof Error ? signal.reason : new Error("scripted processor aborted"),
-      );
-    }
-    const result = this.#results[this.events.length];
-    this.events.push(event);
-    return result === undefined ? Promise.resolve() : Promise.reject(result);
-  }
-}
-
-class BlockingProcessor implements EventProcessor {
-  #calls = 0;
-  readonly #startedWaiters = new Map<number, () => void>();
-  readonly #release = deferredVoid();
-
-  async process(): Promise<void> {
-    this.#calls += 1;
-    this.#startedWaiters.get(this.#calls)?.();
-    await this.#release.promise;
-  }
-
-  async whenStarted(count: number): Promise<void> {
-    if (this.#calls >= count) return;
-    await new Promise<void>((resolve) => this.#startedWaiters.set(count, resolve));
-  }
-
-  release(): void {
-    this.#release.resolve();
-  }
-}
-
-class AbortAwareProcessor implements EventProcessor {
-  readonly started = deferredVoid();
-
-  process(event: WidgetEvent, signal: AbortSignal): Promise<void> {
-    if (event.widgetId.length === 0) return Promise.reject(new Error("empty widget id"));
-    this.started.resolve();
-    if (signal.aborted) return Promise.reject(abortReason(signal));
-    return new Promise<void>((_resolve, reject) => {
-      signal.addEventListener(
-        "abort",
-        () => {
-          reject(abortReason(signal));
+  override async *subscribe(signal: AbortSignal): AsyncIterable<Delivery> {
+    for await (const delivery of super.subscribe(signal)) {
+      yield {
+        ...delivery,
+        ack: async () => {
+          if (this.acksToLose === 0) return delivery.ack();
+          this.acksToLose -= 1;
+          await delivery.release();
+          throw new Error("connection reset");
         },
-        { once: true },
-      );
-    });
+      };
+    }
   }
 }
 
-describe("Consumer", () => {
-  it("processes and acknowledges a valid event", async () => {
-    const processor = new ScriptedProcessor();
-    const harness = consumerHarness({ processor });
-    const delivery = testMessage("delivery-success", eventBody());
+const CONSUMER = "widget-projector";
 
-    await harness.consumer.processDelivery(delivery.message, activeSignal());
+function setUp(
+  process: Process,
+  { concurrency = 4, name = CONSUMER, inbox = new SwitchableInbox() } = {},
+) {
+  const clock = new FakeClock(new Date("2026-08-08T12:00:00Z"));
+  const broker = new LossyBroker(clock);
+  const deadLetters = new MemoryDeadLetterStore();
+  const intake = new AbortController();
+  const attempts = new AbortController();
+  const spy = vi.fn(process);
+  const consumer = new Consumer({
+    name,
+    concurrency,
+    broker,
+    inbox,
+    deadLetters,
+    clock,
+    processor: { process: spy },
+    random: () => 0.5,
+    instruments: new Instruments(),
+    logger: createLogger(identity, "debug", new LogCapture()),
+  });
+  const signals = { intake: intake.signal, attempts: attempts.signal };
+  const running = consumer.run(signals);
+  const publish = (event: object) =>
+    broker.publish(
+      { id: "message-1", body: JSON.stringify(event) },
+      intake.signal,
+    );
+  const stop = async () => {
+    intake.abort();
+    await running;
+  };
+  return {
+    attempts,
+    broker,
+    clock,
+    consumer,
+    deadLetters,
+    inbox,
+    publish,
+    spy,
+    stop,
+  };
+}
 
-    expect(processor.events).toHaveLength(1);
-    expect(delivery.settlement()).toBe("ack");
-    expect(harness.inbox.has(`widget-projector:${eventId}`)).toBe(true);
-    expect(harness.deadLetters.entries()).toHaveLength(0);
+const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+const succeed: Process = () => Promise.resolve();
+const failWith =
+  (error: Error): Process =>
+  () =>
+    Promise.reject(error);
+const hang: Process = () => new Promise(() => undefined);
+
+describe("one message", () => {
+  it("is applied once for two deliveries", async () => {
+    const { broker, publish, spy, stop } = setUp(succeed);
+    const event = buildEvent();
+    await publish(event);
+    await publish(event);
+    await advance(0);
+
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(broker.depth).toBe(0);
+    await stop();
   });
 
-  it("retries a transient failure and then succeeds", async () => {
-    const processor = new ScriptedProcessor([new TransientError("dependency unavailable")]);
-    const waiter = new RecordingWaiter();
-    const harness = consumerHarness({ processor, waiter });
-    const delivery = testMessage("delivery-retry", eventBody());
+  it("is applied by each consumer that shares the database", async () => {
+    const inbox = new SwitchableInbox();
+    const first = setUp(succeed, { inbox });
+    const second = setUp(succeed, { inbox, name: "widget-search" });
+    const event = buildEvent();
+    await first.publish(event);
+    await second.publish(event);
+    await advance(0);
 
-    await harness.consumer.processDelivery(delivery.message, activeSignal());
-
-    expect(processor.events).toHaveLength(2);
-    expect(waiter.delays).toEqual([100]);
-    expect(delivery.settlement()).toBe("ack");
+    expect(first.spy).toHaveBeenCalledTimes(1);
+    expect(second.spy).toHaveBeenCalledTimes(1);
+    await Promise.all([first.stop(), second.stop()]);
   });
 
-  it("dead-letters after the transient retry budget is exhausted", async () => {
-    const failure = new TransientError("dependency unavailable");
-    const processor = new ScriptedProcessor([failure, failure, failure]);
-    const waiter = new RecordingWaiter();
-    const harness = consumerHarness({ processor, waiter, maxAttempts: 3 });
-    const delivery = testMessage("delivery-exhausted", eventBody());
+  it("stays applied when its acknowledgement is lost many times", async () => {
+    const { broker, publish, spy, deadLetters, stop } = setUp(succeed);
+    broker.acksToLose = 8;
+    await publish(buildEvent());
+    await advance(120_000);
 
-    await harness.consumer.processDelivery(delivery.message, activeSignal());
-
-    expect(processor.events).toHaveLength(3);
-    expect(waiter.delays).toEqual([100, 200]);
-    expect(delivery.settlement()).toBe("ack");
-    expect(harness.deadLetters.entries()[0]).toMatchObject({
-      deliveryId: "delivery-exhausted",
-      eventId,
-      attempts: 3,
-      failureClass: "retry_exhausted",
-    });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(deadLetters.letters).toEqual([]);
+    expect(broker.depth).toBe(0);
+    await stop();
   });
 
-  it("dead-letters poison and permanent failures without retry", async () => {
-    const poison = consumerHarness();
-    const poisonDelivery = testMessage("delivery-poison", "{not-json");
-    await poison.consumer.processDelivery(poisonDelivery.message, activeSignal());
+  it("is applied by the second attempt", async () => {
+    const { publish, spy, broker, deadLetters, stop } = setUp(
+      vi
+        .fn<Process>()
+        .mockRejectedValueOnce(new Error("deadlock"))
+        .mockResolvedValue(undefined),
+    );
+    await publish(buildEvent());
+    await advance(499);
+    expect(spy).toHaveBeenCalledTimes(1);
+    await advance(1);
 
-    const permanent = consumerHarness({
-      processor: new ScriptedProcessor([new PermanentError("widget is not eligible")]),
-    });
-    const permanentDelivery = testMessage("delivery-permanent", eventBody());
-    await permanent.consumer.processDelivery(permanentDelivery.message, activeSignal());
-
-    expect(poison.deadLetters.entries()[0]?.failureClass).toBe("validation");
-    expect(permanent.deadLetters.entries()[0]?.failureClass).toBe("permanent");
-    expect(poisonDelivery.settlement()).toBe("ack");
-    expect(permanentDelivery.settlement()).toBe("ack");
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(broker.depth).toBe(0);
+    expect(deadLetters.letters).toEqual([]);
+    await stop();
   });
 
-  it("collapses duplicate event delivery through the consumer-scoped inbox key", async () => {
-    const processor = new ScriptedProcessor();
-    const harness = consumerHarness({ processor });
-    const first = testMessage("delivery-1", eventBody());
-    const second = testMessage("delivery-2", eventBody());
+  it("is exhausted when it always fails, and later events continue", async () => {
+    const poison = "0197a1b2-0000-7000-8000-00000000dead";
+    const { publish, spy, deadLetters, broker, stop } = setUp((event) =>
+      event.widgetId === poison
+        ? Promise.reject(
+            Object.assign(new Error(`refused "Meter"`), { code: "22021" }),
+          )
+        : Promise.resolve(),
+    );
+    const data = { widgetId: poison, name: "Meter", version: 1 };
+    await publish(buildEvent({ subject: poison, data }));
+    await publish(buildEvent());
+    await advance(0);
+    expect(broker.depth).toBe(1);
+    await advance(120_000);
 
-    await Promise.all([
-      harness.consumer.processDelivery(first.message, activeSignal()),
-      harness.consumer.processDelivery(second.message, activeSignal()),
+    expect(spy).toHaveBeenCalledTimes(6);
+    expect(deadLetters.letters).toMatchObject([
+      { class: "exhausted", attempts: 5, reason: "Error 22021" },
     ]);
-
-    expect(processor.events).toHaveLength(1);
-    expect(first.settlement()).toBe("ack");
-    expect(second.settlement()).toBe("ack");
+    await stop();
   });
 
-  it("stops intake and drains a message already in flight", async () => {
-    const broker = new MemoryBroker();
-    const processor = new BlockingProcessor();
-    const harness = consumerHarness({ broker, processor });
-    const intake = new AbortController();
-    const handlers = new AbortController();
-    await broker.publish(
-      "widget.events",
-      { deliveryId: "drain-1", body: eventBody() },
-      activeSignal(),
-    );
+  it("counts an attempt that hangs", async () => {
+    const { publish, deadLetters, broker, stop } = setUp(hang);
+    await publish(buildEvent());
+    await advance(5 * 10_000 + 60_000);
 
-    const runTask = harness.consumer.run({ intake: intake.signal, handlers: handlers.signal });
-    let finished = false;
-    const observed = runTask.then(() => {
-      finished = true;
-    });
-    await processor.whenStarted(1);
-    intake.abort(new Error("draining"));
-    expect(finished).toBe(false);
-    processor.release();
-
-    await expect(broker.waitForSettlement("drain-1")).resolves.toBe("ack");
-    await observed;
-    expect(harness.consumer.inFlight()).toBe(0);
+    expect(deadLetters.letters).toMatchObject([
+      { class: "exhausted", attempts: 5 },
+    ]);
+    expect(broker.depth).toBe(0);
+    await stop();
   });
 
-  it("nacks in-flight work aborted after the drain budget", async () => {
-    const broker = new MemoryBroker();
-    const processor = new AbortAwareProcessor();
-    const harness = consumerHarness({ broker, processor });
-    const intake = new AbortController();
-    const handlers = new AbortController();
-    await broker.publish(
-      "widget.events",
-      { deliveryId: "abort-1", body: eventBody() },
-      activeSignal(),
-    );
-
-    const runTask = harness.consumer.run({ intake: intake.signal, handlers: handlers.signal });
-    await processor.started.promise;
-    intake.abort(new Error("draining"));
-    handlers.abort(new Error("drain deadline exceeded"));
-
-    await expect(broker.waitForSettlement("abort-1")).resolves.toBe("nack");
-    await runTask;
-    expect(harness.deadLetters.entries()).toHaveLength(0);
-    expect(harness.inbox.has(`widget-projector:${eventId}`)).toBe(false);
-  });
-
-  it("never exceeds configured concurrent handlers", async () => {
-    const broker = new MemoryBroker();
-    const processor = new BlockingProcessor();
-    const harness = consumerHarness({ broker, processor, concurrency: 2 });
-    const intake = new AbortController();
-    const handlers = new AbortController();
-    const ids = [
-      "550e8400-e29b-41d4-a716-446655440001",
-      "550e8400-e29b-41d4-a716-446655440002",
-      "550e8400-e29b-41d4-a716-446655440003",
-    ];
-    for (let index = 1; index <= 3; index += 1) {
-      const id = ids[index - 1];
-      if (id === undefined) throw new Error("test event id invariant failed");
-      await broker.publish(
-        "widget.events",
-        { deliveryId: `bounded-${String(index)}`, body: eventBody(String(index), id) },
-        activeSignal(),
-      );
+  it("is exhausted when the process crashed in every attempt", async () => {
+    const { publish, spy, inbox, deadLetters, stop } = setUp(succeed);
+    const event = buildEvent();
+    for (let crash = 0; crash < 5; crash += 1) {
+      await inbox.beginAttempt({ consumer: CONSUMER, ...event });
     }
+    await publish(event);
+    await advance(0);
 
-    const runTask = harness.consumer.run({ intake: intake.signal, handlers: handlers.signal });
-    await processor.whenStarted(2);
-    expect(harness.consumer.maximumObservedConcurrency()).toBe(2);
-    processor.release();
-    await processor.whenStarted(3);
-    intake.abort(new Error("test complete"));
+    expect(spy).not.toHaveBeenCalled();
+    expect(deadLetters.letters).toMatchObject([{ class: "exhausted" }]);
+    await stop();
+  });
 
-    await runTask;
-    expect(harness.consumer.maximumObservedConcurrency()).toBe(2);
+  it("is dead-lettered at once when a domain rule rejects it", async () => {
+    const { publish, spy, deadLetters, stop } = setUp(
+      failWith(new PermanentError("not allowed")),
+    );
+    await publish(buildEvent());
+    await advance(0);
+
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(deadLetters.letters).toMatchObject([{ class: "permanent" }]);
+    await stop();
+  });
+
+  it("is dead-lettered at once when nobody can parse it", async () => {
+    const { publish, spy, deadLetters, stop } = setUp(succeed);
+    await publish({ hello: "world" });
+    await advance(0);
+
+    expect(spy).not.toHaveBeenCalled();
+    expect(deadLetters.letters).toMatchObject([{ class: "invalid" }]);
+    await stop();
+  });
+
+  it("comes back when the dead-letter write fails", async () => {
+    const { publish, deadLetters, broker, stop } = setUp(succeed);
+    vi.spyOn(deadLetters, "add").mockRejectedValueOnce(new Error("full"));
+    await publish({ hello: "world" });
+    await advance(0);
+    expect(broker.depth).toBe(1);
+    await advance(1_000);
+
+    expect(deadLetters.letters).toHaveLength(1);
+    expect(broker.depth).toBe(0);
+    await stop();
   });
 });
 
-type HarnessOverrides = Partial<Omit<ConsumerOptions, "inbox" | "deadLetters">> &
-  Readonly<{
-    inbox?: MemoryInboxStore;
-    deadLetters?: MemoryDeadLetterStore;
-  }>;
+describe("an outage", () => {
+  it("dead-letters nothing and applies every event afterwards", async () => {
+    const context = setUp(succeed);
+    const { publish, spy, inbox, consumer, deadLetters, broker } = context;
+    inbox.available = false;
+    for (let index = 0; index < 3; index += 1) await publish(buildEvent());
+    await advance(10 * 60_000);
 
-function consumerHarness(overrides: HarnessOverrides = {}) {
-  const inbox = overrides.inbox ?? new MemoryInboxStore();
-  const deadLetters = overrides.deadLetters ?? new MemoryDeadLetterStore();
-  const options: ConsumerOptions = {
-    topic: "widget.events",
-    consumerName: "widget-projector",
-    concurrency: 2,
-    maxAttempts: 4,
-    baseBackoffMs: 100,
-    maxBackoffMs: 1_000,
-    broker: new MemoryBroker(),
-    processor: new ScriptedProcessor(),
-    inbox,
-    deadLetters,
-    clock: new FakeClock(new Date("2026-08-09T12:00:00.000Z")),
-    waiter: new RecordingWaiter(),
-    random: () => 1,
-    metrics: new CounterMetrics(),
-    logger: pino({ level: "silent" }),
-    ...overrides,
-  };
-  return { consumer: new Consumer(options), inbox, deadLetters };
-}
+    expect(consumer.isAvailable()).toBe(false);
+    expect(spy).not.toHaveBeenCalled();
+    expect(broker.depth).toBe(3);
+    inbox.available = true;
+    await advance(60_000);
 
-function eventBody(name = "Meter", id = eventId): string {
-  return JSON.stringify({
-    id,
-    type: WIDGET_CREATED,
-    version: 1,
-    occurredAt: "2026-08-09T11:00:00.000Z",
-    producer: "exampleservice",
-    payload: { widgetId, tenantId: "tenant-1", name },
+    expect(consumer.isAvailable()).toBe(true);
+    expect(spy).toHaveBeenCalledTimes(3);
+    expect(broker.depth).toBe(0);
+    expect(deadLetters.letters).toEqual([]);
+    await context.stop();
   });
-}
 
-function testMessage(deliveryId: string, body: string) {
-  let result: "ack" | "nack" | undefined;
-  const message: BrokerMessage = {
-    deliveryId,
-    body,
-    ack: () => {
-      result = "ack";
-      return Promise.resolve();
-    },
-    nack: () => {
-      result = "nack";
-      return Promise.resolve();
-    },
-  };
-  return { message, settlement: () => result };
-}
+  it("does not count the attempt that it interrupts", async () => {
+    let interrupted = false;
+    const context = setUp(() => {
+      if (interrupted) return Promise.reject(new Error("still broken"));
+      interrupted = true;
+      context.inbox.available = false;
+      return Promise.reject(new Error("connection reset"));
+    });
+    await context.publish(buildEvent());
+    await advance(5_000);
+    context.inbox.available = true;
+    await advance(5 * 60_000);
 
-function activeSignal(): AbortSignal {
-  return new AbortController().signal;
-}
-
-function abortReason(signal: AbortSignal): Error {
-  return signal.reason instanceof Error ? signal.reason : new Error("handler aborted");
-}
-
-function deferredVoid() {
-  let resolve: (() => void) | undefined;
-  const promise = new Promise<void>((complete) => {
-    resolve = complete;
+    expect(context.spy).toHaveBeenCalledTimes(1 + 5);
+    expect(context.deadLetters.letters).toMatchObject([{ attempts: 5 }]);
+    await context.stop();
   });
-  return {
-    promise,
-    resolve: (): void => {
-      if (resolve === undefined) throw new Error("deferred invariant failed");
-      resolve();
+
+  it("ends when the worker stops", async () => {
+    const { publish, inbox, broker, stop } = setUp(succeed);
+    inbox.available = false;
+    await publish(buildEvent());
+    await advance(5_000);
+    await stop();
+
+    expect(broker.depth).toBe(1);
+  });
+});
+
+describe("parallel work", () => {
+  it("never exceeds the configured concurrency", async () => {
+    let active = 0;
+    let highest = 0;
+    const gate = Promise.withResolvers<undefined>();
+    const { publish, stop } = setUp(
+      async () => {
+        active += 1;
+        highest = Math.max(highest, active);
+        await gate.promise;
+        active -= 1;
+      },
+      { concurrency: 2 },
+    );
+    for (let index = 0; index < 6; index += 1) {
+      await publish(buildEvent({ subject: `widget-${String(index)}` }));
+    }
+    await advance(0);
+    expect(highest).toBe(2);
+    gate.resolve(undefined);
+    await advance(0);
+
+    expect(highest).toBe(2);
+    await stop();
+  });
+
+  it("handles one event of a subject at a time, in order", async () => {
+    const order: string[] = [];
+    const { publish, stop } = setUp(async ({ version }) => {
+      order.push(`start ${String(version)}`);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      order.push(`end ${String(version)}`);
+    });
+    for (const version of [1, 2]) {
+      const data = { widgetId: WIDGET_ID, name: "Meter", version };
+      await publish(buildEvent({ data }));
+    }
+    await advance(20);
+
+    expect(order).toEqual(["start 1", "end 1", "start 2", "end 2"]);
+    await stop();
+  });
+
+  it("waits for accepted work, then returns it without an attempt", async () => {
+    const { publish, broker, inbox, attempts, deadLetters, stop } = setUp(hang);
+    const event = buildEvent();
+    await publish(event);
+    await advance(0);
+    const stopped = stop();
+    await advance(1_000);
+    expect(broker.depth).toBe(1);
+    attempts.abort(new Error("stopping"));
+    await stopped;
+
+    expect(broker.depth).toBe(1);
+    expect(await inbox.beginAttempt({ consumer: CONSUMER, ...event })).toBe(1);
+    expect(deadLetters.letters).toEqual([]);
+  });
+});
+
+it("reports the age of the oldest message", async () => {
+  const { publish, clock, broker, attempts, stop } = setUp(hang);
+  expect(broker.oldestMessageAgeMs()).toBe(0);
+  await publish(buildEvent());
+  clock.advance(90_000);
+  await advance(0);
+
+  expect(broker.oldestMessageAgeMs()).toBe(90_000);
+  const stopped = stop();
+  attempts.abort(new Error("stopping"));
+  await stopped;
+});
+
+describe("telemetry", () => {
+  /** Reads traceparent only. The SDK registers the full W3C propagator. */
+  const propagator: TextMapPropagator<Record<string, string>> = {
+    fields: () => ["traceparent"],
+    inject: () => undefined,
+    extract: (active, carrier) => {
+      const [, traceId, spanId] = carrier.traceparent?.split("-") ?? [];
+      if (traceId === undefined || spanId === undefined) return active;
+      const remote = { traceId, spanId, traceFlags: 1, isRemote: true };
+      return trace.setSpanContext(active, remote);
     },
   };
-}
+
+  afterEach(() => {
+    trace.disable();
+    metrics.disable();
+    propagation.disable();
+    context.disable();
+  });
+
+  it("continues the publisher trace and counts the outcome", async () => {
+    const spans = new InMemorySpanExporter();
+    const points = new InMemoryMetricExporter(
+      AggregationTemporality.CUMULATIVE,
+    );
+    const meters = new MeterProvider({
+      readers: [new PeriodicExportingMetricReader({ exporter: points })],
+    });
+    trace.setGlobalTracerProvider(
+      new TracerProvider({
+        spanProcessors: [new SimpleSpanProcessor({ exporter: spans })],
+      }),
+    );
+    metrics.setGlobalMeterProvider(meters);
+    propagation.setGlobalPropagator(propagator);
+
+    const { broker, publish, stop } = setUp(succeed);
+    broker.acksToLose = 1;
+    await publish(buildEvent());
+    await vi.advanceTimersByTimeAsync(0);
+    await stop();
+    // The exporter resolves through a real timer.
+    vi.useRealTimers();
+    await meters.forceFlush();
+
+    expect(spans.getFinishedSpans()).toMatchObject([
+      {
+        name: "process widgets.widget.created.v1",
+        parentSpanContext: { spanId: "00f067aa0ba902b7" },
+        attributes: { outcome: "ack_failed" },
+      },
+      { attributes: { outcome: "duplicate" } },
+    ]);
+    const exported = JSON.stringify(points.getMetrics());
+    expect(exported).toContain("messaging.process.duration");
+    expect(exported).toContain("widgets.events.processed");
+    expect(exported).toContain('"outcome":"ack_failed"');
+    expect(exported).toContain('"outcome":"duplicate"');
+    expect(exported).not.toContain("tenant-1");
+  });
+});

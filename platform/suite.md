@@ -76,7 +76,7 @@ Keep end-to-end tests few. A failure that a contract test can find belongs in a 
 
 - Select jobs by path. A change in `contracts/` runs every user of that contract.
 - One required status job summarizes the selected jobs.
-- Release each service on its own version. Tag it `<service>/v<semver>`. Change the tag filter of the release workflow from `v*` to `<service>/v*`, and run its steps and the image build in `services/<service>`. An image tag cannot contain a slash, so use only the part after the last slash.
+- Release each service on its own version. Tag it `<service>/v<semver>`. Change the tag filter of the release workflow from `v*` to `<service>/v*`, and run its steps and the image build in `services/<service>`. An image tag cannot contain a slash, so use only the part after the last slash. Put the service into the image name, `<registry>/<owner>/<repository>/<service>`, or two services with the same version overwrite each other's tag.
 
 ### Deploy Order
 
