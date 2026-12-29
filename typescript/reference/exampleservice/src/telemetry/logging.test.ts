@@ -6,11 +6,13 @@ import {
   type ContextManager,
 } from "@opentelemetry/api";
 import { afterEach, describe, expect, it } from "vitest";
+import { z } from "zod";
+import { ServiceError } from "../core/service-error.js";
 import { buildTestApp, testIdentity, writer } from "../testutil/http-app.js";
 import { LogCapture } from "../testutil/log-capture.js";
 import { readFixture, shapeOf } from "../testutil/shape.js";
 import { LogAuditSink } from "./audit.js";
-import { createLogger } from "./logger.js";
+import { createLogger, errorFields } from "./logger.js";
 
 /** Reports one active span for every caller. */
 function activateSpan(): void {
@@ -31,6 +33,69 @@ function activateSpan(): void {
 
 afterEach(() => {
   context.disable();
+});
+
+describe("error records", () => {
+  const marked = "marked-value";
+  const thrownBy = (work: () => unknown): unknown => {
+    try {
+      return work();
+    } catch (error: unknown) {
+      return error;
+    }
+  };
+  const driverError = new Error(`invalid input syntax: "${marked}"`, {
+    cause: new Error(marked),
+  });
+  const cases: readonly [string, unknown, string][] = [
+    [
+      "a driver error",
+      Object.assign(driverError, { code: "22007", detail: marked }),
+      "Error 22007",
+    ],
+    ["a parser error", thrownBy(() => JSON.parse(marked)), "SyntaxError"],
+    [
+      "a validation error",
+      thrownBy(() =>
+        z.strictObject({ name: z.enum(["a"]) }).parse({ name: marked }),
+      ),
+      "ZodError name:invalid_value",
+    ],
+    [
+      "an error whose stack has another text",
+      Object.assign(new Error("short"), {
+        stack: `Error: ${marked}\n    at logging.test.ts:1:1`,
+      }),
+      "Error",
+    ],
+    [
+      "its own error",
+      new ServiceError("the queue is full"),
+      "the queue is full",
+    ],
+  ];
+
+  it.each(cases)(
+    "says what failed in %s, without data",
+    (_name, error, text) => {
+      const logs = new LogCapture();
+      const logger = createLogger(testIdentity, "info", logs);
+      logger.error(errorFields(error), "failed");
+      // How a library logs an error.
+      logger.error(error);
+      logger.error({ err: error }, "failed");
+      const records = logs.records();
+
+      expect(records[0]).toMatchObject({ error_message: text });
+      expect(records[1]).toMatchObject({
+        error_message: text,
+        message: "error",
+      });
+      expect(records[2]).toMatchObject({ err: { error_message: text } });
+      expect(records[0]?.error_stack).toContain("logging.test.ts");
+      expect(JSON.stringify(records)).not.toContain(marked);
+    },
+  );
 });
 
 describe("log records", () => {

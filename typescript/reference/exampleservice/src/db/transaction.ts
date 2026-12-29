@@ -1,7 +1,8 @@
 import { DatabaseError, type Pool, type PoolClient } from "pg";
+import { ServiceError } from "../core/service-error.js";
 
 /** The connection broke during COMMIT. The write may exist. */
-export class CommitUnknownError extends Error {
+export class CommitUnknownError extends ServiceError {
   override readonly name = "CommitUnknownError";
 }
 
@@ -63,6 +64,6 @@ async function rollBack(client: PoolClient): Promise<Error | undefined> {
   } catch (error: unknown) {
     return error instanceof Error
       ? error
-      : new Error("rollback failed", { cause: error });
+      : new ServiceError("rollback failed", { cause: error });
   }
 }

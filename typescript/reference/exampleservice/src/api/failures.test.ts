@@ -190,8 +190,10 @@ describe("failures", () => {
     });
     expect(response.body).not.toContain("secrets");
     expect(errors).toMatchObject([
-      { error_type: "Error", error_message: "select * from secrets" },
+      { error_type: "Error", error_message: "Error" },
     ]);
+    expect(errors[0]?.error_stack).toContain("BrokenRepository.get");
+    expect(JSON.stringify(logs.records())).not.toContain("secrets");
   });
 
   it("ends a request at the deadline with 504", async () => {

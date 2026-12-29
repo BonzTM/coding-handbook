@@ -1,5 +1,6 @@
 import type { ShutdownBudgets } from "../../config/index.js";
 import { settlesWithin, delay } from "./timing.js";
+import { ServiceError } from "../../core/service-error.js";
 
 export type ShutdownSteps = Readonly<{
   /** Readiness turns false. The listener still accepts requests. */
@@ -24,6 +25,8 @@ export async function shutDown(
   }
   const closed = listenerClosed.then(steps.closeResources);
   if (!(await settlesWithin(closed, budgets.closeMs))) {
-    throw new Error("resources did not close within the shutdown budget");
+    throw new ServiceError(
+      "resources did not close within the shutdown budget",
+    );
   }
 }

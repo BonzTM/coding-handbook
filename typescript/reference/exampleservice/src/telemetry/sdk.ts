@@ -1,4 +1,6 @@
+import { RuntimeNodeInstrumentation } from "@opentelemetry/instrumentation-runtime-node";
 import { FastifyOtelInstrumentation } from "@fastify/otel";
+import type { Exception, Span } from "@opentelemetry/api";
 import { HttpInstrumentation } from "@opentelemetry/instrumentation-http";
 import { PgInstrumentation } from "@opentelemetry/instrumentation-pg";
 import { resourceFromAttributes } from "@opentelemetry/resources";
@@ -37,6 +39,7 @@ export function startTelemetry(
     instrumentHooks: false,
     instrumentHandler: false,
     requestHook: (span, { url }) => {
+      dropErrorText(span);
       span.setAttribute("url.path", url.split("?", 1)[0] ?? "");
     },
   });
@@ -49,12 +52,39 @@ export function startTelemetry(
     instrumentations: [
       new HttpInstrumentation({
         ignoreIncomingRequestHook: (request) => PROBE_PATHS.has(request.url),
+        requestHook: dropErrorText,
         startIncomingSpanHook: () => ({ "url.query": undefined }),
       }),
-      new PgInstrumentation(),
+      // The connect spans have no hook, and a failed one contains driver text.
+      new PgInstrumentation({
+        ignoreConnectSpans: true,
+        requestHook: dropErrorText,
+      }),
+      new RuntimeNodeInstrumentation(),
       fastify,
     ],
   });
   sdk.start();
   return { fastifyPlugin: fastify.plugin(), shutdown: () => sdk.shutdown() };
+}
+
+/**
+ * The text of an error can quote data, for example the value that PostgreSQL
+ * refused. A failed span keeps the type of the error only. Give this hook to
+ * every instrumentation that you add.
+ */
+function dropErrorText(span: Span): void {
+  const setStatus = span.setStatus.bind(span);
+  span.setStatus = ({ code }) => setStatus({ code });
+  span.recordException = (exception) => {
+    span.setAttribute("error.type", errorType(exception));
+  };
+}
+
+function errorType(exception: Exception): string {
+  if (typeof exception === "string") {
+    // The pg instrumentation passes "... (code: 22007)".
+    return /\(code: (\w+)\)/.exec(exception)?.[1] ?? "_OTHER";
+  }
+  return String(exception.code ?? exception.name ?? "_OTHER");
 }

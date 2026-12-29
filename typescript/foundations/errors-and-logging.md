@@ -13,7 +13,7 @@ Model expected outcomes, throw typed errors for the rest, and log once where som
 - Never make a caller parse the message text.
 - A caught value is `unknown`. Narrow it with `instanceof`.
 - Keep `cause` when you wrap an error.
-- A message carries no secret and no raw answer of a dependency.
+- An error whose text you write extends [ServiceError](../reference/exampleservice/src/core/service-error.ts). Its text names no value, no secret and no raw answer of a dependency.
 
 ### Boundary Mapping
 
@@ -29,9 +29,11 @@ The [HTTP contract](../../platform/http-contract.md#errors) owns the error body,
 
 Copy [logger.ts](../reference/exampleservice/src/telemetry/logger.ts). It writes the fields of the [operations contract](../../platform/operations.md#logs).
 
-- When you create the logger, configure redaction for authorization, cookies, tokens, passwords and connection strings. It is only a second defense. Do not log requests, headers, configuration, rows or payloads in the first place.
+- Log an object that a mapping function builds from the allowed fields. Never log a row, a request or a domain object.
+- When you create the logger, configure redaction for authorization, cookies, tokens, passwords and connection strings. It masks only the paths that you list, so it is a second defense.
 - Core code accepts no Pino type. An adapter may take a `Logger`. A reusable module takes a small interface of its own.
-- Log `errorFields(error)`, not the error object.
+- Log `errorFields(error)`, not the error object. The text of a `pg`, Zod or `JSON.parse` error can quote data. The function writes the text of a `ServiceError` only. For every other error it writes the type, the code, the constraint and the failed paths, with stack frames and no text.
+- Pino writes `message` and `stack` when a library logs an error object. The `err` serializer and the `logMethod` hook of the logger replace both.
 - Use a fixed message and put values in fields. IDs may go in logs and traces, not in metric attributes.
 
 ### Log Once
@@ -58,7 +60,7 @@ Copy [logger.ts](../reference/exampleservice/src/telemetry/logger.ts). It writes
 
 - Mapping tests cover every public code and the unknown error. No body contains a stack, SQL, a secret or the rejected input.
 - `cause` survives each wrap and appears only in internal telemetry.
-- Log tests prove one record with the correct level, fields and redaction.
+- Log tests prove one record with the correct level, fields and redaction. An error with a marked value leaves the value in no log and no span.
 - Cancellation and timeout give different results.
 
 Related: [HTTP services](../services/http-services.md) and [observability](../operations/observability.md).

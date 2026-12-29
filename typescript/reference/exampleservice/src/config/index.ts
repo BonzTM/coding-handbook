@@ -1,5 +1,6 @@
 import { isIP } from "node:net";
 import { z } from "zod";
+import { ServiceError } from "../core/service-error.js";
 
 const PLATFORM_GRACE_MS = 30_000;
 
@@ -144,10 +145,11 @@ export type Config = Readonly<{
   shutdown: ShutdownBudgets;
 }>;
 
-export class ConfigError extends Error {
+export class ConfigError extends ServiceError {
+  override readonly name = "ConfigError";
+
   constructor(issues: readonly string[]) {
     super(`invalid configuration: ${issues.join("; ")}`);
-    this.name = "ConfigError";
   }
 }
 

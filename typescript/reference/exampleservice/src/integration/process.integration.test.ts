@@ -160,6 +160,36 @@ describe("the built service", () => {
     expect((await create("after")).status).toBe(201);
   });
 
+  it("keeps the data in a database or parser error out of logs and spans", async () => {
+    const client = new Client({
+      connectionString: container.getConnectionUri(),
+    });
+    await client.connect();
+    // Every insert now fails with a text that quotes the name.
+    await client.query(
+      "ALTER TABLE widgets ADD CONSTRAINT marked CHECK (name::date IS NOT NULL) NOT VALID",
+    );
+    const response = await create("marked-value");
+    await client.query("ALTER TABLE widgets DROP CONSTRAINT marked");
+    await client.end();
+    const failure = await service.logged("request failed");
+    const malformed = await fetch(`${service.url}/widgets`, {
+      method: "POST",
+      headers: { ...headers, "idempotency-key": "malformed" },
+      body: "marked-value",
+    });
+    service.terminate();
+    await service.exitCode;
+    const traces = collector.received("/v1/traces");
+
+    expect(response.status).toBe(503);
+    expect(malformed.status).toBe(400);
+    expect(failure.error_stack).toContain("22007");
+    expect(traces).toContain('"error.type","value":{"stringValue":"22007"}');
+    expect(JSON.stringify(service.logs)).not.toContain("marked-value");
+    expect(traces).not.toContain("marked-value");
+  });
+
   it("exports traces and metrics with the route template", async () => {
     await create("measured");
     const list = await fetch(`${service.url}/widgets?cursor=private-value`, {
@@ -174,6 +204,7 @@ describe("the built service", () => {
     expect(list.headers.get("keep-alive")).toBe("timeout=120");
     expect(traces).toContain('"url.path","value":{"stringValue":"/widgets"}');
     expect(traces).not.toContain("private-value");
+    expect(metrics).toContain("nodejs.eventloop.delay.p99");
     expect(metrics).toContain("http.server.request.duration");
     expect(metrics).toContain('"stringValue":"/widgets"');
     expect(metrics).not.toContain("/livez");

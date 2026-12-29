@@ -7,6 +7,7 @@ import {
 import { z } from "zod";
 import type { Clock } from "../../core/clock.js";
 import { fetchJson } from "../http/fetch-json.js";
+import { ServiceError } from "../../core/service-error.js";
 
 const FETCH_TIMEOUT_MS = 3_000;
 const MAX_DOCUMENT_BYTES = 256 * 1_024;
@@ -108,7 +109,7 @@ export class ProviderKeys {
       await this.#fetch(metadataUrl(issuer)),
     );
     if (metadata.issuer !== issuer) {
-      throw new Error("the provider metadata names a different issuer");
+      throw new ServiceError("the provider metadata names a different issuer");
     }
     return metadata.jwks_uri;
   }

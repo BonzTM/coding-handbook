@@ -1,3 +1,5 @@
+import { ServiceError } from "../../core/service-error.js";
+
 export type FetchJsonOptions = Readonly<{
   signal: AbortSignal;
   timeoutMs: number;
@@ -19,7 +21,7 @@ export async function fetchJson(
   });
   if (!response.ok || response.body === null) {
     await response.body?.cancel();
-    throw new Error(`${url.host} returned ${String(response.status)}`);
+    throw new ServiceError(`${url.host} returned ${String(response.status)}`);
   }
   const text = await readBounded(response.body, options.maxBytes);
   return JSON.parse(text) as unknown;
@@ -33,7 +35,7 @@ async function readBounded(
   let size = 0;
   for await (const chunk of body) {
     size += chunk.byteLength;
-    if (size > maxBytes) throw new RangeError("response is too large");
+    if (size > maxBytes) throw new ServiceError("response is too large");
     chunks.push(chunk);
   }
   return Buffer.concat(chunks).toString("utf8");

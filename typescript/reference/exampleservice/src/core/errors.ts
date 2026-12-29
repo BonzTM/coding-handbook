@@ -1,3 +1,5 @@
+import { ServiceError } from "./service-error.js";
+
 export type ErrorCode =
   | "invalid_cursor"
   | "idempotency_key_invalid"
@@ -21,7 +23,7 @@ export type AppErrorOptions = ErrorOptions &
     outcomeUnknown?: boolean;
   }>;
 
-export class AppError extends Error {
+export class AppError extends ServiceError {
   override readonly name = "AppError";
   readonly code: ErrorCode;
   readonly outcomeUnknown: boolean;
