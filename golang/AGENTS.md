@@ -6,7 +6,7 @@ Rules for an agent that builds or changes a Go project. Read this file for each 
 
 **New project**
 
-1. Resolve [checklists/spec-intake.md](checklists/spec-intake.md).
+1. Resolve [spec-intake.md](../platform/process/spec-intake.md).
 2. Follow [checklists/new-project.md](checklists/new-project.md). It creates a working project with one command.
 3. Replace the example domain with one feature at a time, with the rows below.
 
@@ -44,7 +44,7 @@ A later source can add a rule. It cannot weaken an earlier one. If two rules con
 
 | Change Type | Start Here | Also Update | Verify Or Confirm |
 |---|---|---|---|
-| new project | `checklists/spec-intake.md`, `checklists/new-project.md` | `decisions/`, the runbook | the gate, the compose stack and both probes |
+| new project | `../platform/process/spec-intake.md`, `checklists/new-project.md` | `decisions/`, the runbook | the gate, the compose stack and both probes |
 | HTTP route | `recipes/add-http-endpoint.md`, `services/http-services.md` | `api/openapi.yaml`, tests | contract tests, `make api-breaking` |
 | HTTP middleware | `recipes/add-http-middleware.md` | the layer list in `server.go` | tests of the complete chain |
 | HTML pages, sessions, CSRF | `services/web-apps.md` | templates, security headers | `Sec-Fetch-Site: cross-site` gets 403 |
@@ -61,7 +61,7 @@ A later source can add a rule. It cannot weaken an earlier one. If two rules con
 | setting or feature flag | `recipes/add-config-key.md`, `foundations/configuration.md` | `.env.example`, manifests | a bad value stops the start |
 | authentication, roles, tenancy | `operations/identity-and-access.md` | audit records | wrong token, missing role, other tenant |
 | secret, file, command, outbound address | `operations/security.md`, `checklists/security-review.md` | runbook | a negative test |
-| personal data, retention, deletion | `operations/data-handling.md` | the list of places | the data is in no log |
+| personal data, retention, deletion | `../platform/process/data-handling.md` | the list of places | the data is in no log |
 | background task | `recipes/add-background-worker.md`, `foundations/context-and-concurrency.md` | `Process.Tasks` | a `synctest` test, `make race` |
 | scheduled job | `recipes/add-scheduled-job.md` | `job_runs`, CronJob, runbook | two starts, one run |
 | shutdown, goroutine, lock | `foundations/context-and-concurrency.md` | `internal/runtime` | `SIGTERM` during a request |
@@ -69,7 +69,7 @@ A later source can add a rule. It cannot weaken an earlier one. If two rules con
 | call to another system | `recipes/add-external-client.md`, `operations/resilience.md` | settings, runbook | a server that never answers |
 | rate limit, overload, fallback | `operations/resilience.md` | contract, runbook | a load test above the capacity |
 | metric, trace, probe | `operations/observability.md`, `recipes/add-metric.md` | dashboards, alerts | a test with a manual reader |
-| objective, alert, runbook | `operations/operability.md` | `docs/runbook.md` | each alert was caused once |
+| objective, alert, runbook | `../platform/process/operability.md` | `docs/runbook.md` | each alert was caused once |
 | cache | `services/caching.md` | metrics | a load test with and without it |
 | CLI command | `recipes/add-cli-command.md` | `README.md` | exit codes 0, 1 and 2 |
 | image, manifest, rollout | `operations/deployment.md` | `templates/` copies in the project | the compose stack, a second release |
@@ -81,8 +81,8 @@ A later source can add a rule. It cannot weaken an earlier one. If two rules con
 | removal of a contract | `recipes/deprecate-and-remove-contract.md`, `foundations/contracts-and-compatibility.md` | `CHANGELOG.md` | the measured use is zero |
 | library release | `recipes/release-library-version.md` | `CHANGELOG.md` | the proxy has the version |
 | layout, module, tools | `foundations/project-setup.md` | `Makefile`, `project.mk` | the gate in a new clone |
-| decision that is hard to reverse | `decisions/architecture-decision-records.md` | `decisions/` of the project | the record names a rejected option |
-| branch, commit, pull request | `foundations/git-workflow.md`, `foundations/style-and-review.md` | `CHANGELOG.md` | `checklists/pr-review.md` |
+| decision that is hard to reverse | `../platform/process/decision-records.md` | `decisions/` of the project | the record names a rejected option |
+| branch, commit, pull request | `../platform/process/git-workflow.md`, `foundations/style-and-review.md` | `CHANGELOG.md` | `checklists/pr-review.md` |
 | second service | `../platform/suite.md` | `contracts/`, `deploy/` | one command starts the suite |
 
 ## Verification

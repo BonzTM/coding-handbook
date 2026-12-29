@@ -15,9 +15,11 @@ Change it in the pull request that changes the deployment, an alert or a depende
 |---|---|---|
 | requests without a 5xx | <99.9%> | 30 days |
 | requests under <250 ms> | <99%> | 30 days |
-| age of the oldest unsent event | <60 s> | 7 days |
+| age of the oldest unsent event | <60 s> | 30 days |
 
 When the error budget is spent: <what stops until it recovers>.
+
+Acknowledge a page in <15 minutes>. Observe for <one hour> after a fix. Write the review in <five working days>.
 
 ## Alerts
 
@@ -50,8 +52,8 @@ When the error budget is spent: <what stops until it recovers>.
 ### Deploy
 
 1. Run the migration job of the new digest and wait for it.
-2. Apply the deployment with the same digest.
-3. Confirm that `/readyz` returns 200 on each instance and that the error rate is stable.
+2. Apply the deployment with the same digest: <one instance for 30 minutes, then half, then all>. Observe for <24 hours>.
+3. Confirm that `/readyz` returns 200 on each instance and that the error rate is stable. [Roll back](#roll-back) when the burn rate is above <14.4 for 5 minutes> or data is wrong.
 
 ### Roll Back
 

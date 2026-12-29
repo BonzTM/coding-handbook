@@ -4,7 +4,7 @@ From an empty directory to a service that builds, tests and runs.
 
 ## Before The Code
 
-- [ ] The [spec intake](spec-intake.md) is complete. The shape is http, grpc, worker, cli or library.
+- [ ] The [spec intake](../../platform/process/spec-intake.md) is complete. The shape is http, grpc, worker, cli or library.
 - [ ] For more than one service, the repository has the layout of the [suite contract](../../platform/suite.md). Run the steps below for each service.
 
 ## Create

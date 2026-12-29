@@ -50,7 +50,7 @@ For a person who wants to learn the approach. Read the reference next to each pa
 | worker | [eventing-and-messaging](services/eventing-and-messaging.md), [database](services/database.md), [context-and-concurrency](foundations/context-and-concurrency.md) |
 | CLI | [add-cli-command](recipes/add-cli-command.md), [configuration](foundations/configuration.md) |
 | library | [contracts-and-compatibility](foundations/contracts-and-compatibility.md), [style-and-review](foundations/style-and-review.md), [release-library-version](recipes/release-library-version.md) |
-| production | [observability](operations/observability.md), [deployment](operations/deployment.md), [resilience](operations/resilience.md), [operability](operations/operability.md) |
+| production | [observability](operations/observability.md), [deployment](operations/deployment.md), [resilience](operations/resilience.md), [operability](../platform/process/operability.md) |
 
 ## Map
 
@@ -59,5 +59,5 @@ For a person who wants to learn the approach. Read the reference next to each pa
 - `operations/`: telemetry, identity, security, data, resilience, deployment, release, objectives
 - `quality/`: tests and linting
 - `recipes/`, `checklists/`, `decisions/`, `templates/`: each has an index
-- [glossary.md](glossary.md), [maintainer-reference.md](maintainer-reference.md), [onboarding-and-handoff.md](onboarding-and-handoff.md)
+- [glossary.md](glossary.md), [maintainer-reference.md](maintainer-reference.md), [handoff.md](../platform/process/handoff.md)
 - [../platform/](../platform/README.md): the contracts that all languages share
