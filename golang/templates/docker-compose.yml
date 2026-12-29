@@ -1,8 +1,10 @@
 # Local stack. `docker compose up --build --wait` starts it, and
 # `docker compose down --volumes` deletes it with its data.
 # Contract: <HANDBOOK_URL>/operations/deployment.md
+# region by_hand
 # When you copy this file by hand, delete the regions that the project does not
 # need, and the region comments.
+# endregion
 
 x-app: &app
   build: .

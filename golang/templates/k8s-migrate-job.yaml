@@ -7,8 +7,10 @@
 # A Job is immutable, so each release needs a new name. `kubectl create` makes
 # one from generateName. `kubectl apply` cannot use this file.
 # Contract: <HANDBOOK_URL>/operations/deployment.md
+# region by_hand
 # When you copy this file by hand, delete the regions that the project does not
 # need, and the region comments.
+# endregion
 apiVersion: batch/v1
 kind: Job
 metadata:
