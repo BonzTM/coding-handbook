@@ -1,8 +1,13 @@
+using System.ComponentModel;
 using System.Text.Json;
 
 namespace Orders.Worker.Core.Events;
 
 /// <summary>The payload of <c>orders.order.placed.v1</c>, which this worker consumes.</summary>
+[Description("""
+    Published once, when an order is accepted. Order: a consumer holds the later
+    events of the same subject until this one is settled.
+    """)]
 public sealed record OrderPlaced
 {
     public const string EventType = "orders.order.placed.v1";
@@ -28,6 +33,7 @@ public sealed record OrderPlaced
         if (payload is null
             || string.IsNullOrWhiteSpace(payload.OrderId)
             || payload.OrderId.Length > MaxOrderIdLength
+            || payload.OrderId.Any(char.IsControl)
             || payload.Total.AmountMinor < 0
             || payload.Total.Currency.Length != 3)
         {

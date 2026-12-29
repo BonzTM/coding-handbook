@@ -13,6 +13,15 @@ namespace Orders.Worker.Infrastructure.Telemetry;
 /// </summary>
 internal sealed class WorkerMetrics
 {
+    /// <summary>
+    /// The boundaries of the semantic conventions. The defaults of the SDK suit
+    /// milliseconds, and almost every value would be in one bucket.
+    /// </summary>
+    private static readonly InstrumentAdvice<double> _seconds = new()
+    {
+        HistogramBucketBoundaries = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10],
+    };
+
     private readonly Histogram<double> _duration;
 
     private readonly TimeProvider _time;
@@ -28,7 +37,7 @@ internal sealed class WorkerMetrics
         var meter = meterFactory.Create(WorkerTelemetry.Name);
 #pragma warning restore CA2000
         _duration = meter.CreateHistogram<double>(
-            "messaging.process.duration", "s", "Time to handle and settle one message.");
+            "messaging.process.duration", "s", "Time to handle and settle one message.", tags: null, _seconds);
         meter.CreateObservableGauge(
             "orders.event.pending", () => _backlog.Messages, "{message}", "Messages that wait for this consumer.");
         meter.CreateObservableGauge(
@@ -61,6 +70,7 @@ internal sealed record TableSnapshot(long Outbox, DateTimeOffset? OldestOutbox, 
 public static class WorkerTelemetry
 {
     public const string Name = "Orders.Worker";
+    public const string AuditCategory = "Orders.Worker.Audit";
 
     private static readonly ActivitySource _source = new(Name);
 

@@ -54,6 +54,7 @@ spec:
             - { name: ASPNETCORE_URLS, value: "http://0.0.0.0:8080" }
             # endregion
             # region database
+            # It needs SSL Mode=VerifyFull, and Root Certificate for a private authority.
             - name: ConnectionStrings__Default
               valueFrom:
                 secretKeyRef: { name: <app>, key: connection-string }

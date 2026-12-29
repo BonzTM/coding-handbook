@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Options;
 
+using Orders.UnitTests.Fakes;
+
 using Xunit;
 
 namespace Orders.UnitTests.Transport;
@@ -12,7 +14,7 @@ namespace Orders.UnitTests.Transport;
 /// </summary>
 public sealed class SecureStartTests
 {
-    private const string ConnectionString = "Host=unused;Database=unused";
+    private const string ConnectionString = "Host=unused;Database=unused;SSL Mode=VerifyFull";
 
     [Theory]
     [InlineData("Production")]
@@ -34,6 +36,23 @@ public sealed class SecureStartTests
         var error = Assert.Throws<OptionsValidationException>(factory.CreateClient);
 
         Assert.Contains("Auth:Authority is required", error.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Host=db;Database=orders")]
+    [InlineData("Host=db;Database=orders;SSL Mode=Require")]
+    [InlineData("Host=db;Database=orders;SSL Mode=VerifyCA")]
+    public void DatabaseWithoutServerVerification_FailsStartup(string connectionString)
+    {
+        using var factory = new EnvironmentFactory(
+            "Production",
+            ("Auth:Authority", TestIssuer.Authority),
+            ("Auth:Audience", TestIssuer.Audience),
+            ("ConnectionStrings:Default", connectionString));
+
+        var error = Assert.Throws<OptionsValidationException>(factory.CreateClient);
+
+        Assert.Contains("SSL Mode=VerifyFull", error.Message, StringComparison.Ordinal);
     }
 
     [Theory]

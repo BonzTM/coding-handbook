@@ -77,6 +77,30 @@ public sealed class NatsBrokerTests(WorkerFixture fixture)
         Assert.NotNull((await db.OutboxMessages.SingleAsync(Token)).SentAt);
     }
 
+    /// <summary>The database works and refuses this one event, each time.</summary>
+    [Fact]
+    public async Task RefusedEvent_IsExhausted_AndTheNextOneIsApplied()
+    {
+        string database = await fixture.CreateDatabaseAsync(Token);
+        await using var setup = WorkerFixture.CreateContext(database);
+        await setup.Database.ExecuteSqlAsync($"ALTER TABLE shipments ADD CHECK (order_id <> 'poison')", Token);
+        await using var broker = fixture.CreateBroker(_consumer);
+        await using var services = CreateServices(database, broker);
+        await using var deliveries = broker.ReadAllAsync(Token).GetAsyncEnumerator(Token);
+        await PublishAfterStartAsync(broker, deliveries, Events.Placed("poison"), Events.Placed());
+        var handler = services.GetRequiredService<DeliveryHandler>();
+
+        string[] outcomes = new string[RetryPolicy.MaxAttempts + 1];
+        for (int i = 0; i < outcomes.Length; i++)
+        {
+            outcomes[i] = (await handler.HandleAsync(deliveries.Current)).Outcome;
+            await (i < outcomes.Length - 1 ? deliveries.MoveNextAsync() : ValueTask.FromResult(true));
+        }
+
+        Assert.Equal(["retried", "retried", "retried", "retried", "dead_lettered", "applied"], outcomes);
+        Assert.Equal(5, (await setup.DeadLetters.SingleAsync(Token)).Attempts);
+    }
+
     private static string Id(Delivery delivery) => CloudEvent.Parse(delivery.Body.Span).Id;
 
     private static ServiceProvider CreateServices(string database, NatsBroker broker)
@@ -86,13 +110,14 @@ public sealed class NatsBrokerTests(WorkerFixture fixture)
             .AddSingleton<IEventPublisher>(broker)
             .AddScoped(_ => WorkerFixture.CreateContext(database))
             .AddScoped<IShipmentStore, ShipmentStore>()
-            .AddScoped<IFailureStore, FailureStore>()
+            .AddScoped<IDeliveryStore, DeliveryStore>()
             .AddScoped<ShipmentRequester>()
             .AddScoped<OutboxRelay>()
             .AddSingleton(provider => new DeliveryHandler(
                 provider.GetRequiredService<IServiceScopeFactory>(),
                 new RetryPolicy(() => 0),
                 new WorkerMetrics(provider.GetRequiredService<IMeterFactory>(), new OutageState(), TimeProvider.System),
+                new AuditLogger(NullLoggerFactory.Instance),
                 TimeProvider.System,
                 NullLogger<DeliveryHandler>.Instance))
             .BuildServiceProvider();

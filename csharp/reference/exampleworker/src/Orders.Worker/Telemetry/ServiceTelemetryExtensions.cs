@@ -34,6 +34,9 @@ internal static class ServiceTelemetryExtensions
         logging.ClearProviders();
         logging.AddConsole(options => options.FormatterName = PlatformLogFormatter.FormatterName);
         logging.AddConsoleFormatter<PlatformLogFormatter, ConsoleFormatterOptions>();
+        // A rule for this exact category wins over Logging:LogLevel:Default, so
+        // the application log level cannot silence the audit records.
+        logging.AddFilter(WorkerTelemetry.AuditCategory, LogLevel.Information);
     }
 
     private static void AddOpenTelemetry(WebApplicationBuilder builder, ServiceIdentity identity)

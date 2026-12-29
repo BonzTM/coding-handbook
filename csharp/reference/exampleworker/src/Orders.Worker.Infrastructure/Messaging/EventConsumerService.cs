@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
+using Orders.Worker.Core.Events;
 using Orders.Worker.Core.Messaging;
 
 namespace Orders.Worker.Infrastructure.Messaging;
@@ -53,37 +54,51 @@ internal sealed partial class EventConsumerService(
     {
         await foreach (var delivery in source.ReadAllAsync(stoppingToken).ConfigureAwait(false))
         {
-            if (await handler.HandleAsync(delivery).ConfigureAwait(false) == DeliveryResult.Settled)
+            var result = await handler.HandleAsync(delivery).ConfigureAwait(false);
+            if (!result.IsOutage)
             {
                 _checks = 0;
                 continue;
             }
 
             outage.IsActive = true;
-            await WaitForStoreAsync(stoppingToken).ConfigureAwait(false);
+            await WaitForStoreAsync(result.Uncounted, stoppingToken).ConfigureAwait(false);
             outage.IsActive = false;
             LogRecovered();
         }
     }
 
-    /// <summary>Waits without a limit. Only an operator can end an outage, and no message may pay for it.</summary>
-    private async Task WaitForStoreAsync(CancellationToken stoppingToken)
+    /// <summary>
+    /// Waits without a limit. Only an operator can end an outage, and no message may
+    /// pay for it. The count goes back first, before another delivery can use it.
+    /// </summary>
+    private async Task WaitForStoreAsync(CloudEvent? uncounted, CancellationToken stoppingToken)
     {
         do
         {
             await Task.Delay(retries.GetOutageDelay(_checks++), time, stoppingToken).ConfigureAwait(false);
         }
-        while (!await IsStoreAvailableAsync().ConfigureAwait(false));
+        while (!await TryRecoverAsync(uncounted).ConfigureAwait(false));
     }
 
-    private async Task<bool> IsStoreAvailableAsync()
+    private async Task<bool> TryRecoverAsync(CloudEvent? uncounted)
     {
         try
         {
             using var timeout = new CancellationTokenSource(_checkTimeout, time);
             await using var scope = scopes.CreateAsyncScope();
-            return await scope.ServiceProvider.GetRequiredService<IFailureStore>()
-                .IsAvailableAsync(timeout.Token).ConfigureAwait(false);
+            var store = scope.ServiceProvider.GetRequiredService<IDeliveryStore>();
+            if (!await store.IsAvailableAsync(timeout.Token).ConfigureAwait(false))
+            {
+                return false;
+            }
+
+            if (uncounted is not null)
+            {
+                await store.TakeBackAttemptAsync(uncounted, timeout.Token).ConfigureAwait(false);
+            }
+
+            return true;
         }
 #pragma warning disable CA1031 // A check that fails is an answer.
         catch (Exception)

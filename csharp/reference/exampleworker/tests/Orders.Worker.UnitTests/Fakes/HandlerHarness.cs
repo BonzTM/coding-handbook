@@ -2,6 +2,7 @@ using System.Diagnostics.Metrics;
 
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.Metrics.Testing;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
@@ -21,8 +22,9 @@ internal sealed class HandlerHarness : IDisposable
     {
         _services = new ServiceCollection()
             .AddMetrics()
+            .AddLogging(logging => logging.AddProvider(Logs))
             .AddSingleton<IShipmentStore>(Shipments)
-            .AddSingleton<IFailureStore>(Failures)
+            .AddSingleton<IDeliveryStore>(Deliveries)
             .AddSingleton<TimeProvider>(Time)
             .AddScoped<ShipmentRequester>()
             .BuildServiceProvider();
@@ -32,13 +34,16 @@ internal sealed class HandlerHarness : IDisposable
             _services.GetRequiredService<IServiceScopeFactory>(),
             Retries,
             new WorkerMetrics(meters, Outage, Time),
+            new AuditLogger(_services.GetRequiredService<ILoggerFactory>()),
             Time,
             NullLogger<DeliveryHandler>.Instance);
     }
 
     public FakeShipmentStore Shipments { get; } = new();
 
-    public FakeFailureStore Failures { get; } = new();
+    public FakeDeliveryStore Deliveries { get; } = new();
+
+    public CapturingLoggerProvider Logs { get; } = new();
 
     public OutageState Outage { get; } = new();
 
@@ -56,6 +61,7 @@ internal sealed class HandlerHarness : IDisposable
     public void Dispose()
     {
         Durations.Dispose();
+        Logs.Dispose();
         _services.Dispose();
     }
 }

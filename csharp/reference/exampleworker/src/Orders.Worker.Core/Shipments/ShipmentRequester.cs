@@ -10,10 +10,10 @@ public sealed class ShipmentRequester(IShipmentStore store, TimeProvider time)
 {
     public const string EventSource = "/orders-worker";
 
-    /// <summary>Returns false for a duplicate.</summary>
+    /// <summary>Returns the new shipment, or null for a duplicate.</summary>
     /// <exception cref="InvalidEventException">The event is not a valid placed order.</exception>
     /// <exception cref="RejectedEventException">The order already has a shipment.</exception>
-    public Task<bool> HandleAsync(CloudEvent received, CancellationToken cancellationToken)
+    public async Task<Shipment?> HandleAsync(CloudEvent received, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(received);
         if (received.Type != OrderPlaced.EventType)
@@ -23,7 +23,8 @@ public sealed class ShipmentRequester(IShipmentStore store, TimeProvider time)
 
         var order = OrderPlaced.Parse(received.Data);
         var shipment = new Shipment(Guid.CreateVersion7(), received.TenantId, order.OrderId, time.GetUtcNow());
-        return store.AddAsync(received, shipment, ToEvent(shipment), cancellationToken);
+        bool isNew = await store.AddAsync(received, shipment, ToEvent(shipment), cancellationToken).ConfigureAwait(false);
+        return isNew ? shipment : null;
     }
 
     private static CloudEvent ToEvent(Shipment shipment) => new()

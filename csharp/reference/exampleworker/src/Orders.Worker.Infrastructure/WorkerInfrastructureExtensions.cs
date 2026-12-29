@@ -23,7 +23,7 @@ public static class WorkerInfrastructureExtensions
         services.AddDbContextPool<WorkerDbContext>((provider, options) =>
             options.UseWorkerDatabase(provider.GetRequiredService<IOptions<DatabaseOptions>>().Value.Default));
         services.AddScoped<IShipmentStore, ShipmentStore>();
-        services.AddScoped<IFailureStore, FailureStore>();
+        services.AddScoped<IDeliveryStore, DeliveryStore>();
         services.AddScoped<ShipmentRequester>();
         services.AddScoped<OutboxRelay>();
         services.AddScoped<DeadLetterRedriver>();
@@ -35,6 +35,7 @@ public static class WorkerInfrastructureExtensions
         services.AddSingleton<DeliveryHandler>();
         services.AddSingleton<OutageState>();
         services.AddSingleton<WorkerMetrics>();
+        services.AddSingleton<AuditLogger>();
 
         // The host stops them in the reverse order. The consumer stops first, and
         // the relay then sends the last events.
@@ -76,6 +77,7 @@ public static class WorkerInfrastructureExtensions
         services.AddSingleton<IValidateOptions<BrokerOptions>, BrokerOptionsValidator>();
         services.AddOptions<BrokerOptions>()
             .BindConfiguration(BrokerOptions.SectionName).ValidateDataAnnotations().ValidateOnStart();
+        services.AddSingleton<IValidateOptions<DatabaseOptions>, DatabaseOptionsValidator>();
         services.AddOptions<DatabaseOptions>()
             .BindConfiguration(DatabaseOptions.SectionName).ValidateDataAnnotations().ValidateOnStart();
         services.AddOptions<RetentionOptions>()

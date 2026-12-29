@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
@@ -14,6 +16,8 @@ namespace Orders.Worker.UnitTests.Contracts;
 /// <summary>The envelope and the payloads against the platform fixture and the committed schemas.</summary>
 public sealed class EventContractTests
 {
+    private static readonly JsonSerializerOptions _indented = new() { WriteIndented = true, NewLine = "\n" };
+
     private static JsonElement Fixture => FixtureShape.Load("event.json");
 
     [Fact]
@@ -89,10 +93,12 @@ public sealed class EventContractTests
     [InlineData(ShipmentRequested.EventType, typeof(ShipmentRequested))]
     public void PayloadSchema_MatchesTheCommittedFile(string eventType, Type payload)
     {
-        string schema = EventJsonContext.Default.Options.GetJsonSchemaAsNode(payload).ToJsonString(
-            new JsonSerializerOptions { WriteIndented = true, NewLine = "\n" });
+        var schema = EventJsonContext.Default.Options.GetJsonSchemaAsNode(payload);
+        var described = payload.GetCustomAttribute<DescriptionAttribute>();
+        Assert.Contains("Order:", described?.Description, StringComparison.Ordinal); // platform/events.md, Ordering
+        schema["description"] = described!.Description.ReplaceLineEndings(" ");
 
-        AssertCommitted($"contracts/events/{eventType}.schema.json", schema);
+        AssertCommitted($"contracts/events/{eventType}.schema.json", schema.ToJsonString(_indented));
     }
 
     private static byte[] Bytes(string text) => Encoding.UTF8.GetBytes(text);

@@ -17,8 +17,6 @@ public sealed class EventConsumerServiceTests : IDisposable
     private readonly HandlerHarness _harness = new();
     private readonly ChannelSource _source = new();
 
-    private static string ValidBody => FixtureShape.Load("event.json").GetRawText();
-
     [Fact]
     public async Task Stop_FinishesTheMessageInProgress_AndTakesNoOther()
     {
@@ -30,8 +28,8 @@ public sealed class EventConsumerServiceTests : IDisposable
             started.SetResult();
             return release.Task;
         };
-        var first = new FakeDelivery(ValidBody);
-        var second = new FakeDelivery(ValidBody);
+        var first = new FakeDelivery(TestEvents.Placed("first"));
+        var second = new FakeDelivery(TestEvents.Placed("second"));
         _source.Add(first);
         _source.Add(second);
         using var service = CreateService();
@@ -51,7 +49,7 @@ public sealed class EventConsumerServiceTests : IDisposable
     public async Task BrokerFailure_RestartsTheLoop()
     {
         var token = TestContext.Current.CancellationToken;
-        var delivery = new FakeDelivery(ValidBody);
+        var delivery = new FakeDelivery(TestEvents.Placed());
         _source.FailOnce(delivery);
         using var service = CreateService();
         await service.StartAsync(token);
@@ -68,30 +66,54 @@ public sealed class EventConsumerServiceTests : IDisposable
     [Fact]
     public async Task LongOutage_CreatesNoDeadLetter_AndEveryMessageIsProcessedAfterwards()
     {
+        const int Messages = 60;
         var token = TestContext.Current.CancellationToken;
-        _harness.Failures.IsUp = false;
-        _harness.Shipments.Result = _ => _harness.Failures.IsUp
-            ? Task.FromResult(true)
-            : throw new InvalidOperationException("no database");
+        _harness.Shipments.Result = _ =>
+        {
+            _harness.Deliveries.IsUp = false; // The first attempt meets the outage.
+            throw new InvalidOperationException("connection lost");
+        };
         using var service = CreateService();
         await service.StartAsync(token);
-
-        for (int minute = 0; minute < 60; minute++)
+        for (int minute = 0; minute < Messages; minute++)
         {
-            int checks = _harness.Failures.Checks;
-            _source.Add(new FakeDelivery(ValidBody));
-            await WaitUntilAsync(() => _harness.Failures.Checks > checks, step: TimeSpan.FromMinutes(1));
+            int checks = _harness.Deliveries.Checks;
+            _source.Add(new FakeDelivery(TestEvents.Placed($"event-{minute}")));
+            await WaitUntilAsync(() => _harness.Deliveries.Checks > checks, step: TimeSpan.FromMinutes(1));
         }
 
         await WaitUntilAsync(() => _harness.Outage.IsActive);
         int fetchedDuringOutage = _source.Fetched;
-        _harness.Failures.IsUp = true;
-        await WaitUntilAsync(() => _source.Acknowledged == 60, step: TimeSpan.FromSeconds(1));
+        _harness.Shipments.Result = _ => Task.FromResult(true);
+        _harness.Deliveries.IsUp = true;
+        await WaitUntilAsync(() => _source.Acknowledged == Messages, step: TimeSpan.FromSeconds(1));
         await service.StopAsync(token);
 
         Assert.Equal(1, fetchedDuringOutage);
-        Assert.Empty(_harness.Failures.Letters);
-        Assert.Equal(0, _harness.Failures.CountedAttempts);
+        Assert.Empty(_harness.Deliveries.Letters);
+        Assert.Equal(1, _harness.Deliveries.AttemptsOf("event-0")); // Only the attempt that succeeded.
+        Assert.False(_harness.Outage.IsActive);
+    }
+
+    /// <summary>One event that the database always refuses must not look like an outage.</summary>
+    [Fact]
+    public async Task EventThatAlwaysCausesAStorageError_IsExhausted_AndLaterEventsContinue()
+    {
+        var token = TestContext.Current.CancellationToken;
+        _harness.Shipments.Result = _ => _harness.Shipments.Added[^1].Received.Id == "poison"
+            ? throw new InvalidOperationException("violates check constraint")
+            : Task.FromResult(true);
+        _source.Add(new FakeDelivery(TestEvents.Placed("poison")));
+        _source.Add(new FakeDelivery(TestEvents.Placed("later")));
+        using var service = CreateService();
+        await service.StartAsync(token);
+
+        await WaitUntilAsync(() => _source.Acknowledged == 2, step: TimeSpan.FromSeconds(1));
+        await service.StopAsync(token);
+
+        var letter = Assert.Single(_harness.Deliveries.Letters);
+        Assert.Equal((DeadLetterClass.Exhausted, RetryPolicy.MaxAttempts), (letter.Class, letter.Attempts));
+        Assert.Equal(1, _harness.Deliveries.AttemptsOf("later"));
         Assert.False(_harness.Outage.IsActive);
     }
 
@@ -99,7 +121,7 @@ public sealed class EventConsumerServiceTests : IDisposable
     public async Task StoreThatRefusesWrites_CausesNoBusyLoop()
     {
         var token = TestContext.Current.CancellationToken;
-        _harness.Failures.RefusesLetters = true;
+        _harness.Deliveries.RefusesLetters = true;
         _source.Add(new FakeDelivery("not an event"));
         using var service = CreateService();
         var start = _harness.Time.GetUtcNow();

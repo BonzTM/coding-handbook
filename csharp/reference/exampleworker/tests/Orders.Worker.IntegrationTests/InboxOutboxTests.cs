@@ -155,17 +155,19 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
     }
 
     [Fact]
-    public async Task Attempts_AreCountedForEachMessage_UntilTheDeadLetter()
+    public async Task Attempts_AreCountedForEachEvent_UntilItIsProcessed()
     {
-        byte[] body = Events.Placed().ToJson();
+        var placed = Events.Placed();
 
-        int[] counts = [await CountAttemptAsync(body), await CountAttemptAsync(body)];
-        int other = await CountAttemptAsync(Events.Placed().ToJson());
-        await AddDeadLetterAsync(DeadLetterClass.Exhausted, body);
-        int afterwards = await CountAttemptAsync(body);
+        int first = await BeginAttemptAsync(placed);
+        int second = await BeginAttemptAsync(placed);
+        await TakeBackAttemptAsync(placed);
+        int afterOutage = await BeginAttemptAsync(placed);
+        int other = await BeginAttemptAsync(Events.Placed());
+        Assert.True(await HandleAsync(placed));
+        int processed = await BeginAttemptAsync(placed);
 
-        Assert.Equal([1, 2], counts);
-        Assert.Equal((1, 1), (other, afterwards));
+        Assert.Equal([1, 2, 2, 1, 0], [first, second, afterOutage, other, processed]);
     }
 
     [Fact]
@@ -174,8 +176,8 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
         await using var up = WorkerFixture.CreateContext(_database);
         await using var down = WorkerFixture.CreateContext("Host=127.0.0.1;Port=1;Database=worker");
 
-        Assert.True(await new FailureStore(up, _time).IsAvailableAsync(Token));
-        Assert.False(await new FailureStore(down, _time).IsAvailableAsync(Token));
+        Assert.True(await new DeliveryStore(up, _time).IsAvailableAsync(Token));
+        Assert.False(await new DeliveryStore(down, _time).IsAvailableAsync(Token));
     }
 
     [Fact]
@@ -218,7 +220,7 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
     private async Task<bool> HandleAsync(CloudEvent placed, IInterceptor? interceptor = null)
     {
         await using var db = WorkerFixture.CreateContext(_database, interceptor is null ? [] : [interceptor]);
-        return await new ShipmentRequester(new ShipmentStore(db, _time), _time).HandleAsync(placed, Token);
+        return await new ShipmentRequester(new ShipmentStore(db, _time), _time).HandleAsync(placed, Token) is not null;
     }
 
     private async Task<RelayResult> RelayAsync()
@@ -230,13 +232,19 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
     private async Task AddDeadLetterAsync(DeadLetterClass deadLetterClass, byte[] body)
     {
         await using var db = WorkerFixture.CreateContext(_database);
-        await new FailureStore(db, _time).AddDeadLetterAsync(new DeadLetter(deadLetterClass, "reason", 5, body), Token);
+        await new DeliveryStore(db, _time).AddDeadLetterAsync(new DeadLetter(deadLetterClass, "reason", 5, body), Token);
     }
 
-    private async Task<int> CountAttemptAsync(byte[] body)
+    private async Task<int> BeginAttemptAsync(CloudEvent placed)
     {
         await using var db = WorkerFixture.CreateContext(_database);
-        return await new FailureStore(db, _time).CountAttemptAsync(body, Token);
+        return await new DeliveryStore(db, _time).BeginAttemptAsync(placed, Token);
+    }
+
+    private async Task TakeBackAttemptAsync(CloudEvent placed)
+    {
+        await using var db = WorkerFixture.CreateContext(_database);
+        await new DeliveryStore(db, _time).TakeBackAttemptAsync(placed, Token);
     }
 
     private async Task<(int Applied, int Failed)> RedriveAsync(DeadLetterClass deadLetterClass)

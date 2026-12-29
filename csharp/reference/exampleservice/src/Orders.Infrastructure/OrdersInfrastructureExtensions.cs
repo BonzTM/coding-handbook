@@ -29,6 +29,7 @@ public static class OrdersInfrastructureExtensions
 
         // Fail-fast options: a missing connection string kills the process at
         // startup, before listeners open (csharp/foundations/configuration.md).
+        services.AddSingleton<IValidateOptions<DatabaseOptions>, DatabaseOptionsValidator>();
         services.AddOptions<DatabaseOptions>()
             .BindConfiguration(DatabaseOptions.SectionName)
             .ValidateDataAnnotations()

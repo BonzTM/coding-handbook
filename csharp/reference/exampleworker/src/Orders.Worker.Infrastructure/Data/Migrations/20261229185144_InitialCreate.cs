@@ -7,7 +7,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace Orders.Worker.Infrastructure.Data.Migrations;
 
 /// <inheritdoc />
-public partial class _20261229184256_InitialCreate : Migration
+public partial class _20261229185144_InitialCreate : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -30,25 +30,14 @@ public partial class _20261229184256_InitialCreate : Migration
             });
 
         migrationBuilder.CreateTable(
-            name: "failed_attempts",
-            columns: table => new
-            {
-                fingerprint = table.Column<string>(type: "character varying(64)", maxLength: 64, nullable: false),
-                attempts = table.Column<int>(type: "integer", nullable: false),
-                updated_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false)
-            },
-            constraints: table =>
-            {
-                table.PrimaryKey("pk_failed_attempts", x => x.fingerprint);
-            });
-
-        migrationBuilder.CreateTable(
             name: "inbox_messages",
             columns: table => new
             {
                 source = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: false),
                 event_id = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: false),
-                processed_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false)
+                attempts = table.Column<int>(type: "integer", nullable: false),
+                received_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
+                processed_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true)
             },
             constraints: table =>
             {
@@ -87,14 +76,9 @@ public partial class _20261229184256_InitialCreate : Migration
             });
 
         migrationBuilder.CreateIndex(
-            name: "ix_failed_attempts_updated_at",
-            table: "failed_attempts",
-            column: "updated_at");
-
-        migrationBuilder.CreateIndex(
-            name: "ix_inbox_messages_processed_at",
+            name: "ix_inbox_messages_received_at",
             table: "inbox_messages",
-            column: "processed_at");
+            column: "received_at");
 
         migrationBuilder.CreateIndex(
             name: "ix_outbox_messages_sent_at",
@@ -119,9 +103,6 @@ public partial class _20261229184256_InitialCreate : Migration
     {
         migrationBuilder.DropTable(
             name: "dead_letters");
-
-        migrationBuilder.DropTable(
-            name: "failed_attempts");
 
         migrationBuilder.DropTable(
             name: "inbox_messages");

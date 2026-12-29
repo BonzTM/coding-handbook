@@ -12,8 +12,8 @@ using Orders.Worker.Infrastructure.Data;
 namespace Orders.Worker.Infrastructure.Data.Migrations;
 
 [DbContext(typeof(WorkerDbContext))]
-[Migration("20261229184256_InitialCreate")]
-partial class _20261229184256_InitialCreate
+[Migration("20261229185144_InitialCreate")]
+partial class _20261229185144_InitialCreate
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -99,30 +99,6 @@ partial class _20261229184256_InitialCreate
                 b.ToTable("dead_letters");
             });
 
-        modelBuilder.Entity("Orders.Worker.Infrastructure.Data.FailedAttempt", b =>
-            {
-                b.Property<string>("Fingerprint")
-                    .HasMaxLength(64)
-                    .HasColumnType("character varying(64)")
-                    .HasColumnName("fingerprint");
-
-                b.Property<int>("Attempts")
-                    .HasColumnType("integer")
-                    .HasColumnName("attempts");
-
-                b.Property<DateTimeOffset>("UpdatedAt")
-                    .HasColumnType("timestamp with time zone")
-                    .HasColumnName("updated_at");
-
-                b.HasKey("Fingerprint")
-                    .HasName("pk_failed_attempts");
-
-                b.HasIndex("UpdatedAt")
-                    .HasDatabaseName("ix_failed_attempts_updated_at");
-
-                b.ToTable("failed_attempts");
-            });
-
         modelBuilder.Entity("Orders.Worker.Infrastructure.Data.InboxMessage", b =>
             {
                 b.Property<string>("Source")
@@ -135,15 +111,23 @@ partial class _20261229184256_InitialCreate
                     .HasColumnType("character varying(256)")
                     .HasColumnName("event_id");
 
-                b.Property<DateTimeOffset>("ProcessedAt")
+                b.Property<int>("Attempts")
+                    .HasColumnType("integer")
+                    .HasColumnName("attempts");
+
+                b.Property<DateTimeOffset?>("ProcessedAt")
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("processed_at");
+
+                b.Property<DateTimeOffset>("ReceivedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("received_at");
 
                 b.HasKey("Source", "EventId")
                     .HasName("pk_inbox_messages");
 
-                b.HasIndex("ProcessedAt")
-                    .HasDatabaseName("ix_inbox_messages_processed_at");
+                b.HasIndex("ReceivedAt")
+                    .HasDatabaseName("ix_inbox_messages_received_at");
 
                 b.ToTable("inbox_messages");
             });

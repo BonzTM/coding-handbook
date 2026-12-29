@@ -26,7 +26,7 @@ internal sealed class InboxMessageConfiguration : IEntityTypeConfiguration<Inbox
         builder.HasKey(m => new { m.Source, m.EventId });
         builder.Property(m => m.Source).HasMaxLength(CloudEvent.MaxAttributeLength);
         builder.Property(m => m.EventId).HasMaxLength(CloudEvent.MaxAttributeLength);
-        builder.HasIndex(m => m.ProcessedAt); // for the retention job
+        builder.HasIndex(m => m.ReceivedAt); // for the retention job
     }
 }
 
@@ -41,16 +41,6 @@ internal sealed class OutboxMessageConfiguration : IEntityTypeConfiguration<Outb
         // Small, because it holds only the rows that wait.
         builder.HasIndex(m => m.Sequence).HasFilter("sent_at IS NULL");
         builder.HasIndex(m => m.SentAt); // for the retention job
-    }
-}
-
-internal sealed class FailedAttemptConfiguration : IEntityTypeConfiguration<FailedAttempt>
-{
-    public void Configure(EntityTypeBuilder<FailedAttempt> builder)
-    {
-        builder.HasKey(a => a.Fingerprint);
-        builder.Property(a => a.Fingerprint).HasMaxLength(64);
-        builder.HasIndex(a => a.UpdatedAt); // for the retention job
     }
 }
 

@@ -5,9 +5,11 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 using Orders.Worker.Infrastructure;
+using Orders.Worker.Infrastructure.Telemetry;
 
 using Xunit;
 
@@ -38,6 +40,29 @@ public sealed class WorkerHostTests
         Assert.Contains(key, Assert.Throws<OptionsValidationException>(factory.CreateClient).Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("Host=db;Database=worker")]
+    [InlineData("Host=db;Database=worker;SSL Mode=Require")]
+    [InlineData("Host=db;Database=worker;SSL Mode=VerifyCA")]
+    public void DatabaseWithoutServerVerification_FailsStartup(string connectionString)
+    {
+        using var factory = new WorkerFactory("Production", ("ConnectionStrings:Default", connectionString));
+
+        var error = Assert.Throws<OptionsValidationException>(factory.CreateClient);
+
+        Assert.Contains("SSL Mode=VerifyFull", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AuditRecords_IgnoreTheLogLevel()
+    {
+        using var factory = new WorkerFactory("Production", ("Logging:LogLevel:Default", "Error"));
+        var loggers = factory.Services.GetRequiredService<ILoggerFactory>();
+
+        Assert.True(loggers.CreateLogger(WorkerTelemetry.AuditCategory).IsEnabled(LogLevel.Information));
+        Assert.False(loggers.CreateLogger("Orders.Worker").IsEnabled(LogLevel.Warning));
+    }
+
     [Fact]
     public async Task WithoutDependencies_IsAlive_AndNotReady()
     {
@@ -65,7 +90,7 @@ public sealed class WorkerHostTests
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             builder.UseEnvironment(environment);
-            builder.UseSetting("ConnectionStrings:Default", "Host=127.0.0.1;Port=1;Database=worker");
+            builder.UseSetting("ConnectionStrings:Default", "Host=127.0.0.1;Port=1;Database=worker;SSL Mode=VerifyFull");
             builder.UseSetting("Broker:Servers", "nats://127.0.0.1:1");
             builder.UseSetting("Broker:CredentialsFile", "/var/run/secrets/nats/worker.creds");
             foreach (var (key, value) in settings)

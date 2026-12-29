@@ -41,7 +41,7 @@ internal sealed class OrdersGrpcService(
             caller, request.ExternalReference, request.CustomerId, request.Quantity, guard.Token)
             .ConfigureAwait(false);
         metrics.OrderCreated();
-        audit.Changed(caller, "orders.create", $"orders/{order.Id}");
+        audit.Changed(context.GetHttpContext(), caller, "orders.create", $"orders/{order.Id}");
         return new CreateOrderResponse { Order = ToWire(order) };
     }
 

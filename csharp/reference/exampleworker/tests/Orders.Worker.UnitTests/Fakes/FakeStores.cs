@@ -19,24 +19,27 @@ internal sealed class FakeShipmentStore : IShipmentStore
     }
 }
 
-internal sealed class FakeFailureStore : IFailureStore
+/// <summary>Keeps attempts and dead letters like the real store.</summary>
+internal sealed class FakeDeliveryStore : IDeliveryStore
 {
     private readonly Dictionary<string, int> _attempts = [];
 
     public List<DeadLetter> Letters { get; } = [];
 
-    /// <summary>False simulates an outage: no check, no count and no write succeeds.</summary>
+    /// <summary>False simulates an outage: every call fails.</summary>
     public bool IsUp { get; set; } = true;
 
-    /// <summary>True simulates a store that answers the check and refuses the write.</summary>
+    /// <summary>True simulates a store that answers the check and refuses a dead letter.</summary>
     public bool RefusesLetters { get; set; }
 
-    /// <summary>Attempts that an earlier process counted.</summary>
-    public int PriorAttempts { get; set; }
+    public HashSet<string> Processed { get; } = [];
 
-    public int CountedAttempts => _attempts.Values.Sum();
-
+    /// <summary>The number of times that the worker asked whether the store answers.</summary>
     public int Checks { get; private set; }
+
+    public int AttemptsOf(string eventId) => _attempts.GetValueOrDefault(eventId);
+
+    public void SetAttempts(string eventId, int attempts) => _attempts[eventId] = attempts;
 
     public Task<bool> IsAvailableAsync(CancellationToken cancellationToken)
     {
@@ -44,12 +47,18 @@ internal sealed class FakeFailureStore : IFailureStore
         return Task.FromResult(IsUp);
     }
 
-    public Task<int> CountAttemptAsync(ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
+    public Task<int> BeginAttemptAsync(CloudEvent received, CancellationToken cancellationToken)
     {
         ThrowWhen(!IsUp);
-        string key = Convert.ToHexString(body.Span);
-        _attempts[key] = _attempts.GetValueOrDefault(key) + 1;
-        return Task.FromResult(PriorAttempts + _attempts[key]);
+        _attempts[received.Id] = AttemptsOf(received.Id) + 1;
+        return Task.FromResult(Processed.Contains(received.Id) ? 0 : _attempts[received.Id]);
+    }
+
+    public Task TakeBackAttemptAsync(CloudEvent received, CancellationToken cancellationToken)
+    {
+        ThrowWhen(!IsUp);
+        _attempts[received.Id]--;
+        return Task.CompletedTask;
     }
 
     public Task AddDeadLetterAsync(DeadLetter letter, CancellationToken cancellationToken)
@@ -63,7 +72,7 @@ internal sealed class FakeFailureStore : IFailureStore
     {
         if (isBroken)
         {
-            throw new InvalidOperationException("The failure store does not answer.");
+            throw new InvalidOperationException("The store does not answer.");
         }
     }
 }

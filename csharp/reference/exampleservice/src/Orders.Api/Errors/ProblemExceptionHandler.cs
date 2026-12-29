@@ -66,7 +66,7 @@ internal sealed partial class ProblemExceptionHandler(
     /// The database layer already retried. A transient error that still arrives
     /// here means that PostgreSQL does not answer, or that a deadlock repeats.
     /// </summary>
-    private static bool IsDatabaseUnavailable(Exception? exception)
+    internal static bool IsDatabaseUnavailable(Exception? exception)
     {
         for (; exception is not null; exception = exception.InnerException)
         {

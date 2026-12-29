@@ -1,4 +1,5 @@
 using Orders.Api.Auth;
+using Orders.Api.Errors;
 using Orders.Core.Identity;
 
 namespace Orders.Api.Telemetry;
@@ -21,7 +22,7 @@ internal sealed partial class AuditLogger(ILoggerFactory loggerFactory)
     public void AuthenticationFailed(HttpContext http)
     {
         ArgumentNullException.ThrowIfNull(http);
-        Record(Unknown, Unknown, "authenticate", http.Request.Path, "failure");
+        Record(http, Unknown, Unknown, "authenticate", http.Request.Path, "failure");
     }
 
     public void AuthorizationDenied(HttpContext http)
@@ -29,6 +30,7 @@ internal sealed partial class AuditLogger(ILoggerFactory loggerFactory)
         ArgumentNullException.ThrowIfNull(http);
         http.User.TryGetCaller(out var caller);
         Record(
+            http,
             caller?.Subject ?? Unknown,
             caller?.Tenant.Value ?? Unknown,
             http.Request.Method,
@@ -36,16 +38,53 @@ internal sealed partial class AuditLogger(ILoggerFactory loggerFactory)
             "denied");
     }
 
-    public void Changed(CallerPrincipal caller, string action, string resource)
+    public void Changed(HttpContext http, CallerPrincipal caller, string action, string resource)
+        => Changed(http, caller, action, resource, "success");
+
+    /// <summary>
+    /// Runs a write. When it is cut off, for example by the deadline or by a lost
+    /// connection, it can be committed or not. The record then says "unknown". A
+    /// domain failure changed nothing and needs no record.
+    /// </summary>
+    public async Task<T> TrackAsync<T>(
+        HttpContext http, CallerPrincipal caller, string action, string resource, Func<Task<T>> write)
     {
-        ArgumentNullException.ThrowIfNull(caller);
-        Record(caller.Subject, caller.Tenant.Value, action, resource, "success");
+        ArgumentNullException.ThrowIfNull(write);
+        try
+        {
+            return await write().ConfigureAwait(false);
+        }
+        catch (Exception exception) when (IsCutOff(exception))
+        {
+            Changed(http, caller, action, resource, Unknown);
+            throw;
+        }
     }
 
-    private void Record(string actor, string tenant, string action, string resource, string result)
-        => Write(_logger, Stream, actor, tenant, action, resource, result);
+    private static bool IsCutOff(Exception exception)
+        => exception is OperationCanceledException || ProblemExceptionHandler.IsDatabaseUnavailable(exception);
+
+    private void Changed(HttpContext http, CallerPrincipal caller, string action, string resource, string result)
+    {
+        ArgumentNullException.ThrowIfNull(caller);
+        Record(http, caller.Subject, caller.Tenant.Value, action, resource, result);
+    }
+
+    private void Record(HttpContext http, string actor, string tenant, string action, string resource, string result)
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        string source = http.Connection.RemoteIpAddress?.ToString() ?? Unknown;
+        Write(_logger, Stream, source, actor, tenant, action, resource, result);
+    }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "audit event")]
     private static partial void Write(
-        ILogger logger, string stream, string actor, string tenant, string action, string resource, string result);
+        ILogger logger,
+        string stream,
+        string source,
+        string actor,
+        string tenant,
+        string action,
+        string resource,
+        string result);
 }

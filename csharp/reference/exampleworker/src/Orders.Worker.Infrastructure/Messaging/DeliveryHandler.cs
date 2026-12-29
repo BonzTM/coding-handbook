@@ -9,16 +9,15 @@ using Orders.Worker.Infrastructure.Telemetry;
 
 namespace Orders.Worker.Infrastructure.Messaging;
 
-/// <summary>What the consumer does next.</summary>
-internal enum DeliveryResult
+/// <summary>
+/// What happened to one delivery. In an outage the message went back, and
+/// <see cref="Uncounted"/> names the attempt to take back when the store answers.
+/// </summary>
+internal sealed record DeliveryResult(string Outcome, CloudEvent? Uncounted = null)
 {
-    Unknown = 0,
+    public const string Outage = "outage";
 
-    /// <summary>The message is settled, or the broker delivers it again later.</summary>
-    Settled = 1,
-
-    /// <summary>The store does not answer. The message went back, and nothing was counted.</summary>
-    Outage = 2,
+    public bool IsOutage => Outcome == Outage;
 }
 
 /// <summary>
@@ -30,51 +29,93 @@ internal sealed partial class DeliveryHandler(
     IServiceScopeFactory scopes,
     RetryPolicy retries,
     WorkerMetrics metrics,
+    AuditLogger audit,
     TimeProvider time,
     ILogger<DeliveryHandler> logger)
 {
     public static readonly TimeSpan AttemptTimeout = TimeSpan.FromSeconds(10);
 
-    private const string Outage = "outage";
-
-    private static readonly TimeSpan _settleTimeout = TimeSpan.FromSeconds(5);
+    /// <summary>For each call around the attempt. All of them together fit into the shutdown budget.</summary>
+    private static readonly TimeSpan _storeTimeout = TimeSpan.FromSeconds(2);
 
     /// <summary>
-    /// It takes no shutdown token. The two timeouts bound it inside the shutdown
+    /// It takes no shutdown token. Its timeouts bound it inside the shutdown
     /// budget, so a stopping worker finishes the message that it holds.
     /// </summary>
     public async Task<DeliveryResult> HandleAsync(Delivery delivery)
     {
         ArgumentNullException.ThrowIfNull(delivery);
         long start = time.GetTimestamp();
-        var failure = await TryApplyAsync(delivery).ConfigureAwait(false);
-        using var settle = new CancellationTokenSource(_settleTimeout, time);
-        string outcome = failure is null
-            ? await AcknowledgeAsync(delivery, "applied", settle.Token).ConfigureAwait(false)
-            : await TrySettleFailureAsync(delivery, failure, settle.Token).ConfigureAwait(false);
-        metrics.MessageHandled(outcome, time.GetElapsedTime(start));
-        return outcome == Outage ? DeliveryResult.Outage : DeliveryResult.Settled;
-    }
-
-    private static async Task<string> AcknowledgeAsync(
-        Delivery delivery, string outcome, CancellationToken cancellationToken)
-    {
-        await delivery.AcknowledgeAsync(cancellationToken).ConfigureAwait(false);
-        return outcome;
-    }
-
-    /// <summary>One attempt with its own scope and timeout. Returns the failure, or null.</summary>
-    private async Task<Exception?> TryApplyAsync(Delivery delivery)
-    {
+        DeliveryResult result;
         try
         {
-            var received = CloudEvent.Parse(delivery.Body.Span);
-            using var activity = WorkerTelemetry.StartProcess(received);
-            using var attempt = new CancellationTokenSource(AttemptTimeout, time);
-            await using var scope = scopes.CreateAsyncScope();
-            var requester = scope.ServiceProvider.GetRequiredService<ShipmentRequester>();
-            bool applied = await requester.HandleAsync(received, attempt.Token).ConfigureAwait(false);
-            LogHandled(received.Id, received.Type, received.TenantId, applied);
+            result = await SettleAsync(delivery).ConfigureAwait(false);
+        }
+#pragma warning disable CA1031 // A result that is not stored is not a result. The message must come back.
+        catch (Exception exception)
+#pragma warning restore CA1031
+        {
+            LogOutage(exception);
+            result = new DeliveryResult(DeliveryResult.Outage);
+        }
+
+        if (result.IsOutage)
+        {
+            await WithTimeoutAsync(token => delivery.ReturnAsync(TimeSpan.Zero, token)).ConfigureAwait(false);
+        }
+
+        metrics.MessageHandled(result.Outcome, time.GetElapsedTime(start));
+        return result;
+    }
+
+    private async Task<DeliveryResult> SettleAsync(Delivery delivery)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IDeliveryStore>();
+        CloudEvent received;
+        try
+        {
+            received = CloudEvent.Parse(delivery.Body.Span);
+        }
+        catch (InvalidEventException exception)
+        {
+            return await DeadLetterAsync(delivery, store, exception, attempt: 1).ConfigureAwait(false);
+        }
+
+        int attempt = await WithTimeoutAsync(token => store.BeginAttemptAsync(received, token)).ConfigureAwait(false);
+        if (attempt == 0)
+        {
+            return await AcknowledgeAsync(delivery, "duplicate").ConfigureAwait(false);
+        }
+
+        if (attempt > RetryPolicy.MaxAttempts)
+        {
+            // The last attempt began and never ended, so the process died in it.
+            var cause = new InvalidOperationException("The process ended during the last attempt.");
+            return await DeadLetterAsync(delivery, store, cause, attempt - 1).ConfigureAwait(false);
+        }
+
+        var failure = await TryApplyAsync(received, scope.ServiceProvider.GetRequiredService<ShipmentRequester>())
+            .ConfigureAwait(false);
+        return failure is null
+            ? await AcknowledgeAsync(delivery, "applied").ConfigureAwait(false)
+            : await SettleFailureAsync(delivery, received, store, failure, attempt).ConfigureAwait(false);
+    }
+
+    /// <summary>One attempt with its own timeout. Returns the failure, or null.</summary>
+    private async Task<Exception?> TryApplyAsync(CloudEvent received, ShipmentRequester requester)
+    {
+        using var activity = WorkerTelemetry.StartProcess(received);
+        using var timeout = new CancellationTokenSource(AttemptTimeout, time);
+        try
+        {
+            var shipment = await requester.HandleAsync(received, timeout.Token).ConfigureAwait(false);
+            if (shipment is not null)
+            {
+                audit.Changed(received, "shipments.create", $"shipments/{shipment.Id}");
+            }
+
+            LogHandled(received.Id, received.Type, received.TenantId, shipment is not null);
             return null;
         }
 #pragma warning disable CA1031 // This is the boundary: every failure becomes a retry, a dead letter or an outage.
@@ -86,37 +127,49 @@ internal sealed partial class DeliveryHandler(
     }
 
     /// <summary>
-    /// Asks the store before it blames the message. The exception alone cannot
-    /// tell: a timeout can come from this message or from a database that is gone.
+    /// Asks the store before it blames the message. The exception alone cannot tell:
+    /// a timeout can come from this message or from a database that is gone.
     /// </summary>
-    private async Task<string> TrySettleFailureAsync(
-        Delivery delivery, Exception failure, CancellationToken cancellationToken)
+    private async Task<DeliveryResult> SettleFailureAsync(
+        Delivery delivery, CloudEvent received, IDeliveryStore store, Exception failure, int attempt)
     {
-        await using var scope = scopes.CreateAsyncScope();
-        var store = scope.ServiceProvider.GetRequiredService<IFailureStore>();
-        try
+        if (failure is InvalidEventException or RejectedEventException)
         {
-            if (await store.IsAvailableAsync(cancellationToken).ConfigureAwait(false))
-            {
-                return await SettleFailureAsync(delivery, failure, store, cancellationToken).ConfigureAwait(false);
-            }
+            return await DeadLetterAsync(delivery, store, failure, attempt).ConfigureAwait(false);
+        }
 
+        if (!await IsAvailableAsync(store).ConfigureAwait(false))
+        {
             LogOutage(failure);
-        }
-#pragma warning disable CA1031 // A result that is not stored is not a result. The message must come back.
-        catch (Exception exception)
-#pragma warning restore CA1031
-        {
-            LogOutage(exception);
+            return new DeliveryResult(DeliveryResult.Outage, received);
         }
 
-        using var giveBack = new CancellationTokenSource(_settleTimeout, time);
-        await delivery.ReturnAsync(TimeSpan.Zero, giveBack.Token).ConfigureAwait(false);
-        return Outage;
+        if (!retries.TryGetDelay(attempt, out var delay))
+        {
+            return await DeadLetterAsync(delivery, store, failure, attempt).ConfigureAwait(false);
+        }
+
+        LogRetry(failure, attempt, delay.TotalSeconds);
+        await WithTimeoutAsync(token => delivery.ReturnAsync(delay, token)).ConfigureAwait(false);
+        return new DeliveryResult("retried");
     }
 
-    private async Task<string> SettleFailureAsync(
-        Delivery delivery, Exception failure, IFailureStore store, CancellationToken cancellationToken)
+    private async Task<bool> IsAvailableAsync(IDeliveryStore store)
+    {
+        try
+        {
+            return await WithTimeoutAsync(store.IsAvailableAsync).ConfigureAwait(false);
+        }
+#pragma warning disable CA1031 // A check that fails is an answer.
+        catch (Exception)
+#pragma warning restore CA1031
+        {
+            return false;
+        }
+    }
+
+    private async Task<DeliveryResult> DeadLetterAsync(
+        Delivery delivery, IDeliveryStore store, Exception failure, int attempt)
     {
         var reason = failure switch
         {
@@ -124,29 +177,38 @@ internal sealed partial class DeliveryHandler(
             RejectedEventException => DeadLetterClass.Permanent,
             _ => DeadLetterClass.Exhausted,
         };
-        int attempts = await store.CountAttemptAsync(delivery.Body, cancellationToken).ConfigureAwait(false);
-        if (reason == DeadLetterClass.Exhausted && retries.TryGetDelay(attempts, out var delay))
-        {
-            LogRetry(failure, attempts, delay.TotalSeconds);
-            await delivery.ReturnAsync(delay, cancellationToken).ConfigureAwait(false);
-            return "retried";
-        }
+        var letter = new DeadLetter(reason, $"{failure.GetType().Name}: {failure.Message}", attempt, delivery.Body);
+        await WithTimeoutAsync(token => store.AddDeadLetterAsync(letter, token)).ConfigureAwait(false);
+        LogDeadLettered(failure, DeadLetterClassNames.ToName(reason), attempt);
+        return await AcknowledgeAsync(delivery, "dead_lettered").ConfigureAwait(false);
+    }
 
-        await store.AddDeadLetterAsync(
-            new DeadLetter(reason, $"{failure.GetType().Name}: {failure.Message}", attempts, delivery.Body),
-            cancellationToken).ConfigureAwait(false);
-        LogDeadLettered(failure, DeadLetterClassNames.ToName(reason), attempts);
-        return await AcknowledgeAsync(delivery, "dead_lettered", cancellationToken).ConfigureAwait(false);
+    private async Task<DeliveryResult> AcknowledgeAsync(Delivery delivery, string outcome)
+    {
+        await WithTimeoutAsync(delivery.AcknowledgeAsync).ConfigureAwait(false);
+        return new DeliveryResult(outcome);
+    }
+
+    private async Task WithTimeoutAsync(Func<CancellationToken, Task> action)
+    {
+        using var timeout = new CancellationTokenSource(_storeTimeout, time);
+        await action(timeout.Token).ConfigureAwait(false);
+    }
+
+    private async Task<T> WithTimeoutAsync<T>(Func<CancellationToken, Task<T>> action)
+    {
+        using var timeout = new CancellationTokenSource(_storeTimeout, time);
+        return await action(timeout.Token).ConfigureAwait(false);
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "event handled")]
     private partial void LogHandled(string eventId, string eventType, string tenant, bool applied);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "event failed and will be retried")]
-    private partial void LogRetry(Exception exception, int attempts, double delaySeconds);
+    private partial void LogRetry(Exception exception, int attempt, double delaySeconds);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "event dead-lettered")]
-    private partial void LogDeadLettered(Exception exception, string deadLetterClass, int attempts);
+    private partial void LogDeadLettered(Exception exception, string deadLetterClass, int attempt);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "store unavailable, event returned")]
     private partial void LogOutage(Exception exception);

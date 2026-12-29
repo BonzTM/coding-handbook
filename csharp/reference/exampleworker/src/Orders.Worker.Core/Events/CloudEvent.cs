@@ -70,6 +70,12 @@ public sealed record CloudEvent
     public byte[] ToJson() => JsonSerializer.SerializeToUtf8Bytes(this, EventJsonContext.Default.CloudEvent);
 
     private bool HasValidAttributes()
-        => new[] { Id, Source, Type, Subject, TenantId }.All(
-            value => !string.IsNullOrWhiteSpace(value) && value.Length <= MaxAttributeLength);
+        => new[] { Id, Source, Type, Subject, TenantId }.All(IsValidAttribute);
+
+    /// <summary>
+    /// PostgreSQL refuses a NUL character. Without this check, the write of the
+    /// attempt would fail on every delivery, which looks like an outage.
+    /// </summary>
+    private static bool IsValidAttribute(string value)
+        => !string.IsNullOrWhiteSpace(value) && value.Length <= MaxAttributeLength && !value.Any(char.IsControl);
 }

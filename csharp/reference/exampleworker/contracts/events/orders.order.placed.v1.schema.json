@@ -26,5 +26,6 @@
   "required": [
     "orderId",
     "total"
-  ]
+  ],
+  "description": "Published once, when an order is accepted. Order: a consumer holds the later events of the same subject until this one is settled."
 }

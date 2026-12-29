@@ -1,5 +1,3 @@
-using System.Text.Json.Nodes;
-
 using Orders.Worker.Core.Messaging;
 using Orders.Worker.Core.Shipments;
 using Orders.Worker.Infrastructure.Messaging;
@@ -9,30 +7,49 @@ using Xunit;
 
 namespace Orders.Worker.UnitTests.Messaging;
 
-/// <summary>Which failure becomes a retry, which a dead letter, and when a message is acknowledged.</summary>
+/// <summary>Which failure becomes a retry, a dead letter or an outage, and when a message is acknowledged.</summary>
 public sealed class DeliveryHandlerTests : IDisposable
 {
+    private const string EventId = "event-1";
+
     private readonly HandlerHarness _harness = new();
 
-    private static string ValidBody => FixtureShape.Load("event.json").GetRawText();
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AppliedEventAndDuplicate_AreAcknowledged(bool applied)
+    [Fact]
+    public async Task AppliedEvent_IsAcknowledged_AndAudited()
     {
-        _harness.Shipments.Result = _ => Task.FromResult(applied);
-
-        var delivery = await HandleAsync(ValidBody);
+        var delivery = await HandleAsync(TestEvents.Placed());
 
         Assert.Equal(["acknowledged"], delivery.Settlements);
         Assert.Equal("applied", Outcome());
+        var audit = Assert.Single(_harness.Logs.AuditRecords());
+        Assert.Equal(
+            ("/orders", "tenant-1", "shipments.create", "success"),
+            (audit.Field("source"), audit.Field("tenant"), audit.Field("action"), audit.Field("result")));
+    }
+
+    [Fact]
+    public async Task ProcessedEvent_IsAcknowledged_WithoutWork()
+    {
+        _harness.Deliveries.Processed.Add(EventId);
+
+        var delivery = await HandleAsync(TestEvents.Placed());
+
+        Assert.Equal(["acknowledged"], delivery.Settlements);
+        Assert.Equal("duplicate", Outcome());
+        Assert.Empty(_harness.Shipments.Added);
     }
 
     [Fact]
     public async Task InvalidBody_IsDeadLetteredAtOnce()
     {
-        var delivery = await HandleAsync("not an event");
+        AssertDeadLetter(await HandleAsync("not an event"), DeadLetterClass.Invalid, attempts: 1);
+    }
+
+    /// <summary>A NUL character would break every write of the attempt, which looks like an outage.</summary>
+    [Fact]
+    public async Task ControlCharacter_IsInvalid()
+    {
+        var delivery = await HandleAsync(TestEvents.Placed(change: json => json["subject"] = "a\0b"));
 
         AssertDeadLetter(delivery, DeadLetterClass.Invalid, attempts: 1);
     }
@@ -40,10 +57,7 @@ public sealed class DeliveryHandlerTests : IDisposable
     [Fact]
     public async Task UnknownEventType_IsInvalid()
     {
-        var json = JsonNode.Parse(ValidBody)!;
-        json["type"] = "orders.order.renamed.v1";
-
-        var delivery = await HandleAsync(json.ToJsonString());
+        var delivery = await HandleAsync(TestEvents.Placed(change: json => json["type"] = "orders.order.renamed.v1"));
 
         AssertDeadLetter(delivery, DeadLetterClass.Invalid, attempts: 1);
     }
@@ -53,9 +67,7 @@ public sealed class DeliveryHandlerTests : IDisposable
     {
         _harness.Shipments.Result = _ => throw new RejectedEventException("The order already has a shipment.");
 
-        var delivery = await HandleAsync(ValidBody);
-
-        AssertDeadLetter(delivery, DeadLetterClass.Permanent, attempts: 1);
+        AssertDeadLetter(await HandleAsync(TestEvents.Placed()), DeadLetterClass.Permanent, attempts: 1);
     }
 
     [Theory]
@@ -63,25 +75,14 @@ public sealed class DeliveryHandlerTests : IDisposable
     [InlineData(3, 30)]
     public async Task OtherFailure_IsRetriedByTheBroker(int priorAttempts, double expectedDelaySeconds)
     {
-        _harness.Failures.PriorAttempts = priorAttempts;
+        _harness.Deliveries.SetAttempts(EventId, priorAttempts);
         _harness.Shipments.Result = _ => throw new InvalidOperationException("a bug");
 
-        var delivery = await HandleAsync(ValidBody);
+        var delivery = await HandleAsync(TestEvents.Placed());
 
         Assert.Equal(["returned"], delivery.Settlements);
         Assert.Equal(expectedDelaySeconds, delivery.ReturnDelay?.TotalSeconds);
-        Assert.Empty(_harness.Failures.Letters);
-    }
-
-    [Fact]
-    public async Task FifthFailure_IsExhausted()
-    {
-        _harness.Failures.PriorAttempts = RetryPolicy.MaxAttempts - 1;
-        _harness.Shipments.Result = _ => throw new InvalidOperationException("a bug");
-
-        var delivery = await HandleAsync(ValidBody);
-
-        AssertDeadLetter(delivery, DeadLetterClass.Exhausted, attempts: RetryPolicy.MaxAttempts);
+        Assert.Empty(_harness.Deliveries.Letters);
     }
 
     [Fact]
@@ -96,39 +97,56 @@ public sealed class DeliveryHandlerTests : IDisposable
         AssertDeadLetter(last!, DeadLetterClass.Exhausted, attempts: RetryPolicy.MaxAttempts);
     }
 
+    /// <summary>The count is stored before the work, so it survives the process.</summary>
     [Fact]
-    public async Task HangingStore_IsAnOutage_AndNotAnAttempt()
+    public async Task MessageThatKilledTheProcessFiveTimes_IsNotTriedAgain()
     {
-        _harness.Failures.IsUp = false;
+        _harness.Deliveries.SetAttempts(EventId, RetryPolicy.MaxAttempts);
 
-        var delivery = await HandleHangingAsync();
+        var delivery = await HandleAsync(TestEvents.Placed());
 
-        AssertOutage(delivery);
+        AssertDeadLetter(delivery, DeadLetterClass.Exhausted, attempts: RetryPolicy.MaxAttempts);
+        Assert.Empty(_harness.Shipments.Added);
     }
 
     [Fact]
-    public async Task InvalidMessage_DuringAnOutage_ComesBack()
+    public async Task StoreThatStopsDuringTheAttempt_IsAnOutage()
     {
-        _harness.Failures.IsUp = false;
+        _harness.Shipments.Result = _ =>
+        {
+            _harness.Deliveries.IsUp = false;
+            throw new InvalidOperationException("connection lost");
+        };
+        var delivery = new FakeDelivery(TestEvents.Placed());
 
-        AssertOutage(await HandleAsync("not an event"));
+        var result = await _harness.Handler.HandleAsync(delivery);
+
+        AssertOutage(delivery);
+        Assert.Equal(EventId, result.Uncounted?.Id); // The consumer takes this count back later.
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StoreThatIsDownBefore_IsAnOutage(bool isValid)
+    {
+        _harness.Deliveries.IsUp = false;
+
+        AssertOutage(await HandleAsync(isValid ? TestEvents.Placed() : "not an event"));
     }
 
     [Fact]
     public async Task RefusedDeadLetter_IsNotAcknowledged()
     {
-        _harness.Failures.RefusesLetters = true;
+        _harness.Deliveries.RefusesLetters = true;
 
-        var delivery = await HandleAsync("not an event");
-
-        Assert.Equal(["returned"], delivery.Settlements);
-        Assert.Equal("outage", Outcome());
+        AssertOutage(await HandleAsync("not an event"));
     }
 
     [Fact]
     public async Task OutgoingEvent_KeepsTheTenantAndNamesTheShipment()
     {
-        await HandleAsync(ValidBody);
+        await HandleAsync(TestEvents.Placed());
 
         var (received, shipment, outgoing) = Assert.Single(_harness.Shipments.Added);
         Assert.Equal(received.TenantId, outgoing.TenantId);
@@ -156,7 +174,7 @@ public sealed class DeliveryHandlerTests : IDisposable
             await Task.Delay(Timeout.Infinite, token);
             return true;
         };
-        var handling = HandleAsync(ValidBody);
+        var handling = HandleAsync(TestEvents.Placed());
         await started.Task.WaitAsync(TestContext.Current.CancellationToken);
         _harness.Time.Advance(DeliveryHandler.AttemptTimeout);
         return await handling;
@@ -165,14 +183,14 @@ public sealed class DeliveryHandlerTests : IDisposable
     private void AssertOutage(FakeDelivery delivery)
     {
         Assert.Equal(["returned"], delivery.Settlements);
-        Assert.Equal(0, _harness.Failures.CountedAttempts);
-        Assert.Empty(_harness.Failures.Letters);
+        Assert.Equal(TimeSpan.Zero, delivery.ReturnDelay);
+        Assert.Empty(_harness.Deliveries.Letters);
         Assert.Equal("outage", Outcome());
     }
 
     private void AssertDeadLetter(FakeDelivery delivery, DeadLetterClass expected, int attempts)
     {
-        var letter = Assert.Single(_harness.Failures.Letters);
+        var letter = Assert.Single(_harness.Deliveries.Letters);
         Assert.Equal((expected, attempts), (letter.Class, letter.Attempts));
         Assert.True(letter.Body.Span.SequenceEqual(delivery.Body.Span));
         Assert.Equal(["acknowledged"], delivery.Settlements);

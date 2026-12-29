@@ -24,6 +24,7 @@ namespace Orders.Api.Endpoints;
 internal static class OrderEndpoints
 {
     private const string CreateOperation = "orders.create";
+    private const string Collection = "/orders";
     private const string InProgressRetrySeconds = "1";
 
     public static IEndpointRouteBuilder MapOrderEndpoints(this IEndpointRouteBuilder routes)
@@ -36,12 +37,12 @@ internal static class OrderEndpoints
             .RequireRateLimiting(OrdersRateLimitingExtensions.PerClientPolicy)
             .WithProblems(400, 401, 403, 429, 500, 503, 504);
 
-        group.MapPost("/orders", CreateOrder)
+        group.MapPost(Collection, CreateOrder)
             .WithName("CreateOrder")
             .RequireAuthorization(OrdersPolicies.Write)
             .Produces<OrderResponse>(StatusCodes.Status201Created)
             .WithProblems(409, 413, 415, 422);
-        group.MapGet("/orders", ListOrders)
+        group.MapGet(Collection, ListOrders)
             .WithName("ListOrders")
             .RequireAuthorization(OrdersPolicies.Read);
         group.MapGet("/orders/{id:guid}", GetOrder)
@@ -75,17 +76,17 @@ internal static class OrderEndpoints
         }
 
         var caller = http.User.RequiredCaller();
-        var outcome = await idempotency.RunAsync(
+        var outcome = await audit.TrackAsync(http, caller, CreateOperation, Collection, () => idempotency.RunAsync(
             new IdempotencyScope(caller, CreateOperation, idempotencyKey),
             IdempotencyKey.Fingerprint(request, OrdersJsonContext.Default.CreateOrderRequest),
             async token => Created(await orders.CreateAsync(caller, request.ToDomain(), token)),
-            cancellationToken);
+            cancellationToken));
         if (outcome is IdempotencyResult.Executed { Response.Location: { } location })
         {
             // After the commit. Inside the operation, a retried transaction would
             // record the same order twice.
             metrics.OrderCreated();
-            audit.Changed(caller, CreateOperation, location);
+            audit.Changed(http, caller, CreateOperation, location);
         }
 
         return ToResult(outcome, http, metrics);
@@ -125,30 +126,37 @@ internal static class OrderEndpoints
     private static async Task<Ok<OrderResponse>> UpdateOrder(
         Guid id,
         UpdateOrderRequest request,
-        ClaimsPrincipal user,
+        HttpContext http,
         OrderService orders,
         AuditLogger audit,
         CancellationToken cancellationToken)
     {
-        var caller = user.RequiredCaller();
-        var order = await orders.AmendAsync(
+        const string Operation = "orders.amend";
+        var caller = http.User.RequiredCaller();
+        string resource = Location(new OrderId(id));
+        var order = await audit.TrackAsync(http, caller, Operation, resource, () => orders.AmendAsync(
             caller,
             new OrderId(id),
             request.ExpectedVersion!.Value,
             request.Quantity!.Value,
             request.Status!.Value,
-            cancellationToken);
-        audit.Changed(caller, "orders.amend", Location(order.Id));
+            cancellationToken));
+        audit.Changed(http, caller, Operation, resource);
         return TypedResults.Ok(order.ToResponse());
     }
 
     private static async Task<NoContent> DeleteOrder(
-        Guid id, ClaimsPrincipal user, OrderService orders, AuditLogger audit, CancellationToken cancellationToken)
+        Guid id, HttpContext http, OrderService orders, AuditLogger audit, CancellationToken cancellationToken)
     {
-        var caller = user.RequiredCaller();
+        const string Operation = "orders.delete";
+        var caller = http.User.RequiredCaller();
         var orderId = new OrderId(id);
-        await orders.DeleteAsync(caller, orderId, cancellationToken);
-        audit.Changed(caller, "orders.delete", Location(orderId));
+        await audit.TrackAsync(http, caller, Operation, Location(orderId), async () =>
+        {
+            await orders.DeleteAsync(caller, orderId, cancellationToken);
+            return true;
+        });
+        audit.Changed(http, caller, Operation, Location(orderId));
         return TypedResults.NoContent();
     }
 

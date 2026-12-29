@@ -2,14 +2,22 @@ using Orders.Worker.Core.Messaging;
 
 namespace Orders.Worker.Infrastructure.Data;
 
-/// <summary>One applied event. The key is what makes a duplicate visible.</summary>
+/// <summary>
+/// One received event. The key makes a duplicate visible, and
+/// <see cref="ProcessedAt"/> says whether the change is committed.
+/// </summary>
 public sealed class InboxMessage
 {
     public required string Source { get; init; }
 
     public required string EventId { get; init; }
 
-    public required DateTimeOffset ProcessedAt { get; init; }
+    /// <summary>Attempts that began. An attempt that an outage ended does not count.</summary>
+    public required int Attempts { get; init; }
+
+    public required DateTimeOffset ReceivedAt { get; init; }
+
+    public DateTimeOffset? ProcessedAt { get; init; }
 }
 
 /// <summary>One event that waits for the relay, or that the relay sent.</summary>
@@ -30,17 +38,6 @@ public sealed class OutboxMessage
     public required DateTimeOffset CreatedAt { get; init; }
 
     public DateTimeOffset? SentAt { get; init; }
-}
-
-/// <summary>How often one message failed. The row goes when the message becomes a dead letter, or by age.</summary>
-public sealed class FailedAttempt
-{
-    /// <summary>SHA-256 of the body, in hex.</summary>
-    public required string Fingerprint { get; init; }
-
-    public required int Attempts { get; init; }
-
-    public required DateTimeOffset UpdatedAt { get; init; }
 }
 
 /// <summary>One message that needs an operator.</summary>

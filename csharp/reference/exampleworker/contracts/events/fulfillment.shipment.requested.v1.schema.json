@@ -14,5 +14,6 @@
   "required": [
     "shipmentId",
     "orderId"
-  ]
+  ],
+  "description": "Published once for each shipment. Order: no other event has the same subject, so a consumer needs no rule."
 }
