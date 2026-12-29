@@ -73,8 +73,16 @@ HTTP uses 8080. gRPC uses 9090. A container binds to `0.0.0.0`, and the manifest
 
 - `/livez` shows that the process can answer. It checks no dependency, and it stays 200 during the drain. Otherwise the platform kills the process before its work is finished.
 - `/readyz` returns 503 during startup, during drain, and while a dependency that every request needs is unavailable. Bound the check to one second and cache it briefly.
+- The database check has a connection of its own, outside the pool of the requests. A check that waits for that pool makes a busy replica fail, and under load all replicas fail together. A check that skips a full pool hides a database that is down.
+- The check asks the dependency itself. It does not wait until a request or a message finds the outage. A worker is also not ready while it cannot receive.
 - The status code is the contract. The body is not.
 - Probes skip authentication, rate limits, the access log and request metrics.
+
+### gRPC
+
+- The gRPC health service gives the same answer as `/readyz`, also before the signing keys are loaded and during the drain. Clients that balance the load use it.
+- Limit the calls in progress and the connections. Refuse a call over the limit with `RESOURCE_EXHAUSTED`.
+- A call that exceeds the limit of the server ends with `DEADLINE_EXCEEDED`, not `CANCELLED`. The shorter of the client deadline and the server limit applies.
 
 ### Deadlines
 
@@ -83,7 +91,7 @@ HTTP uses 8080. gRPC uses 9090. A container binds to `0.0.0.0`, and the manifest
 | inbound request | 10 s |
 | idle keep-alive connection | 120 s. It must be longer than the idle timeout of the proxy in front: 60 s for AWS ALB and nginx, 90 s for Traefik. A shorter one closes a connection that the proxy is about to use, and the client gets a 502. |
 | one outbound attempt | 3 s |
-| outbound attempts in total | 3, only for idempotent calls, inside the inbound deadline |
+| outbound attempts in total | 3, only for idempotent calls, inside the inbound deadline. Follow `Retry-After` only when the wait fits |
 | drain delay: `/readyz` returns 503 and the listener still accepts | 5 s |
 | in-flight work after the listener closes | 15 s |
 | resource close and telemetry flush | 5 s |
@@ -146,6 +154,7 @@ Stop in this order:
 
 - Compare a real log line with [the log fixture](fixtures/README.md).
 - Send SIGTERM during a slow request. Confirm that `/readyz` returns 503, a new request in the drain delay succeeds, and the slow request completes.
+- Use all connections of the pool. Confirm that `/readyz` stays 200. Then stop the database under the same load. Confirm 503.
 - Stop the database. Confirm that `/readyz` returns 503 and `/livez` returns 200.
 - Cause a database error with a marked value, for example an invalid date. Confirm that the value is in no log and no span.
 - Stop the collector. Confirm that requests and shutdown stay inside their budgets.
