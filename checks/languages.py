@@ -118,7 +118,7 @@ PYTHON = Language(
     manifest=Manifest(
         "pyproject.toml", "pyproject.toml", r'"([A-Za-z0-9_.-]+)(?:\[[^\]]*\])?==([^";]+)'
     ),
-    suite=Suite("make test-integration", "tests/**/*.py", "mark.integration", "TEST_DATABASE_URL"),
+    suite=Suite("make test-integration", "tests/**/*.py", "mark.integration"),
     probe=check_python,
 )
 
