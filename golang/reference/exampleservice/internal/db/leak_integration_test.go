@@ -29,10 +29,10 @@ const customerData = "ada@example.com"
 // The database refuses a request and quotes its data. The data must reach neither
 // a log, nor a span, nor the client.
 func TestADatabaseErrorDoesNotLeakTheData(t *testing.T) {
-	cfg := newDatabase(t)
-	migrate(t, cfg)
-	pool := openPool(t, cfg)
-	if _, err := pool.ExecContext(t.Context(), `
+	d := newDatabase(t)
+	migrate(t, d.owner)
+	pool := openPool(t, d.app)
+	if _, err := openPool(t, d.owner).ExecContext(t.Context(), `
 		CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN
 			RAISE EXCEPTION 'refused value %', NEW.name USING DETAIL = NEW.name, HINT = NEW.name, CONSTRAINT = 'widgets_refused';
@@ -74,9 +74,9 @@ func TestADatabaseErrorDoesNotLeakTheData(t *testing.T) {
 // The server quotes a value of the wrong type, and the client quotes one that it
 // cannot convert.
 func TestARefusedValueDoesNotLeak(t *testing.T) {
-	cfg := newDatabase(t)
-	migrate(t, cfg)
-	pool := openPool(t, cfg)
+	d := newDatabase(t)
+	migrate(t, d.owner)
+	pool := openPool(t, d.app)
 	_, server := db.NewPostgres(pool).Get(t.Context(), "t", customerData)
 	var number int
 	client := pool.QueryRowContext(t.Context(), "SELECT $1::text", customerData).Scan(&number)
