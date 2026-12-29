@@ -4,7 +4,7 @@ Audio defaults for Godot 4.x projects: a small named bus layout committed to the
 
 ## Default Approach
 
-All audio routes through named buses, and every sound is played by an `AudioStreamPlayer` (or its 2D/3D variant) that lives inside the scene emitting it. There is **no global sound singleton**. The official best-practices page names the failure mode directly: with a global `Sound.play()` autoload, "there's no longer an easy way to find the source of a bug," and a pooled set of global players is sized wrong for individual scenes — "either you have unnecessary constraints... or the audio arbitrarily cuts out" (`docs.godotengine.org/en/stable/tutorials/best_practices/autoloads_versus_regular_nodes.html`). A scene that owns its players stays self-contained and reusable, which is the dependency rule in [../foundations/scene-and-node-architecture.md](../foundations/scene-and-node-architecture.md).
+All audio routes through named buses, and every sound is played by an `AudioStreamPlayer` (or its 2D/3D variant) that lives inside the scene emitting it. There is **no global sound singleton**. The official best-practices page names the failure mode directly: with a global `Sound.play()` autoload, "there's no longer an easy way to find the source of a bug," and a pooled set of global players is sized wrong for individual scenes: "you can either have too few and face bugs, or too many and use more memory than you need" (`docs.godotengine.org/en/stable/tutorials/best_practices/autoloads_versus_regular_nodes.html`). A scene that owns its players stays self-contained and reusable, which is the dependency rule in [../foundations/scene-and-node-architecture.md](../foundations/scene-and-node-architecture.md).
 
 The one legitimate autoload in the audio system is a music/ambience controller — cross-scene playback state is a wide-scope concern that owns its own data. Add it via [../recipes/add-an-autoload.md](../recipes/add-an-autoload.md); it plays music and nothing else.
 
@@ -40,7 +40,7 @@ Positional sound uses `AudioStreamPlayer2D` in 2D and `AudioStreamPlayer3D` in 3
 Settings sliders control **bus** volume, and the values persist as linear floats:
 
 - **Sliders are linear 0.0–1.0, applied via `AudioServer.set_bus_volume_linear()`** (equivalent to `set_bus_volume_db()` with `@GlobalScope.linear_to_db()` applied — `docs.godotengine.org/en/stable/classes/class_audioserver.html`). Mapping a slider straight onto decibels makes the top of the range do almost nothing and the bottom fall off a cliff, because dB is logarithmic.
-- **Store linear values, one key per named bus** (`audio/music_volume = 0.8`), in the user-settings `ConfigFile` owned by [save-and-load.md](save-and-load.md). Never store raw dB; `-80.0` in a hand-edited config file is indistinguishable from a corrupt value.
+- **Store linear values, one key per named bus** (`audio/music_volume = 0.8`), in the user-settings file owned by [save-and-load.md](save-and-load.md). Never store raw dB; `-80.0` in a hand-edited file is indistinguishable from a corrupt value.
 - **Clamp on load.** Settings files are external input: clamp each value to `[0.0, 1.0]` and fall back to the default on parse failure before it touches `AudioServer`.
 - **Apply saved volumes at startup before the first sound plays** — in the settings autoload's `_ready()` — or the title-screen music plays one frame at full volume.
 - **Mute is `AudioServer.set_bus_mute()`** (`docs.godotengine.org/en/stable/classes/class_audioserver.html`), stored as its own boolean. Do not fake mute by writing `-80 dB` over the user's slider value — unmuting then has nothing to restore.
@@ -60,8 +60,8 @@ Settings sliders control **bus** volume, and the values persist as linear floats
 ## Verification And Proof
 
 - **Bus contract test.** A unit test (see [../quality/testing.md](../quality/testing.md)) asserts `AudioServer.get_bus_index()` returns a valid index for every bus name the project references, and fails on `-1`.
-- **Player-routing sweep.** A test (or CI script) walks project scenes and asserts no `AudioStreamPlayer*` node has `bus == "Master"` outside an allowlist. Grep is the cheap version: `grep -rn 'AudioStreamPlayer' --include='*.tscn' | grep -v 'bus ='` surfaces players on the default bus.
-- **Settings round-trip test.** Write a volume, reload the `ConfigFile`, assert the bus's linear volume matches; corrupt the value and assert the clamp/fallback path holds.
+- **Player-routing sweep.** A test (or CI script) walks project scenes and asserts no `AudioStreamPlayer*` node has `bus == "Master"` outside an allowlist. Do not use `grep` for this: `bus` is on a different line from the node type.
+- **Settings round-trip test.** Write a volume, reload the settings, assert the bus's linear volume matches; corrupt the value and assert the clamp/fallback path holds.
 - **Mix check in the editor.** Play the loudest plausible scene with the Audio bottom panel open and confirm the Master meter stays below 0 dB.
 - **Layout is in version control.** `git ls-files default_bus_layout.tres` returns the file; a fresh clone plays with the same mix.
 
@@ -70,5 +70,5 @@ Settings sliders control **bus** volume, and the values persist as linear floats
 - [../foundations/scene-and-node-architecture.md](../foundations/scene-and-node-architecture.md) — scene self-containment and dependency injection, the rule that puts players inside emitters.
 - [../foundations/signals-and-decoupling.md](../foundations/signals-and-decoupling.md) — `finished` and other completion signals flowing up.
 - [../recipes/add-an-autoload.md](../recipes/add-an-autoload.md) — adding the music controller the approved way.
-- [save-and-load.md](save-and-load.md) — the `ConfigFile` settings surface that owns persisted volumes.
+- [save-and-load.md](save-and-load.md) — the settings file that owns persisted volumes.
 - [../operations/performance-and-profiling.md](../operations/performance-and-profiling.md) — measuring mixing cost before adding buses or emitters.
