@@ -17,6 +17,7 @@ Shared, language-neutral contracts and processes for a suite of applications.
 | [process/rollout-readiness.md](process/rollout-readiness.md) | the gate before production traffic |
 | [process/incident-response.md](process/incident-response.md) | what the responder does after a page |
 | [process/handoff.md](process/handoff.md) | transfer of a project to a new owner |
+| [local-identity/](local-identity/README.md) | an identity provider for local work, with a tested realm |
 | [fixtures/](fixtures/README.md) | the examples that every reference tests against |
 | [decisions/](decisions/README.md) | why these values were chosen |
 
