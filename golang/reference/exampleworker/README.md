@@ -38,11 +38,11 @@ TEST_DATABASE_URL='postgres://app:app@localhost:5432/app?sslmode=disable' make i
 
 | Path | Owns | Rules |
 |---|---|---|
-| `internal/messaging` | attempts, retry, dead letters, relay loop, and the interfaces for storage and broker | [eventing-and-background-jobs.md](../../services/eventing-and-background-jobs.md), [event contract](../../../platform/events.md) |
+| `internal/messaging` | attempts, retry, dead letters, relay loop, and the interfaces for storage and broker | [eventing-and-messaging.md](../../services/eventing-and-messaging.md), [event contract](../../../platform/events.md) |
 | `internal/events`, `api/events` | envelope and payload schemas | [event contract](../../../platform/events.md#envelope) |
 | `internal/core` | the domain change | [package-design.md](../../foundations/package-design.md) |
 | `internal/db` | inbox, outbox, dead letters, catalog, migrations | [database.md](../../services/database.md) |
-| `internal/broker` | the only package that knows NATS | [eventing-and-background-jobs.md](../../services/eventing-and-background-jobs.md) |
+| `internal/broker` | the only package that knows NATS | [eventing-and-messaging.md](../../services/eventing-and-messaging.md) |
 | the other packages | the same as in exampleservice | [its package map](../exampleservice/README.md#package-map) |
 
 ## Points To Copy

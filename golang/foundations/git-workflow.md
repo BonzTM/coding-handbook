@@ -8,7 +8,7 @@ Trunk-based development. `main` is always releasable, always green, and always p
 
 ### Branching
 
-- Branch off `main`, name it for the work (`feat/order-export`, `fix/readyz-race`), and delete it after merge.
+- Branch off `main`, name it for the work (`feature/order-export`, `fix/readyz-race`, `chore/bump-pgx`, `bug/lost-event`), and delete it after merge.
 - Keep branches short-lived: hours to a couple of days, not weeks. A branch that lives a week is a branch that drifts from `main` and accretes merge pain.
 - Rebase onto `main` to stay current; do not back-merge `main` into the branch. The branch history is throwaway because the merge squashes it (see below), so optimize it for your own review, not for posterity.
 - No long-running feature branches. Hide incomplete work behind a [feature flag](configuration.md) and ship it dark instead of holding a branch open.
@@ -53,8 +53,8 @@ Squash-merge every PR into `main`. The result is one commit per PR with a clean 
 `main` is protected by branch-protection rules, not by convention:
 
 - Direct pushes to `main` are blocked. Every change arrives through a PR.
-- A PR cannot merge until **CI `make verify` is green** and it has **at least one approving review** from someone other than the author.
-- Stale approvals are dismissed when new commits land, so the approval matches the merged code.
+- A pull request cannot merge until CI is green.
+- When the project has a second maintainer, a person other than the author must approve. New commits dismiss an approval. GitHub does not let an author approve their own pull request, so a project with one maintainer must not require it. The author then reads the full diff with [the review checklist](../checklists/pr-review.md) before the merge.
 
 ## Common Mistakes And Forbidden Patterns
 
@@ -63,12 +63,12 @@ Squash-merge every PR into `main`. The result is one commit per PR with a clean 
 - Commit messages that restate the diff (`update handler.go`, `fix bug`, `changes`) instead of the contract and the WHY.
 - Non-imperative or capitalized subjects (`Added export`, `Fixes the thing.`) that break Conventional Commits tooling and the SemVer derivation.
 - Long-running feature branches instead of trunk + feature flags; they rot against `main` and produce a merge-day surprise.
-- Pushing to `main` directly, or relaxing branch protection "just this once" to land an urgent fix without review or a green gate.
+- Pushing to `main` directly, or relaxing branch protection "just this once" to land an urgent fix without a green gate.
 - Letting a breaking change merge with a plain `feat:`/`fix:` subject, so the release tool computes the wrong SemVer bump.
 
 ## Verification And Proof
 
-- Branch protection on `main` requires a green `make verify` CI run and at least one non-author approval before merge — verify the rule is enabled, not just documented.
+- Branch protection on `main` requires a green CI run, and an approval when there is a second maintainer — verify the rule is enabled, not just documented.
 - `git log --first-parent --oneline main` reads as a linear list of Conventional Commits subjects, one per landed PR, with no merge-commit noise.
 - Each architectural PR links an issue or ADR in its body or commit footer.
 - Spot-check that subjects parse as `type(scope): description`; a release dry-run (the [../recipes/release-library-version.md](../recipes/release-library-version.md) flow) derives the next version and CHANGELOG section from them without manual editing.

@@ -1,49 +1,51 @@
 # Observability
 
-Telemetry defaults for Go services and workers that need to be debuggable in production.
+How a Go process emits logs, metrics, traces and readiness. The field names, metric names and probe rules are in the [operations contract](../../platform/operations.md).
 
 ## Default Approach
 
-| Signal | Default | Notes |
+| Signal | Library | Destination |
 |---|---|---|
-| logs | `log/slog` | structured, machine-readable in production |
-| metrics | Prometheus client | low-cardinality, explicit registration |
-| traces | OpenTelemetry when the system is distributed or latency-sensitive | propagate context end to end |
-| health | `/livez`, `/readyz`, and `/metrics` for services | readiness is dependency-aware, not just process-up |
+| logs | `log/slog` with a JSON handler | standard output |
+| metrics | OpenTelemetry API and SDK | OTLP to a collector |
+| traces | OpenTelemetry API and SDK | OTLP to a collector |
+| readiness | `internal/telemetry` | `/readyz` |
 
-### Logging
+[internal/telemetry](../reference/exampleservice/internal/telemetry/) is complete. Copy it.
 
-- Standard fields should include stable operation context such as `service`, `operation`, `request_id`, and `trace_id` when available.
-- Access logs should record method, route pattern, status, duration, and major error class.
-- Background workers should log start, stop, retries, and terminal failures.
-- Message producers and consumers should log publish, receive, retry, exhaustion, duplicate drop, and dead-letter transitions with stable event metadata.
+### Logs
 
-### Metrics
+- Create one logger in `main` and pass it to constructors. Do not use the default logger in a package.
+- Use `LogAttrs` with a constant message. Put values in attributes.
+- The handler adds `request_id`, `trace_id` and `span_id` from the context, so every call must pass the context.
+- Log an error once, where it is handled. Return it everywhere else.
+- A second logger writes audit records. The log level does not affect it.
 
-- Counters for attempts and failures.
-- Histograms for latency.
-- Gauges only when a point-in-time measurement is the right model.
-- Inject registries into tests and reusable packages instead of relying on one global default registry everywhere.
-- For messaging flows, track publish failures, consume failures, handler latency, retries, duplicate drops, backlog age, and DLQ count.
+### Metrics And Traces
 
-### Tracing
+- `otelhttp` and `otelgrpc` create the server metrics and spans. Do not write your own request counter.
+- Instrument outside authentication and recovery. A 401 and a panic must count.
+- The route label is the pattern, not the path. `otelhttp.WithRouteTracking` and `otelhttp.RouteMiddleware` set it.
+- Record pool statistics. See [db/metrics.go](../reference/exampleservice/internal/db/metrics.go).
+- Create a span for a unit of work that can be slow: a call to another system or the processing of a message. Do not create one for a helper.
+- Without `OTEL_EXPORTER_OTLP_ENDPOINT`, the SDK exports nothing. Tests use a manual reader.
+- Build the resource without a schema URL. A conflict between the schema of the SDK and yours stops the start.
 
-- Trace boundaries usually start at HTTP handlers, gRPC methods, worker loop iterations, and external client calls.
-- Avoid creating spans for trivial helpers; trace units of work that help explain latency or failures.
-- For asynchronous work, propagate correlation and trace context through message metadata and model producer send, consumer receive, processing, and settlement as the main spans.
+### Readiness
+
+- `/readyz` checks only what every request needs: usually the database and the signing keys. An optional dependency must degrade, not remove the instance.
+- Bound the check to one second and cache it, so probes cannot load the database.
 
 ## Common Mistakes And Forbidden Patterns
 
-- High-cardinality labels such as request IDs, user IDs, raw paths, or timestamps.
-- Logs that duplicate the same failure at every layer.
-- Instrumentation hidden behind a bespoke abstraction so deep that standard tooling no longer fits.
-- Readiness endpoints that stay green when the database or critical downstream is unavailable.
-- Using message IDs, subjects, or tenant IDs as metric labels.
+- An attribute with an unbounded set of values, such as a user, a request ID or a raw path.
+- The same error in the log of each layer.
+- A `/metrics` endpoint in the application.
+- A telemetry flush without a time limit. The exporter retries against an unreachable collector.
 
 ## Verification And Proof
 
-- `curl http://localhost:8080/metrics` returns scrapeable output
-- log review shows stable structured fields and no secret leakage
-- one traced request or job run proves context propagation across core, storage, and external-client boundaries
-- readiness toggles correctly when a critical dependency is unavailable
-- messaging flows expose observable publish, retry, duplicate-drop, and DLQ behavior before release
+- A test compares a real access record with the [log fixture](../../platform/fixtures/README.md).
+- A test sends a 401, a 404 and a panic, and finds each one in the access log and in the request metric.
+- Stop the database. `/readyz` must return 503.
+- Start with an unreachable collector and stop the process. It must end within its budget.

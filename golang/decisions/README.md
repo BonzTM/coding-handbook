@@ -1,20 +1,21 @@
 # Decisions
 
-The rules for making and recording hard-to-reverse choices: what process a non-obvious decision goes through, and the default dependency and framework picks that keep agents from inventing new architecture each task.
+How a project makes and records a choice that is hard to reverse, and the choices that this handbook made.
 
-This directory holds the handbook-level decision *process and defaults*. Project-level ADRs — the actual records of decisions a specific service or library made — live in **that project's own `decisions/` directory**, not here. This directory governs how those records are written and which defaults they may safely assume.
+## Rules
 
-## Contents
+- [architecture-decision-records.md](architecture-decision-records.md): when a decision needs a record, and how to write it.
+- [framework-selection.md](framework-selection.md): the default library for each concern, and the bar for a new one.
 
-- [architecture-decision-records.md](architecture-decision-records.md) - the ADR process and when a decision requires one before it merges. Use it whenever a change is non-obvious or hard to reverse.
-- [framework-selection.md](framework-selection.md) - the default dependency and framework choices, and the bar a new dependency must clear. Use it before adding any third-party library.
+A project keeps its own records in its own `decisions/` directory. Start from the [template](../templates/adr-template.md). It does not repeat a record of this list.
 
-## Recording A Decision
+## Handbook Records
 
-Project ADRs use [../templates/adr-template.md](../templates/adr-template.md). Copy it into the project's `decisions/` directory, fill in status, alternatives, and consequences, and follow the process in [architecture-decision-records.md](architecture-decision-records.md).
+| Record | Decision |
+|---|---|
+| [0001-separate-tools-module.md](0001-separate-tools-module.md) | development tools have their own `go.mod` |
+| [0002-enforce-import-boundaries.md](0002-enforce-import-boundaries.md) | the linter rejects an import against the package map |
+| [0003-openapi-document-with-contract-tests.md](0003-openapi-document-with-contract-tests.md) | the OpenAPI document is written by hand and tested |
+| [0004-strict-json-v2.md](0004-strict-json-v2.md) | JSON uses `encoding/json/v2` |
 
-## Where To Go Next
-
-- Handbook overview: [../README.md](../README.md)
-- Routing a decision-shaped change: [../AGENTS.md](../AGENTS.md) (## Change Routing)
-- The ADR file to copy: [../templates/adr-template.md](../templates/adr-template.md)
+Choices that apply to every language are in the [platform records](../../platform/decisions/README.md).
