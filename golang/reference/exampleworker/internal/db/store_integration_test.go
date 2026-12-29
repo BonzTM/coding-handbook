@@ -1,0 +1,263 @@
+//go:build integration
+
+package db_test
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"errors"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/example/exampleworker/internal/config"
+	"github.com/example/exampleworker/internal/core"
+	"github.com/example/exampleworker/internal/db"
+	"github.com/example/exampleworker/internal/messaging"
+	"github.com/example/exampleworker/internal/testutil"
+)
+
+const statementTimeout = 5 * time.Second
+
+// open returns a store in a schema of its own, so tests can run together.
+func open(t *testing.T) (*db.Postgres, *sql.DB) {
+	t.Helper()
+	base := os.Getenv("TEST_DATABASE_URL")
+	if base == "" {
+		t.Fatal("set TEST_DATABASE_URL")
+	}
+	cfg := config.DatabaseConfig{URL: base, MaxOpenConns: 8, MaxIdleConns: 8, ConnMaxLifetime: time.Minute, ConnMaxIdleTime: time.Minute}
+	admin, err := db.Open(t.Context(), cfg, statementTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := "test_" + strings.ToLower(rand.Text())
+	if _, err = admin.ExecContext(t.Context(), `CREATE SCHEMA "`+schema+`"`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, dropErr := admin.ExecContext(context.WithoutCancel(t.Context()), `DROP SCHEMA "`+schema+`" CASCADE`)
+		if cleanupErr := errors.Join(dropErr, admin.Close()); cleanupErr != nil {
+			t.Error(cleanupErr)
+		}
+	})
+	target, err := url.Parse(base)
+	if err != nil {
+		t.Fatal("TEST_DATABASE_URL is not a URL")
+	}
+	query := target.Query()
+	query.Set("search_path", schema)
+	target.RawQuery = query.Encode()
+	cfg.URL = target.String()
+	pool, err := db.Open(t.Context(), cfg, statementTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := pool.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := db.Migrate(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+	return db.NewPostgres(pool, testutil.NewClock().Now), pool
+}
+
+func count(t *testing.T, pool *sql.DB, table string) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRowContext(t.Context(), "SELECT count(*) FROM "+table).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func apply(c core.Change) func(context.Context, core.Tx) error {
+	return func(ctx context.Context, tx core.Tx) error { return core.Apply(ctx, tx, c) }
+}
+
+func change(name string, at time.Time) core.Change {
+	return core.Change{TenantID: "t1", WidgetID: "w1", Name: name, At: at}
+}
+
+func TestAFailedChangeKeepsTheEventForTheNextDelivery(t *testing.T) {
+	store, pool := open(t)
+	failure := errors.New("crash after the write")
+	_, err := store.ProcessOnce(t.Context(), "/widgets", "1", func(ctx context.Context, tx core.Tx) error {
+		if err := core.Apply(ctx, tx, change("a", time.Unix(1, 0))); err != nil {
+			t.Fatal(err)
+		}
+		return failure
+	})
+	if !errors.Is(err, failure) {
+		t.Fatalf("ProcessOnce() = %v", err)
+	}
+	for _, table := range []string{"inbox_events", "catalog_entries", "outbox_events"} {
+		if n := count(t, pool, table); n != 0 {
+			t.Errorf("%s has %d rows after the rollback", table, n)
+		}
+	}
+	duplicate, err := store.ProcessOnce(t.Context(), "/widgets", "1", apply(change("a", time.Unix(1, 0))))
+	if err != nil || duplicate || count(t, pool, "catalog_entries") != 1 || count(t, pool, "outbox_events") != 1 {
+		t.Errorf("the next delivery: duplicate=%v, %v", duplicate, err)
+	}
+}
+
+func TestConcurrentDeliveriesHaveOneEffect(t *testing.T) {
+	store, pool := open(t)
+	var mu sync.Mutex
+	var duplicates int
+	var group sync.WaitGroup
+	for range 6 {
+		group.Go(func() {
+			duplicate, err := store.ProcessOnce(t.Context(), "/widgets", "1", apply(change("a", time.Unix(1, 0))))
+			if err != nil {
+				t.Error(err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if duplicate {
+				duplicates++
+			}
+		})
+	}
+	group.Wait()
+	if duplicates != 5 || count(t, pool, "outbox_events") != 1 {
+		t.Errorf("%d duplicates and %d announcements, want 5 and 1", duplicates, count(t, pool, "outbox_events"))
+	}
+	if duplicate, err := store.ProcessOnce(t.Context(), "/other", "1", apply(change("b", time.Unix(2, 0)))); err != nil || duplicate {
+		t.Errorf("the same ID from another source: duplicate=%v, %v", duplicate, err)
+	}
+}
+
+func TestAnOlderChangeHasNoEffect(t *testing.T) {
+	store, pool := open(t)
+	deleted := change("", time.Unix(5, 0))
+	deleted.Deleted = true
+	for id, c := range []core.Change{deleted, change("late", time.Unix(1, 0))} {
+		if _, err := store.ProcessOnce(t.Context(), "/widgets", string(rune('a'+id)), apply(c)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var isDeleted bool
+	if err := pool.QueryRowContext(t.Context(), "SELECT deleted FROM catalog_entries").Scan(&isDeleted); err != nil || !isDeleted {
+		t.Errorf("deleted = %v, %v", isDeleted, err)
+	}
+	if n := count(t, pool, "outbox_events"); n != 1 {
+		t.Errorf("%d announcements, want 1", n)
+	}
+}
+
+func fillOutbox(t *testing.T, pool *sql.DB, ids ...string) {
+	t.Helper()
+	for _, id := range ids {
+		if _, err := pool.ExecContext(t.Context(), "INSERT INTO outbox_events (id, topic, body) VALUES ($1, 'topic', '{}')", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestDrainKeepsWhatWasNotPublished(t *testing.T) {
+	store, pool := open(t)
+	fillOutbox(t, pool, "1", "2", "3")
+	down := errors.New("broker down")
+	var sent []string
+	publish := func(failAt string) func(context.Context, messaging.Message) error {
+		return func(_ context.Context, m messaging.Message) error {
+			if m.ID == failAt {
+				return down
+			}
+			sent = append(sent, m.ID)
+			return nil
+		}
+	}
+	if n, err := store.Drain(t.Context(), 10, publish("2")); n != 1 || !errors.Is(err, down) {
+		t.Errorf("Drain() = %d, %v", n, err)
+	}
+	if n, err := store.Drain(t.Context(), 10, publish("")); n != 2 || err != nil {
+		t.Errorf("Drain() = %d, %v", n, err)
+	}
+	if !slices.Equal(sent, []string{"1", "2", "3"}) || count(t, pool, "outbox_events") != 0 {
+		t.Errorf("sent %v, %d left", sent, count(t, pool, "outbox_events"))
+	}
+}
+
+func TestOnlyOneRelayRuns(t *testing.T) {
+	store, pool := open(t)
+	fillOutbox(t, pool, "1")
+	n, err := store.Drain(t.Context(), 10, func(ctx context.Context, _ messaging.Message) error {
+		other, err := store.Drain(ctx, 10, func(context.Context, messaging.Message) error {
+			t.Error("a second relay published")
+			return nil
+		})
+		if other != 0 {
+			t.Errorf("the second relay sent %d", other)
+		}
+		return err
+	})
+	if n != 1 || err != nil {
+		t.Errorf("Drain() = %d, %v", n, err)
+	}
+}
+
+// A transaction can take a position first and commit last.
+func TestDrainDoesNotDeleteALateCommit(t *testing.T) {
+	store, pool := open(t)
+	late, err := pool.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = late.ExecContext(t.Context(), "INSERT INTO outbox_events (id, topic, body) VALUES ('late', 'topic', '{}')"); err != nil {
+		t.Fatal(err)
+	}
+	fillOutbox(t, pool, "early")
+	n, err := store.Drain(t.Context(), 10, func(context.Context, messaging.Message) error { return late.Commit() })
+	if n != 1 || err != nil || count(t, pool, "outbox_events") != 1 {
+		t.Errorf("Drain() = %d, %v, and %d events are left, want the late one", n, err, count(t, pool, "outbox_events"))
+	}
+}
+
+func TestRedrive(t *testing.T) {
+	store, pool := open(t)
+	for _, body := range []string{"a", "b"} {
+		letter := messaging.DeadLetter{Topic: "topic", Body: []byte(body), Class: messaging.ClassExhausted, Reason: "down", Attempts: 5}
+		if err := store.Store(t.Context(), letter); err != nil {
+			t.Fatal(err)
+		}
+	}
+	down := errors.New("broker down")
+	if n, err := store.Redrive(t.Context(), 10, func(context.Context, messaging.Message) error { return down }); n != 0 || !errors.Is(err, down) {
+		t.Errorf("Redrive() without a broker = %d, %v", n, err)
+	}
+	var sent []string
+	n, err := store.Redrive(t.Context(), 10, func(_ context.Context, m messaging.Message) error {
+		sent = append(sent, string(m.Body))
+		return nil
+	})
+	if n != 2 || err != nil || !slices.Equal(sent, []string{"a", "b"}) || count(t, pool, "dead_letters") != 0 {
+		t.Errorf("Redrive() = %d, %v, sent %v", n, err, sent)
+	}
+}
+
+func TestPurgeKeepsRecentEvents(t *testing.T) {
+	store, pool := open(t)
+	now := testutil.NewClock().Now()
+	for id, at := range map[string]time.Time{"old": now.Add(-31 * 24 * time.Hour), "recent": now.Add(-29 * 24 * time.Hour)} {
+		if _, err := pool.ExecContext(t.Context(), "INSERT INTO inbox_events (source, id, processed_at) VALUES ('/w', $1, $2)", id, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.PurgeInbox(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var left string
+	if err := pool.QueryRowContext(t.Context(), "SELECT id FROM inbox_events").Scan(&left); err != nil || left != "recent" {
+		t.Errorf("left = %q, %v", left, err)
+	}
+}

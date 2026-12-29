@@ -5,11 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/http"
 
 	"google.golang.org/grpc"
-
-	"github.com/example/examplegrpc/internal/telemetry"
 )
 
 // GRPC makes a grpc.Server a Server.
@@ -45,19 +42,4 @@ func (s *grpcServer) Stop(ctx context.Context) error {
 		<-done
 		return fmt.Errorf("stop gRPC: %w", ctx.Err())
 	}
-}
-
-// Probes returns the HTTP handler of /livez and /readyz for a process that is
-// not an HTTP service.
-func Probes(readiness *telemetry.Readiness) http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		if !readiness.Ready(r.Context()) {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	})
-	return mux
 }

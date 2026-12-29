@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "catalog.entry.removed.v1",
+  "description": "The data of the event. A consumer ignores unknown properties.",
+  "type": "object",
+  "properties": {
+    "widgetId": {
+      "type": "string",
+      "format": "uuid"
+    }
+  },
+  "required": [
+    "widgetId"
+  ]
+}

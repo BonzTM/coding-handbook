@@ -1,298 +1,280 @@
+// Package messaging delivers events exactly once in effect: it consumes with an
+// inbox and publishes from an outbox. The rules are in platform/events.md.
 package messaging
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
-	"sync/atomic"
+	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/example/exampleworker/internal/core"
+	"github.com/example/exampleworker/internal/events"
 	"github.com/example/exampleworker/internal/telemetry"
 )
 
-// Decoder turns a raw message body into a domain event. It is a seam so the
-// consumer is payload-format-neutral; the reference uses JSON.
-type Decoder func(msg Message) (core.WidgetEvent, error)
+const (
+	// AttemptTimeout ends one attempt. It is shorter than the grace period of the
+	// shutdown, so a shutdown does not interrupt an attempt.
+	AttemptTimeout = 10 * time.Second
+	// receivePause limits the loop when the broker does not answer.
+	receivePause = time.Second
+)
 
-// JSONDecoder decodes the message body as a JSON WidgetEvent. A malformed body
-// is a non-retryable ErrInvalidEvent: replaying unparseable bytes will never
-// succeed, so it moves to the DLQ rather than retrying forever.
-func JSONDecoder(msg Message) (core.WidgetEvent, error) {
-	var e core.WidgetEvent
-	if err := json.Unmarshal(msg.Body, &e); err != nil {
-		return core.WidgetEvent{}, fmt.Errorf("%w: decode body: %s", core.ErrInvalidEvent, err.Error())
-	}
-	return e, nil
+// retryCeilings are the longest waits before attempts 2 to 5.
+var retryCeilings = []time.Duration{time.Second, 4 * time.Second, 16 * time.Second, time.Minute}
+
+// Delivery is one message that the broker handed to this process.
+type Delivery interface {
+	Topic() string
+	Body() []byte
+	// Attempt is 1 for the first delivery.
+	Attempt() int
+	// Ack removes the message from the broker.
+	Ack(ctx context.Context) error
+	// Retry asks the broker to deliver the message again after the delay.
+	Retry(delay time.Duration) error
 }
 
-// ConsumerConfig is the consume loop's retry/backoff policy and dependencies.
-type ConsumerConfig struct {
-	// Topic is the subscription topic.
-	Topic string
-	// MaxAttempts is the total delivery attempts (including the first) before a
-	// message is dead-lettered. Must be >= 1.
-	MaxAttempts int
-	// BaseBackoff and MaxBackoff bound the exponential backoff ceiling.
-	BaseBackoff time.Duration
-	MaxBackoff  time.Duration
+// Receiver waits for the next message until ctx ends.
+type Receiver interface {
+	Receive(ctx context.Context) (Delivery, error)
 }
 
-// Consumer is the consume loop bound to a context. It subscribes to a topic and
-// for each message: decodes, dedupes via the inbox (exactly-once), calls the
-// domain Processor, and settles. A transient failure retries IN-PLACE with
-// bounded exponential backoff + full jitter computed from the injected clock
-// (no real sleeps in tests); a non-retryable failure or an exhausted retry
-// budget dead-letters the message. Every settled message is Ack'd so the broker
-// does not redeliver it after the consumer has made its terminal decision.
-//
-// Idempotency contract: the inbox is recorded BEFORE the side effect is
-// considered durable here, and processing is guarded so a duplicate delivery of
-// an already-processed id is dropped without re-invoking the Processor.
+// Inbox runs a change once for each event.
+type Inbox interface {
+	// ProcessOnce records the event and runs apply in one transaction. It returns
+	// duplicate=true, without a call of apply, when the event has a record. An
+	// error of apply removes the record, so the next delivery runs apply again.
+	//
+	// One method owns the transaction on purpose. With two methods, an
+	// implementation could keep the record of a failed change and lose the event.
+	ProcessOnce(ctx context.Context, source, id string, apply func(context.Context, core.Tx) error) (duplicate bool, err error)
+}
+
+// Failure classes of a dead letter.
+const (
+	ClassInvalid   = "invalid"
+	ClassPermanent = "permanent"
+	ClassExhausted = "exhausted"
+)
+
+// DeadLetter is a message that the consumer gave up on.
+type DeadLetter struct {
+	Topic    string
+	Body     []byte
+	Class    string
+	Reason   string
+	Attempts int
+}
+
+// DeadLetters stores dead letters until an operator sends them again.
+type DeadLetters interface {
+	Store(ctx context.Context, d DeadLetter) error
+}
+
+// Consumer handles deliveries. It implements runtime.Server.
 type Consumer struct {
-	broker    Broker
-	processor core.Processor
-	inbox     InboxStore
-	dlq       DeadLetterStore
-	clock     core.Clock
-	waiter    Waiter
-	decode    Decoder
-	metrics   telemetry.Metrics
-	logger    *slog.Logger
-	cfg       ConsumerConfig
-	backoff   backoffPolicy
+	receiver    Receiver
+	inbox       Inbox
+	deadLetters DeadLetters
+	workers     int
+	logger      *slog.Logger
+	tracer      trace.Tracer
+	processed   metric.Int64Counter
+	duration    metric.Float64Histogram
 
-	// inflight is incremented while a message is being processed and decremented
-	// when it settles, so a test can observe the graceful drain finishing
-	// in-flight work. It is atomic so a probe/test can read it concurrently with
-	// the single consume goroutine that mutates it.
-	inflight atomic.Int64
+	stopping chan struct{}
+	stop     sync.Once
+	stopped  chan struct{}
 }
 
-// ConsumerDeps bundles the consumer's collaborators so the constructor stays
-// stable as the layer grows.
+// ConsumerDeps are the collaborators of a Consumer.
 type ConsumerDeps struct {
-	Broker    Broker
-	Processor core.Processor
-	Inbox     InboxStore
-	DLQ       DeadLetterStore
-	Clock     core.Clock
-	// Waiter pauses between retries. Production wires SleepWaiter; tests wire a
-	// clock-driven fake so no real time passes.
-	Waiter Waiter
-	// Decode turns a message into a domain event. nil defaults to JSONDecoder.
-	Decode Decoder
-	// Metrics records consume outcomes. nil defaults to NopMetrics.
-	Metrics telemetry.Metrics
-	// Logger is required.
-	Logger *slog.Logger
-	// Rand is the jitter source. nil uses the package default.
-	Rand *rand.Rand
+	Receiver    Receiver
+	Inbox       Inbox
+	DeadLetters DeadLetters
+	// Workers is the number of messages that are processed at the same time.
+	Workers int
+	Logger  *slog.Logger
+	Tracer  trace.TracerProvider
+	Meter   metric.MeterProvider
 }
 
-// NewConsumer constructs a Consumer. Required deps (Broker, Processor, Inbox,
-// DLQ, Clock, Waiter, Logger) must be non-nil.
-func NewConsumer(cfg ConsumerConfig, deps ConsumerDeps) *Consumer {
-	decode := deps.Decode
-	if decode == nil {
-		decode = JSONDecoder
-	}
-	var metrics telemetry.Metrics = telemetry.NopMetrics{}
-	if deps.Metrics != nil {
-		metrics = deps.Metrics
+// NewConsumer returns a Consumer.
+func NewConsumer(d ConsumerDeps) (*Consumer, error) {
+	meter := d.Meter.Meter("github.com/example/exampleworker/internal/messaging")
+	processed, err1 := meter.Int64Counter("catalog.message.processed", metric.WithUnit("{message}"))
+	duration, err2 := meter.Float64Histogram("messaging.process.duration", metric.WithUnit("s"))
+	if err := errors.Join(err1, err2); err != nil {
+		return nil, fmt.Errorf("register the consumer metrics: %w", err)
 	}
 	return &Consumer{
-		broker:    deps.Broker,
-		processor: deps.Processor,
-		inbox:     deps.Inbox,
-		dlq:       deps.DLQ,
-		clock:     deps.Clock,
-		waiter:    deps.Waiter,
-		decode:    decode,
-		metrics:   metrics,
-		logger:    deps.Logger,
-		cfg:       cfg,
-		backoff: backoffPolicy{
-			base: cfg.BaseBackoff,
-			max:  cfg.MaxBackoff,
-			rng:  deps.Rand,
-		},
-	}
+		receiver: d.Receiver, inbox: d.Inbox, deadLetters: d.DeadLetters, workers: d.Workers, logger: d.Logger,
+		tracer:    d.Tracer.Tracer("github.com/example/exampleworker/internal/messaging"),
+		processed: processed, duration: duration,
+		stopping: make(chan struct{}), stopped: make(chan struct{}),
+	}, nil
 }
 
-// Run subscribes and consumes until ctx is cancelled or the broker closes the
-// subscription. It is the errgroup member for the consume loop. Cancelling ctx
-// stops pulling NEW messages (the subscription channel closes and the range
-// ends); a message already pulled is finished and settled before Run returns,
-// which is the graceful-drain contract.
-func (c *Consumer) Run(ctx context.Context) error {
-	msgs, err := c.broker.Subscribe(ctx, c.cfg.Topic)
-	if err != nil {
-		return fmt.Errorf("subscribe %q: %w", c.cfg.Topic, err)
+// Serve processes messages until Stop. The end of ctx cancels the attempts.
+func (c *Consumer) Serve(ctx context.Context) error {
+	defer close(c.stopped)
+	receive, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		<-c.stopping
+		cancel()
+	}()
+	var workers sync.WaitGroup
+	for range c.workers {
+		workers.Go(func() { c.work(ctx, receive) })
 	}
-	c.logger.InfoContext(ctx, "consumer started", "topic", c.cfg.Topic, "max_attempts", c.cfg.MaxAttempts)
-
-	for msg := range msgs {
-		// Drain semantics: finish the message we already pulled even if ctx was
-		// cancelled mid-range, using a detached context so the terminal settle
-		// (ack + inbox + dlq) is not aborted by the cancelled drain context. A
-		// real broker bounds this with its visibility timeout; main bounds the
-		// whole drain with ShutdownGrace.
-		c.handle(ctx, msg)
-	}
-	c.logger.InfoContext(ctx, "consumer stopped", "topic", c.cfg.Topic)
+	workers.Wait()
 	return nil
 }
 
-// handle processes one delivery to a terminal outcome (ack-after-process,
-// ack-after-dedupe-drop, or ack-after-dead-letter). It Acks in every terminal
-// case so the broker does not redeliver a message the consumer has already
-// decided on.
-func (c *Consumer) handle(ctx context.Context, msg Message) {
-	c.inflight.Add(1)
-	defer c.inflight.Add(-1)
-
-	// Decode first. A decode failure is non-retryable: dead-letter immediately.
-	event, err := c.decode(msg)
-	if err != nil {
-		c.deadLetter(ctx, msg, 1, FailureInvalid, err)
-		return
-	}
-
-	// Bounded retry loop. Attempt is 1-based. A non-retryable error breaks to the
-	// DLQ; a transient error waits (jittered backoff) and retries until the
-	// budget is exhausted, then dead-letters.
-	var lastErr error
-	for attempt := 1; attempt <= c.cfg.MaxAttempts; attempt++ {
-		procErr := c.processOnce(ctx, msg, event)
-		if procErr == nil {
-			c.metrics.IncConsumed(msg.Type, "ack")
-			c.ack(ctx, msg)
-			return
-		}
-		// Context cancellation during processing is not a message failure: stop
-		// retrying and Nack so the message is redelivered (not lost, not DLQ'd).
-		if errors.Is(procErr, context.Canceled) || errors.Is(procErr, context.DeadlineExceeded) {
-			c.nack(ctx, msg)
-			return
-		}
-		lastErr = procErr
-
-		// Non-retryable (validation/schema): dead-letter now, do not burn the
-		// remaining budget.
-		if errors.Is(procErr, core.ErrInvalidEvent) {
-			c.deadLetter(ctx, msg, attempt, FailureInvalid, procErr)
-			return
-		}
-
-		// Transient: if attempts remain, wait the jittered backoff then retry.
-		if attempt < c.cfg.MaxAttempts {
-			delay := c.backoff.delay(attempt)
-			c.metrics.IncConsumed(msg.Type, "retry")
-			c.logger.WarnContext(ctx, "retrying message",
-				"message_id", msg.ID, "event_type", msg.Type,
-				"attempt", attempt, "backoff", delay.String(), "error", procErr.Error(),
-			)
-			if werr := c.waiter.Wait(ctx, delay); werr != nil {
-				// Drain/cancel during backoff: Nack for redelivery, do not DLQ.
-				c.nack(ctx, msg)
-				return
-			}
-		}
-	}
-
-	// Budget exhausted on transient failures.
-	c.deadLetter(ctx, msg, c.cfg.MaxAttempts, FailureExhausted, lastErr)
-}
-
-// processOnce runs the inbox dedupe guard and, on first sight, the domain
-// Processor. A duplicate delivery (id already recorded) returns nil without
-// re-invoking Process, which is the exactly-once guarantee. The dedupe record
-// is written before Process so a crash after Process but before ack still
-// drops the redelivery — matching the inbox-in-the-same-transaction contract a
-// SQL implementation provides.
-func (c *Consumer) processOnce(ctx context.Context, msg Message, event core.WidgetEvent) error {
-	already, err := c.inbox.MarkProcessed(ctx, msg.ID)
-	if err != nil {
-		// Inbox failure is transient (the store is a dependency): let the retry
-		// loop handle it.
-		return fmt.Errorf("inbox mark: %w", err)
-	}
-	if already {
-		c.metrics.IncConsumed(msg.Type, "dropped_duplicate")
-		c.logger.InfoContext(ctx, "duplicate delivery dropped",
-			"message_id", msg.ID, "event_type", msg.Type)
+// Stop stops receiving and waits for the messages in progress.
+func (c *Consumer) Stop(ctx context.Context) error {
+	c.stop.Do(func() { close(c.stopping) })
+	select {
+	case <-c.stopped:
 		return nil
-	}
-	if err := c.processor.Process(ctx, event); err != nil {
-		// The id was recorded but the side effect failed. Roll the dedupe record
-		// back so a retry re-attempts the domain logic; an exhausted/invalid
-		// message is dead-lettered and never re-seen. (A SQL inbox achieves this
-		// by writing the record and the side effect in one transaction that rolls
-		// back together.)
-		c.rollbackInbox(ctx, msg.ID)
-		return err
-	}
-	return nil
-}
-
-// rollbackInbox best-effort removes a dedupe record after a failed side effect
-// so a retry is not mistaken for a duplicate. The in-memory inbox exposes this
-// via a type assertion; a SQL inbox rolls back the transaction instead.
-func (c *Consumer) rollbackInbox(ctx context.Context, id string) {
-	type remover interface {
-		remove(id string)
-	}
-	if r, ok := c.inbox.(remover); ok {
-		r.remove(id)
-		return
-	}
-	_ = ctx
-}
-
-func (c *Consumer) ack(ctx context.Context, msg Message) {
-	if err := msg.Ack(); err != nil {
-		c.logger.ErrorContext(ctx, "ack failed", "message_id", msg.ID, "error", err.Error())
+	case <-ctx.Done():
+		return fmt.Errorf("stop the consumer: %w", ctx.Err())
 	}
 }
 
-func (c *Consumer) nack(ctx context.Context, msg Message) {
-	if err := msg.Nack(); err != nil {
-		c.logger.ErrorContext(ctx, "nack failed", "message_id", msg.ID, "error", err.Error())
+func (c *Consumer) work(ctx, receive context.Context) {
+	for receive.Err() == nil {
+		delivery, err := c.receiver.Receive(receive)
+		if err == nil {
+			c.handle(ctx, delivery)
+			continue
+		}
+		if receive.Err() != nil {
+			return
+		}
+		c.warn(ctx, "receive failed", err)
+		select {
+		case <-receive.Done():
+		case <-time.After(receivePause):
+		}
 	}
 }
 
-// deadLetter parks the message and Acks it so the broker does not redeliver a
-// message the consumer has terminally given up on. A DLQ write failure is
-// logged; the message is still Ack'd because re-delivering it would loop.
-func (c *Consumer) deadLetter(ctx context.Context, msg Message, attempts int, class string, cause error) {
-	reason := ""
-	if cause != nil {
-		reason = cause.Error()
+// handle runs one attempt and settles the message.
+func (c *Consumer) handle(ctx context.Context, d Delivery) {
+	start := time.Now()
+	event, parseErr := events.Parse(d.Body())
+	ctx, span := c.tracer.Start(event.Context(ctx), "process "+d.Topic(),
+		trace.WithSpanKind(trace.SpanKindConsumer),
+		trace.WithAttributes(attribute.String("messaging.message.id", event.ID), attribute.Int("messaging.delivery.attempt", d.Attempt())))
+	defer span.End()
+
+	outcome := "processed"
+	err := parseErr
+	if err == nil {
+		var duplicate bool
+		if duplicate, err = c.attempt(ctx, event); duplicate {
+			outcome = "duplicate"
+		}
 	}
-	dl := DeadLetter{
-		Message:        msg,
-		Topic:          c.cfg.Topic,
-		Attempts:       attempts,
-		FailureClass:   class,
-		Reason:         reason,
-		DeadLetteredAt: c.clock.Now().UTC(),
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, "attempt failed")
+		outcome = c.settleFailure(ctx, d, event, err)
+	} else if err := d.Ack(ctx); err != nil {
+		// The broker delivers the message again and the inbox drops it.
+		c.warn(ctx, "acknowledge failed", err)
 	}
-	if err := c.dlq.Add(ctx, dl); err != nil {
-		c.logger.ErrorContext(ctx, "dead-letter write failed",
-			"message_id", msg.ID, "error", err.Error())
-	}
-	c.metrics.IncConsumed(msg.Type, "dead_lettered")
-	c.logger.WarnContext(ctx, "message dead-lettered",
-		"message_id", msg.ID, "event_type", msg.Type,
-		"attempts", attempts, "failure_class", class, "reason", reason)
-	c.ack(ctx, msg)
+	labels := metric.WithAttributes(attribute.String("messaging.destination.name", d.Topic()), attribute.String("outcome", outcome))
+	c.processed.Add(ctx, 1, labels)
+	c.duration.Record(ctx, time.Since(start).Seconds(), labels)
 }
 
-// InFlight reports the number of messages currently being processed. It is
-// safe to read concurrently (used by tests to observe the drain and could back
-// a gauge metric).
-func (c *Consumer) InFlight() int { return int(c.inflight.Load()) }
+// attempt applies the event within the attempt timeout. A panic is a failed
+// attempt, so one bad message cannot stop the process.
+func (c *Consumer) attempt(ctx context.Context, e events.Event) (duplicate bool, err error) {
+	defer func() {
+		if cause := recover(); cause != nil {
+			err = fmt.Errorf("handler panicked: %v", cause)
+		}
+	}()
+	change, err := e.Decode()
+	if err != nil {
+		return false, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, AttemptTimeout)
+	defer cancel()
+	return c.inbox.ProcessOnce(ctx, e.Source, e.ID, func(ctx context.Context, tx core.Tx) error {
+		return core.Apply(ctx, tx, change)
+	})
+}
+
+// settleFailure asks for a retry or stores a dead letter. It acknowledges the
+// message only after the dead letter is stored.
+func (c *Consumer) settleFailure(ctx context.Context, d Delivery, e events.Event, cause error) string {
+	class := classify(cause, d.Attempt())
+	attrs := append(telemetry.ErrorAttrs(cause),
+		slog.String("message_id", e.ID), slog.String("topic", d.Topic()), slog.Int("attempt", d.Attempt()))
+	if class == "" {
+		delay := retryDelay(d.Attempt())
+		c.logger.LogAttrs(ctx, slog.LevelWarn, "attempt failed; the broker delivers the message again",
+			append(attrs, slog.String("delay", delay.String()))...)
+		c.retry(ctx, d, delay)
+		return "retry"
+	}
+	letter := DeadLetter{Topic: d.Topic(), Body: d.Body(), Class: class, Reason: cause.Error(), Attempts: d.Attempt()}
+	if err := c.deadLetters.Store(ctx, letter); err != nil {
+		c.warn(ctx, "dead letter not stored; the broker delivers the message again", err)
+		c.retry(ctx, d, retryDelay(len(retryCeilings)))
+		return "retry"
+	}
+	c.logger.LogAttrs(ctx, slog.LevelError, "message dead-lettered", append(attrs, slog.String("class", class))...)
+	if err := d.Ack(ctx); err != nil {
+		c.warn(ctx, "acknowledge failed", err)
+	}
+	return "dead_lettered"
+}
+
+// retry does nothing more on an error, because the broker delivers a message
+// again when its acknowledgement does not arrive in time.
+func (c *Consumer) retry(ctx context.Context, d Delivery, delay time.Duration) {
+	if err := d.Retry(delay); err != nil {
+		c.warn(ctx, "retry request failed", err)
+	}
+}
+
+func (c *Consumer) warn(ctx context.Context, message string, err error) {
+	c.logger.LogAttrs(ctx, slog.LevelWarn, message, telemetry.ErrorAttrs(err)...)
+}
+
+// classify returns the class of a dead letter, or "" for a retry.
+func classify(err error, attempt int) string {
+	switch {
+	case errors.Is(err, events.ErrInvalid):
+		return ClassInvalid
+	case errors.Is(err, core.ErrRejected):
+		return ClassPermanent
+	case attempt > len(retryCeilings):
+		return ClassExhausted
+	default:
+		return ""
+	}
+}
+
+// retryDelay returns a random wait up to the ceiling for the attempt that
+// failed. The full range spreads the retries of many messages.
+func retryDelay(failedAttempt int) time.Duration {
+	ceiling := retryCeilings[min(max(failedAttempt, 1), len(retryCeilings))-1]
+	return rand.N(ceiling) //nolint:gosec // the wait is not a secret
+}
