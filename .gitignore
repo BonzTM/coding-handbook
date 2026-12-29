@@ -2,6 +2,10 @@ excalidraw.log
 .acm/
 node_modules/
 
+# Shared tools and build output of ./verify rust
+.tools/
+rust/target/
+
 __pycache__/
 .mypy_cache/
 .ruff_cache/

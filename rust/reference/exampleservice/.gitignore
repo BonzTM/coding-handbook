@@ -1,0 +1,17 @@
+/target
+/.tools
+
+# Coverage and profiling output
+*.profraw
+lcov.info
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+
+# Editor cruft
+.idea
+.vscode
+*.swp
+.DS_Store

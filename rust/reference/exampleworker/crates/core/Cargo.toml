@@ -1,0 +1,18 @@
+[package]
+name = "exampleworker-core"
+description = "Catalog rules, event types, and the retry policy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# This list is the architecture rule: no broker client, driver, or runtime.
+[dependencies]
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

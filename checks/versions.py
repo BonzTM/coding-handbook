@@ -114,6 +114,27 @@ HOMES = (
         r"\buv (\d+\.\d+(?:\.\d+)?\+?)",
     ),
     Home(
+        "Rust",
+        "rust/templates/rust-toolchain.toml",
+        r'^channel = "([\d.]+)"',
+        (
+            Use("rust/*rust-toolchain.toml", r'^channel = "([\d.]+)"'),
+            Use("rust/*Dockerfile", r"^FROM rust:([\d.]+)"),
+            # An application supports only the pinned compiler. The library in examplecli states
+            # its own floor.
+            *(
+                Use(f"rust/{manifest}", r'^rust-version = "([\d.]+)', 2)
+                for manifest in (
+                    "templates/Cargo.toml.txt",
+                    "reference/exampleservice/Cargo.toml",
+                    "reference/examplegrpc/Cargo.toml",
+                    "reference/exampleworker/Cargo.toml",
+                )
+            ),
+        ),
+        r"\bRust (\d+\.\d+(?:\.\d+)?\+?)",
+    ),
+    Home(
         "Godot",
         "godot/reference/examplegame/tools/pins.env",
         r"^GODOT_VERSION=([\d.]+)",

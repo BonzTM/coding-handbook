@@ -30,11 +30,12 @@ def run_fixtures(domain: Path, probe: Callable[[Path], None], part: str) -> None
 def references(domain: Path, part: str) -> None:
     """Run one part: package/<name>, fixtures, templates or shape/<name>."""
     language = LANGUAGES[domain.name]
+    defaults = language.environment(domain)
     for package in projects(domain):
         if part != f"package/{package.name}":
             continue
         for command in (*language.install, language.gate):
-            run(package, command)
+            run(package, command, defaults=defaults)
     if language.probe:
         run_fixtures(domain, language.probe, part)
     if part == "templates":
@@ -72,7 +73,7 @@ def integration(domain: Path) -> None:
         raise ValueError(f"set {suite.variable}, or the {domain.name} suite skips its tests")
     for package in folders:
         for command in (*language.install, suite.command):
-            run(package, command)
+            run(package, command, defaults=language.environment(domain))
 
 
 def repeat(root: Path, selected: list[str], count: int) -> None:

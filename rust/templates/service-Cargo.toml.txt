@@ -1,0 +1,57 @@
+# Adapter and binary crate. Destination: crates/service/Cargo.toml
+
+[package]
+autotests = false
+name = "<app>"
+description = "<WHAT THE SERVICE DOES>"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+"<app>-core".workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+ipnet.workspace = true
+jiff.workspace = true
+jiff-sqlx.workspace = true
+jsonwebtoken.workspace = true
+opentelemetry.workspace = true
+opentelemetry-otlp.workspace = true
+opentelemetry_sdk.workspace = true
+reqwest.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_path_to_error.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-opentelemetry.workspace = true
+tracing-subscriber.workspace = true
+url.workspace = true
+utoipa.workspace = true
+uuid.workspace = true
+
+# One integration test binary links once instead of once per file.
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
+[dev-dependencies]
+http-body-util.workspace = true
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
+rcgen.workspace = true
+tokio = { workspace = true, features = ["io-util", "test-util"] }
+tower.workspace = true
+
+[lints]
+workspace = true

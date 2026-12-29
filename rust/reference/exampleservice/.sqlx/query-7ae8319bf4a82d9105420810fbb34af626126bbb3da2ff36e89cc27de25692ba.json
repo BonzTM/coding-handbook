@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO idempotency_keys (tenant_id, subject, operation, key, fingerprint,\n             response_status, response_location, response_body, expires_at)\n         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)\n         ON CONFLICT (tenant_id, subject, operation, key) DO UPDATE\n           SET fingerprint = EXCLUDED.fingerprint,\n               response_status = EXCLUDED.response_status,\n               response_location = EXCLUDED.response_location,\n               response_body = EXCLUDED.response_body,\n               expires_at = EXCLUDED.expires_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Bytea",
+        "Int4",
+        "Text",
+        "Bytea",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7ae8319bf4a82d9105420810fbb34af626126bbb3da2ff36e89cc27de25692ba"
+}

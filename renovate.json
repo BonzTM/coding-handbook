@@ -13,6 +13,9 @@
   "pyenv": {
     "managerFilePatterns": ["/(^|/)templates/python-version$/"]
   },
+  "cargo": {
+    "managerFilePatterns": ["/(^|/)templates/Cargo\\.toml\\.txt$/"]
+  },
   "packageRules": [
     {
       "description": "Template and reference pins must match, so each language moves in one pull request.",
@@ -22,6 +25,12 @@
     { "matchFileNames": ["csharp/**"], "groupName": "csharp" },
     { "matchFileNames": ["python/**"], "groupName": "python" },
     { "matchFileNames": ["typescript/**"], "groupName": "typescript" },
+    { "matchFileNames": ["rust/**"], "groupName": "rust" },
+    {
+      "description": "Matches global-min-publish-age in .cargo/config.toml. Cargo refuses a younger version.",
+      "matchDatasources": ["crate"],
+      "minimumReleaseAge": "7 days"
+    },
     {
       "description": "A new engine also needs its checksums and the matching GUT release. The gate fails until they move.",
       "matchFileNames": ["godot/**"],
@@ -35,6 +44,14 @@
     { "matchPackageNames": ["postgres"], "groupName": "postgres" }
   ],
   "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Rust tools that the Makefile installs",
+      "managerFilePatterns": ["/^rust/.+/Makefile$/"],
+      "matchStrings": ["(?<depName>[A-Z_]+)_VERSION := (?<currentValue>\\d+\\.\\d+\\.\\d+)"],
+      "packageNameTemplate": "{{{replace '_' '-' (lowercase depName)}}}",
+      "datasourceTemplate": "crate"
+    },
     {
       "customType": "regex",
       "description": "PostgreSQL image in test source and examples",

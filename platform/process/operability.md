@@ -70,7 +70,7 @@ A service level indicator (SLI) is good events divided by valid events. Calculat
 
 ### Runbook
 
-Copy the template of the language to `docs/runbook.md`: [Go](../../golang/templates/runbook.md), [C#](../../csharp/templates/runbook.md), [Python](../../python/templates/runbook.md) or [TypeScript](../../typescript/templates/runbook.md).
+Copy the template of the language to `docs/runbook.md`: [Go](../../golang/templates/runbook.md), [C#](../../csharp/templates/runbook.md), [Python](../../python/templates/runbook.md), [TypeScript](../../typescript/templates/runbook.md) or [Rust](../../rust/templates/runbook.md).
 
 - Write the start values of the [rollout](rollout-readiness.md#start-values) and of an [incident](incident-response.md#start-values) into it.
 - Cover each alert with impact, the access that the responder needs, diagnosis, mitigation, a check of the result, and escalation.
@@ -93,7 +93,7 @@ Put these metrics on the dashboard, and use the tools after an alert. Do not pag
 | C# | `dotnet-counters` first: thread-pool queue, heap size, GC pause and exceptions. Then `dotnet-trace` for CPU and allocation, and `dotnet-dump` or `dotnet-gcdump` for leaks and deadlocks. The image has no shell, so prepare a debug container or a `dotnet monitor` sidecar with an authenticated endpoint before an incident, test it once and write it into the runbook. The tools need the [process namespace and the `/tmp` volume](https://learn.microsoft.com/en-us/dotnet/core/diagnostics/diagnostics-in-containers) of the service. See [observability](../../csharp/operations/observability.md) |
 | Python | event-loop lag, owned tasks, work in progress, semaphore use, resident memory, file descriptors and out-of-memory restarts. Constant lag means a blocking call or saturation. A growing task count means lost ownership or missing backpressure. Watch memory in a soak test. Do not hide growth with restarts. Add GC data only when latency or CPU points to it. See [observability](../../python/operations/observability.md) |
 | TypeScript | event-loop delay and memory. See [observability](../../typescript/operations/observability.md) |
-| Rust | open connections and blocked runtime workers |
+| Rust | open connections and blocked runtime workers. See [observability](../../rust/operations/observability.md) |
 
 ## Verification And Proof
 

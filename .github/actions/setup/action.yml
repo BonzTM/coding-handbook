@@ -27,6 +27,20 @@ runs:
       with:
         node-version-file: typescript/templates/.nvmrc
         package-manager-cache: false
+    # rustup is preinstalled. Each package's rust-toolchain.toml selects the version.
+    - if: inputs.language == 'rust'
+      shell: bash
+      working-directory: rust/templates
+      run: rustup toolchain install
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      if: inputs.language == 'rust'
+      with:
+        workspaces: |
+          rust/reference/exampleservice -> ../../target
+          rust/reference/examplegrpc -> ../../target
+          rust/reference/exampleworker -> ../../target
+          rust/reference/examplecli -> ../../target
+        cache-directories: rust/.tools
     - if: inputs.language == 'godot'
       shell: bash
       run: |

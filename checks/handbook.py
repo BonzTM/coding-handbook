@@ -162,6 +162,8 @@ def check_language(domain: Path, language: Language) -> list[str]:
         errors.extend(check_copies(templates, folder, language.copies))
         if language.manifest:
             errors.extend(check_pins(templates, folder, language.manifest))
+        if language.compare:
+            errors.extend(language.compare(templates, folder))
     return errors
 
 

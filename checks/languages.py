@@ -4,7 +4,8 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from checks.probes import check_csharp, check_godot, check_python, check_typescript
+from checks.probes import check_csharp, check_godot, check_python, check_rust, check_typescript
+from checks.rust import compare_policy
 
 Commands = tuple[str, ...]
 
@@ -91,10 +92,17 @@ class Language:
     repeats: Repeats | None = None
     mirrors: tuple[str, ...] = ()
     """Template files that match the reference service after their placeholders are filled."""
+    compare: Callable[[Path, Path], list[str]] | None = None
+    """Compare the templates with one reference when whole files cannot be equal."""
+    defaults: Mapping[str, str] = field(default_factory=dict)
+    """Environment of every command. `{domain}` is the handbook folder of the language."""
     manifest: Manifest | None = None
     suite: Suite | None = None
     tests: UnitTests | None = None
     probe: Callable[[Path], None] | None = None
+
+    def environment(self, domain: Path) -> dict[str, str]:
+        return {name: value.format(domain=domain) for name, value in self.defaults.items()}
 
     def fill(self, text: str) -> str:
         """Replace the template placeholders with the example values."""
@@ -292,6 +300,67 @@ TYPESCRIPT = Language(
     probe=check_typescript,
 )
 
+RUST = Language(
+    gate="make verify",
+    stages={
+        "lock-check": r"cargo metadata --locked",
+        "fmt-check": r"cargo fmt --all --check",
+        "lint": r"cargo clippy --locked --workspace --all-targets --all-features",
+        "test": r"cargo test --locked --workspace --all-features",
+        "doc": r"cargo doc --locked",
+        "deny": r"CARGO_DENY\) --locked --all-features check$",
+        "build": r"cargo build --locked",
+    },
+    values={
+        "<app>": "exampleservice",
+        "<org>": "example",
+        "<repo>": "exampleservice",
+        "<WHAT THE DOMAIN DOES>": "Widget domain rules",
+        "<WHAT THE SERVICE DOES>": "Widget service",
+    },
+    relock=("cargo update --workspace",),
+    compile=("cargo clippy --locked --workspace --all-targets",),
+    copies=("clippy.toml", "rust-toolchain.toml", ".editorconfig"),
+    repeats=Repeats(
+        (
+            "crates/service/build.rs",
+            "crates/service/src/auth/*.rs",
+            "crates/service/src/cached_check.rs",
+            "crates/service/src/config/[!m]*.rs",
+            "crates/service/src/db/fault.rs",
+            "crates/service/src/db/pool_metrics.rs",
+            "crates/service/src/healthcheck.rs",
+            "crates/service/src/main.rs",
+            "crates/service/src/probes.rs",
+            "crates/service/src/shutdown.rs",
+            "crates/service/src/source.rs",
+            "crates/service/src/tasks.rs",
+            "crates/service/src/telemetry/*.rs",
+            "crates/service/tests/it/issuer.rs",
+            "crates/service/tests/it/meters.rs",
+        ),
+        "{reference}",
+    ),
+    mirrors=("Dockerfile", "Makefile", "deny.toml", ".dockerignore"),
+    compare=compare_policy,
+    # One tool folder and one build folder serve every package.
+    defaults={"TOOLS_DIR": "{domain}/.tools", "CARGO_TARGET_DIR": "{domain}/target"},
+    manifest=Manifest(
+        "Cargo.toml.txt",
+        "Cargo.toml",
+        r'(?m)^(?!version|edition|rust-version)([\w-]+) = (?:\{ version = )?"(\d[\d.]*)"',
+    ),
+    suite=Suite(
+        "make test-integration", "crates/service/tests/it/*.rs", "#[sqlx::test", "DATABASE_URL"
+    ),
+    tests=UnitTests(
+        "cargo test --locked --workspace --all-features",
+        r"^test (.+) \.\.\. FAILED",
+        prepare=("cargo test --locked --workspace --all-features --no-run",),
+    ),
+    probe=check_rust,
+)
+
 GODOT = Language(
     gate="./verify.sh",
     starter="reference/examplegame",
@@ -315,5 +384,6 @@ LANGUAGES: Mapping[str, Language] = {
     "python": PYTHON,
     "csharp": CSHARP,
     "typescript": TYPESCRIPT,
+    "rust": RUST,
     "godot": GODOT,
 }

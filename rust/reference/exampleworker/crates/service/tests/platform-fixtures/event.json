@@ -1,0 +1,18 @@
+{
+  "specversion": "1.0",
+  "id": "0197a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+  "source": "/orders",
+  "type": "orders.order.placed.v1",
+  "subject": "0197a1b2-0000-7000-8000-000000000001",
+  "time": "2026-12-29T18:00:00Z",
+  "datacontenttype": "application/json",
+  "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+  "tenantid": "tenant-1",
+  "data": {
+    "orderId": "0197a1b2-0000-7000-8000-000000000001",
+    "total": {
+      "amountMinor": 1999,
+      "currency": "USD"
+    }
+  }
+}
