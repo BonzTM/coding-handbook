@@ -83,20 +83,32 @@ private static readonly Func<OrdersDbContext, OrderId, CancellationToken, Task<O
 
 ### Transaction Rules
 
-- `SaveChangesAsync` is already atomic for one unit of work. Explicit transactions exist for coordinating multiple saves or raw SQL — owned by the layer coordinating the writes, not hidden in low-level helpers.
-- `EnableRetryOnFailure` turns on the retrying execution strategy for transient faults. With it enabled, user-initiated transactions must run *inside* the strategy so the whole unit retries, not a torn half:
+- One `SaveChangesAsync` is atomic and safe to retry. Make it the default. Add every row that must commit together before the call, including the outbox message:
 
 ```csharp
-var strategy = db.Database.CreateExecutionStrategy();
-await strategy.ExecuteAsync(async () =>
-{
-    await using var tx = await db.Database.BeginTransactionAsync(ct);
-    await db.SaveChangesAsync(ct);
-    await outbox.EnqueueAsync(evt, ct);
-    await tx.CommitAsync(ct);
-});
+db.Orders.Add(order);
+db.Outbox.Add(OutboxMessage.From(orderPlaced));
+await db.SaveChangesAsync(ct);
 ```
 
+- `EnableRetryOnFailure` runs a failed unit of work again. An explicit transaction must therefore survive a second run.
+
+WARNING: Do not call plain `SaveChangesAsync` inside a retried transaction. It marks the entities as saved. If the commit then fails, the retry writes nothing for them and reports success.
+
+- When you need an explicit transaction, keep the changes pending until the commit succeeds, and tell EF Core how to check an unknown commit result ([EF Core guidance](https://learn.microsoft.com/ef/core/miscellaneous/connection-resiliency#transaction-commit-failure-and-the-idempotency-issue)):
+
+```csharp
+await db.Database.CreateExecutionStrategy().ExecuteInTransactionAsync(
+    db,
+    operation: (context, token) => context.SaveChangesAsync(acceptAllChangesOnSuccess: false, token),
+    verifySucceeded: (context, token) => context.Orders.AsNoTracking().AnyAsync(o => o.Id == order.Id, token),
+    ct);
+db.ChangeTracker.AcceptAllChanges();
+```
+
+- When the unit of work reads before it writes, build all its state inside the retried delegate. Use a new `DbContext` for each attempt, or call `ChangeTracker.Clear()` first.
+- Send metrics, audit records and messages after the commit, outside the delegate.
+- [CommitRetryTests](../reference/exampleservice/tests/Orders.IntegrationTests/CommitRetryTests.cs) fails the first commit and proves both patterns. Copy it for each new explicit transaction.
 - Keep transaction scope small and avoid network I/O inside transactions — a held connection doing HTTP is pool exhaustion in progress.
 
 ### Migrations
@@ -236,7 +248,7 @@ Integration tests run behind the explicit `-Integration` switch of the verify ga
 - A destructive migration (drop, rename, narrow, add `NOT NULL`) shipped in the same release as code that still depends on the old shape, instead of staged expand/contract.
 - Migrations with an empty scaffolded `Down` that cannot restore the prior schema.
 - Dual-write designs that update the database and publish to a broker in separate success paths without an outbox.
-- Explicit transactions outside the execution strategy while `EnableRetryOnFailure` is on — torn retries.
+- Explicit transactions outside the execution strategy while `EnableRetryOnFailure` is on, or `SaveChangesAsync` without `acceptAllChangesOnSuccess: false` inside it.
 - Catching `DbUpdateException` without inspecting `SqlState`/`ConstraintName`, or swallowing `DbUpdateConcurrencyException`.
 - Pre-checking uniqueness with a `SELECT` instead of translating the constraint violation.
 - Shipping the default connection pool: any of the four Npgsql limits left unset, or no `Connection Lifetime` on a path through a proxy/failover endpoint.
@@ -250,6 +262,7 @@ Integration tests run behind the explicit `-Integration` switch of the verify ga
 - migration apply-then-rollback-then-reapply test against real PostgreSQL (`MigrateAsync()` → `dotnet ef database update <previous>` → `MigrateAsync()`), proving forward, reverse, and re-apply all succeed
 - repository integration tests pass against the freshly migrated schema via Testcontainers
 - for expand/contract changes, proof that release N and N+1 application code both run correctly against the release-N schema
+- a test that fails the first commit of every explicit transaction
 - a test that a duplicate insert surfaces the typed conflict (assert on the domain exception, not on `PostgresException`)
 - a concurrency test: two loads, two conflicting saves, second save observes `DbUpdateConcurrencyException` mapped to the typed conflict
 - proof that callers pass `CancellationToken` through every async EF call

@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 using Orders.Infrastructure.Data;
 
@@ -26,11 +27,12 @@ public sealed class PostgresFixture : IAsyncLifetime
     public string ConnectionString => _container.GetConnectionString();
 
     /// <summary>A fresh context per unit of work - never shared across tests.</summary>
-    public OrdersDbContext CreateContext()
+    public OrdersDbContext CreateContext(params IInterceptor[] interceptors)
     {
         DbContextOptions<OrdersDbContext> options = new DbContextOptionsBuilder<OrdersDbContext>()
             .UseNpgsql(ConnectionString, npgsql => npgsql.EnableRetryOnFailure())
             .UseQueryTrackingBehavior(QueryTrackingBehavior.NoTracking)
+            .AddInterceptors(interceptors)
             .Options;
         return new OrdersDbContext(options);
     }
