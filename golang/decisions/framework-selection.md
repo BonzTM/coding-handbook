@@ -10,6 +10,7 @@ Start with the standard library. Before you add a dependency, answer these in th
 2. When was the last release, who maintains it, and does it have open advisories?
 3. Which license does it have, and which modules does it add?
 4. How do you remove it later?
+5. Does it use global state, reflection or its own context type? Such a library reaches into code that does not call it.
 
 An escalation in the table needs one sentence of reason. Something that is not in the table needs an [ADR](architecture-decision-records.md).
 
@@ -34,6 +35,7 @@ An escalation in the table needs one sentence of reason. Something that is not i
 | metrics, traces | OpenTelemetry SDK with OTLP | | a client of one vendor |
 | database | `database/sql`, `pgx`, `sqlc` | `pgx` pool for `COPY` or `LISTEN` | an ORM |
 | migrations | `goose` | | changes by hand |
+| embedded database, for a CLI | `modernc.org/sqlite`, without cgo | | `mattn/go-sqlite3`, which needs cgo |
 | broker | NATS JetStream with `nats.go` | the broker of the platform | a framework that hides the acknowledgement |
 | identifiers | `uuid` of the standard library | | sequential public numbers |
 | money | integer in the minor unit | `shopspring/decimal` for rates | `float64` |
@@ -59,6 +61,6 @@ Use it, and write an ADR that says so. Keep it inside `internal/api/http`. `inte
 
 ## Verification And Proof
 
-- The pull request answers the four questions.
+- The pull request answers the five questions.
 - The diff of `go.mod` has only the expected modules.
 - `make vuln` passes.

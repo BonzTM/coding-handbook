@@ -13,6 +13,7 @@ The [templates](../templates/README.md) implement this page. Change the template
 - Pin each base image by tag and digest. The Dockerfile tag, the `go` line of `go.mod` and CI name the same Go release. An old patch release puts known standard-library vulnerabilities into the binary.
 - Start the binary with the exec form of `ENTRYPOINT`. A shell in between does not forward `SIGTERM`.
 - Deploy by digest. A tag can move.
+- The start record has the version and the commit, so an operator finds the source of a build without a tag.
 
 ### Modes Of The Binary
 
@@ -26,13 +27,14 @@ The last mode exists because the image has no `curl`. Compose uses it. Kubernete
 
 ### Memory And CPU
 
-- Set `GOMEMLIMIT` to about 90% of the memory limit. The garbage collector then works harder before the kernel kills the process.
+- Set `GOMEMLIMIT` to about 90% of the memory limit. The garbage collector then works harder before the kernel kills the process. It is a soft limit, and it does not count memory outside the Go runtime. The other 10% is for that.
 - **Do not set `GOMAXPROCS`, and do not add `automaxprocs`.** The runtime reads the CPU limit of the cgroup and follows its changes. A manual value turns that off.
 - Set a CPU request. Set a CPU limit only when the platform demands one, because a limit throttles.
 
 ### Settings And Secrets
 
 - The manifest sets `HTTP_HOST=0.0.0.0`. The default of the binary is `127.0.0.1`.
+- `HTTP_TRUSTED_PROXIES` names the network of the ingress. Without it, each audit record has the address of the ingress.
 - Secrets come from the secret store as environment variables or files. They are never in the image, in a build argument or on a command line.
 - To rotate a secret, change it in the store and restart the instances. Record the steps in the [runbook](../templates/runbook.md).
 

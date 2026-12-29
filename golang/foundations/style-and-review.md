@@ -18,6 +18,7 @@ Rules for readable Go that no tool checks completely.
 
 - Every exported name and every package has a comment that starts with its name.
 - A comment gives what the code cannot: a precondition, the owner of a value, the reason for an unusual choice. Delete a comment that repeats the code.
+- Say in the comment of an exported type whether several goroutines can use it at the same time.
 - Mark an old name with a paragraph `// Deprecated: use X.` The linter then reports its callers.
 - Write an `Example` for a public library. `go test` runs it.
 

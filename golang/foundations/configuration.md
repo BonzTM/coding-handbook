@@ -26,7 +26,22 @@ The [reference loader](../reference/exampleservice/internal/config/config.go) sh
 ### Feature Flags
 
 - The default is a boolean in `Config` and a restart.
-- When a switch must change without a restart, load it into an immutable snapshot and replace the snapshot with `atomic.Pointer`. Validate the new snapshot first. Keep the old one if the new one is not valid.
+- When a switch must change without a restart, replace an immutable snapshot. Validate the new one first, and keep the old one if it is not valid. Replace the whole snapshot. A reader otherwise sees one new and one old flag in the same request.
+
+  ```go
+  type Flags struct{ current atomic.Pointer[flagValues] }
+
+  func (f *Flags) NewCheckout() bool { return f.current.Load().newCheckout }
+
+  func (f *Flags) Replace(next flagValues) error {
+  	if err := next.validate(); err != nil {
+  		return err
+  	}
+  	f.current.Store(&next)
+  	return nil
+  }
+  ```
+
 - Use a flag service only for targeting or percentage rollouts. Give it a static fallback.
 - Delete the flag and its dead branch after the rollout. Create that task when you create the flag.
 

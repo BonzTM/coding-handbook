@@ -32,5 +32,6 @@ Read the full diff with these questions. An author without a second maintainer d
 ## Proof
 
 - [ ] A test fails without the change. Failure paths have tests too.
+- [ ] The coverage of the core, the error mappings and the decoders is not lower than before.
 - [ ] A new `//nolint` has a reason that is true.
 - [ ] CI is green for the last commit.

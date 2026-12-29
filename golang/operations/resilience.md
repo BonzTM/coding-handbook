@@ -19,8 +19,9 @@ Add the controls in this order. Most services need only the first three.
 
 ### 3. Retries
 
-- Retry only a transient failure of an operation that is safe to repeat: a read, or a write with an idempotency key.
+- Retry only a transient failure of an operation that is safe to repeat: a read, or a write with an idempotency key. After a timeout you do not know whether the write happened. A second attempt can charge the customer twice.
 - Make at most three attempts inside the deadline. Wait a random time up to a limit that doubles. Obey `Retry-After`.
+- Count the retries and the exhausted retries for each dependency. A rising retry rate shows an outage before users see it.
 - Retry in one layer. Three layers with three attempts are 27 calls.
 - [add-external-client.md](../recipes/add-external-client.md) has the code. It needs no library.
 - A message waits in the broker, not in a retry loop. See the [event contract](../../platform/events.md#retry-and-dead-letters).
@@ -31,11 +32,13 @@ Decide for each dependency what the user gets when it is down: an error, an old 
 
 ### 5. Load Shedding
 
-When latency grows with load, limit the number of requests in progress with a semaphore. Refuse the rest at once with 503 and `Retry-After`. A long queue makes every request late.
+`HTTP_MAX_CONCURRENT_REQUESTS` limits the requests in progress. The service refuses the rest at once with 503, `overloaded` and `Retry-After`. A long queue makes every request late. Size the limit from a load test: below the load at which the latency starts to grow.
 
 ### 6. Circuit Breaker
 
 Add one only when calls to a broken dependency cost so much that the deadline does not protect you. Use `github.com/sony/gobreaker/v2` with one breaker for each dependency, and export its state.
+
+Nest the controls of one call in this order, from outside to inside: concurrency limit, rate limit, breaker, retry, attempt timeout, call. A breaker inside the retry loop counts each attempt, and the loop then retries against an open breaker.
 
 ### Rate Limits
 
@@ -43,6 +46,7 @@ Add one only when calls to a broken dependency cost so much that the deadline do
 - Put the limit after authentication, and use tenant and subject as the key. Answer 429 with `Retry-After`.
 - `golang.org/x/time/rate` in memory limits one instance. The total grows with the number of instances. For an exact total, use the gateway or a shared store.
 - Delete idle limiters, or the map grows without end.
+- When a provider publishes a limit, put a `rate.Limiter` in its client and call `Wait(ctx)`. Set it below the published limit, divided by the number of instances.
 
 ## Common Mistakes And Forbidden Patterns
 

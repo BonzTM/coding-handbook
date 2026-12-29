@@ -60,7 +60,7 @@ func (l *Loader) Get(ctx context.Context, id string) (User, error) {
 
 ### Metrics
 
-Record hits, misses, evictions and the load time, with the name of the cache as the only attribute.
+Record hits, misses, evictions, the number of entries and the load time, with the name of the cache as the only attribute.
 
 ## Common Mistakes And Forbidden Patterns
 
@@ -72,6 +72,7 @@ Record hits, misses, evictions and the load time, with the name of the cache as 
 ## Verification And Proof
 
 - A load test with and without the cache shows the gain. Remove a cache without one.
+- Fill the cache beyond its limit with different keys. The memory stays flat, and the evictions rise.
 - Many callers for one key cause one load.
 - The first caller cancels, and the others still get the value.
 - The source changes, and the value is new after the age limit. Test this with `testing/synctest`.

@@ -29,7 +29,7 @@ Use the standard `testing` package. Test behavior through the smallest stable in
 
 ### Doubles
 
-Write a small fake that implements the interface of the consumer: a map, a list, a function field. Assert on the result, not on the calls. A mock generator needs an ADR.
+Write a small fake that implements the interface of the consumer: a map, a list, a function field. Assert on the result, not on the calls. A test that scripts each call fails on a harmless refactor and passes on a real defect. A mock generator needs an ADR.
 
 Use the real thing when it is cheap: `httptest` for HTTP, an in-memory connection for gRPC, an embedded server for NATS. Use a real PostgreSQL for SQL.
 
@@ -46,6 +46,7 @@ synctest.Test(t, func(t *testing.T) {
 ```
 
 - The bubble also finds leaks. The test fails when a goroutine is still blocked at its end.
+- **Every package that owns long-lived goroutines proves that they end.** Use a bubble. With a real network or database, cancel the context and wait for the run function to return.
 - `httptest.NewTestServer(t, handler)` gives a server and a client on an in-memory network that works in a bubble. Call `server.Client()` before you read `server.URL`. The first call sets it.
 - A goroutine that waits for a `sync.Mutex` does not count as blocked. A fake must not hold a mutex while it waits for time.
 - A real network, a real database and a file do not work in a bubble. Poll a condition with a time limit there.
@@ -71,15 +72,40 @@ func FuzzDecodeCursor(f *testing.F) {
 }
 ```
 
-Assert a property, such as "decode after encode returns the same value" or "never panics". Commit each failing input that the search finds in `testdata/fuzz/`. Search with `go test -fuzz=FuzzDecodeCursor -fuzztime=30s ./internal/core`.
+Assert a property, such as "decode after encode returns the same value" or "never panics". Use a fuzz target also for a property of an encoder or a state machine. A property library or a mutation tool needs an ADR. Commit each failing input that the search finds in `testdata/fuzz/`. Search with `go test -fuzz=FuzzDecodeCursor -fuzztime=30s ./internal/core`.
 
 ### Golden Files
 
-Use an inline string for a short output. For a long one, use a file in `testdata/` and an `-update` flag. Review a change of a golden file as a change of the contract.
+Use an inline string for a short output. For a long one, use a file:
+
+```go
+var update = flag.Bool("update", false, "rewrite the golden files")
+
+func golden(t *testing.T, name string, got []byte) {
+	t.Helper()
+	path := filepath.Join("testdata", name)
+	if *update {
+		if err := os.WriteFile(path, got, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("%s differs; run the test with -update and read the diff\ngot:\n%s", path, got)
+	}
+}
+```
+
+Review a change of a golden file as a change of the contract.
 
 ### Coverage
 
-`make cover` prints the total. It is not part of the gate and has no target. Read the report for paths that nobody tests: errors, refusals, parsers.
+- Cover the core, each error mapping and each decoder of untrusted input.
+- **A change does not lower the coverage of these packages.** The reviewer compares `make cover` before and after.
+- The gate has no percentage. Tests of trivial code reach a percentage for the whole project, and it hides a refusal that nobody tests.
 
 To join the coverage of several runs, write binary profiles into one directory:
 
@@ -94,6 +120,14 @@ go tool covdata percent -i=covdata
 ### Benchmarks And Load
 
 - Use `for b.Loop()`. Run with `-benchmem -count=10` and compare with `benchstat`.
+- To find the reason for a slow or large result, profile the benchmark:
+
+  ```bash
+  go test -bench=BenchmarkEncode -cpuprofile=cpu.out -memprofile=mem.out ./internal/events
+  go tool pprof -http=localhost:0 cpu.out
+  ```
+
+  For a running service, serve `net/http/pprof` on a second listener on `127.0.0.1` only, and reach it with a port forward. A CPU profile of a representative hour is also the input for `default.pgo`.
 - Load-test a deployed instance before you set an objective or change a hot path. Record the request mix, the rate and the result next to the objective.
 - Run a soak test for hours to find a slow leak. Watch memory and goroutines. The `goroutineleak` profile of `runtime/pprof` names goroutines that can never continue.
 

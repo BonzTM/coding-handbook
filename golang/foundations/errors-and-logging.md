@@ -7,6 +7,7 @@ How an error travels from its cause to the client and to the log. Log field name
 ### Return Errors
 
 - Add context where it helps: `fmt.Errorf("create widget: %w", err)`. Do not wrap at every return.
+- `%w` makes the inner error part of your API. In a public library, use `%v` when callers must not depend on it.
 - Compare with `errors.Is`. Get a typed error with `errors.AsType[*T](err)`. Never compare text.
 - An adapter translates the errors of its library into errors of `internal/core`. No other package sees a driver error.
 

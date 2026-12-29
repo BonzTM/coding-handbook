@@ -12,7 +12,19 @@ Use this when the service calls another system over HTTP or gRPC. Rules: [resili
 ## Steps
 
 1. Define the interface in the consuming package, with domain types.
-2. Create one `http.Client` for each system and reuse it. Clone the default transport, and wrap it with `otelhttp.NewTransport`.
+2. Create one `http.Client` for each system and reuse it. A client for each request cannot reuse a connection, and it leaks file descriptors.
+
+   ```go
+   func newHTTPClient(parallelCalls int) *http.Client {
+   	transport := http.DefaultTransport.(*http.Transport).Clone()
+   	transport.MaxIdleConnsPerHost = parallelCalls // the default is 2
+   	transport.TLSHandshakeTimeout = attemptTimeout
+   	transport.ResponseHeaderTimeout = attemptTimeout
+   	return &http.Client{Transport: otelhttp.NewTransport(transport)}
+   }
+   ```
+
+   With the default of 2, a busy HTTP/1.1 client opens a new connection for almost every call. The clone keeps the proxy settings and HTTP/2.
 3. Limit each attempt to 3 seconds and each response to a size.
 4. Decode with `encoding/json/v2`. Ignore unknown members.
 5. Map a status to a domain error. Only the client package knows the statuses.
@@ -59,7 +71,8 @@ Use this when the service calls another system over HTTP or gRPC. Rules: [resili
    ```
 
 7. Treat a network error, 429, 502, 503 and 504 as transient. Obey `Retry-After` if the wait fits the deadline.
-8. For a write, send an `Idempotency-Key`, and use the same key for every attempt.
+8. For a write, send an `Idempotency-Key`, and use the same key for every attempt. After a timeout you do not know whether the write happened.
+9. Count the calls, the retries and the exhausted retries of this dependency, with its name and the outcome as the only attributes.
 
 ## Invariants
 
@@ -72,7 +85,8 @@ Use this when the service calls another system over HTTP or gRPC. Rules: [resili
 ## Proof
 
 - A server that never answers: the call ends at the deadline.
-- One 503 and then a 200: two attempts. A 400: one attempt.
+- One 503 and then a 200: two attempts. A 400, a 401 and a body that is not valid JSON: one attempt and a domain error each.
+- 20 parallel callers open about 20 connections for 400 calls. Count them in `Config.ConnState` of the test server.
 - A response over the limit: an error.
 - The caller cancels during the wait: the call returns at once.
 

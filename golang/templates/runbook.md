@@ -21,12 +21,29 @@ When the error budget is spent: <what stops until it recovers>.
 
 ## Alerts
 
-### <Alert name>
+### Requests Fail (page)
 
+- **Fires when:** the error budget burns 14 times too fast for one hour.
 - **Meaning:** <what users see>
-- **Check:** <the last deployment, the error class in the logs, the health of each dependency>
-- **Act:** <the command or the section below>
-- **Escalate:** <when and to whom>
+- **Check:** 1. the time of the last deployment, 2. the `error_type` of the failed requests, 3. `/readyz` and each dependency.
+- **Act:** [roll back](#roll-back) if it began with a deployment. For a dependency, see [the table](#dependencies). For `overloaded`, [scale](#scale).
+- **Escalate:** <after 30 minutes, to whom>
+
+### Requests Are Slow (ticket)
+
+- **Fires when:** the latency budget burns faster than planned for three days.
+- **Check:** 1. the wait time of the database pool, 2. the slowest spans, 3. the duration of each dependency.
+- **Act:** <fix the query, or scale within the limits>
+
+### Messages Wait (page)
+
+- **Fires when:** the oldest message or the outbox is older than <60 s>, or the consumer is paused.
+- **Check:** 1. `catalog.consumer.paused`: the database does not answer. 2. The outcome of the processed messages. 3. A long attempt on one subject.
+- **Act:** restore the database. The worker continues by itself, and no message is lost. For load, [scale](#scale).
+
+### Dead Letters (ticket)
+
+- **Act:** [send dead letters again](#send-dead-letters-again) after you fixed the cause.
 
 ## Operations
 

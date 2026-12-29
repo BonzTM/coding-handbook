@@ -31,7 +31,7 @@ Use this to publish a module that others import. For an image, see [ci-and-relea
 ## Invariants
 
 - **Never move or delete a published tag.** The checksum database has it, and every user gets an error. Publish a new version, and mark the bad one with `retract` in `go.mod`.
-- The tag has a `v` and three numbers.
+- The tag has a `v` and three numbers. It is annotated, so it records who released the version and when.
 - `go.mod` has no `replace`.
 
 ## Proof

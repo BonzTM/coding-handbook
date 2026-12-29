@@ -21,6 +21,7 @@ Use this when a command-line tool gets a command or a flag. Example: [cmd-cli-ma
 
 - Exit codes: 0 success, 1 failure, 2 incorrect usage.
 - `run` takes the arguments and the writers, so a test needs no process.
+- A flag wins over an environment variable, and the variable wins over the default. The help text states this order.
 - No secret as a flag. Read it from the environment, a file or `stdin`.
 - `SIGINT` cancels the context, and a second one ends the process.
 - The output for programs has a stable form, such as `-json`. Text for people can change.

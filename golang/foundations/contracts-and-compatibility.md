@@ -10,6 +10,7 @@ How to change something that other code depends on. The shared rules are in the 
 | gRPC | `api/<domain>/v1/*.proto` | `make api-breaking` runs `buf breaking` |
 | events | `api/events/<type>.schema.json` | review, and a test of the encoder against the schema |
 | database | `internal/db/migrations` | the previous version runs on the new schema |
+| metrics | name, unit and attributes, see the [contract](../../platform/operations.md#metrics) | review, with the dashboards and alerts that use them |
 | library | exported Go names | `gorelease` before the tag |
 
 In a repository with several services, these files are in `contracts/`. See the [suite contract](../../platform/suite.md#repository).
@@ -32,7 +33,7 @@ In a repository with several services, these files are in `contracts/`. See the 
 
 ### Versions Of A Library
 
-- A tag has the form `v1.2.3`. A breaking change needs a new major version.
+- A tag has the form `v1.2.3`. It is the only source of the version. Do not add a `VERSION` file or a constant that can differ from it. A breaking change needs a new major version.
 - From version 2, the module path ends in `/v2`. Users can then import both.
 - `v0` promises nothing. Move to `v1` when others depend on it.
 

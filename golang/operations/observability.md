@@ -26,6 +26,9 @@ How a Go process emits logs, metrics, traces and readiness. The field names, met
 - `otelhttp` and `otelgrpc` create the server metrics and spans. Do not write your own request counter.
 - Instrument outside authentication and recovery. A 401 and a panic must count.
 - The route label is the pattern, not the path. `otelhttp.WithRouteTracking` and `otelhttp.RouteMiddleware` set it.
+- Give each histogram in seconds explicit boundaries. See [add-metric.md](../recipes/add-metric.md). `otelhttp` and `otelgrpc` do it for the server metrics.
+- A consumer has more metrics than a server. See the [table](../services/eventing-and-messaging.md#metrics).
+- `telemetry.WithoutQuery` removes the query string from every span. `otelhttp` records it.
 - Record pool statistics. See [db/metrics.go](../reference/exampleservice/internal/db/metrics.go).
 - Create a span for a unit of work that can be slow: a call to another system or the processing of a message. Do not create one for a helper.
 - Without `OTEL_EXPORTER_OTLP_ENDPOINT`, the SDK exports nothing. Tests use a manual reader.

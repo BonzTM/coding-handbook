@@ -25,6 +25,7 @@ The linter enforces each row, and a [probe](../quality/linting.md#import-boundar
 ### Interfaces
 
 - The consumer defines the interface, with the methods that it uses. `core.Store` is in `core` because the use cases call it.
+- Keep an interface to about three methods. Split a wider one by its callers.
 - Return a concrete type from a constructor.
 - Do not write an interface for a type with one implementation and no need for a double.
 - One method that owns a whole transaction is better than two methods that a caller must combine correctly. See `Inbox` in [the consumer](../reference/exampleworker/internal/messaging/consumer.go).

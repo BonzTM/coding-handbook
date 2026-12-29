@@ -4,7 +4,7 @@ How code reads, stores, compares and tests time.
 
 ## Default Approach
 
-- Core code does not call `time.Now()`. It takes a clock: `now func() time.Time`. `main` passes `time.Now`.
+- Core code does not call `time.Now`, `time.Since` or `time.Until`. All three read the clock. It takes one: `now func() time.Time`. `main` passes `time.Now`.
 - Store and send UTC. Convert to a zone only to show a value to a person, with an explicit `*time.Location`.
 - Round to microseconds before you store a value in PostgreSQL. It keeps no more, so the value that you return would differ from the value that you read later.
 - Use `time.Duration` for a span. A setting has a unit in its value: `15s`.
@@ -37,5 +37,5 @@ A value from `time.Now()` has a wall clock and a monotonic clock. A value from J
 
 ## Verification And Proof
 
-- `grep -rn 'time\.Now()' internal/core` finds nothing.
+- `grep -rnE 'time\.(Now|Since|Until)\(' internal/core` finds nothing.
 - The tests pass with `TZ=Pacific/Auckland make test`.

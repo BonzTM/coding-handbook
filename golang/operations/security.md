@@ -19,6 +19,7 @@ How to keep a Go service hard to attack. Tokens and permissions are in [identity
 - `internal/config` reads each secret once from the environment or from a mounted file.
 - Give a secret its own type with a `LogValue` method that hides it when it travels through several packages.
 - An error names the key, never the value.
+- Prefer a credential that expires by itself. Rotate each other secret once before the first release, and confirm that the service works with the new value. An untested rotation fails on the day of a leak.
 - Restart the process to load a rotated secret.
 
 ### Cryptography
@@ -31,6 +32,7 @@ How to keep a Go service hard to attack. Tokens and permissions are in [identity
 
 - Write them at the place that acts: the transport for a refused token, the transport or the use case for a denial and for a change.
 - Use `telemetry.AuditLogger`. Its records carry `"stream": "audit"`, and `LOG_LEVEL` does not affect it.
+- The logger adds the [source](../../platform/security.md#audit). `telemetry.ClientAddress` reads `X-Forwarded-For` only behind a network in `HTTP_TRUSTED_PROXIES`, because a client can write anything into that header. A failed authentication has no actor, so the source is the only lead.
 - Record who, what, on which resource and the result. Do not record the content. See [data-handling.md](data-handling.md).
 - Do not record ordinary reads, unless a regulation demands it.
 

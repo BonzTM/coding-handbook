@@ -26,7 +26,8 @@ func ParseStatus(text string) (Status, error) {
 ```
 
 - Use a string type for a value that leaves the process. A number in a log or a row has no meaning, and a new constant in the middle changes the old rows.
-- Use `iota` only for a value that stays in memory.
+- Use `iota` only for a value that stays in memory. A missing number decodes to 0, and 0 is the first valid state of an `iota` enum.
+- If a number must be stored, give each constant an explicit value.
 - The zero value means "not set" and is never valid input.
 - The linter reports a `switch` that misses a constant.
 
@@ -36,7 +37,7 @@ func ParseStatus(text string) (Status, error) {
 - Store them as the `uuid` type of PostgreSQL.
 - Define a type for an identifier, `type OrderID string`, when a function takes two of them.
 - Never show a sequential number to a client. It can be enumerated, and it tells the volume of your business.
-- Accept an identifier from a client only when the client owns it, for example the key of another system. Then store it in its own column.
+- Accept an identifier from a client only when the client owns it, for example the key of another system. Then store it in its own column, with a unique key on tenant and client identifier. A second create gives a conflict and not a second row.
 
 ### Optional Values
 
@@ -56,7 +57,7 @@ A type works with its zero value, like `sync.Mutex`, or it has a constructor tha
 ### Slices And Maps
 
 - Copy a slice or a map that you store or return, with `slices.Clone` or `maps.Clone`. Otherwise the caller changes your state.
-- `append` can write into the array of another slice.
+- `append` can write into the array of another slice. Limit the capacity of a part that you hand out: `s[a:b:b]`. The next `append` then allocates.
 - Map order is random. Sort the keys: `slices.Sorted(maps.Keys(m))`.
 - Check a length from untrusted input before you allocate for it.
 

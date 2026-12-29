@@ -24,7 +24,7 @@ The [CI template](../templates/github-workflows-ci.yml) has four jobs:
 ### Release An Image
 
 1. Move the `Unreleased` section of `CHANGELOG.md` under the new version.
-2. Tag a commit of `main`: `git tag v1.2.3 && git push origin v1.2.3`.
+2. Tag a commit of `main`: `git tag -a v1.2.3 -m v1.2.3 && git push origin v1.2.3`. An annotated tag records who released the version and when.
 
 The [release template](../templates/github-workflows-release.yml) then runs the gate, builds once, blocks on a fixable high finding, pushes the scanned image and attests its provenance and SBOM. It prints the digest. Deploy that digest to each environment. See [release evidence](../../platform/operations.md#release-evidence).
 
@@ -50,6 +50,7 @@ gh attestation verify oci://ghcr.io/<org>/<repo>@sha256:<digest> --repo <org>/<r
 ### Changelog
 
 - Write an entry in the pull request that makes the change. Write it for the operator and the client: settings, migrations, contracts, defaults and behavior.
+- For a changed event, say whether old and new consumers can run together, and whether old dead letters can be sent again.
 - Use the sections of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The tag has a `v`. The heading does not.
 
 ## Common Mistakes And Forbidden Patterns

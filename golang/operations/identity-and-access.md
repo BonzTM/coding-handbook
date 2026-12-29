@@ -10,12 +10,14 @@ Copy [internal/auth](../reference/exampleservice/internal/auth/). It uses `golan
 
 - Create the parser with a fixed algorithm list, the issuer, the audience, a required expiry and a clock. An option that you forget is a check that does not run.
 - Check `typ`, `sub` and `tenant_id` yourself. The library does not.
+- Without `AUTH_JWKS_URL`, the verifier reads the key address from the discovery document of the issuer. It refuses a document that names another issuer.
 - Log the reason of a refusal. The client only sees 401.
 
 | Situation | Behavior |
 |---|---|
 | no key set yet | the instance is not ready, and a request gets 503. The token can be valid, so 401 would be false. |
-| provider down later | validation continues with the keys in memory |
+| every hour | the keys are fetched again in the background, so a withdrawn key stops working. A request with a known key never waits. |
+| provider down later | validation continues with the keys in memory for 24 hours, then as without keys |
 | unknown `kid` | one refresh per minute at most |
 | response of the provider over 1 MiB | the fetch fails |
 

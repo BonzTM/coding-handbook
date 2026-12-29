@@ -28,6 +28,7 @@ For events, use the inbox of [add-event-consumer.md](add-event-consumer.md).
 - The change and the stored response commit together. A crash, a timeout or a lost connection rolls back both, so the client can retry with the same key.
 - Only a 2xx is stored. A stored 500 would repeat an outage for a day.
 - **The change does nothing outside the transaction.** For a call to another system, write an event to the outbox in the change, and pass the key on in the later call.
+- A key that is older than 24 hours runs the write again. Write this in the API document, and raise the limit for a client that retries longer.
 - The store is the database. A store in memory fails with the second instance.
 
 ## Proof
@@ -40,3 +41,4 @@ Run these against a real database:
 - a client that disconnects, then a retry: 201
 - the same key with another body: 422
 - the same key from two instances: one row
+- a key older than the limit: the write runs again

@@ -42,7 +42,10 @@ When you add a package, add its row, its rule and its probe, and add it to the p
 | `wrapcheck` | It demands a wrap at each return. We wrap where it adds information. |
 | `contextcheck` | It rejects a detached context, which a shutdown needs. |
 | `paralleltest` | Not every test can run in parallel. |
-| `nilnil`, `mnd`, `gochecknoglobals`, `exhaustruct`, `wsl`, `nlreturn`, `varnamelen` | Most findings are not defects. |
+| `gochecknoglobals` | It rejects sentinel errors and constant tables, which this handbook allows. |
+| `nilnil` | It rejects a valid "not found" result. |
+| `mnd` | It rejects ports, sizes and test values that are clear in their place. |
+| `exhaustruct`, `wsl`, `nlreturn`, `varnamelen` | They report taste, not defects. |
 
 ### Suppress A Finding
 
