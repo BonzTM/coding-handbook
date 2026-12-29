@@ -1,9 +1,6 @@
-# golangci-lint configuration. Targets golangci-lint v2.16.x (schema version "2").
-# Pinned as a module tool: see go.mod tool directives and the Makefile `lint` target.
-#   go get -tool github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
-# Run with: make lint   (which calls `go tool golangci-lint run`)
-#
-# Policy and the rationale for every enabled linter live in golang/quality/linting.md.
+# golangci-lint configuration, schema version 2.
+# Policy and the reason for each linter: <HANDBOOK_URL>/quality/linting.md
+# The only project-specific value is the module path in the depguard rules.
 version: "2"
 
 linters:
@@ -13,6 +10,7 @@ linters:
   default: standard
   enable:
     - bodyclose      # HTTP/SQL response bodies are closed (leak + connection-reuse bug)
+    - depguard       # import boundaries between core, transport and storage
     - copyloopvar    # loop-variable capture bugs (replaces exportloopref)
     - errorlint      # %w wrapping and errors.Is/As usage, not == comparisons
     - exhaustive     # switches over enum-style constants cover every value
@@ -46,6 +44,30 @@ linters:
     - wastedassign   # assignments whose value is never read
 
   settings:
+    depguard:
+      rules:
+        # The domain knows the standard library and nothing else.
+        core:
+          list-mode: strict
+          files: ["**/internal/core/**", "!$test"]
+          # $gostd lists exact names, so a deny entry needs the same form to win.
+          allow: [$gostd]
+          deny:
+            - {pkg: net/http$, desc: "core must not know a transport"}
+            - {pkg: database/sql$, desc: "core must not know the storage"}
+            - {pkg: database/sql/driver$, desc: "core must not know the storage"}
+        # Transports call core. They do not query the database.
+        transport:
+          files: ["**/internal/api/**", "!$test"]
+          deny:
+            - {pkg: database/sql, desc: "call a core method"}
+            - {pkg: github.com/jackc/pgx, desc: "call a core method"}
+            - {pkg: github.com/example/exampleservice/internal/db, desc: "call a core method"}
+        storage:
+          files: ["**/internal/db/**", "!$test"]
+          deny:
+            - {pkg: net/http, desc: "storage must not know a transport"}
+            - {pkg: github.com/example/exampleservice/internal/api, desc: "storage must not know a transport"}
     errcheck:
       # An ignored error is a decision; force it to be explicit.
       check-type-assertions: true
@@ -110,7 +132,6 @@ formatters:
     - gci       # deterministic, grouped import ordering
   settings:
     gofumpt:
-      module-path: github.com/example/exampleservice
       extra:
         group-params: true
         clothe-returns: true
@@ -118,7 +139,7 @@ formatters:
       sections:
         - standard
         - default
-        - prefix(github.com/example/exampleservice)
+        - localmodule
       custom-order: true
   exclusions:
     generated: strict
