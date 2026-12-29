@@ -7,7 +7,9 @@ The rules that hold in every C# repository, and the page that each change needs.
 1. For a new build, finish [spec-intake.md](../platform/process/spec-intake.md). It says which decisions come from the specification, which to ask about, and which have a default.
 2. Find your change in [Change Routing](#change-routing). Read the pages of that row. Do not guess where code belongs.
 3. Use the defaults of the handbook, unless the repository documents an exception.
-4. Prove the change with the narrowest test first. Then run `pwsh ./verify.ps1`.
+4. Keep the structure that the repository has, unless the task is to change it. Make small changes that a reviewer can follow, and no general cleanup.
+5. Prove the change with the narrowest test first. Then run `pwsh ./verify.ps1`.
+6. When a check fails, repair it or report it. Never call the change done before that.
 
 [maintainer-reference.md](maintainer-reference.md) has the architecture and the reasons. The indexes list every [recipe](recipes/README.md), [checklist](checklists/README.md) and [decision](decisions/README.md). `reference/` holds compiled examples: [exampleservice](reference/exampleservice/README.md) (HTTP and PostgreSQL), [examplegrpc](reference/examplegrpc/README.md) (gRPC) and [exampleworker](reference/exampleworker/README.md) (events). Copy their code instead of inventing a structure.
 
@@ -75,7 +77,7 @@ The rules that hold in every C# repository, and the page that each change needs.
 | Shared construct | [foundations/shared-constructs.md](foundations/shared-constructs.md) | `Program.cs` | it states what it owns |
 | Hard-to-reverse decision | [decision-records.md](../platform/process/decision-records.md) | the superseded record | the record exists before the merge |
 | Branches, commits, changelog | [git-workflow.md](../platform/process/git-workflow.md) | changelog | commit format |
-| Ownership or onboarding | [handoff.md](../platform/process/handoff.md), [handoff.md](../platform/process/handoff.md) | code owners, secrets, on-call | the new owner deploys alone |
+| Ownership or onboarding | [handoff.md](../platform/process/handoff.md) | code owners, secrets, on-call | the new owner deploys alone |
 
 ## High-Value Boundaries
 

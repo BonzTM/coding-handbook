@@ -27,6 +27,7 @@ orders/
   .editorconfig .gitattributes .gitignore .dockerignore
   verify.ps1  Makefile      the gate
   Dockerfile  docker-compose.yml  k8s/
+  db/roles.sql              the database user of the application
   LICENSE  README.md  AGENTS.md  CHANGELOG.md
   api/                      the published contract
   src/
@@ -42,7 +43,7 @@ orders/
 
 ### Thin Program.cs
 
-`Program.cs` reads as a list of what the service consists of. Each project offers its registration as an extension method (`AddOrdersCore()`, `AddOrdersInfrastructure()`, `AddServiceTelemetry()`). Copy [program-main.cs.txt](../templates/program-main.cs.txt). `--migrate` applies the migrations and ends ([database.md](../services/database.md#migrations)).
+`Program.cs` reads as a list of what the service consists of. Each project offers its registration as an extension method (`AddOrdersCore()`, `AddOrdersInfrastructure()`, `AddServiceTelemetry()`). Copy [Program.cs](../reference/exampleservice/src/Orders.Api/Program.cs) of the reference. `--migrate` applies the migrations and ends ([database.md](../services/database.md#migrations)).
 
 ### SDK And Solution
 

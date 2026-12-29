@@ -91,7 +91,7 @@ The [deadlines](../../platform/operations.md#deadlines) set the order and the bu
 3. Apply the Deployment with the same digest.
 
 - A normal start never migrates. Several replicas would do it at the same time.
-- Give the Job a database user that may change the schema. Give the application one that may not.
+- Use [two database users](../../platform/operations.md#data). The Job may change the schema, and the application may not. [roles.sql](../reference/exampleservice/db/roles.sql) creates the second one and gives it access to each new table. Run it once in each database, as the user of the migrations and before the first one. Without it, the first query after the rollout ends with "permission denied".
 - Follow the [four releases](../../platform/operations.md#data) for a breaking change ([add-migration.md](../recipes/add-migration.md)).
 
 ## Common Mistakes And Forbidden Patterns

@@ -31,7 +31,7 @@ Which analysis runs, how strict it is, and how to suppress a finding. **The buil
 | CS86xx | a possible null | — |
 
 - Do not answer a null warning with `!`. Check the value, or change the type. A `!` needs a reason that survives a review.
-- CS1591 (missing XML comment) is off for a service. Turn it on for a library.
+- CS1591 (missing XML comment) and CA2007 are off for a service and on for a library. `new-project.ps1` sets them.
 
 ### Suppression Policy
 
@@ -46,7 +46,7 @@ Suppress a finding only when it is wrong, not when it is inconvenient. Use the s
 - Use `[SuppressMessage]` with a `Justification` when a finding covers a complete member. Never use it for an assembly.
 - Do not use `GlobalSuppressions.cs`. The reason is then far from the code, and nobody dares to delete it.
 - `<NoWarn>` in a project file is forbidden. It has no reason and nobody sees it.
-- IDE0079 fails the build for a suppression that is no longer necessary.
+- The build does not find a suppression that is no longer necessary, because IDE0079 works only in an editor ([Microsoft](https://learn.microsoft.com/dotnet/fundamentals/code-analysis/style-rules/ide0079)). Look for it in a review.
 - When the same false finding returns in several files, change the rule.
 
 ### Changing The Rule Set

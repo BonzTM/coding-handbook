@@ -15,7 +15,7 @@ Use this for a `POST` that creates something or starts work. For an event, the i
 
 1. Read the `Idempotency-Key` header in the handler. Return `idempotency_key_invalid` when it does not match.
 2. Build the scope from the caller, the operation name and the key.
-3. Hash the bound request body. White space then does not change the fingerprint, and the body limit already applied.
+3. Hash the values in the path and the query together with the bound body, as `IdempotencyKey.Fingerprint` does ([rule](../../platform/http-contract.md#idempotent-writes)). White space then does not change the fingerprint, and the body limit already applied.
 4. Call the runner with the write as the operation. The runner does the following inside the execution strategy:
    1. Clear the change tracker. A retried attempt must not see entities of the failed one.
    2. Begin a transaction and take `pg_try_advisory_xact_lock` on the scope. If it returns false, return "in progress".

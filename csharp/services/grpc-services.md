@@ -50,6 +50,7 @@ app.MapGrpcHealthChecksService().AllowAnonymous();
 - Authenticate with ASP.NET Core and its fallback policy ([security.md](../operations/security.md#authentication)). It covers all four call types, and every service that you map later.
 - Write the access log in middleware outside authentication. A rejected call then has a record.
 - Use an interceptor only to map exceptions. Tracing comes from the ASP.NET Core instrumentation.
+- gRPC answers HTTP 200 for almost every failure, so `http.server.request.duration` shows no gRPC error. The .NET packages emit no gRPC metric. `RpcAccessLogMiddleware` therefore records [`rpc.server.call.duration`](../../platform/operations.md#metrics) with the method and the gRPC status. Build the objective for errors on it.
 
 WARNING: The base `Interceptor` passes a call through when you do not override its call type. An interceptor for unary calls does nothing for the three stream types.
 
@@ -99,6 +100,7 @@ A status with a text does not tell a client which field is wrong. Send a `google
 - A call without a token fails for **each** call type, on a service without its own policy ([CallTypeSecurityTests](../reference/examplegrpc/tests/Orders.Grpc.UnitTests/Transport/CallTypeSecurityTests.cs)).
 - Each mapped exception has a test for its status. A validation test decodes `BadRequest` and does not compare text.
 - A call without a deadline ends at the server limit.
+- A method that throws gives a measurement with the status `INTERNAL`.
 - The start fails with a broken key pair, and with plaintext in Production. A client without a valid certificate is refused.
 - With the running service:
 

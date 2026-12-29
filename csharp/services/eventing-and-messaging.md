@@ -76,7 +76,7 @@ Delete sent outbox rows and old inbox rows on a schedule. Keep the inbox longer 
 - `WorkerMetrics` emits the [metrics of a consumer](../../platform/operations.md#metrics), the outbox age and the outage state. The age rises also while no measurement succeeds.
 - `outcome` separates applied events, duplicates, retries, dead letters and outages. `orders.event.unsettled` counts failed acknowledgements.
 - Alert on an outage, on the age of the oldest event, on the outbox age and on dead letters. The age is the first sign that a consumer falls behind.
-- Log each retry, dead letter and outage once.
+- Log each retry, dead letter and outage once, with [the ID, the type and the subject](../../platform/operations.md#logs) of the event. The consumer span covers the settlement too, so these records have a trace.
 - Never use an event ID, a subject or a tenant as a metric attribute.
 
 ## Common Mistakes And Forbidden Patterns

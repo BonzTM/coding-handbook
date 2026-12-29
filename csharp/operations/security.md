@@ -15,7 +15,7 @@ How to protect a C# service. Tokens, roles, tenancy, browsers and audit fields b
   ```csharp
   public static string ResolveUnder(string root, string userPath)
   {
-      string fullRoot = Path.GetFullPath(root);
+      string fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
       string full = Path.GetFullPath(Path.Combine(fullRoot, userPath));
       return full.StartsWith(fullRoot + Path.DirectorySeparatorChar, StringComparison.Ordinal)
           ? full
@@ -64,7 +64,9 @@ internal static class PublicHttpHandler
             throw new HttpRequestException("The address is not public.");
         }
 
+#pragma warning disable CA2000 // The stream owns the socket.
         var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+#pragma warning restore CA2000
         try
         {
             await socket.ConnectAsync(addresses, target.Port, cancellationToken); // the addresses that were checked
@@ -79,7 +81,7 @@ internal static class PublicHttpHandler
 }
 ```
 
-Test every class of address in both directions, `::ffff:127.0.0.1` too, and confirm that no connection opens.
+Test every class of address, `::ffff:127.0.0.1` too, and confirm that no connection opens. Copy [PublicHttpHandlerTests](../reference/exampleservice/tests/Orders.UnitTests/Recipes/PublicHttpHandlerTests.cs).
 
 ### Authentication
 
@@ -114,6 +116,7 @@ builder.Services.AddAuthorizationBuilder()
 
 - The fallback policy protects every endpoint, also one that you map later. A probe opts out with `AllowAnonymous`.
 - Name a policy after the capability. Attach it to the route.
+- Read claims only in `CallerClaims`. No other code knows the name of a claim.
 - Check the role again in the use case. `CallerPrincipal` is its first parameter, so the rule also holds for a worker or a second transport.
 - Take the tenant from `CallerPrincipal` only, and filter every query by it. Return "not found" for a resource of another tenant.
 - For a rule that depends on the resource, for example ownership, load it first. Then check it in the use case. Do not spread such checks over endpoints or helpers.

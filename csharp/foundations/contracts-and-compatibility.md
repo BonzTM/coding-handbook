@@ -15,6 +15,7 @@ Each boundary has one source and one owner. A generated file or a table is never
 | library | the public API, compared with the last release | the library project |
 
 - An additive change is the default: a new optional field, a new endpoint, a new type.
+- A new enum value breaks each reader that rejects unknown names, and the [parser of this handbook](serialization.md#enums-as-strings-on-the-wire) does. Follow the [rule for new values](../../platform/http-contract.md#versions-and-compatibility).
 - A rename, a new required field, a new meaning or a stricter validation breaks a caller. When you doubt, it breaks.
 - During a rollout, the old and the new version run together. Every schema and event change must work with both.
 - Ordering, retries and dead letters are part of an event contract. Write them into the schema or the runbook.

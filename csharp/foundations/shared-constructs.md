@@ -9,7 +9,7 @@ The reusable parts of a service, what each one owns, and where it must stop.
 | `<App>.Core` | domain types, ports, rules | HTTP, EF Core, the broker |
 | `<App>.Api/Endpoints/` | routes, translation to and from Core | business rules |
 | `<App>.Infrastructure/Data/` | `DbContext`, migrations, repositories | `IQueryable` or an entity to a caller, a business rule |
-| `<App>.Infrastructure/Clients/` | typed HTTP clients with their resilience | a wrapper around every SDK, a retry policy for each call |
+| `<App>.Infrastructure/Clients/` | typed HTTP clients with their resilience and the translation of their failures | a wrapper around every SDK, a retry policy for each call |
 | `<App>.Infrastructure/Messaging/` | the broker adapter, settlement, retries | a decision of the domain |
 | `<App>.Api/Telemetry/` | logs, OpenTelemetry, audit | a wrapper around `ILogger`, authentication, middleware with rules |
 | `<App>.TestUtilities` | fakes and builders | production code, long assertion helpers |

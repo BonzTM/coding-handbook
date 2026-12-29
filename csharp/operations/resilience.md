@@ -23,6 +23,7 @@ WARNING: `MaxRetryAttempts` counts the retries **after** the first attempt. Thre
 ### Timeouts
 
 - Every external call has one. A call without a timeout holds a request, then a connection, then the pool.
+- 3 seconds for an attempt is the start value. When you know the real latency of the dependency, use it, and keep the total inside the deadline.
 - The inbound deadline (`UseRequestTimeouts`) contains all calls of the request. When you call two dependencies one after the other, both together must fit.
 - Pass the `CancellationToken`. A timeout that nobody observes stops nothing.
 - Set `HttpClient.Timeout` to infinite. It would end the pipeline from outside.
@@ -38,13 +39,14 @@ WARNING: `MaxRetryAttempts` counts the retries **after** the first attempt. Thre
 ### Circuit Breakers
 
 - An open breaker fails at once, and gives the dependency time to recover. After the break, one call tests it.
-- It throws `BrokenCircuitException`. Map it to 503 `dependency_unavailable` or to a reduced answer, never to a 500.
+- It throws `BrokenCircuitException`. Like the timeout and the full limit, it is an `ExecutionRejectedException`. The client [translates it](../recipes/add-external-client.md#steps), so the answer is 503 `dependency_unavailable` or a reduced one, never a 500.
 - Decide for each dependency what the caller gets: an old value from the cache, an answer without that part, or a fast 503.
 - Alert when a breaker stays open.
 
 ### Isolation
 
 - One typed client for each dependency. Each has its own connections, limit and breaker, so a slow dependency cannot take the others down.
+- `MaxConnectionsPerServer` of `SocketsHttpHandler` has no limit by default. Set it when the dependency limits its connections.
 - Never create `new HttpClient()` for a call. It uses up the sockets.
 
 ### Rate Limits And Load Shedding
@@ -55,7 +57,7 @@ WARNING: `MaxRetryAttempts` counts the retries **after** the first attempt. Thre
 
 ### Hedging
 
-The hedging handler sends a second request when the first is slow. Use it only for reads that need a short tail latency, with an ADR. It adds load to a dependency that is already slow.
+The hedging handler sends a second request when the first is slow. Use it only for reads that need a short tail latency. Decide it for each client, and write the reason into the README, because it adds load to a dependency that is already slow.
 
 ## Common Mistakes And Forbidden Patterns
 

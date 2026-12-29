@@ -38,7 +38,7 @@ private partial void LogHandled(string eventId, string eventType, int attempt);
 
 ### Metrics
 
-- ASP.NET Core emits `http.server.request.duration` with the route and the status. It covers rate, errors and duration, so do not count requests again.
+- ASP.NET Core emits `http.server.request.duration` with the route and the status. It covers rate, errors and duration, so do not count requests again. A gRPC service needs [its own metric](../services/grpc-services.md#pipeline), because its errors have HTTP status 200.
 - Add an instrument for a business event only. Follow [add-metric.md](../recipes/add-metric.md).
 - Create instruments through `IMeterFactory`. A static meter mixes the values of parallel tests.
 - Give a duration its boundaries with `InstrumentAdvice<double>` ([boundaries](../../platform/operations.md#metrics)). The instruments of ASP.NET Core have them already. Add the threshold of a latency objective with `AddView`.

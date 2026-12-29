@@ -86,7 +86,7 @@ db.ChangeTracker.AcceptAllChanges();
 
 Follow [add-migration.md](../recipes/add-migration.md). EF Core migrations are the default. Flyway, Liquibase or DbUp need an ADR.
 
-- `--migrate` applies the migrations and ends. A Job runs it before the rollout ([deployment.md](../operations/deployment.md#production-migrations)). An administrator who applies SQL by hand gets the output of `dotnet ef migrations script --idempotent`.
+- `--migrate` applies the migrations and ends. A Job runs it before the rollout ([deployment.md](../operations/deployment.md#production-migrations)). An administrator who applies SQL by hand gets the output of `dotnet ef migrations script --idempotent`, or the [plain form](../recipes/add-migration.md#steps) for a concurrent index.
 - A normal start never migrates. Several replicas would do it at the same time, and nobody could stop a destructive change.
 - Write a complete `Down`, also where the tool leaves it empty.
 - Never edit, rename or reorder a migration that has shipped. Append one.
@@ -129,6 +129,8 @@ catch (DbUpdateConcurrencyException ex) when (ex.InnerException is not PostgresE
     throw new OrderVersionConflictException(order.Id);
 }
 ```
+
+After a conflict, load the row again and decide again, or return the conflict to the caller. A retry with only the new version deletes the other change.
 
 ### Unique Violations
 

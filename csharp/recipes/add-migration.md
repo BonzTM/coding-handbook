@@ -32,7 +32,7 @@ Use this for every change of the schema. [database.md](../services/database.md#m
    dotnet ef migrations script --idempotent --project src/Orders.Infrastructure
    ```
 
-5. Consider the locks. On a large table, create an index with `migrationBuilder.Sql("CREATE INDEX CONCURRENTLY ...", suppressTransaction: true)`, in its own migration. Copy old rows in batches, with a job that can run again.
+5. Consider the locks. On a large table, create an index with `migrationBuilder.Sql("CREATE INDEX CONCURRENTLY ...;", suppressTransaction: true)`, in its own migration and with the semicolon. For an administrator, write that script without `--idempotent`: `dotnet ef migrations script <From> <To>`. The idempotent form puts each statement into a block, and PostgreSQL refuses this index there. Copy old rows in batches, with a job that can run again.
 6. Write into the pull request how to go back: which previous migration is safe, and where only a restore helps.
 
 ## Invariants To Preserve

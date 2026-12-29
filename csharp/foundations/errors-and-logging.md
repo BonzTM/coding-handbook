@@ -54,7 +54,7 @@ public closed record PlaceOrderResult
 | defect | `ArgumentException`, `InvalidOperationException` | nobody. Repair the caller. |
 | domain exception | `OrderNotFoundException` | the boundary, with one problem kind |
 | domain result | `OutOfStock` | every caller |
-| dependency failure | `NpgsqlException` | the retry of the client, then the boundary with 503 |
+| dependency failure | `NpgsqlException`, `DependencyUnavailableException` | the retry of the client, then the boundary with 503 |
 
 ### Exceptions At The Boundary
 
@@ -141,6 +141,6 @@ builder.Services.AddRedaction(redaction =>
 ## Verification And Proof
 
 - Each domain exception has a test for its status and code.
-- An unhandled exception gives a 500 without its text, and exactly one `Error` record that has it.
+- An unhandled exception gives a 500 without its text, and exactly one `Error` record with its type and stack. The record has the text only when `ErrorText` knows that it is safe.
 - Tests check the fields of a log record, not the message.
 - Run `pwsh ./verify.ps1`.

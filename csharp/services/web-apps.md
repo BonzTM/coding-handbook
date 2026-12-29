@@ -91,7 +91,22 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
 
 ### Error Pages
 
-`UseExceptionHandler("/Error")` and `UseStatusCodePagesWithReExecute("/Error/{0}")` show a page with the request ID and without details. JSON endpoints of the same host keep the problem format.
+The error page shows the request ID and no details. When one host has pages and JSON endpoints, each needs its own branch:
+
+```csharp
+app.UseWhen(context => context.Request.Path.StartsWithSegments("/api"), api =>
+{
+    api.UseExceptionHandler();
+    api.UseStatusCodePages();
+});
+app.UseWhen(context => !context.Request.Path.StartsWithSegments("/api"), pages =>
+{
+    pages.UseExceptionHandler("/Error");
+    pages.UseStatusCodePagesWithReExecute("/Error/{0}");
+});
+```
+
+`ProblemExceptionHandler` runs in both branches. Let it return false for a path outside `/api`, or a page error becomes JSON.
 
 ## Common Mistakes And Forbidden Patterns
 
@@ -107,6 +122,7 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
 - A `POST` without the token gives 400.
 - The cookie has the prefix and all three flags. With a ticket store, the old cookie fails after the sign-out.
 - A valid form redirects. An invalid one shows its messages and keeps the input.
+- An unknown path and an unhandled error give JSON under `/api`, and the error page elsewhere.
 - No `OnGet` handler changes data. Check the list of handlers.
 - Pages work with the keyboard and have labels. Run an accessibility check in the browser test.
 - Run `pwsh ./verify.ps1`.

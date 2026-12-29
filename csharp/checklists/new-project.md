@@ -18,7 +18,14 @@ From an empty directory to a service that passes its gate and starts in a contai
 
   ```bash
   docker compose up --build --detach
-  curl -f localhost:8080/livez && curl -f localhost:8080/readyz
+  curl -f --retry 30 --retry-delay 1 --retry-all-errors localhost:8080/livez localhost:8080/readyz
+  ```
+
+  The `grpc` shape has no database and no compose file:
+
+  ```bash
+  docker build --tag shop .
+  docker run --detach --rm --name shop --env ASPNETCORE_ENVIRONMENT=Development --publish 8080:8080 --publish 9090:9090 shop
   ```
 
 - [ ] Commit the result as the first commit, before any change of behavior.

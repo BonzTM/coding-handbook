@@ -90,7 +90,7 @@ builder.ConfigureTestServices(services =>
 });
 ```
 
-- `ConfigureTestServices` runs after `Program.cs`. `ConfigureServices` runs before it, and the registration of the program would win.
+- `ConfigureTestServices` runs after `Program.cs`, and its name says for whom it is.
 - Test every error branch of an endpoint: validation, not found, conflict, denied.
 - Send raw JSON. A serialized DTO hides a change of the contract.
 - Call `UseKestrel(0)` for the body limit and the drain. The test server has neither.
@@ -107,6 +107,7 @@ private readonly PostgreSqlContainer _container =
 
 - Test database code on PostgreSQL with the committed migrations. The InMemory provider translates no query, checks no constraint and has no transaction.
 - Start one container for the assembly, with an assembly fixture. Give each test its own tenant, keys or database. One container for each test is slow.
+- Connect as the user of the application, not as the owner of the schema. A test with the owner does not notice a missing right.
 - Prove what only the database has: a unique constraint, a rollback, a lost commit, two transactions at the same time.
 - `-Integration` runs these projects. Without Docker, the run fails. A skipped test looks like a passed one.
 - For events, follow [the proof list](../services/eventing-and-messaging.md#verification-and-proof).

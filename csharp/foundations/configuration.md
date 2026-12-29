@@ -17,6 +17,7 @@ How settings reach the code, and how a bad one stops the start.
 | user secrets | secrets of one developer. `UserSecretsId` in the project file may be committed. |
 
 - Do not commit a file for staging or production. The deployment sets those values.
+- Without `ASPNETCORE_ENVIRONMENT`, a process has the rules of production. `dotnet run` takes `Development` from `Properties/launchSettings.json`. The published service does not have that file.
 - The README has a table of all keys with the form of the environment variable.
 
 ### Options Classes

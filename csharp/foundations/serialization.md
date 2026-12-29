@@ -144,5 +144,5 @@ The error body is a wire type like any other: `ProblemResponse`. See [http-servi
 - A client or consumer test adds an unknown member and succeeds.
 - A polymorphic type has a test for each discriminator and for an unknown one.
 - A body over the limit gives 413.
-- A 5xx body holds no text of the exception. The log record with the same request ID does.
+- A 5xx body holds no text of the exception. The log record with the same request ID has its type and stack.
 - Run `pwsh ./verify.ps1`.

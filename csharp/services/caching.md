@@ -68,7 +68,7 @@ A miss, a stale entry or an outage of the store makes a read slower, never wrong
 
 ### Output Cache
 
-`AddOutputCache` stores a complete response of an anonymous `GET`. It refuses requests with authentication and responses with cookies. Keep those rules. Set `SetVaryByQuery` for each parameter that changes the answer, and a tag for the removal. `UseOutputCache` goes after `UseRouting` and `UseCors`.
+`AddOutputCache` stores a complete response of an anonymous `GET`. It refuses requests with authentication and responses with cookies. Keep those rules. Set `SetVaryByQuery` for each parameter that changes the answer, and a tag for the removal. `UseOutputCache` goes after `UseAuthorization`. Before authentication, it does not see that a request with a cookie belongs to a user, and that user gets the anonymous page.
 
 ### Observability
 

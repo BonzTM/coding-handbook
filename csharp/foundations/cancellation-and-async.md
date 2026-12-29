@@ -26,7 +26,7 @@ var quote = await pricing.GetQuoteAsync(sku, timeout.Token);
 ### ConfigureAwait Policy
 
 - A service has no synchronization context, so `ConfigureAwait(false)` changes nothing there. It is not required in application code.
-- A library that others use needs it on every `await`. Turn CA2007 on as an error in that project.
+- A library that others use needs it on every `await`. The `library` shape turns CA2007 on for it.
 - It never repairs a deadlock. Remove the blocking call.
 
 ### Primitive Selection

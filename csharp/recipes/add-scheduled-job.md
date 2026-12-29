@@ -34,8 +34,8 @@ Think first about a Kubernetes `CronJob` that runs the image with an argument. I
        .SingleAsync(cancellationToken);
    ```
 
-   The other replicas skip this run and stay ready for the next one.
-5. Make a run safe to repeat. Give it an identity such as the date, and store what is done under it. A lock alone does not help after a crash.
+   The lock prevents only two runs at the same time. Each replica started at another moment, so its timer ticks at another moment too, and the lock can be free again. Step 5 decides whether the run is already done.
+5. Make a run safe to repeat. Give it an identity such as the date, and store what is done under it in the same transaction. A replica that finds the identity skips the run.
 6. Decide what a missed run means, and write it down: run at the next start, or wait for the next time. For "run at the start", read the time of the last success from the database.
 7. Count runs by outcome (`success`, `error`, `skipped`), measure the duration, and record the time of the last success. Alert when that time is too old. A job that never runs reports no error.
 

@@ -30,12 +30,12 @@ A choice outside the table needs an [ADR](../../platform/process/decision-record
 | data access | EF Core with Npgsql | Dapper for a measured path; SQL Server when the organization requires it | a repository framework over `DbContext` |
 | migrations | EF Core, with `--migrate` | Flyway, Liquibase, DbUp | `EnsureCreated`, a migration at a normal start |
 | messaging | own ports, inbox and outbox; [NATS JetStream](../../platform/events.md#broker) when the specification names no broker | another broker, MassTransit, Wolverine | a broker type in Core |
-| outbound HTTP | typed client with the standard resilience handler | an own Polly pipeline, hedging | a second retry layer |
+| outbound HTTP | typed client with the standard resilience handler | an own Polly pipeline | a second retry layer |
 | cache | none; then `HybridCache` | Redis or Valkey | a static dictionary |
 | scheduled job | `PeriodicTimer`, or a Kubernetes `CronJob` | Quartz, Hangfire | a `Task.Delay` loop without an owner |
 | JSON | `System.Text.Json` with source generation | Newtonsoft.Json | two serializers for one contract |
-| mapping | by hand | Mapperly | AutoMapper |
-| calls inside a process | the class or its port | — | MediatR for a simple call |
+| mapping | by hand | Mapperly, AutoMapper | — |
+| calls inside a process | the class or its port | MediatR | — |
 | dependency injection | the built-in container | another container | a service locator |
 | configuration | options with `ValidateOnStart` | — | `IConfiguration` in business code |
 | feature flags | a property of an options class | `Microsoft.FeatureManagement`, a flag service | flags without an end date |
@@ -53,7 +53,7 @@ A choice outside the table needs an [ADR](../../platform/process/decision-record
 | build | `pwsh ./verify.ps1` | Nuke, Cake | a gate that needs Bash |
 | container | chiseled image, not root | Native AOT, ReadyToRun | an SDK image in production |
 
-### Forbidden Packages
+### Packages With A Problem
 
 | Package | Reason |
 |---|---|
@@ -62,7 +62,7 @@ A choice outside the table needs an [ADR](../../platform/process/decision-record
 | AutoMapper | It has a commercial license, and its reflection hides a missing field until run time. |
 | MediatR | It has a commercial license, and it hides who calls what. |
 
-No ADR allows Moq or FluentAssertions. The other two need one.
+No ADR allows Moq or FluentAssertions. For the other two, the ADR answers why the reason does not apply.
 
 ### When A Framework Is Required From Outside
 

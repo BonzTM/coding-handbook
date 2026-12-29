@@ -16,7 +16,19 @@ Use this to call another HTTP service. [resilience.md](../operations/resilience.
 1. Write the port in Core, named for the need: `IPaymentGateway.AuthorizeAsync(...)`. It uses Core types.
 2. Write a class that takes `HttpClient`. Map its wire types to Core types there and nowhere else. Read answers with a tolerant [JSON context](../foundations/serialization.md#unknown-member-policy-is-explicit).
 3. Dispose every `HttpResponseMessage`. The connection returns to the pool only then. For a large body, use `HttpCompletionOption.ResponseHeadersRead` and stream it.
-4. Decide what the caller gets for each failure. A rejected request is a domain result. A dependency that is down is a typed exception that the host maps to 503.
+4. Translate a dependency that is down to `DependencyUnavailableException`. `ProblemExceptionHandler` maps it to 503. The timeout of the handler, an open breaker and a full limit are Polly exceptions, and without the translation they give a 500:
+
+   ```csharp
+   private static bool IsUnavailable(Exception exception) => exception switch
+   {
+       ExecutionRejectedException => true, // a timeout, an open breaker or a full limit
+       HttpRequestException { StatusCode: null or >= HttpStatusCode.InternalServerError } => true,
+       HttpRequestException { StatusCode: HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests } => true,
+       _ => false,
+   };
+   ```
+
+   Let a cancellation pass. It means that the deadline of the request ended, which gives 504. A refused request, for example a 400, is a result of the domain or a defect of this service.
 5. Register the client. `DisableForUnsafeHttpMethods` needs `using Microsoft.Extensions.Http.Resilience;`.
 
    ```csharp
@@ -50,20 +62,11 @@ Use this to call another HTTP service. [resilience.md](../operations/resilience.
 
 ## Proof
 
-Use a fake `HttpMessageHandler`. No network is necessary:
-
-```csharp
-internal sealed class StubHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
-{
-    protected override Task<HttpResponseMessage> SendAsync(
-        HttpRequestMessage request, CancellationToken cancellationToken)
-        => Task.FromResult(respond(request));
-}
-```
+Use a fake `HttpMessageHandler`. No network is necessary. [ExternalClientTests](../reference/exampleservice/tests/Orders.UnitTests/Recipes/ExternalClientTests.cs) has the complete client, the registration and these tests:
 
 - The request has the expected path, headers and body, and the answer becomes the Core type. An unknown member in the answer changes nothing.
 - A 401, a 404 and broken JSON give the documented result.
 - Resolve the client from the real registration with `ConfigurePrimaryHttpMessageHandler`: a failing `GET` makes three calls, and a failing `POST` one.
-- A handler that waits forever ends at the attempt timeout. A cancelled token ends it at once.
+- A handler that waits forever gives `DependencyUnavailableException` after the attempt timeout, and the endpoint answers 503. A cancelled token ends the call at once.
 - The start fails without the base address.
 - `pwsh ./verify.ps1`

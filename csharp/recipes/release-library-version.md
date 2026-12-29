@@ -14,7 +14,7 @@ Use this to publish a version of a NuGet package. For a service, use the [releas
    - a removed or changed member, or a changed behavior: major
    - a new member: minor
    - anything else: patch
-3. Prove the choice: `dotnet pack -c Release -p:PackageValidationBaselineVersion=<last version>`. It fails on a breaking change. For a major version, record each break with `-p:GenerateCompatibilitySuppressionFile=true`.
+3. Read the diff for each new `public` type and member. Each one is a promise, and nothing reports an accidental one. Then look for breaks: `dotnet pack -c Release -p:PackageValidationBaselineVersion=<last version>` fails on a breaking change. For a major version, record each break with `-p:GenerateCompatibilitySuppressionFile=true`.
 4. Rename `Unreleased` in `CHANGELOG.md` to the version and the date.
 5. Run `pwsh ./verify.ps1` and merge the pull request.
 6. Tag the merge commit and push the tag:
@@ -37,4 +37,4 @@ Use this to publish a version of a NuGet package. For a service, use the [releas
 
 - The workflow run is green, and the package page shows the version.
 - `dotnet add package <App> --version 1.2.3` and `dotnet build` succeed in a scratch project.
-- `gh attestation verify <file>.nupkg --repo <org>/<repo>` accepts the package.
+- `gh attestation verify <file>.nupkg --repo <org>/<repo>` accepts the file of the workflow artifact `packages`. nuget.org adds its signature, so the downloaded package has another digest.
