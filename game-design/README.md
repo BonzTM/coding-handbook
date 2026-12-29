@@ -7,7 +7,7 @@ This handbook is the default design contract for new game projects. It is not a 
 - Humans: read this file, then follow the reading path for your project shape.
 - Agents: read [AGENTS.md](AGENTS.md) first (it includes the change-routing table), then the relevant topical docs and recipes.
 - Default assumptions unless a project says otherwise:
-  - two to three named design pillars before any mechanics work
+  - [three to five design pillars](foundations/design-pillars-and-vision.md#pillars-as-decision-filters) before mechanics work
   - a diagrammed core loop before any content is built on it
   - one-page docs per system, not a monolithic GDD
   - prototype and playtest before spec; no design claim survives without a playtest
@@ -18,7 +18,7 @@ This handbook is the default design contract for new game projects. It is not a 
 
 | If you are designing... | Read in this order |
 |---|---|
-| A new game concept | [foundations/design-pillars-and-vision.md](foundations/design-pillars-and-vision.md) -> [foundations/core-loops.md](foundations/core-loops.md) -> [foundations/mechanics-and-systems.md](foundations/mechanics-and-systems.md) -> [foundations/design-documentation.md](foundations/design-documentation.md) -> [checklists/concept-intake.md](checklists/concept-intake.md) -> [recipes/write-a-one-page-gdd.md](recipes/write-a-one-page-gdd.md) |
+| A new game concept | [concept intake](checklists/concept-intake.md) → [pillars and vision](foundations/design-pillars-and-vision.md) → [concept one-pager](recipes/write-a-one-page-gdd.md) → [core loops](foundations/core-loops.md) → [mechanics and systems](foundations/mechanics-and-systems.md) |
 | The core loop and moment-to-moment play | [foundations/core-loops.md](foundations/core-loops.md) -> [foundations/player-psychology.md](foundations/player-psychology.md) -> [foundations/game-feel.md](foundations/game-feel.md) -> [quality/prototyping.md](quality/prototyping.md) -> [quality/playtesting.md](quality/playtesting.md) -> [recipes/design-a-core-loop.md](recipes/design-a-core-loop.md) |
 | Levels and content | [foundations/core-loops.md](foundations/core-loops.md) -> [disciplines/level-design.md](disciplines/level-design.md) -> [disciplines/narrative-integration.md](disciplines/narrative-integration.md) -> [disciplines/difficulty-and-balance.md](disciplines/difficulty-and-balance.md) -> [recipes/design-a-level.md](recipes/design-a-level.md) -> [recipes/tune-a-difficulty-curve.md](recipes/tune-a-difficulty-curve.md) |
 | A systems or economy game | [foundations/mechanics-and-systems.md](foundations/mechanics-and-systems.md) -> [disciplines/economy-and-progression.md](disciplines/economy-and-progression.md) -> [disciplines/difficulty-and-balance.md](disciplines/difficulty-and-balance.md) -> [templates/balance-spreadsheet-spec.md](templates/balance-spreadsheet-spec.md) -> [recipes/balance-an-economy.md](recipes/balance-an-economy.md) |
@@ -65,7 +65,7 @@ Every shape also adopts [quality/playtesting.md](quality/playtesting.md) as its 
 - [maintainer-reference.md](maintainer-reference.md) - architecture, rationale, and deeper guidance
 - `foundations/` - [design pillars and vision](foundations/design-pillars-and-vision.md), [core loops](foundations/core-loops.md), [mechanics and systems](foundations/mechanics-and-systems.md), [player psychology](foundations/player-psychology.md), [game feel](foundations/game-feel.md), and [design documentation](foundations/design-documentation.md)
 - `disciplines/` - [level design](disciplines/level-design.md), [narrative integration](disciplines/narrative-integration.md), [economy and progression](disciplines/economy-and-progression.md), [difficulty and balance](disciplines/difficulty-and-balance.md), [UX and onboarding](disciplines/ux-and-onboarding.md), [accessibility](disciplines/accessibility.md), and [multiplayer and social](disciplines/multiplayer-and-social.md)
-- `quality/` - [prototyping](quality/prototyping.md) and [playtesting](quality/playtesting.md), the two proof disciplines every design claim passes through
+- `quality/` - [prototyping](quality/prototyping.md), [playtesting](quality/playtesting.md) and [simulation and scenario testing](quality/simulation-and-scenario-testing.md)
 - `operations/` - [scoping and production](operations/scoping-and-production.md) and [live tuning and telemetry](operations/live-tuning-and-telemetry.md)
 - `decisions/` ([README.md](decisions/README.md)) - [design decision records](decisions/design-decision-records.md) (DDRs) plus [frameworks and models](decisions/frameworks-and-models.md) selection rules
 - `checklists/` ([README.md](checklists/README.md)) and `recipes/` ([README.md](recipes/README.md)) - executable intake, review, readiness, and implementation guidance
@@ -90,6 +90,7 @@ Every shape also adopts [quality/playtesting.md](quality/playtesting.md) as its 
 - Designing or fixing a core loop: [recipes/design-a-core-loop.md](recipes/design-a-core-loop.md)
 - Running a playtest: [checklists/playtest-readiness.md](checklists/playtest-readiness.md), then [recipes/run-a-playtest.md](recipes/run-a-playtest.md)
 - Tuning difficulty or balance: [recipes/tune-a-difficulty-curve.md](recipes/tune-a-difficulty-curve.md), [recipes/balance-an-economy.md](recipes/balance-an-economy.md)
+- Comparing revisions under the same conditions: [recipes/run-a-balance-experiment.md](recipes/run-a-balance-experiment.md), [templates/scenario.md](templates/scenario.md)
 - Building a level: [recipes/design-a-level.md](recipes/design-a-level.md)
 - Choosing a framework or model: [decisions/frameworks-and-models.md](decisions/frameworks-and-models.md)
 - Recording a design decision: [decisions/design-decision-records.md](decisions/design-decision-records.md)

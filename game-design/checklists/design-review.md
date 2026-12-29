@@ -34,14 +34,16 @@ Review checklist for any design change that alters mechanics, systems, content, 
 ## Documentation Sync
 
 - [ ] Is the one-page design for the affected system updated in the same change per [../foundations/design-documentation.md](../foundations/design-documentation.md)?
-- [ ] Is any new term added to [../glossary.md](../glossary.md) with exactly one meaning and an owning doc?
+- [ ] Does the project glossary give each new term one meaning and one owner, consistent with the [handbook glossary](../glossary.md)?
+- [ ] Are [open decisions](../decisions/design-decision-records.md) that block build commitment resolved?
 - [ ] If the change overturns a recorded decision, is the record superseded using [../templates/ddr-template.md](../templates/ddr-template.md), not silently contradicted?
-- [ ] Do telemetry event definitions still answer the design questions this change raises, per [../operations/live-tuning-and-telemetry.md](../operations/live-tuning-and-telemetry.md)?
+- [ ] Where telemetry is used, do the [event definitions](../operations/live-tuning-and-telemetry.md) still answer the design questions?
 
 ## Proof
 
 - [ ] The stated experience goal was checked in a prototype or playtest, not argued from intuition, per [../quality/playtesting.md](../quality/playtesting.md).
 - [ ] Balance claims are backed by the updated cost-curve sheet or an economy simulation run, not adjectives.
-- [ ] For onboarding-affecting changes, at least one fresh first-time tester exercised the changed flow.
-- [ ] Instrumentation for the open design questions ships with the change, or the gap is recorded as a follow-up.
-- [ ] If the change is headed for a scheduled playtest, it meets every gate in [playtest-readiness.md](playtest-readiness.md).
+- [ ] For a [scenario comparison](../quality/simulation-and-scenario-testing.md), the record shows both revisions, a repeatable baseline, the target case and a neighboring case.
+- [ ] For onboarding changes, the report shows fresh testers completing the changed flow unaided.
+- [ ] Each open question has an observation plan or a named follow-up. For instrumented builds, link the event definition.
+- [ ] For a planned playtest, the [dry run](playtest-readiness.md) passes before confirming recruits. The remaining checks pass before play.

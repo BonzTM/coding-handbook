@@ -134,6 +134,7 @@ async def test_routing_and_query_failures_are_problems(
     ("headers", "content", "status", "code"),
     [
         (_JSON, b"{", 400, "malformed_request"),
+        (_JSON, b'{"sku":"\xff"}', 400, "malformed_request"),
         ({"content-type": "text/plain"}, b"sku-1", 415, "unsupported_media_type"),
         (_JSON, json.dumps({"sku": "a" * 2000}).encode(), 413, "payload_too_large"),
     ],

@@ -14,11 +14,11 @@ WARNING: The Python reference has no consumer, inbox or broker. Nothing here is 
 ## Steps
 
 1. Parse the envelope with a tolerant model. Reject with class `invalid` when it does not parse.
-2. In one `transaction()`: insert `source` and `id` into the inbox, then apply the change. If the row exists, commit and acknowledge.
+2. In one `transaction()`: insert the consumer name, `source` and `id` into the inbox, then apply the change. If the row exists, commit and acknowledge.
 3. Take the tenant from `tenantid`.
 4. Before the work, count the attempt in a short transaction. If this write fails, it is an outage. Give each attempt [the shared timeout](../../platform/events.md#retry-and-dead-letters).
 5. Use the delayed redelivery of the broker for a retry. Do not sleep.
-6. After a failed attempt, call `ping()` once. If it fails, take the count back, stop fetching, return the held messages and report not ready. Check again with waits up to 60 seconds, then resume. Do not decide by the exception class.
+6. When a shutdown cancels an attempt, take the count back before the pool closes. After a failed attempt, call `ping()` once. If it fails, take the count back, stop fetching, return the held messages and report not ready. Check again with waits up to 60 seconds, then resume. Do not decide by the exception class.
 7. Write the dead letter before you acknowledge.
 8. Run a fixed number of consumers, with one message of a `subject` at a time. Apply an event only when its `version` is newer, or hold later events. The event schema states which.
 9. Set the `source` context variable to the `source` of the event, for the audit records.
@@ -37,4 +37,4 @@ WARNING: The Python reference has no consumer, inbox or broker. Nothing here is 
 make test-integration
 ```
 
-Stop the database for longer than the retry schedule while messages arrive. Prove that there is no dead letter and that every message is processed later. Send one event that always causes a storage error. Prove that it ends as `exhausted` and that later events are processed. Also prove a duplicate, a retry, exhaustion, a failed dead-letter write, a hung attempt, a stop during work, and the shared fixture with one added field.
+Stop the database for longer than the retry schedule while messages arrive. Prove that there is no dead letter and that every message is processed later. Send one event that always causes a storage error. Prove that it ends as `exhausted` and that later events are processed. Also prove a duplicate, one event for two consumers in one database, a retry, exhaustion, a failed dead-letter write, a hung attempt, a stop during work, and the shared fixture with one added field.

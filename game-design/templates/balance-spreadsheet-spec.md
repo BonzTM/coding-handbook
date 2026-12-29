@@ -22,6 +22,7 @@ One-line purpose: the committed numeric model for <PROJECT_NAME> — every cost,
 
 - **Workbook location:** <URL OR REPO PATH>. Access: <WHO CAN EDIT / WHO CAN VIEW>.
 - **Owner:** <PERSON OR ROLE>. Changes land by <EDIT DIRECTLY | REVIEWED COPY | PR ON EXPORTED FILES>.
+- **Last updated** `<DATE>` · **Sync trigger** <MODEL, SCHEMA OR EXPORT CHANGE>
 - **In scope:** every player-facing tunable number — object costs and benefits, resource faucet and sink rates, XP and progression thresholds, drop tables, timers, difficulty scalars, DDA floor/ceiling bounds. If a designer would ever want to retune it, it has a row here.
 - **Out of scope:** logic, content, and narrative. The live-tuning surface is this numeric layer only (see game-design/operations/live-tuning-and-telemetry.md).
 - **Export path:** workbook tab -> `design/balance/<TAB>.csv` -> <GENERATOR SCRIPT> -> engine data files or <REMOTE-CONFIG NAMESPACE>. Commit the CSV and the generated files. CI runs the generator in check mode and fails on a difference. Hand-editing an exported or generated file is a defect; fix the workbook and export again. Godot projects follow godot/foundations/resources-and-data.md (### Numbers From The Balance Workbook) in the same handbook repository.
@@ -35,8 +36,8 @@ One tab per concern; no numbers live outside these tabs. No merged cells, no col
 | `Objects` | one row per balanceable object: all cost and benefit terms | `Curves`, `Export` |
 | `Resources` | one row per resource/currency: faucets, sinks, intended net flow per session, terminal player value | `Simulation`, `Export` |
 | `Curves` | fitted cost-curve parameters, one named fit per resource domain; exchange-rate assumptions | `Objects` deviation columns |
-| `DifficultyCurve` | one row per level/chapter: skill tested, target fail rate, target completion time, planned rest valleys, measured values | difficulty tuning (game-design/recipes/tune-a-difficulty-curve.md) |
-| `Simulation` | engagement profiles, session counts, per-profile drift outputs, target bands | economy sign-off (game-design/recipes/balance-an-economy.md) |
+| `DifficultyCurve` | one row per level/chapter: skill tested, target fail rate, target completion time, target quit rate, planned rest valleys, predicted and measured values | difficulty tuning (game-design/recipes/tune-a-difficulty-curve.md) |
+| `Simulation` | behavior profiles, session counts, pool histories, drift and target bands | economy sign-off (game-design/recipes/balance-an-economy.md) |
 | `Export` | flattened `key -> value` view of everything that ships | build data / remote config |
 | `ChangeLog` | append-only history of every value change | review and rollback |
 
@@ -67,7 +68,7 @@ One tab per concern; no numbers live outside these tabs. No merged cells, no col
 ## Curve Formulas
 
 - One fitted curve per resource domain, stored as named parameters in `Curves` (e.g. `curve_<domain>_a`, `curve_<domain>_b` for `benefit = a * cost^b`), so `curve_benefit` formulas reference names, not cell coordinates. Current fits: <LIST DOMAIN -> FORMULA + PARAMETERS + DATE FITTED>.
-- Fit the late game separately. Benefits outpace costs at the top end in transitive systems (Schreiber's CCG observation — see game-design/disciplines/difficulty-and-balance.md); record the crossover point where the late-game fit takes over: <COST VALUE OR TIER>.
+- Late-game fit check per domain — <SHARED OR SEPARATE FIT, EVIDENCE AND BREAKPOINT IF USED>. See game-design/disciplines/difficulty-and-balance.md.
 - Cross-currency comparisons require an explicit exchange-rate row in `Curves`: `<CURRENCY_A> = <RATE> * <CURRENCY_B>`, with the DDR that set it. No formula may convert currencies with an inline constant.
 - Refitting a curve is a design decision, not maintenance: it reprices every object in the domain. Record it via game-design/decisions/design-decision-records.md and log it in `ChangeLog` with the old and new parameters.
 - A reviewer must be able to recompute any object's `deviation` from its row plus `Curves` alone. If recomputation needs a hidden constant, the spec is broken — fix it.
@@ -75,9 +76,9 @@ One tab per concern; no numbers live outside these tabs. No merged cells, no col
 ## Simulation Hooks
 
 - **Model:** <SPREADSHEET FLOW TAB | MACHINATIONS MODEL AT URL + VERSION>. If external, pin the model version next to the workbook and keep its inputs mirrored in `Simulation` so results are reviewable without the tool (Adams & Dormans, *Game Mechanics: Advanced Game Design*, ch. 5).
-- **Profiles:** three fixed engagement profiles — low, median, high — defined as <SESSIONS/WEEK, MINUTES/SESSION, ACTIVITY MIX> each. Change a profile definition only via `ChangeLog` entry; drift history is incomparable across silent profile edits.
+- **Profiles** — median at intended pace, no-spend floor and maximum-efficiency optimizer. For each, specify <SESSION LENGTH, FREQUENCY, ACTIVITY MIX, SPENDING RULE, FEASIBLE LIMITS>. Record profile changes in `ChangeLog` with the DDR.
 - **Run:** every faucet or sink change re-runs the simulation for <N> sessions per profile before merge (owned by game-design/disciplines/economy-and-progression.md). Record per profile, per resource: net currency drift, and whether it lands inside `net_flow_target`.
-- **Outputs live in the workbook:** `Simulation` holds the latest run's date, inputs hash or version, and per-profile drift table. A sim result quoted in review but absent from the tab does not count as proof.
+- **Outputs live in the workbook.** Record <RUN DATE, INPUT REVISION, STARTING POOLS, DRIFT AND POOL HISTORY PER PROFILE, EXPECTED BANDS, PASS OR FAIL>. Link the scenario record when comparing revisions. Retain the prior run for comparison.
 - **DDA bounds:** if the project ships any dynamic difficulty adjuster, its floor and ceiling values are rows here (`dda_<param>_floor`, `dda_<param>_ceiling`), per the bounded-adjuster rule in game-design/disciplines/difficulty-and-balance.md.
 
 ## Change Log Discipline
@@ -92,7 +93,7 @@ One tab per concern; no numbers live outside these tabs. No merged cells, no col
 | `old -> new` | exact values, both sides |
 | `predicted_drift` | sim result for economy-touching changes; `n/a` with reason otherwise |
 | `rationale` | the evidence: playtest finding, telemetry query, curve deviation, or DDR link — "felt right" fails review |
-| `rollout` | `<SEGMENT NAME>` first, then global; live values ship segment-first per game-design/operations/live-tuning-and-telemetry.md |
+| `rollout` | <TEST SEGMENT AND GLOBAL ROLLOUT FOR LIVE VALUES, OR OFFLINE BUILD ID> |
 
 - A change that moves a stated invariant (net-flow target band, curve parameters, exchange rate, DDA bounds, profile definitions) additionally requires a DDR; the row links it.
 - The workbook, the exported config, and this spec move in the same change — a build value that disagrees with its workbook row is the defect flagged by game-design/checklists/design-review.md.

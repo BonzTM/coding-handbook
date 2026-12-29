@@ -29,7 +29,7 @@ A DDR must record the evidence behind it, not taste alone: the playtest report, 
 Each DDR carries exactly one status:
 
 - **Proposed** — under review, not yet binding. Used only while the review is open.
-- **Accepted** — reviewed and binding. This is the steady state.
+- **Accepted** — reviewed and binding. This is the steady state. A reviewed pre-prototype bet can bind a project decision while the player experience remains unproven. Record the missing evidence and the trigger for review.
 - **Superseded** — replaced by a later DDR. Set the status to `Superseded by 0007` and leave the body untouched.
 - **Deprecated** — no longer applies and nothing replaced it (the system was cut without a successor).
 
@@ -78,7 +78,7 @@ ls design/decisions/
 A project's DDR practice is in good shape when:
 
 - every required decision above has a corresponding `design/decisions/NNNN-*.md`, including the `0001` baseline;
-- numbering is contiguous and unique, and no accepted DDR has been edited post-acceptance;
+- numbers are unique and increase monotonically. Gaps are valid. After acceptance, only the status may change.
 - every `Superseded` DDR links forward and its replacement links back;
 - every DDR names its evidence or explicitly declares the bet and its re-evaluation trigger;
 - the one-page GDD and project README link `design/decisions/`, and [../checklists/design-review.md](../checklists/design-review.md) confirms open DDRs are resolved before build commitment;

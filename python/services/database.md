@@ -23,7 +23,7 @@ alembic.ini  alembic/env.py  alembic/versions/
 - Install `sqlalchemy[asyncio]`. Without the extra, `greenlet` is absent and the first query fails.
 - `DATABASE_URL` has the suite-wide form `postgresql://...?sslmode=...`. `driver_options()` translates it, because SQLAlchemy needs the driver name and passes `sslmode` to a driver that rejects it.
 - [TLS that verifies the server](../../platform/operations.md#data) is mandatory outside development. `DatabaseSettings` stops the start of the service and of the migration for a weaker mode.
-- `driver_options()` gives `asyncpg` an SSL context for `verify-full`. It trusts the certificates of the operating system, or the file in `sslrootcert`. The `verify-full` of `asyncpg` itself reads only `~/.postgresql/root.crt`, which a container does not have.
+- `driver_options()` gives `asyncpg` an SSL context for `verify-full`. It trusts the certificates of the operating system, or the file in `sslrootcert`. The `verify-full` of `asyncpg` itself reads `PGSSLROOTCERT` or `~/.postgresql/root.crt`, not the certificates of the system.
 - Set `hide_parameters=True`. SQLAlchemy errors otherwise contain the values.
 
 ### Waits
@@ -39,7 +39,9 @@ alembic.ini  alembic/env.py  alembic/versions/
 
 Watch the connections in use, the wait for a connection, query time and the age of the oldest transaction.
 
-With PgBouncer in transaction mode, test prepared statements and advisory locks first. Session settings do not survive there.
+The deadline of the request still wins. It cancels the statement.
+
+Do not put a second pool in front without counting its connections. With PgBouncer in transaction mode, test prepared statements and advisory locks first. Session settings do not survive there.
 
 ### Sessions And Transactions
 
@@ -49,9 +51,9 @@ With PgBouncer in transaction mode, test prepared statements and advisory locks 
 - A repository method flushes when it needs a generated value. It does not commit twice.
 - If one use case changes two aggregates, give it one repository method or a unit-of-work port. Two transactions are two outcomes.
 - Lock rows in one fixed order. Use the weakest lock or isolation level that proves the rule.
-- Map an expected constraint failure to a core exception in the repository, with `from error`.
+- Map an expected constraint or serialization failure to a core exception in the repository, with `from error`.
 - An `AsyncSession` belongs to one task. Do not share it in a task group.
-- No network call or event publication happens in a transaction. Write an outbox row instead.
+- No network call, event publication or long calculation happens in a transaction. Write an outbox row instead. [The relay](eventing-and-messaging.md#publish) is the only exception.
 
 ### Queries
 
@@ -70,7 +72,8 @@ A port serves one use case or aggregate, in domain terms. It is not a generic cr
 ### Migrations
 
 - `alembic/env.py` uses the same metadata and URL as the application. It needs only `DATABASE_URL`.
-- It sets a lock timeout, so that a blocked migration fails and does not queue traffic behind it.
+- It sets `lock_timeout` for the session, so that a blocked migration fails and does not queue traffic behind it. `SET LOCAL` is not enough, because an autocommit block ends its transaction.
+- Alembic takes no lock. Run one migration at a time.
 - The migration Job runs `alembic upgrade head` from the release image. The application never migrates at start.
 - Alembic writes a candidate. Review every operation, because it does not detect everything.
 - A breaking change takes [four releases](../../platform/operations.md#data).

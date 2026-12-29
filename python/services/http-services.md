@@ -17,7 +17,7 @@ src/<app>/api/http/
   <resource>.py   # build_<resource>_router(use_case)
 ```
 
-`main.py` creates the use cases and passes them to the router builders. A router imports no database, client or broker module.
+`main.py` creates the use cases and passes them to the router builders, not to `Depends`. See [ADR 0004](../decisions/0004-router-builders.md). A router imports no database, client or broker module.
 
 ### Middleware
 

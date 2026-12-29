@@ -17,9 +17,9 @@
 
 | SLI | SLO / window | Error budget | Owner |
 |---|---|---|---|
-| availability | <target/window> | <budget> | <owner> |
-| latency | <target/window> | <budget> | <owner> |
-| <freshness/lag> | <target/window> | <budget> | <owner> |
+| availability | <target / 30 days> | <budget> | <owner> |
+| latency | <target / 30 days> | <budget> | <owner> |
+| <freshness/lag> | <target / 30 days> | <budget> | <owner> |
 
 - **Budget exhaustion policy:** <action>.
 - **Dashboards/logs/traces:** <links and repository definitions>.
@@ -28,7 +28,9 @@
 
 1. First responder: <rotation/contact>.
 2. Escalate after <condition> to <owner>.
-3. Declare an incident at <impact/threshold>; process: <link>.
+3. Declare an incident at <impact/threshold>; process: [incident response](<HANDBOOK_URL>/../platform/process/incident-response.md).
+
+Acknowledge a page in <15 minutes>. Observe for <one hour> after a fix. Write the review in <five working days>.
 
 ## Common Alerts: Diagnosis And Remediation
 
@@ -53,6 +55,9 @@
 ```
 
 Order: migration Job, wait for success, Deployment, smoke checks. Deploy by digest.
+
+- Steps: <one instance for 30 minutes, then half, then all>. Observe for <24 hours>.
+- Roll back when the burn rate is above <14.4 for 5 minutes> or data is wrong.
 
 ### Rollback
 

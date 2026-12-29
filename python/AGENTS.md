@@ -48,7 +48,7 @@ Fast path for agents that build or change a Python project. Read this file, then
 
 | Change Type | Start Here | Also Update | Verify Or Confirm |
 |---|---|---|---|
-| New repository | [checklists/new-project.md](checklists/new-project.md), [checklists/spec-intake.md](checklists/spec-intake.md) | baseline ADR, every placeholder | `make verify`, then the running container |
+| New repository | [checklists/new-project.md](checklists/new-project.md), [spec-intake.md](../platform/process/spec-intake.md) | baseline ADR, every placeholder | `make verify`, then the running container |
 | HTTP endpoint, request or response | [recipes/add-http-endpoint.md](recipes/add-http-endpoint.md), [services/http-services.md](services/http-services.md) | `api/openapi.json`, core use case | `uv run pytest tests/unit/api/http` |
 | HTTP middleware, limits, headers | [recipes/add-http-middleware.md](recipes/add-http-middleware.md) | `main.py` order | rejection, probe and order tests |
 | `POST` that creates something | [recipes/add-idempotent-write.md](recipes/add-idempotent-write.md) | repository, retention | `make test-integration` |
@@ -56,7 +56,7 @@ Fast path for agents that build or change a Python project. Read this file, then
 | Contract evolution or removal | [foundations/contracts-and-compatibility.md](foundations/contracts-and-compatibility.md), [recipes/deprecate-and-remove-contract.md](recipes/deprecate-and-remove-contract.md) | changelog, clients | CI `contract` job; usage is zero |
 | Login, token, role, tenancy | [recipes/add-authentication.md](recipes/add-authentication.md) | deployment settings, audit events | deny tests, 403 and cross-tenant 404 |
 | Security-sensitive boundary | [operations/security.md](operations/security.md), [checklists/security-review.md](checklists/security-review.md) | validation, NetworkPolicy | negative tests, `make audit` |
-| Personal data, retention, deletion | [operations/data-handling.md](operations/data-handling.md) | data inventory, retention worker | retention and deletion tests |
+| Personal data, retention, deletion | [data-handling.md](../platform/process/data-handling.md) | data inventory, retention worker | retention and deletion tests |
 | Domain rule or use case | [foundations/package-design.md](foundations/package-design.md) | fakes, error mapping | `uv run pytest tests/unit/core` |
 | Domain type, identifier, enum, money | [foundations/data-modeling.md](foundations/data-modeling.md) | wire and row mapping | construction and round-trip tests |
 | Query, table, transaction | [recipes/add-database-feature.md](recipes/add-database-feature.md), [services/database.md](services/database.md) | index, fake | `make test-integration` |
@@ -73,7 +73,7 @@ Fast path for agents that build or change a Python project. Read this file, then
 | Setting or feature flag | [recipes/add-config-key.md](recipes/add-config-key.md) | `.env.example`, README, manifest | `uv run pytest tests/unit/test_config.py` |
 | Error handling or log field | [foundations/errors-and-logging.md](foundations/errors-and-logging.md) | problem table | one record for each failure |
 | Metric, trace, probe | [recipes/add-metric.md](recipes/add-metric.md), [operations/observability.md](operations/observability.md) | dashboards, alerts | in-memory reader tests |
-| SLO, alert, runbook | [operations/operability.md](operations/operability.md), [templates/runbook.md](templates/runbook.md) | dashboards | a test alert reaches the owner |
+| SLO, alert, runbook | [operability.md](../platform/process/operability.md), [templates/runbook.md](templates/runbook.md) | dashboards | a test alert reaches the owner |
 | Time, schedule, timeout value | [foundations/time.md](foundations/time.md) | injected clock | no real sleep in the test |
 | CLI command | [recipes/add-cli-command.md](recipes/add-cli-command.md) | `[project.scripts]`, README | success, failure and usage exit codes |
 | Types, generics, stubs | [foundations/typing-discipline.md](foundations/typing-discipline.md) | callers | `make types` |
@@ -87,8 +87,8 @@ Fast path for agents that build or change a Python project. Read this file, then
 | CI, release workflow | [operations/ci-and-release.md](operations/ci-and-release.md) | [workflow templates](templates/README.md) | the workflow run |
 | Library release | [recipes/release-library-version.md](recipes/release-library-version.md) | changelog, version | install the published artifact |
 | Image, Kubernetes, rollout | [operations/deployment.md](operations/deployment.md) | manifests, budgets | `docker compose up --build --wait` |
-| Branch, commit, pull request | [foundations/git-workflow.md](foundations/git-workflow.md) | changelog | [checklists/pr-review.md](checklists/pr-review.md) |
-| Decision that is hard to reverse | [decisions/architecture-decision-records.md](decisions/architecture-decision-records.md) | superseded record | status, alternatives, consequences |
+| Branch, commit, pull request | [git-workflow.md](../platform/process/git-workflow.md) | changelog | [checklists/pr-review.md](checklists/pr-review.md) |
+| Decision that is hard to reverse | [decision-records.md](../platform/process/decision-records.md) | superseded record | status, alternatives, consequences |
 | Second service in the product | [../platform/suite.md](../platform/suite.md) | contracts, root compose file | the suite starts with one command |
 
 ## Verification
@@ -106,5 +106,5 @@ docker compose up --build --wait  # image, migration, probes
 
 - Why the rules exist: [maintainer-reference.md](maintainer-reference.md)
 - All procedures: [recipes/README.md](recipes/README.md), [checklists/README.md](checklists/README.md)
-- For people who run a team: [onboarding-and-handoff.md](onboarding-and-handoff.md), [checklists/incident-response.md](checklists/incident-response.md), [glossary.md](glossary.md). You do not need them to build.
+- For people who run a team: [handoff.md](../platform/process/handoff.md), [incident-response.md](../platform/process/incident-response.md), [glossary.md](glossary.md). You do not need them to build.
 - To change this handbook: [CONTRIBUTING.md](CONTRIBUTING.md)

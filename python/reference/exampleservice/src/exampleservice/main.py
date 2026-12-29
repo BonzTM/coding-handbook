@@ -160,9 +160,15 @@ async def _lifespan(
             lifecycle.start()
             yield
             lifecycle.begin_drain()
-            await finish_within(running, settings.shutdown_close_seconds / 2)
+            await finish_within(running, _worker_budget(settings, lifecycle))
     finally:
         await _close(resources, settings.shutdown_close_seconds / 2)
+
+
+def _worker_budget(settings: Settings, lifecycle: Lifecycle) -> float:
+    """Give a pass the same time as a request. Uvicorn comes here as soon as none is open."""
+    in_flight = settings.shutdown_delay_seconds + settings.shutdown_work_seconds
+    return max(settings.shutdown_close_seconds / 2, in_flight - lifecycle.seconds_draining())
 
 
 def _retention_worker(

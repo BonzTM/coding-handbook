@@ -1,6 +1,7 @@
 """Catalog retries, budgets and parsing, without real time."""
 
 import asyncio
+import logging
 import time
 from collections.abc import Callable, Sequence
 
@@ -18,6 +19,7 @@ from exampleservice.clients.catalog import CatalogClient, CatalogLimits
 from exampleservice.clients.metrics import DependencyMetrics
 from exampleservice.core.errors import DependencyUnavailableError
 from exampleservice.core.models import Money, Sku
+from exampleservice.telemetry.logging import JsonFormatter
 
 _PRICE = {"amountMinor": 1999, "currency": "USD", "added": "later"}
 type Handler = Callable[[httpx2.Request], httpx2.Response]
@@ -179,3 +181,23 @@ async def test_total_budget_covers_the_wait_for_admission() -> None:
     assert [type(result) for result in results] == [DependencyUnavailableError] * 5
     # One total is 0.2 s. A wait outside the total would add up to 1 s.
     assert time.monotonic() - started < 0.6
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx2.Response(200, json={"amountMinor": "jane@example.org", "currency": "USD"}),
+        httpx2.Response(400, json={"echo": "jane@example.org"}),
+    ],
+)
+@pytest.mark.asyncio
+async def test_failure_puts_no_response_value_into_a_log_record(response: httpx2.Response) -> None:
+    handler, _ = _sequence([response])
+    with pytest.raises(DependencyUnavailableError) as failure:
+        await _client(handler, FakeTime()).price_for(Sku("sku-1"))
+
+    record = logging.makeLogRecord({"exc_info": (type(failure.value), failure.value, None)})
+    line = JsonFormatter("orders", "test").format(record)
+
+    assert "DependencyUnavailableError" in line
+    assert "jane" not in line

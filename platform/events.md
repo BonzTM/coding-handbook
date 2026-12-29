@@ -32,7 +32,7 @@ Use [CloudEvents 1.0](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevent
 - Write the event to an outbox table in the same transaction as the state change.
 - Lock the row of the entity before you insert the event. The outbox order then matches the order of the changes.
 - One relay publishes at a time. It takes an advisory lock and reads the rows in order. Two relays with `SKIP LOCKED` can publish a later event of a `subject` first.
-- The relay may publish inside its transaction. This is the only exception to "no network call in a transaction": no request waits for its lock, and each batch has a time limit.
+- The relay may publish inside its transaction. This is the only exception to "no network call in a transaction": no request waits for its lock, and each batch has a time limit. Set `idle_in_transaction_session_timeout` in this transaction above the time of one publish and one broker check, for example 15 seconds. The shorter limit of the pool ends the session in between, and PostgreSQL then undoes the marks and the refusal counts.
 - If the broker answers but refuses one row five times, move the row to the dead letters and alert. Otherwise it blocks every row behind it.
 - Delivery is at least once. A relay can publish a row twice after a crash.
 
@@ -44,6 +44,8 @@ Use [CloudEvents 1.0](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevent
 4. Apply the change in the same transaction.
 5. Commit.
 6. Acknowledge.
+
+Let the broker client hold only as many messages as the consumer processes at the same time. A message that waits in the process loses its acknowledgement time and is delivered again.
 
 Acknowledge a message only after its result is durable. A durable result is a commit or a stored dead letter. If the dead-letter write fails, do not acknowledge.
 

@@ -16,10 +16,10 @@ Typed settings that stop the start when they are wrong.
 
 ### Sources
 
-- The process environment is the only source. The platform injects it.
-- The code never reads a `.env` file. `make run` passes one with `uv run --env-file`. Tests therefore cannot pick up local values, and `OTEL_*` variables reach the SDK.
+- The platform gives a setting as an environment variable, or a secret as a mounted file. For files, set [`secrets_dir`](https://docs.pydantic.dev/latest/concepts/pydantic_settings/#secrets) in `SettingsConfigDict`. A file has the name of the field. The environment wins when both exist. The reference uses the environment only.
+- The code never reads a `.env` file. `make run` passes one with `uv run --env-file`, and Git ignores it. Tests therefore cannot pick up local values, and `OTEL_*` variables reach the SDK.
 - Tests construct `Settings(...)` directly.
-- Another source, such as a mounted file or a remote store, needs an ADR that states the precedence and what happens when it is unavailable.
+- Another source, such as a remote store, needs an ADR that states the precedence and what happens when it is unavailable.
 
 ### Failure
 

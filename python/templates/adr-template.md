@@ -2,7 +2,7 @@
 
 # NNNN. <short imperative title>
 
-- **Status:** Proposed | Accepted | Superseded by NNNN | Deprecated
+- **Status:** Proposed | Accepted | Rejected | Superseded by NNNN | Deprecated
 - **Date:** <YYYY-MM-DD>
 
 ## Context

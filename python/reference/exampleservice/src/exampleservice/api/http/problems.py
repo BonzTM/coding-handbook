@@ -92,6 +92,7 @@ _DOMAIN_PROBLEMS: dict[type[Exception], Problem] = {
 _FRAMEWORK_PROBLEMS = {
     problem.status: problem
     for problem in (
+        MALFORMED_REQUEST,  # FastAPI: wrong encoding, or nested too deeply
         NOT_FOUND,
         Problem(
             HTTPStatus.METHOD_NOT_ALLOWED,

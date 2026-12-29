@@ -62,7 +62,7 @@ Every concept ships a core-loop diagram: a deliberately zoomed-out, one-page vie
 - Nodes are player verbs; edges are what flows between them (resources, unlocks, information). If an edge has no label, either label it or delete it.
 - One diagram per altitude when the game has a real meta loop; draw the arrows that connect altitudes.
 - Resource flows on the diagram must reconcile with the economy model — faucets and sinks are owned by [../disciplines/economy-and-progression.md](../disciplines/economy-and-progression.md).
-- The step-by-step construction procedure, including the paper-prototype check, lives in [../recipes/design-a-core-loop.md](../recipes/design-a-core-loop.md).
+- The step-by-step construction procedure, including the paper-first fidelity check, lives in [../recipes/design-a-core-loop.md](../recipes/design-a-core-loop.md).
 
 ## Common Mistakes And Forbidden Patterns
 

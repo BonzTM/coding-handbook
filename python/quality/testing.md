@@ -44,7 +44,8 @@ A few container checks prove the wiring. They do not replace the tests below the
 - Tests construct `Settings(...)`. They read no `.env` file.
 - `filterwarnings = ["error"]` turns a deprecation or an unclosed resource into a failure. Fix the cause.
 - Build the application for each test. `build_http_app()` takes fakes. `create_app()` takes the real adapters without I/O.
-- Put a fixture in `conftest.py` only when most tests below it use it. Keep the others beside their tests. A fixture has no hidden assertion or network call.
+- Put a fixture in `conftest.py` when most tests below it use it. pytest runs it only for a test that names it, so it costs the others nothing. Keep the rest beside their tests. A fixture has no hidden assertion or network call.
+- Do not use `autouse=True` for state. A test names what it depends on. The only use is to undo a process-wide change, as `restore_logging` does.
 - Close what a fixture opens after its `yield`.
 - Default to function scope. Only expensive infrastructure, such as the PostgreSQL container, has session scope.
 
@@ -75,7 +76,7 @@ WARNING: Never write an endless body, generator or loop in a test. When the limi
 ### HTTP
 
 - Use `httpx2.AsyncClient` with `ASGITransport`. It does not run the lifespan. `TestClient` runs the application on another event loop, so do not share an asynchronous resource with it. `tests/unit/test_main.py` runs it with `app.router.lifespan_context(app)`.
-- Test outbound clients with `httpx2.MockTransport`: success, each status class, a malformed and an oversized body, a timeout, cancellation and exhaustion. A library such as RESPX needs an ADR. DNS, TLS and pooling need a real local server.
+- Test outbound clients with `httpx2.MockTransport`: success, each status class, a malformed and an oversized body, a timeout, cancellation and exhaustion. Prove that a failure writes no response value or credential to the log. A fake of the port does not prove the parsing of the client. A library such as RESPX needs an ADR. DNS, TLS and pooling need a real local server.
 - Test shutdown on a real socket, as `tests/unit/test_server.py` does.
 
 ### Contracts
@@ -126,7 +127,7 @@ Test the shared fixture, a duplicate, a retry, exhaustion, an outage, a storage 
 
 ### What Not To Test
 
-Framework behavior, a dataclass that stores a field, and a private helper that a public test already covers.
+Framework behavior, a library through mocks of that library, generated code, a dataclass that stores a field, a private helper that a public test already covers, and lines of `main.py` beyond one start.
 
 ## Common Mistakes And Forbidden Patterns
 

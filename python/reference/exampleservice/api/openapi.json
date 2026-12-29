@@ -192,7 +192,7 @@
           "sku"
         ],
         "title": "CreateOrderRequest",
-        "description": "Strict inbound command. An unknown property is an error."
+        "description": "The command that creates one order."
       },
       "Cursor": {
         "type": "string"

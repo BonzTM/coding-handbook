@@ -25,7 +25,7 @@ Answer these in the pull request, or in the ADR:
 | build backend | [`uv_build`](https://docs.astral.sh/uv/concepts/build-backend/) | Hatchling for a build hook or an unusual layout; a special backend for a native extension | implicit setuptools |
 | console entry points | `[project.scripts]` and `__main__.py`, which call one thin function | none | rules in `__main__.py` |
 | ASGI framework | FastAPI with thin routes | Starlette for a lower-level surface; Litestar when mandated or measured | Django for a service; framework types in `core` |
-| ASGI server | uvicorn, started by `server.py` | `httptools` and `uvloop` after a measurement | `--reload` in production; `--workers`; `limit_concurrency` |
+| ASGI server | uvicorn, started by `server.py`; see [ADR 0003](0003-one-process-standard-loop.md) | `httptools` and `uvloop` after a measurement | `--reload` in production; `--workers`; `limit_concurrency` |
 | lifespan / resources | `create_app()` builds resources without I/O; the lifespan runs workers and closes resources | a separate lifecycle object for a process without HTTP | a client or engine for each request; startup events |
 | validation | Pydantic v2 at boundaries, mapped to core values | plain parsing in a small library or CLI | a Pydantic model as a domain entity |
 | configuration | pydantic-settings from the process environment, loaded once ([docs](https://docs.pydantic.dev/latest/concepts/pydantic_settings/)) | mounted secret files | `os.getenv` elsewhere; a `.env` file that the code reads |
@@ -87,4 +87,4 @@ git diff pyproject.toml uv.lock
 
 - The approval questions have answers, and you can explain every direct and transitive package.
 - Generated code, wheel contents, migrations, start and shutdown have their own proof when the package affects them.
-- An ADR for a departure names the package, the failure of the default, the packages that may import it, the costs, the migration, the rollback, the proof and the condition for removal. See [architecture decision records](architecture-decision-records.md).
+- An ADR for a departure names the package, the failure of the default, the packages that may import it, the costs, the migration, the rollback, the proof and the condition for removal. See [architecture decision records](../../platform/process/decision-records.md).

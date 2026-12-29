@@ -1,6 +1,7 @@
 """Process state that probes, the server and workers share."""
 
 import asyncio
+import time
 
 
 class Lifecycle:
@@ -8,6 +9,7 @@ class Lifecycle:
 
     def __init__(self) -> None:
         self.draining = asyncio.Event()
+        self._drain_began_at = 0.0
         self._started = False
         self._failed = False
 
@@ -17,7 +19,13 @@ class Lifecycle:
 
     def begin_drain(self) -> None:
         """Turn readiness off and tell workers to take no new work."""
-        self.draining.set()
+        if not self.draining.is_set():
+            self._drain_began_at = time.monotonic()
+            self.draining.set()
+
+    def seconds_draining(self) -> float:
+        """Return the time since the drain began."""
+        return time.monotonic() - self._drain_began_at if self.draining.is_set() else 0.0
 
     def fail(self) -> None:
         """Record that an owned task died, so that liveness asks for a restart."""

@@ -34,7 +34,7 @@ A change is correct when the router, the topic pages, the recipes, the templates
 - A new, renamed or deleted page changes [README.md](README.md), [the routing table](AGENTS.md#change-routing) and the index of its directory.
 - A new invariant needs its reason in the maintainer reference and a procedure.
 - A new default changes the topic page, the template and the reference.
-- An invariant, a default of the stack, a package boundary or the gate changes only with an ADR. See [architecture decision records](decisions/architecture-decision-records.md).
+- An invariant, a default of the stack, a package boundary or the gate changes only with an ADR. See [architecture decision records](../platform/process/decision-records.md).
 
 ### The Reference Is The Proof
 
@@ -61,4 +61,4 @@ Change the reference and its tests before the prose. Say it on the page when a t
 ./verify python --integration    # the reference, the templates, PostgreSQL
 ```
 
-After a structural change, also run the commands of [the new-project checklist](checklists/new-project.md). Follow [git workflow](foundations/git-workflow.md) for the pull request.
+After a structural change, also run the commands of [the new-project checklist](checklists/new-project.md). Follow [git workflow](../platform/process/git-workflow.md) for the pull request.

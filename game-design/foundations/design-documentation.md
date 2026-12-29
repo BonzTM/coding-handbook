@@ -33,6 +33,7 @@ Every document type has exactly one owning role and one owning handbook doc. A d
 | Identity one-pager (pillars, hook, audience) | Creative/design lead | [design-pillars-and-vision.md](design-pillars-and-vision.md) | Any pillar change (rare; requires a DDR) |
 | System one-pagers (loop, economy, combat, ...) | The designer who owns that system | This doc; loop shape in [core-loops.md](core-loops.md), system shape in [mechanics-and-systems.md](mechanics-and-systems.md) | The system changes in the build |
 | Balance workbook | Systems designer | [../disciplines/economy-and-progression.md](../disciplines/economy-and-progression.md), [../disciplines/difficulty-and-balance.md](../disciplines/difficulty-and-balance.md) | Any tuning-value change |
+| [Scenario records](../templates/scenario.md) | Designer responsible for the rule | [Scenario testing](../quality/simulation-and-scenario-testing.md) | Rule, input or data revision changes |
 | Design decision records | Whoever proposes the decision | [../decisions/design-decision-records.md](../decisions/design-decision-records.md) | A pillar-level or cross-system decision lands |
 | Playtest scripts and reports | Playtest coordinator | [../quality/playtesting.md](../quality/playtesting.md), templates in [../templates/playtest-script.md](../templates/playtest-script.md) and [../templates/playtest-report.md](../templates/playtest-report.md) | Every playtest session |
 | Telemetry/tuning notes | Live/systems designer | [../operations/live-tuning-and-telemetry.md](../operations/live-tuning-and-telemetry.md) | Every live tuning change |
@@ -62,7 +63,7 @@ A design document that contradicts the build is worse than no document, because 
 - Every system named in the build's current scope has a one-page design; every one-pager names its owner and last-updated date. Spot-check both directions: no undocumented shipped system, no documented cut system.
 - Pick three one-pagers and play the build against them; every mismatch is either fixed or stamped stale-with-owner in the same pass.
 - Tuning values quoted in any prose doc: count should be zero — grep the docs for magic numbers and replace them with links to the balance workbook.
-- Every decision that changed a pillar or crossed system boundaries in the last milestone has a DDR; check the [../decisions/README.md](../decisions/README.md) index against the milestone's change list.
+- Compare the project’s `design/decisions/` records with the milestone change list. Check each pillar change and cross-system decision against the [DDR process](../decisions/design-decision-records.md).
 - The [../checklists/design-review.md](../checklists/design-review.md) doc-sync items pass for the most recent design review.
 
 Related: [../recipes/write-a-one-page-gdd.md](../recipes/write-a-one-page-gdd.md) for producing the identity one-pager, [../templates/README.md](../templates/README.md) for all document skeletons, [../decisions/design-decision-records.md](../decisions/design-decision-records.md) for the decision log, and [../onboarding-and-handoff.md](../onboarding-and-handoff.md) for the handoff reading path these documents must support.

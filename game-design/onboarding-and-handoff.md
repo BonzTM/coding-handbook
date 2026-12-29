@@ -66,9 +66,10 @@ The outgoing owner runs the handoff and is responsible for it being complete; do
 
 - Walk the incoming owner through the pillars and at least one real pillar-driven cut, so the pillars transfer as a working tool, not a poster.
 - Hand over balance sheets with derivations intact. A tuning value whose rationale lives only in your head is tribal knowledge; restore the derivation per [templates/balance-spreadsheet-spec.md](templates/balance-spreadsheet-spec.md) before you leave.
+- If the project uses [scenario records](templates/scenario.md), have the incoming owner reproduce one case and compare the result with the recorded expectation.
 - Surface every open or proposed DDR and every undocumented decision; convert tribal knowledge into a DDR before you leave. Format: [templates/ddr-template.md](templates/ddr-template.md).
 - Transfer the playtest operation: past reports, the session script in use ([templates/playtest-script.md](templates/playtest-script.md)), the fresh-tester recruiting pipeline, and any scheduled sessions.
-- Transfer ownership of telemetry dashboards, remote-config values, and any running A/B tests, and confirm the new owner can read and change them independently. (See [operations/live-tuning-and-telemetry.md](operations/live-tuning-and-telemetry.md).)
+- For live projects, transfer ownership of telemetry dashboards, remote-config values, and any running A/B tests, and confirm the new owner can read and change them independently. (See [operations/live-tuning-and-telemetry.md](operations/live-tuning-and-telemetry.md).)
 - Confirm the design docs match the current build: the one-page GDD, loop diagram, and balance sheets describe today's game, not the game as pitched. Stale docs are worse than missing ones because they are trusted.
 - Hand off the stakeholder map: who approves scope changes, who owns the milestone gates, and who the new owner escalates to when design and production conflict.
 

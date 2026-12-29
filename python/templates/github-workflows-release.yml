@@ -31,6 +31,7 @@ jobs:
       - name: Require the tag to equal the package version
         run: test "${GITHUB_REF_NAME##*v}" = "$(uv version --short)"
       - run: make verify
+      # Delete this step when the project has no integration tests. pytest fails when it selects none.
       - run: make test-integration
 
   image:

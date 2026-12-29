@@ -21,9 +21,11 @@ Write one JSON object per line to standard output.
 | `trace_id`, `span_id` | when a span is active. The [OpenTelemetry specification](https://opentelemetry.io/docs/specs/otel/compatibility/logging_trace_context/) defines these names. |
 
 - Field names use `snake_case`.
+- Carry `request_id` and the trace with the request, in a context or a child logger. Never keep them in a global or module variable, because two requests at once exchange them.
 - The web server and framework use the same format. Plain-text lines are a defect.
 - The access log records method, route template, status, duration and request ID. It never records a query string, body or token.
 - Log an error once, at the boundary that handles it.
+- The text of a driver, parser or validation error can quote data, for example the value that the database refused. For these errors, `error_message` holds the type and code, such as the SQLSTATE and the constraint name, not the text. Text that the service itself writes is safe when it names no value.
 
 ### Metrics
 
@@ -40,7 +42,7 @@ Write one JSON object per line to standard output.
 ### Traces
 
 - Use OpenTelemetry with W3C propagation over HTTP, gRPC and events.
-- A span follows the log rules: no query string, body or token. Several instrumentations record `url.query`, so remove it.
+- A span follows the log rules: no query string, body or token. Several instrumentations record `url.query`, so remove it. Record `error.type` on a failed span, not the exception text. The usual "record exception" call writes the text.
 - The default sampler is `parentbased_traceidratio`. Set the ratio for each environment.
 - A collector outage must not delay a request or block shutdown past its budget.
 
@@ -134,6 +136,7 @@ Stop in this order:
 - A shutdown that cancels accepted work first.
 - Phase budgets that add up to more than the platform grace.
 - A web server that writes its own plain-text access log.
+- A log or span that holds the text of a database error.
 - A metric that misses rejected requests.
 
 ## Verification And Proof
@@ -141,4 +144,5 @@ Stop in this order:
 - Compare a real log line with [the log fixture](fixtures/README.md).
 - Send SIGTERM during a slow request. Confirm that `/readyz` returns 503, a new request in the drain delay succeeds, and the slow request completes.
 - Stop the database. Confirm that `/readyz` returns 503 and `/livez` returns 200.
+- Cause a database error with a marked value, for example an invalid date. Confirm that the value is in no log and no span.
 - Stop the collector. Confirm that requests and shutdown stay inside their budgets.

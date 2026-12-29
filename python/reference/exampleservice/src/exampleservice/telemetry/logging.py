@@ -6,7 +6,9 @@ Field names: platform/operations.md, "Logs".
 import json
 import logging
 import logging.config
+import re
 import traceback
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import override
 
@@ -23,6 +25,8 @@ _STANDARD_ATTRIBUTES = frozenset(vars(logging.makeLogRecord({}))) | {
     "asctime",
     "color_message",  # uvicorn adds a second copy of the text for terminals
 }
+_QUERY_STRING = re.compile(r"(https?://[^\s?'\"]+)\?[^\s'\"]*")
+_MAX_MESSAGE_LENGTH = 500
 type Scalar = str | int | float | bool | None
 
 
@@ -117,6 +121,33 @@ def _error(record: logging.LogRecord) -> dict[str, Scalar]:
     error = record.exc_info[1]
     return {
         "error_type": type(error).__name__,
-        "error_message": str(error),
-        "error_stack": "".join(traceback.format_exception(error)),
+        "error_message": _message(error),
+        "error_stack": "".join(_stack(error, set())),
     }
+
+
+def _message(error: BaseException) -> str:
+    """Keep the first line, without a query string.
+
+    PostgreSQL puts the failing row on the second line, and Pydantic the input. A
+    `DataError` of a database driver quotes the refused value on the first line.
+    """
+    if any(base.__name__ == "DataError" for base in type(error).__mro__):
+        return "the database refused a value"
+    first_line = str(error).partition("\n")[0]
+    return _QUERY_STRING.sub(r"\1", first_line)[:_MAX_MESSAGE_LENGTH]
+
+
+def _stack(error: BaseException, seen: set[int]) -> Iterator[str]:
+    """Render the chain like Python does, oldest first, but with safe messages."""
+    seen.add(id(error))
+    earlier = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
+    members = error.exceptions if isinstance(error, BaseExceptionGroup) else ()
+    if earlier is not None and id(earlier) not in seen:
+        yield from _stack(earlier, seen)
+    if error.__traceback__ is not None:
+        yield "Traceback (most recent call last):\n"
+        yield from traceback.format_tb(error.__traceback__)
+    yield f"{type(error).__qualname__}: {_message(error)}\n"
+    for member in members:
+        yield from _stack(member, seen)
