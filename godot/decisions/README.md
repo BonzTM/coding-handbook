@@ -2,11 +2,20 @@
 
 The rules for making and recording hard-to-reverse choices. This handbook keeps the decision *process* here; the big default picks themselves are single-homed in the docs that own them, and this index tells you which doc that is.
 
-This directory holds handbook-level process. Project-level ADRs — the actual records of decisions a specific game or tool made — live in **that project's own `decisions/` directory**, not here. This directory governs how those records are written and which defaults they may safely assume.
+Project ADRs live in **that project's own `decisions/` directory**. This directory holds the process and the records for this handbook's own defaults.
 
 ## Decision Docs
 
 - [architecture-decision-records.md](architecture-decision-records.md) - the ADR process, the record shape to copy, and when a decision requires an ADR before it merges. Use it whenever a change is non-obvious or hard to reverse — engine version bumps, autoload additions, save-format changes, dependency adoption.
+
+## Handbook Records
+
+| Record | Decision |
+| --- | --- |
+| [0001-json-for-user-settings.md](0001-json-for-user-settings.md) | settings are JSON; `ConfigFile` loads only `res://` |
+| [0002-every-save-field-bumps-the-version.md](0002-every-save-field-bumps-the-version.md) | each new save field raises the version |
+| [0003-balance-workbook-generates-resources.md](0003-balance-workbook-generates-resources.md) | the workbook owns tuning numbers and generates `.tres` files |
+| [0004-one-gate-script-and-checksummed-engine.md](0004-one-gate-script-and-checksummed-engine.md) | `verify.sh` is the gate; engine downloads are checked |
 
 ## Decisions Owned Elsewhere
 

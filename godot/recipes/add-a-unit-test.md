@@ -15,15 +15,12 @@ Use this when a behavior change needs a headless-runnable test — pure logic, a
 3. For node behavior, instantiate headless and let the framework free it: GUT `add_child_autofree(Goblin.new())` / `autofree(...)`, gdUnit4 `auto_free(...)`. Inject fakes through the same seams the owner scene uses per [add-a-scene.md](add-a-scene.md) — method calls, handed-over references, `Callable` properties — never by stubbing autoloads.
 4. When the behavior needs frames, simulated input, or signal timing, use gdUnit4's scene runner: `var runner := scene_runner("res://characters/goblin/goblin.tscn")`, drive it with `simulate_frames(n)` and its keyboard/mouse/action simulation, and await signals; the runner "is managed by the GdUnit API and is automatically freed after use" (`godot-gdunit-labs.github.io/gdUnit4/latest/advanced_testing/sceneRunner/`). In GUT repos, cover the same need with `add_child_autofree()` plus its awaiters (`gut.readthedocs.io`).
 5. Assert on outcomes: returned values, node state after the call, and emitted signals per the contract in [add-a-signal-contract.md](add-a-signal-contract.md) — not on private fields or child-node internals.
-6. Run headless locally with the exact command CI runs:
-   - GUT: `godot --headless -d -s addons/gut/gut_cmdln.gd -gdir=res://test -ginclude_subdirs -gexit` — exits 0 when all tests pass, 1 on any failure (`gut.readthedocs.io/en/latest/Command-Line.html`)
-   - gdUnit4: `GODOT_BIN=<godot binary> ./addons/gdUnit4/runtest.sh -a ./test` — exit 0 is success, 101 is warnings, anything else is failure (`godot-gdunit-labs.github.io/gdUnit4/latest/faq/ci/`)
+6. Run `./verify.sh test`. To run one file during development, add `-gtest=res://<path>` to the GUT command in [../quality/testing.md](../quality/testing.md#headless-ci-runs).
 7. Fix any orphan-node report from the runner before finishing; an orphan in a test is a leak the game will have too.
 
 ## Invariants To Preserve
 
 - tests pass under `--headless` with no display, no editor, and no manual step; a test that needs the editor open is a broken test
-- the local test command and the CI test command are the same command ([../AGENTS.md](../AGENTS.md) (## Baseline Verification))
 - one behavior per test function; failure output must name what broke without reading the test body
 - dependencies reach the code under test by injection, not by the test pre-loading global state
 - everything a test instantiates is freed (`autofree`/`auto_free`/scene runner); the orphan count stays zero
@@ -32,6 +29,4 @@ Use this when a behavior change needs a headless-runnable test — pure logic, a
 ## Proof
 
 - the new test fails before the behavior change and passes after it
-- the headless runner exits 0 locally using the exact command from step 6
-- the CI test stage is green on the branch ([../operations/ci-and-release.md](../operations/ci-and-release.md))
-- `gdformat --check` and `gdlint` pass on the test script per [../quality/linting-and-formatting.md](../quality/linting-and-formatting.md)
+- `./verify.sh` passes

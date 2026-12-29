@@ -12,7 +12,7 @@ ADRs live in the game or tool repo, not in this handbook. This doc owns the proc
 
 Write an ADR before merging any decision that is non-obvious or hard to reverse. At minimum:
 
-- An **engine version jump** — any minor upgrade (one 4.x minor to the next). The official release policy states minor versions may ship "minor compatibility breakage in very specific areas" (`docs.godotengine.org/en/stable/about/release_policy.html`), so record the version chosen, the compatibility areas checked, and confirmation that export templates and CI moved in lockstep per [../operations/ci-and-release.md](../operations/ci-and-release.md).
+- An **engine version jump** — any minor upgrade (one 4.x minor to the next). Record the version, the upgrade notes that affect the project, and the result of [Move The Engine Pin](../operations/ci-and-release.md#move-the-engine-pin).
 - **Addon adoption** — anything landing in `addons/`. Record the maintenance status observed, the 4.x line it targets, what it replaces, and the removal plan if it goes unmaintained.
 - A **mixed-language boundary** — introducing C# alongside GDScript, or moving a system across that line. The lock-in is real: C# requires the .NET editor build, "projects written in C# cannot be exported to the web platform", and scripts cannot inherit across the language boundary (`docs.godotengine.org/en/stable/tutorials/scripting/c_sharp/index.html`). The tradeoff rules live in [../foundations/gdscript-vs-csharp.md](../foundations/gdscript-vs-csharp.md); the ADR records which side of them this project landed on and why.
 - A **multiplayer transport and authority model** — which `MultiplayerPeer` backs the project and where authority lives, per the defaults in [../systems/multiplayer.md](../systems/multiplayer.md).
