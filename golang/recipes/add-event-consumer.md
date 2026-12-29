@@ -28,6 +28,6 @@ Use this when the service must react to an event. Rules: [eventing-and-messaging
 
 ## Proof
 
-- Unit tests: duplicate, transient failure, exhausted attempts, timeout, panic, invalid message, failed dead-letter write, a long outage, one refused event between good ones.
+- Unit tests: duplicate, transient failure, exhausted attempts, timeout, panic, invalid message, unknown type, failed dead-letter write, a long outage, one refused event between good ones.
 - Integration tests: rollback, two deliveries at the same time, and the versions of one entity in random order.
 - Stop the database for longer than the retry schedule. No dead letter, and each event has one effect.

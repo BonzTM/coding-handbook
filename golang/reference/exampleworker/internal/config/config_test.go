@@ -39,7 +39,11 @@ func TestLoadRejects(t *testing.T) {
 		"no database":                  {"DATABASE_URL", "", "DATABASE_URL is required"},
 		"database without TLS":         {"DATABASE_URL", "postgres://db.example.com/app?sslmode=prefer", "sslmode=verify-full"},
 		"no broker":                    {"NATS_URL", "", "NATS_URL is required"},
-		"plaintext broker":             {"NATS_URL", "nats://nats.example.com", "must be a tls:// URL"},
+		"plaintext broker":             {"NATS_URL", "nats://nats.example.com", "only tls:// URLs"},
+		"one plaintext broker of two":  {"NATS_URL", "tls://a.example.com,nats://b.example.com", "only tls:// URLs"},
+		"broker without a scheme":      {"NATS_URL", "nats.example.com:4222", "a list of tls:// URLs"},
+		"broker with a password":       {"NATS_URL", "tls://user:hunter2@nats.example.com", "must not hold credentials"},
+		"second broker with a token":   {"NATS_URL", "tls://a.example.com, tls://hunter2@b.example.com", "must not hold credentials"},
 		"too few connections":          {"DATABASE_MAX_OPEN_CONNS", "5", "at least WORKER_CONCURRENCY + 2"},
 		"grace shorter than a message": {"SHUTDOWN_GRACE", "10s", "longer than one attempt"},
 		"no workers":                   {"WORKER_CONCURRENCY", "0", "WORKER_CONCURRENCY must be positive"},
@@ -49,10 +53,22 @@ func TestLoadRejects(t *testing.T) {
 			set(t, valid())
 			t.Setenv(tc.key, tc.value)
 			_, err := config.Load(attemptTimeout)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "hunter2") {
 				t.Fatalf("Load() error = %v, want %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// A password in the address is an error in development too, so nobody ships the habit.
+func TestLoadInDevelopment(t *testing.T) {
+	for address, valid := range map[string]bool{
+		"nats://localhost:4222": true, "nats://user:hunter2@localhost:4222": false, "user:hunter2@localhost:4222": false,
+	} {
+		set(t, map[string]string{"APP_ENV": "development", "DATABASE_URL": "postgres://localhost/app", "NATS_URL": address})
+		if _, err := config.Load(attemptTimeout); (err == nil) != valid || (err != nil && strings.Contains(err.Error(), "hunter2")) {
+			t.Errorf("%s: Load() error = %v", address, err)
+		}
 	}
 }
 
