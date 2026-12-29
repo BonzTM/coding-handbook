@@ -14,7 +14,10 @@ use jiff::Timestamp;
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use uuid::Uuid;
 
-use crate::support::{Fixed, postgres_config};
+use crate::{
+    meters::Meters,
+    support::{Fixed, postgres_config},
+};
 
 const DAY: Duration = Duration::from_hours(24);
 
@@ -203,6 +206,21 @@ async fn only_expired_keys_are_purged_and_in_batches(pool: PgPool) {
     }
 }
 
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL"]
+async fn the_pool_reports_its_connections(pool: PgPool) {
+    let small = PgPoolOptions::new().max_connections(3);
+    let options = (*pool.connect_options()).clone();
+    let small = small.connect_with(options).await.unwrap();
+    let meters = Meters::default();
+    db::observe_pool(&meters.meter(), small.clone());
+    let _busy = small.acquire().await.unwrap();
+    let states = ["db.client.connection.state"];
+    let counts = meters.read("db.client.connection.count", &states);
+    assert_eq!(counts, ["idle: 0", "used: 1"]);
+    assert_eq!(meters.read("db.client.connection.max", &[]), [": 3"]);
+}
+
 /// A replica that is busy must not lose its traffic.
 #[sqlx::test]
 #[ignore = "needs DATABASE_URL"]
@@ -238,6 +256,44 @@ async fn migrations_apply_revert_and_reapply(pool: PgPool) {
     migrator.run(&pool).await.unwrap();
     let created = create(&service(pool), &caller("t1"), "One", "k1").await;
     assert!(matches!(created, Ok(CreateOutcome::Created(_))));
+}
+
+/// The service must not be able to change its own schema, and it must be able
+/// to use each new table without another grant.
+#[sqlx::test(migrations = false)]
+#[ignore = "needs DATABASE_URL"]
+async fn the_migration_user_owns_the_schema(pool: PgPool) {
+    let suffix = Uuid::now_v7().simple().to_string();
+    let (owner, app) = (format!("owner_{suffix}"), format!("app_{suffix}"));
+    let run = async |pool: &PgPool, statements: String| {
+        let done = sqlx::raw_sql(sqlx::AssertSqlSafe(statements));
+        done.execute(pool).await.map(|_| ()).map_err(DbFault::from)
+    };
+    let setup = format!(
+        "CREATE ROLE {owner} LOGIN PASSWORD 'test'; CREATE ROLE {app} LOGIN PASSWORD 'test';
+         GRANT USAGE, CREATE ON SCHEMA public TO {owner}; GRANT USAGE ON SCHEMA public TO {app};
+         ALTER DEFAULT PRIVILEGES FOR ROLE {owner} IN SCHEMA public
+             GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {app};"
+    );
+    run(&pool, setup).await.unwrap();
+
+    let login = |user: &str| {
+        let options = (*pool.connect_options()).clone();
+        options.username(user).password("test")
+    };
+    let migration = PgPool::connect_with(login(&owner)).await.unwrap();
+    sqlx::migrate!().run(&migration).await.unwrap();
+    let service_pool = PgPool::connect_with(login(&app)).await.unwrap();
+    let created = create(&service(service_pool.clone()), &caller("t1"), "One", "k1").await;
+    assert!(matches!(created, Ok(CreateOutcome::Created(_))));
+    for change in ["DROP TABLE widgets", "CREATE TABLE extra ()"] {
+        let refused = run(&service_pool, change.to_owned()).await.unwrap_err();
+        assert_eq!(refused.to_string(), "SQLSTATE 42501", "{change}");
+    }
+
+    // Roles belong to the server and outlive the database of the test.
+    let clean = format!("DROP OWNED BY {app}; DROP OWNED BY {owner}; DROP ROLE {app}, {owner};");
+    run(&pool, clean).await.unwrap();
 }
 
 async fn limits_of(pool: &PgPool) -> (String, String) {

@@ -4,7 +4,7 @@ use opentelemetry::{KeyValue, metrics::Meter};
 use sqlx::PgPool;
 
 /// Reports the state of the pool at each export, so the numbers cannot drift.
-pub(crate) fn observe_pool(meter: &Meter, pool: PgPool) {
+pub fn observe_pool(meter: &Meter, pool: PgPool) {
     let name = || KeyValue::new("db.client.connection.pool.name", "main");
     let limit = pool.options().get_max_connections();
     meter

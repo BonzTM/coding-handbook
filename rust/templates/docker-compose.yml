@@ -1,44 +1,57 @@
 # Local stack: the service and its database. Destination: docker-compose.yml
 #
-# Start: docker compose up --build
+# Start: docker compose up --build --wait
 # Stop and delete the data: docker compose down --volumes
-# Production settings are in k8s-deployment.yaml.
+# Contract: <HANDBOOK_URL>/operations/deployment.md
+
+x-service: &service
+  build: .
+  image: <app>:local
+  mem_limit: 512m
+  read_only: true
+  environment:
+    # Allows the plaintext connection and the missing tokens below. Never use it
+    # outside a local stack.
+    APP_ENV: development
+    AUTH_ENABLED: "false"
+    DATABASE_URL: postgres://app:app@postgres:5432/app?sslmode=disable
+    LOG_FORMAT: text
 
 services:
+  service:
+    <<: *service
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      # The image has no shell and no HTTP client.
+      test: ["CMD", "/<app>", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  migrate:
+    <<: *service
+    command: ["migrate"]
+    depends_on:
+      postgres: { condition: service_healthy }
+
   postgres:
     image: postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+    mem_limit: 1g
     environment:
       POSTGRES_USER: app
       POSTGRES_PASSWORD: app
       POSTGRES_DB: app
-    ports:
-      # Loopback only. The credentials are public.
-      - "127.0.0.1:5432:5432"
-    volumes:
-      # Images from version 18 on keep data in a subfolder of this path.
-      - pgdata:/var/lib/postgresql
+    # Loopback only. The credentials are public.
+    ports: ["127.0.0.1:5432:5432"]
+    # Images from version 18 on keep data in a subfolder of this path.
+    volumes: ["postgres:/var/lib/postgresql"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U app -d app"]
-      interval: 5s
+      interval: 2s
       timeout: 3s
-      retries: 10
-
-  service:
-    build:
-      context: .
-    depends_on:
-      postgres:
-        condition: service_healthy
-    environment:
-      STORAGE: postgres
-      DATABASE_URL: postgres://app:app@postgres:5432/app?sslmode=disable
-      DB_MIGRATE_ON_STARTUP: "true"
-      # Accepts every request. Never use this value outside a local stack.
-      APP_ENV: development
-      AUTH_MODE: local-dev
-      LOG_FORMAT: text
-    ports:
-      - "127.0.0.1:8080:8080"
+      retries: 20
 
 volumes:
-  pgdata:
+  postgres:

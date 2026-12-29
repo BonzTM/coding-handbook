@@ -90,7 +90,12 @@ async fn an_event_passes_through_the_worker_and_sigterm_drains(pool: PgPool) {
     assert!(setup.command(&["migrate"]).status().unwrap().success());
     let mut worker = Running(setup.command(&[]).spawn().unwrap());
     let mut logs = BufReader::new(worker.0.stdout.take().unwrap()).lines();
-    assert!(logs.any(|line| line.unwrap().contains("started")));
+    for line in logs.by_ref().map(Result::unwrap) {
+        assert!(!line.contains(r#""level":"error""#), "{line}");
+        if line.contains("started") {
+            break;
+        }
+    }
 
     let broker = Nats::connect(setup.nats.clone()).await.unwrap();
     let widget = setup.nats.consumer.as_str();
@@ -129,10 +134,21 @@ async fn an_event_passes_through_the_worker_and_sigterm_drains(pool: PgPool) {
     let last: Vec<_> = logs.map(Result::unwrap).collect();
     assert!(worker.0.wait().unwrap().success(), "{last:#?}");
     assert!(last.iter().any(|line| line.contains("draining")));
-    let mut records = last
+    let records = last
         .iter()
         .map(|line| -> Value { serde_json::from_str(line).unwrap() });
-    let record = records.find(|record| record["event_id"] == again.as_str());
+    let errors: Vec<_> = records
+        .filter(|record| record["level"] == "error")
+        .collect();
+    let parked = |record: &&Value| record["message"] == "event parked";
+    assert_eq!(
+        errors.iter().filter(parked).count(),
+        errors.len(),
+        "{errors:#?}"
+    );
+    let record = errors
+        .iter()
+        .find(|record| record["event_id"] == again.as_str());
     let record = record.unwrap();
     assert_eq!(record["message"], "event parked");
     assert_eq!(record["event_type"], rejected.topic);

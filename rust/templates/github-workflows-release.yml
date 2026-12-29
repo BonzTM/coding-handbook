@@ -1,8 +1,10 @@
-# Image release. Destination: .github/workflows/release.yml
+# Publishes an image for a version tag. The order is: gate, build once, scan,
+# push, sign. Contract: <HANDBOOK_URL>/operations/ci-and-release.md
+# For another registry, change the login step and REGISTRY.
 #
-# Runs when a version tag is pushed. The registry is a spec-intake decision;
-# ghcr.io is the placeholder. Contract: rust/operations/ci-and-release.md
-
+# In a suite, this file is .github/workflows/<service>-release.yml in the root of
+# the repository. Change two lines: SERVICE_DIR is services/<service>, and the tag
+# filter is "<service>/v*". Every command and the image build then run there.
 name: release
 
 on:
@@ -11,34 +13,104 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  REGISTRY: ghcr.io
+  SERVICE_DIR: .
+
 jobs:
-  image:
+  # A tag can point to a commit that CI never accepted.
+  verify:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ${{ env.SERVICE_DIR }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Require a commit of main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      # rustup is preinstalled. It reads rust-toolchain.toml.
       - run: rustup toolchain install
-      - name: Check that the tag matches Cargo.toml
+      - name: Require the version of Cargo.toml
         run: |
-          manifest="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')"
-          test "v${manifest}" = "${GITHUB_REF_NAME}"
+          version="$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "<app>").version')"
+          test "v$version" = "${GITHUB_REF_NAME##*/}"
       - run: make verify
-      - name: Build and push
-        env:
-          IMAGE: ghcr.io/<org>/<repo>
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ${{ env.SERVICE_DIR }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # signs the attestations
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The tag v1.2.3 gives <repository>:v1.2.3. The tag orders/v1.2.3 of a suite
+      # gives <repository>/orders:v1.2.3, because an image tag cannot have a slash.
+      # An image name has only lowercase letters.
+      - name: Name the image
         run: |
-          echo "${TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
-          docker build \
-            --build-arg VERSION="${GITHUB_REF_NAME}" \
-            --build-arg COMMIT="${GITHUB_SHA}" \
-            -t "${IMAGE}:${GITHUB_REF_NAME}" .
-          docker push "${IMAGE}:${GITHUB_REF_NAME}"
+          version="${GITHUB_REF_NAME##*/}"
+          image="$REGISTRY/$GITHUB_REPOSITORY"
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then image="$image/${GITHUB_REF_NAME%/*}"; fi
+          echo "IMAGE=${image,,}" >> "$GITHUB_ENV"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Build once
+        run: |
+          docker build --tag "$IMAGE:$VERSION" \
+            --build-arg VERSION="$VERSION" \
+            --build-arg COMMIT="$GITHUB_SHA" .
+      - name: Block on a fixable high or critical finding
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: ${{ env.IMAGE }}:${{ env.VERSION }}
+          severity-cutoff: high
+          only-fixed: "true"
+          output-format: table
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push the image that was scanned
+        id: push
+        run: |
+          docker push "$IMAGE:$VERSION"
+          digest="$(docker inspect --format '{{join .RepoDigests "\n"}}' "$IMAGE:$VERSION" | grep "^$IMAGE@" | cut -d@ -f2)"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Deploy \`$IMAGE@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ${{ env.IMAGE }}@${{ steps.push.outputs.digest }}
+          output-file: sbom.spdx.json
+          upload-release-assets: "false"
+      - name: Attest the provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - name: Attest the SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: sbom.spdx.json
+          push-to-registry: true

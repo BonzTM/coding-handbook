@@ -8,7 +8,7 @@ use std::{backtrace::Backtrace, panic, thread, time::Duration};
 use anyhow::Context;
 use opentelemetry::{
     KeyValue, global,
-    metrics::{Meter, MeterProvider},
+    metrics::{Meter, MeterProvider, NoopMeterProvider},
     trace::TracerProvider,
 };
 use opentelemetry_otlp::{MetricExporter, SpanExporter, WithExportConfig};
@@ -48,7 +48,7 @@ const EXPORT_LIMIT: Duration = Duration::from_secs(3);
 #[must_use = "call shutdown to flush what is buffered"]
 pub(crate) struct Telemetry {
     traces: Option<SdkTracerProvider>,
-    metrics: SdkMeterProvider,
+    metrics: Option<SdkMeterProvider>,
 }
 
 /// Installs the process-wide subscriber and the panic hook.
@@ -83,17 +83,22 @@ pub(crate) fn init(
 
 impl Telemetry {
     /// Returns the source of this service's instruments. Without a collector,
-    /// they record nothing.
+    /// they record nothing. The SDK would log an error for some of them.
     pub(crate) fn meter(&self) -> Meter {
-        self.metrics.meter(env!("CARGO_PKG_NAME"))
+        let name = env!("CARGO_PKG_NAME");
+        match &self.metrics {
+            Some(metrics) => metrics.meter(name),
+            None => NoopMeterProvider::new().meter(name),
+        }
     }
 
     /// Flushes what is buffered. Call this last, after all other work stops.
     ///
     /// A collector that is down must not hold up the end of the process.
     pub(crate) async fn shutdown(self) {
-        let metrics = flush(move || self.metrics.shutdown().is_ok());
-        let traces = flush(move || self.traces.is_none_or(|traces| traces.shutdown().is_ok()));
+        let (metrics, traces) = (self.metrics, self.traces);
+        let metrics = flush(move || metrics.is_none_or(|metrics| metrics.shutdown().is_ok()));
+        let traces = flush(move || traces.is_none_or(|traces| traces.shutdown().is_ok()));
         let (metrics, traces) = tokio::join!(metrics, traces);
         if !(metrics && traces) {
             error!(error_type = "export", "telemetry was not flushed in time");
@@ -185,10 +190,9 @@ fn tracer_provider(
 fn meter_provider(
     config: &TelemetryConfig,
     resource: Resource,
-) -> anyhow::Result<SdkMeterProvider> {
-    let provider = SdkMeterProvider::builder().with_resource(resource);
+) -> anyhow::Result<Option<SdkMeterProvider>> {
     let Some(endpoint) = &config.otlp_endpoint else {
-        return Ok(provider.build());
+        return Ok(None);
     };
     let exporter = MetricExporter::builder()
         .with_http()
@@ -196,7 +200,11 @@ fn meter_provider(
         .with_timeout(EXPORT_LIMIT)
         .build()
         .context("build the metric exporter")?;
-    Ok(provider.with_periodic_exporter(exporter).build())
+    let provider = SdkMeterProvider::builder()
+        .with_periodic_exporter(exporter)
+        .with_resource(resource)
+        .build();
+    Ok(Some(provider))
 }
 
 /// Appends the signal path to the base URL, as the OTLP specification requires.

@@ -173,6 +173,22 @@ fn a_write_that_is_cut_short_is_audited_as_unknown() {
     assert_eq!(record["request_id"], "req-1");
 }
 
+/// The container image has no shell, so the binary checks itself.
+#[test]
+fn the_health_check_reports_whether_the_service_is_alive() {
+    let service = Service::start(&[]);
+    let port = service.url.rsplit(':').next().unwrap().to_owned();
+    let check = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_exampleservice"));
+        let command = command.arg("healthcheck").env_clear();
+        let output = command.env("HTTP_PORT", &port).output();
+        output.unwrap().status.success()
+    };
+    assert!(check());
+    assert!(service.stop().success);
+    assert!(!check());
+}
+
 /// A load balancer sends requests until it notices that the process drains.
 #[tokio::test]
 async fn new_requests_are_served_during_the_drain_delay() {

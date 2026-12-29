@@ -75,6 +75,8 @@ pub enum Command {
     Migrate,
     /// Validate the configuration, then exit.
     CheckConfig,
+    /// Check the service in this container, then exit.
+    Healthcheck,
 }
 
 /// Settings as the operator wrote them.
@@ -93,6 +95,13 @@ pub struct ConfigArgs {
     telemetry: TelemetryConfig,
     #[command(flatten)]
     shutdown: ShutdownConfig,
+}
+
+impl ConfigArgs {
+    /// Returns the listen port. The health check needs no other setting.
+    pub(crate) fn http_port(&self) -> u16 {
+        self.http.port
+    }
 }
 
 /// Validated settings.

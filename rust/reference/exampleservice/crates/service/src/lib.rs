@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod config;
 pub mod db;
+mod healthcheck;
 pub mod http;
 mod maintenance;
 pub mod metrics;
@@ -48,6 +49,7 @@ pub const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), " (", env!("BUILD_C
 pub async fn run(cli: Cli) -> anyhow::Result<()> {
     match cli.command.unwrap_or(Command::Serve) {
         Command::CheckConfig => Config::load(cli.args, &from_process).map(|_| ()),
+        Command::Healthcheck => healthcheck::check(cli.args.http_port()),
         Command::Migrate => migrate(MigrationConfig::load(cli.args, &from_process)?).await,
         Command::Serve => serve(Config::load(cli.args, &from_process)?).await,
     }

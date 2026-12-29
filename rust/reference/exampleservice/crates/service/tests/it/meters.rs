@@ -56,6 +56,7 @@ fn series(metric: &Metric, names: &[&str]) -> Vec<String> {
     match metric.data() {
         AggregatedMetrics::F64(MetricData::Histogram(data)) => lines!(data.data_points(), count),
         AggregatedMetrics::F64(MetricData::Gauge(data)) => lines!(data.data_points(), value),
+        AggregatedMetrics::I64(MetricData::Sum(data)) => lines!(data.data_points(), value),
         AggregatedMetrics::U64(MetricData::Gauge(data)) => lines!(data.data_points(), value),
         AggregatedMetrics::U64(MetricData::Sum(data)) => lines!(data.data_points(), value),
         other => panic!("add a case for {other:?}"),
