@@ -1,89 +1,65 @@
 # Testing
 
-Owns the proof bar for Godot repos: which framework proves behavior, where tests live, how scenes and signals get tested, and how the suite runs headless in CI.
+Test the logic without the scene tree first, one scene alone second, and scenes together last. All tests run headless with one framework, locally and in CI with the same command.
 
 ## Default Approach
 
-Test game logic below the scene tree first, scenes second, and the assembled game last. A repo picks exactly one test framework, wires it to run headless from the command line on day one, and treats the local headless run and the CI run as the same command. The framework defaults follow the [../README.md](../README.md) Default Stack table; deviations are recorded via [../decisions/architecture-decision-records.md](../decisions/architecture-decision-records.md).
+### Test Types
 
-### Test Taxonomy
-
-| Test Type | Use for | Default location |
+| Type | Use for | Directory |
 |---|---|---|
-| unit | pure logic in `static` functions, `RefCounted` classes, and custom `Resource` validation — no tree required | `test/unit/` |
-| scene | one scene instantiated in isolation: public methods, state transitions, emitted signals | `test/unit/` |
-| integration | multi-scene interaction, physics-tick behavior, save/load round-trips, autoload-backed systems | `test/integration/` |
+| unit | `static` functions, `RefCounted` classes, `Resource` checks. No tree | `test/unit/` |
+| scene | one scene alone: public methods, state, signals | `test/unit/` |
+| integration | several scenes, physics, save and load, autoloads | `test/integration/` |
+| failed write | a full disk. It runs with a file size limit of 1 KiB | `test/full_disk/` |
 
-The cheapest tests are the ones that never touch the tree. Scene architecture makes this possible: logic extracted into `static` functions on `class_name` scripts or into `Resource` classes (see [../foundations/resources-and-data.md](../foundations/resources-and-data.md)) tests without instantiating anything, which is one more reason [../foundations/scene-and-node-architecture.md](../foundations/scene-and-node-architecture.md) pushes logic out of deep node hierarchies.
+- Name a test file `test_<subject>.gd`, and mirror the source path: `test/unit/characters/player/test_player.gd` tests `characters/player/player.gd`. [GUT finds](https://gut.readthedocs.io/en/latest/Command-Line.html) files by the `test_` prefix.
+- Test code has the same style and types as game code.
+- To add one, follow [add-a-unit-test.md](../recipes/add-a-unit-test.md).
 
-### Framework Selection
+### Framework
 
-| Situation | Framework | Why |
-|---|---|---|
-| GDScript-only repo (the handbook default) | GUT | GDScript-native, CLI runner for headless CI, doubles/stubs/spies, JUnit XML export (`github.com/bitwes/Gut`). Each release supports one Godot minor, so [pins.env](../reference/examplegame/tools/pins.env) holds both versions |
-| C# scripts present, or IDE test-adapter integration matters | gdUnit4 (+ gdUnit4Net for C#) | tests in GDScript and C#, scene runners, VS/Rider test adapters, parameterized tests, JUnit XML reports (`github.com/godot-gdunit-labs/gdUnit4`, `github.com/godot-gdunit-labs/gdUnit4Net`) |
+| Project | Framework |
+|---|---|
+| GDScript only. The default | [GUT](https://github.com/bitwes/Gut). Each release supports one Godot minor, so [pins.env](../reference/examplegame/tools/pins.env) has both versions |
+| with C# scripts, or when tests must run from Visual Studio or Rider | [gdUnit4](https://github.com/godot-gdunit-labs/gdUnit4), with [gdUnit4Net](https://github.com/godot-gdunit-labs/gdUnit4Net) for C# |
 
-- One framework per repo. Two frameworks means two runners, two CI stages, and two assertion dialects for the same proof; do not mix them.
-- The selection rule is mechanical: adopting C# per [../foundations/gdscript-vs-csharp.md](../foundations/gdscript-vs-csharp.md) is the trigger that justifies gdUnit4. Picking gdUnit4 "just in case" on a GDScript-only repo is not — record the reason in an ADR if you deviate.
-- Both frameworks are addons and live under `addons/` like any third-party asset (`docs.godotengine.org/en/stable/tutorials/best_practices/project_organization.html`). They are dev-time dependencies: exclude `addons/gut/` (or `addons/gdUnit4/`) and `test/` from every export preset's resource filters so test tooling never ships (see [../operations/ci-and-release.md](../operations/ci-and-release.md)).
+- Use one framework for each repository. Two need two runners for the same proof.
+- Another choice needs an ADR, also gdUnit4 "just in case".
+- Commit the framework under `addons/`. Exclude it and `test/` from each [export preset](../operations/ci-and-release.md#export-presets).
 
-### Test Layout And Naming
+### Scenes And Signals
 
-- Tests live under `test/` at the project root, split into `test/unit/` and `test/integration/`. This matches GUT's own CLI defaults and examples (`gut.readthedocs.io/en/latest/Command-Line.html`) and gdUnit4's CI examples, which run the `./test` directory.
-- Test files are `test_<subject>.gd` — `test_` is GUT's default discovery prefix (`gut.readthedocs.io/en/latest/Command-Line.html`), and `snake_case` file naming is already the repo-wide rule owned by [../foundations/gdscript-style-and-typing.md](../foundations/gdscript-style-and-typing.md).
-- Mirror the source layout: the test for `characters/player/player.gd` is `test/unit/characters/player/test_player.gd`. A reviewer finds the proof for a script without searching.
-- Test code follows the same style and static-typing rules as production code. Untyped test scripts hide exactly the argument-shape bugs the tests exist to catch.
-- The step-by-step version of adding a test is [../recipes/add-a-unit-test.md](../recipes/add-a-unit-test.md).
-
-### Scene And Signal Testing
-
-Scene tests are where the handbook's architecture rules pay rent: a scene designed with no external dependencies (`docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html`) can be instantiated alone in a test, handed fakes for whatever its parent would inject, and asserted against its public surface.
-
-- Instantiate the packed scene under test, add it to the tree, exercise it, and free it in teardown. Use the framework's auto-free helpers so a failing assertion cannot leak nodes into the next test — orphaned nodes are cross-test state, and both frameworks exist to make freeing automatic rather than optional.
-- Assert against the scene's contract: its public methods, its exported state, and the signals it emits. Reaching into a child scene's internal node paths (`get_node("Sprite2D/AnimationPlayer")` from a test) couples the test to layout that [../foundations/scene-and-node-architecture.md](../foundations/scene-and-node-architecture.md) explicitly allows to change.
-- Signals are the observable output of "signal up" designs, so test them as outputs: both frameworks provide signal watching and emission assertions. Assert the signal fired with the expected arguments — that is the contract [../recipes/add-a-signal-contract.md](../recipes/add-a-signal-contract.md) creates, and its naming and payload rules are owned by [../foundations/signals-and-decoupling.md](../foundations/signals-and-decoupling.md).
-- Never wait on wall-clock time. `await get_tree().create_timer(0.5).timeout` in a test is either a hidden race or wasted suite time. Await the signal you are actually waiting for, or drive frames deterministically through the framework's simulation helpers (gdUnit4's scene runner exists for exactly this).
-- Behavior that lives in `_physics_process()` runs on the fixed physics tick, not the render frame (`docs.godotengine.org/en/stable/tutorials/scripting/idle_and_physics_processing.html`) — test it by simulating physics frames through the framework, and put it in `test/integration/`. The movement rules themselves are owned by [../systems/physics-and-movement.md](../systems/physics-and-movement.md).
-- Drive input through InputMap actions, not synthesized raw keycodes, so tests exercise the same action boundary gameplay uses — the boundary [../foundations/input-handling.md](../foundations/input-handling.md) owns.
-- Logic that depends on an autoload is a test smell before it is a test problem: the autoload best-practices page warns that global state means "one object is now responsible for all objects' data" (`docs.godotengine.org/en/stable/tutorials/best_practices/autoloads_versus_regular_nodes.html`). Inject the dependency instead of mutating the singleton from the test; if the autoload survived its ADR, give it a resettable interface the test can control.
-- Save/load proof belongs in integration tests: round-trip real files through the serialization path, including rejection of malformed input — the validation rules are owned by [../systems/save-and-load.md](../systems/save-and-load.md).
+- Instantiate the scene alone, and give it fakes for what its parent would pass in. Free it with the helper of the framework, such as `add_child_autofree()`. A node that stays alive changes the next test.
+- Check the public surface: methods, exported state and signals. Do not check node paths inside the scene, because the layout can change.
+- Check that a signal fired, and with which arguments.
+- Never wait for real time, as in `await get_tree().create_timer(0.5).timeout`. It is a race or lost time. Wait for the signal, or simulate frames.
+- Code in `_physics_process()` runs on the physics tick. Simulate physics frames, in `test/integration/`.
+- Send an `InputEventAction`, not a key.
+- Pass a dependency in, instead of changing an autoload in the test. If the test needs the autoload, give it a `reset()`.
+- Test save and load with real files, including damaged ones.
 
 ### Repeatable Scenarios
 
 Use the [gameplay harness](gameplay-harness.md) when a regression needs a specific starting state and sequence of actions. Run rule checks in the existing suite. Capture visual evidence separately with rendering enabled.
 
-### Headless CI Runs
+### Headless Runs
 
-[verify.sh](../reference/examplegame/verify.sh) runs the tests headless, locally and in CI. To run GUT alone during development:
+`./verify.sh test full_disk` runs the tests of a project. To run GUT alone:
 
 ```bash
 godot --headless -s addons/gut/gut_cmdln.gd -gdir=res://test/unit -ginclude_subdirs -gexit </dev/null
 ```
 
-> **Warning:** do not copy `-d` from the GUT documentation. With it, a runtime error stops in the debugger. The run then hangs, or exits 0 when stdin is closed.
+> **Warning.** Do not copy `-d` from the GUT documentation. A runtime error then stops in the debugger, and the run hangs, or exits 0 when stdin is closed.
 
 - GUT exits 1 when a test fails. It exits 0 when it skips a file that does not parse, and when it finds no test. The gate checks for both.
-- On a fresh clone, run `godot --headless --import` first. The import cache is not in Git.
-- `test/full_disk/` runs separately with a 1 KiB file size limit. Put every test of a failed write there.
-- gdUnit4 repos replace the GUT call in `verify.sh` with `GODOT_BIN="$GODOT" ./addons/gdUnit4/runtest.sh --headless --ignoreHeadlessMode -a ./test`. That flag is necessary because gdUnit4 stops in headless mode by default. Tests that simulate UI input need a virtual display, for example `xvfb-run`, instead of `--headless`.
-
-## Common Mistakes And Forbidden Patterns
-
-- Two test frameworks in one repo, or gdUnit4 adopted on a GDScript-only project without the C#/IDE trigger and without an ADR.
-- Tests that only pass inside the editor — relying on a rendered window, editor plugins, or focus state instead of running under `--headless`.
-- `await get_tree().create_timer(...)` or other wall-clock waits standing in for awaiting the actual signal or simulating frames.
-- Asserting a child scene's internal node paths instead of its signals and public methods.
-- Instantiated nodes never freed in teardown, leaking orphans that make later tests fail for unrelated reasons.
-- Testing autoload-dependent logic by mutating the live singleton and hoping test order restores it.
-- Physics-tick behavior asserted from render-frame tests, then blamed on flakiness.
-- Shipping `test/` or the framework addon because export presets never excluded them.
-- Committing tests that were never run headless locally — green-in-editor is not the gate.
+- In a new clone, run `godot --headless --import` first, because Git does not have the import cache.
+- With gdUnit4, replace the GUT call in `verify.sh` with `GODOT_BIN="$GODOT" ./addons/gdUnit4/runtest.sh --headless --ignoreHeadlessMode -a ./test`. Without that flag, gdUnit4 stops in headless mode. A test that simulates input to the interface needs a virtual display, such as `xvfb-run`, instead of `--headless`.
 
 ## Verification And Proof
 
 - `./verify.sh` passes.
-- every new script or scene lands with its mirrored `test_` file per [../recipes/add-a-unit-test.md](../recipes/add-a-unit-test.md)
-- scene tests free what they instantiate; the framework's orphan/auto-free reporting stays clean
-- signal contracts added via [../recipes/add-a-signal-contract.md](../recipes/add-a-signal-contract.md) have an emission assertion proving them
-
-Testing is done when the headless suite proves the behavior the change touched — logic below the tree, the scene's public contract, and the signals it emits — not when the editor panel turns green.
+- The new test fails without the change.
+- Each new script or scene has its `test_` file, and each contract signal has a check of its emission.
+- The framework reports no orphan node.

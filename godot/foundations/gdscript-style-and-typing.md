@@ -1,83 +1,55 @@
 # GDScript Style And Typing
 
-The GDScript conventions every repo adopts: the official style guide as the formatting and naming baseline, the prescribed script member order, and static typing enforced project-wide by escalating the `UNTYPED_DECLARATION` warning to an error.
+The [official style guide](https://docs.godotengine.org/en/stable/tutorials/scripting/gdscript/gdscript_styleguide.html) is the standard, and every declaration has a type. A deviation needs an ADR, because consistency is worth more than a preference.
 
 ## Default Approach
 
-Adopt the official GDScript style guide wholesale (`docs.godotengine.org/en/stable/tutorials/scripting/gdscript/gdscript_styleguide.html`) and make every declaration typed. The style guide itself says "Keeping your code consistent in your projects and within your team is more important than following this guide to a tee" — this handbook removes that latitude by making the guide the repo standard, so consistency and guide-compliance are the same thing. Deviations are ADR material, not per-file preferences.
+### Style
 
-### Style Guide Baseline
+`gdformat` owns the layout. Do not argue with its output. [linting-and-formatting.md](../quality/linting-and-formatting.md) owns the tools. Lines stay under 100 characters, better under 80. Indent with tabs.
 
-Formatting is enforced by `gdformat`, not by review; the tool configuration and gate wiring live in [../quality/linting-and-formatting.md](../quality/linting-and-formatting.md). The rules worth knowing because they show up in review anyway:
-
-- Tabs for indentation. Lines under 100 characters, ideally under 80. One statement per line. Double quotes unless single quotes avoid escapes.
-- Naming, per the style guide:
-
-| Element | Convention | Example |
+| Element | Form | Example |
 |---|---|---|
-| File | `snake_case.gd` | `health_component.gd` |
-| Class (`class_name`) | PascalCase | `HealthComponent` |
-| Functions and variables | snake_case | `take_damage`, `max_health` |
-| Private or virtual members | leading underscore | `_recalculate_path()`, `_counter` |
-| Constants | CONSTANT_CASE | `MAX_SPEED` |
-| Enum name / members | PascalCase / CONSTANT_CASE | `Element.FIRE` |
-| Signals | past-tense snake_case | `door_opened`, `item_collected` |
+| file | `snake_case.gd` | `health_component.gd` |
+| class | PascalCase | `HealthComponent` |
+| function, variable | snake_case | `take_damage` |
+| private or virtual member | leading underscore | `_recalculate_path()` |
+| constant | CONSTANT_CASE | `MAX_SPEED` |
+| enum, member | PascalCase, CONSTANT_CASE | `Element.FIRE` |
+| signal | past tense, snake_case | `door_opened` |
 
-- File and folder casing is not cosmetic: exported PCK filesystems are case-sensitive while desktop filesystems usually are not, so inconsistent casing breaks exported builds. That rule and the directory layout it protects are owned by [project-setup.md](project-setup.md).
-- Signal naming is the surface of a larger contract — signals respond to what happened, they do not command what happens next. The design rules are owned by [signals-and-decoupling.md](signals-and-decoupling.md).
+A PascalCase `.gd` file name breaks [exported builds](project-setup.md#names). [signals-and-decoupling.md](signals-and-decoupling.md) owns what a signal means.
 
-### Script Member Order
+### Member Order
 
-Every script declares its members in the order the style guide prescribes (`docs.godotengine.org/en/stable/tutorials/scripting/gdscript/gdscript_styleguide.html`):
+`gdlint` checks this order with [`class-definitions-order`](https://github.com/Scony/godot-gdscript-toolkit/wiki/3.-Linter). Do not group members by feature. A reader finds a member by its kind.
 
-1. `@tool`, `@icon` annotations
-2. `class_name`
-3. `extends`
-4. doc comment
-5. signals
-6. enums
-7. constants
-8. `@export` variables
-9. public variables, then private (`_`-prefixed) variables
-10. `@onready` variables
-11. `_init()`, `_ready()`, and other built-in virtual callbacks
-12. public methods
-13. private methods
-14. inner classes
+1. `@tool`, `@icon`, then `class_name`, `extends` and the doc comment
+2. signals, enums, constants
+3. `@export` variables, public variables, private variables, `@onready` variables
+4. `_init()`, `_ready()` and the other built-in callbacks
+5. public methods, private methods, inner classes
 
-`gdlint` enforces this mechanically via its `class-definitions-order` check (`github.com/Scony/godot-gdscript-toolkit/wiki/3.-Linter`), configured through the shared [.gdlintrc](../reference/examplegame/.gdlintrc). Do not reorder members to group "related" code; a reader locates any member by kind, not by feature.
+### Types
 
-### Static Typing Enforcement
+Typed code runs on [optimized opcodes](https://docs.godotengine.org/en/stable/tutorials/scripting/gdscript/static_typing.html), and completion and refactoring depend on the types.
 
-Every declaration carries a type: variables, `@export` vars, function parameters, and return values (`-> void` included). Typed GDScript is not a taste decision — "typed GDScript improves performance by using optimized opcodes when operand/argument types are known at compile time," and it is what makes autocompletion and refactoring reliable (`docs.godotengine.org/en/stable/tutorials/scripting/gdscript/static_typing.html`).
+- Write the type explicitly on each `@export` variable, member variable, signal parameter, function parameter and return value, including `-> void`.
+- Use `:=` only for a local variable, and only when the right side shows the type: a literal, a constructor or a typed call. If the right side returns a `Variant`, write the type.
+- `as` "silently casts the variable to `null` in case of a type mismatch at runtime". Check the result before you use it. Never chain a call to a bare `as`.
+- Convert a value from an untyped source, such as `get_node()` or JSON, once at the boundary. Do not pass a `Variant` through layers.
 
-The docs support two typed styles — explicit (`var damage: float = 10.5`) and inferred (`var damage := 10.5`) — and advise sticking to one. This handbook's convention (adopted here, not prescribed by the docs): explicit types on every API surface — `@export` vars, signal parameters, function parameters, and return types — and `:=` inference allowed for locals only when the right-hand side makes the type obvious (a literal, a constructor, or a typed call). When the right-hand side is a `Variant`-returning call, write the type explicitly.
+### Warnings
 
-Treat `as` casts as fallible: the docs warn that `as` "silently casts the variable to `null` in case of a type mismatch at runtime, without an error/warning" (`docs.godotengine.org/en/stable/tutorials/scripting/gdscript/static_typing.html`). Check or assert the result before use; never chain a call off a bare `as` expression.
+The [warning system](https://docs.godotengine.org/en/stable/tutorials/scripting/gdscript/warning_system.html) can turn each warning into an error.
 
-### Warnings As Gate
-
-Enforcement is a project setting, not a review habit. Per the GDScript warning system, warnings are configured under Project Settings > Debug > GDScript (Advanced Settings enabled), each escalatable individually: "you can turn them into errors if you'd like. This way your game won't compile unless you fix all warnings" (`docs.godotengine.org/en/stable/tutorials/scripting/gdscript/warning_system.html`).
-
-- Set `debug/gdscript/warnings/untyped_declaration` to **Error**. An untyped declaration now fails compilation instead of scrolling past in the output panel. This setting is part of the committed `project.godot` conventions in [../templates/project-settings-conventions.md](../templates/project-settings-conventions.md).
-- Leave `INFERRED_DECLARATION` at its default. It exists for teams that forbid `:=` entirely (`docs.godotengine.org/en/stable/tutorials/scripting/gdscript/static_typing.html`); this handbook permits inference for obvious locals, so enabling it would fight the convention above.
-- Per-line suppression exists — `@warning_ignore("untyped_declaration")` (`docs.godotengine.org/en/stable/tutorials/scripting/gdscript/warning_system.html`) — but for typing warnings it is forbidden by default. An untyped declaration that "cannot" be typed is a design smell (usually a `Variant` leaking across a boundary); fix the boundary. A genuinely unavoidable suppression carries a comment stating why and is a review flag.
-- Never downgrade a warning project-wide to silence noise. Warning levels changed from the template require the same justification as any other invariant change: an ADR per [../decisions/architecture-decision-records.md](../decisions/architecture-decision-records.md).
-
-## Common Mistakes And Forbidden Patterns
-
-- Untyped declarations anywhere — `var health = 100` instead of `var health: int = 100` — or functions without return types.
-- Suppressing `untyped_declaration` with `@warning_ignore` instead of fixing the type, or downgrading the warning in `project.godot`.
-- Chaining calls off a bare `as` cast; a runtime type mismatch yields `null` silently and the failure surfaces far from its cause.
-- Passing `Variant` through layers because the original value came from an untyped API (`get_node`, JSON parsing) — convert to a typed value at the boundary, once.
-- Spaces for indentation, or mixed tabs and spaces.
-- camelCase or PascalCase function and variable names; PascalCase `.gd` filenames (breaks exported builds — see [project-setup.md](project-setup.md)).
-- Signals named as imperative commands (`open_door`) rather than past-tense facts (`door_opened`) — the contract side is owned by [signals-and-decoupling.md](signals-and-decoupling.md).
-- Grouping script members by feature instead of the prescribed member order, or scattering `@onready` vars among methods.
-- Hand-formatting to personal taste and arguing with `gdformat` output — the formatter's output is the style, per [../quality/linting-and-formatting.md](../quality/linting-and-formatting.md).
+- `debug/gdscript/warnings/untyped_declaration` is **Error**. An untyped declaration then does not compile.
+- `inferred_declaration` keeps its default, because this handbook allows `:=` for obvious locals.
+- Do not suppress a typing warning with `@warning_ignore`. A declaration that "cannot" have a type usually shows a `Variant` that crossed a boundary. Fix the boundary. An unavoidable suppression has a comment with the reason.
+- Never lower a warning level for the whole project without an ADR.
 
 ## Verification And Proof
 
-- The `format`, `lint` and `scripts` stages of `./verify.sh` pass. The `scripts` stage loads every first-party script, so an untyped declaration fails even when no test uses the file.
-- For one file, run `gdlint <file>`. Do not use `godot --check-only`: it reports `Identifier not found` for a valid script that uses an autoload.
-- In review, confirm `project.godot` diffs never touch `debug/gdscript/warnings/*` without an ADR link in the PR.
+- `./verify.sh format lint import scripts` passes. The `scripts` stage loads every first-party script, so an untyped declaration fails even in a file that no test uses.
+- For one file, run `gdlint <file>`. Do not use `godot --check-only`. It reports `Identifier not found` for a valid script that uses an autoload.
+- A change to `debug/gdscript/warnings/*` in a pull request links an ADR.

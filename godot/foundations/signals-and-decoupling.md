@@ -1,51 +1,39 @@
 # Signals And Decoupling
 
-This doc owns inter-node communication: how nodes talk without referencing each other, when to use a direct call versus a signal versus a group versus an event bus, and where each mechanism stops being appropriate. Scene structure and ownership rules live in [scene-and-node-architecture.md](scene-and-node-architecture.md); this doc governs the wires between the boxes.
+How nodes communicate. [scene-and-node-architecture.md](scene-and-node-architecture.md) owns the boundaries between scenes.
 
 ## Default Approach
 
-Godot 4.x. Signals are the engine's built-in observer mechanism: "a delegation mechanism built into Godot that allows one game object to react to a change in another without them referencing one another" (`docs.godotengine.org/en/stable/getting_started/step_by_step/signals.html`).
+### Choose The Mechanism
 
-Pick the communication mechanism with this escalation ladder, and stop at the first rung that works:
+Stop at the first one that works. Each later one is harder to debug, so the earlier one must fail for a reason, not only need more typing.
 
-1. **Direct method call** — the caller initiates behavior on a node it owns (parent to child). Calls start behavior.
-2. **Signal** — a node announces something that already happened, and interested parties react (child to parent, or sibling via a mediating parent). The official scene-organization doc is explicit: signals "should be used only to 'respond' to behavior, not start it" (`docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html`).
-3. **Group** — one sender must reach many receivers that share a role, not a parent (`docs.godotengine.org/en/stable/tutorials/scripting/groups.html`).
-4. **Event bus autoload** — the emitter and receivers live in unrelated scene branches and no reasonable ancestor can mediate. This rung requires the boundaries in [Event Bus Boundaries](#event-bus-boundaries).
+| Mechanism | Use it when |
+|---|---|
+| 1. method call | a parent starts behavior in a node that it owns |
+| 2. [signal](https://docs.godotengine.org/en/stable/getting_started/step_by_step/signals.html) | a node reports what happened: child to parent, or sibling to sibling through the parent |
+| 3. [group](https://docs.godotengine.org/en/stable/tutorials/scripting/groups.html) | one sender reaches many receivers that share a role |
+| 4. event bus | sender and receivers are in unrelated branches, and no common ancestor can connect them |
 
-Skipping rungs is the failure mode. Every rung you climb trades away debuggability, so each climb needs the lower rung to be demonstrably insufficient, not merely more typing.
+The short form is "call down, signal up". The phrase comes from the community ([GDQuest](https://www.gdquest.com/tutorial/godot/best-practices/signals/), [GameDev Artisan](https://gamedevartisan.com/tips/call-down-signal-up)). The pattern is the [official one](https://docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html). A child does not know whether anyone listens. Siblings never talk directly: the parent connects the signal of one to a method that calls the other.
 
-Scenes stay dependency-free: a scene never assumes anything about its environment beyond its own tree. When a scene needs outside context, the parent injects it — the official docs list connecting signals, calling methods, initializing `Callable` properties, handing over node references, and passing NodePaths as the injection techniques (`docs.godotengine.org/en/stable/tutorials/best_practices/scene_organization.html`).
-
-## Signal Naming And Contracts
-
-- Name signals as **past-tense snake_case action phrases**: `door_opened`, `item_collected`, `health_changed`. This is the official naming rule in both the signals tutorial and the GDScript style guide (`docs.godotengine.org/en/stable/tutorials/scripting/gdscript/gdscript_styleguide.html`).
-- A signal name states what happened, never what should happen. `open_door` is a method; `door_opened` is a signal. If the name reads as a command, the design is a call wearing a signal costume — fix the design, not the name.
-- Declare every parameter in the `signal` declaration with a type hint, so the payload contract is visible at the declaration site and handler signatures can be checked against it:
+### Name And Declare
 
 ```gdscript
+## Emitted after damage or healing is applied.
 signal health_changed(old_value: int, new_value: int)
 ```
 
-- Signal declarations sit in the script-order slot the style guide prescribes (after `extends` and doc comments, before constants and exports) — see [gdscript-style-and-typing.md](gdscript-style-and-typing.md).
-- Payloads carry data about the event, not references the receiver uses to reach back into the emitter's internals. A receiver that needs to call methods on the emitter after every signal is coupled; pass the values it needs instead.
-- Every signal that crosses a scene boundary is a contract change. Route it through [../recipes/add-a-signal-contract.md](../recipes/add-a-signal-contract.md) so the declaration, connections, and tests move together.
+- Use the past tense: `door_opened`, not `open_door`. If the name is a command, the design needs a method call. Change the design, not the name.
+- Give each parameter a type.
+- Pass the values that a receiver needs. Do not pass a reference through which it calls back into the sender. A handler that calls the sender at once shows a wrong payload.
+- A signal that crosses a scene boundary is a contract. Follow [add-a-signal-contract.md](../recipes/add-a-signal-contract.md).
 
-## Call Down, Signal Up
+### Connect
 
-"Call down, signal up" is community shorthand — GDQuest and other practitioner sources name it (`gdquest.com/tutorial/godot/best-practices/signals/`, `gamedevartisan.com/tips/call-down-signal-up`) — but the pattern itself is what the official scene-organization doc teaches: parents call methods on the children they own; children emit signals upward and never reach for their ancestors.
-
-- **Parents call down.** A parent instantiated its children, knows their types, and may call their methods directly. Direct calls between a parent and its own children are correct and need no signal.
-- **Children signal up.** A child announces state changes by emitting signals. It does not know, and must not care, whether anyone is connected.
-- **Siblings never talk directly.** The shared parent mediates: it connects sibling A's signal to a method that calls down into sibling B. The parent owns the wiring because the parent owns both nodes.
-- **`get_parent()` and upward NodePaths (`"../..."`) are forbidden in gameplay scripts.** A child that climbs the tree has a hidden dependency on an ancestor arrangement it does not own, and breaks the moment the scene is reused elsewhere — the exact dependency the official docs' "no dependencies" principle exists to prevent. The only exception is engine-mandated plumbing (e.g. a `Control` querying its container), documented at the call site.
-
-## Connect In Editor Versus Code
-
-The official signals tutorial defines the split: connect in the editor for relationships between nodes that are both saved in the same scene; connect in code for nodes instantiated at runtime (`docs.godotengine.org/en/stable/getting_started/step_by_step/signals.html`).
-
-- **Editor connections** are for static, scene-internal wiring — a `Button` in a menu scene connected to the menu script. Keep the editor's generated handler naming (`_on_<node>_<signal>`) so the connection is discoverable from the method name alone.
-- **Code connections** happen in `_ready()` of the node that owns the relationship — normally the parent that instantiated the child:
+- Connect in the editor when both nodes are saved in the same scene. Keep the generated name `_on_<node>_<signal>`.
+- Connect in code when a node is created at run time. An editor connection for such a node exists only in the scene where you made it, and never fires in the game.
+- The node that owns the relation connects, normally the parent. A child never climbs the tree to connect itself.
 
 ```gdscript
 func _spawn_enemy() -> void:
@@ -54,57 +42,33 @@ func _spawn_enemy() -> void:
 	add_child(enemy)
 ```
 
-- Use the Godot 4 `Callable`-based form (`node.signal_name.connect(handler)`), not string-based `connect("signal_name", ...)` — the typed form fails loudly at parse time when the signal name is wrong instead of silently at runtime.
-- The connecting node is the node that owns the relationship. A child never connects itself to an ancestor's signal by climbing the tree; the ancestor connects down, or injection provides the reference.
-- Before code-review sign-off on any scene refactor, re-check editor connections: renaming or moving a node can silently break wiring that only exists in the `.tscn`.
+- Use `node.signal_name.connect(handler)`, not `connect("signal_name", ...)`. With a typed node, a wrong name fails when the script compiles.
+- After you rename or move a node, check the editor connections. They break silently.
 
-## Groups For Broadcast
+### Groups
 
-Groups are tag-like membership for one-to-many broadcast where per-receiver signal wiring would be unwieldy. The official docs' example is calling `enter_alert_mode` on every node in a `guards` group via `get_tree().call_group()` (`docs.godotengine.org/en/stable/tutorials/scripting/groups.html`).
+- Name a group in snake_case, in one constant at the system that sends to it.
+- The group and the method that it calls are one contract. Every member implements the method with the same signature. Document both at the constant.
+- Add static members in the editor and created nodes with `add_to_group()` in `_ready()`.
+- `call_group()` returns nothing, and it does not reach nodes outside the tree. To ask a question, iterate over `get_tree().get_nodes_in_group()`.
+- One known receiver needs a call or a signal, not a group.
 
-- Group names are `snake_case`, per the same doc. Define them as constants in one script (the system that owns the broadcast), never as scattered string literals.
-- A group plus the method it broadcasts is a contract: every member must implement the method with the same signature. Document the pair where the group constant is defined.
-- Membership is assigned in the editor for scene-static members, or with `add_to_group()` in `_ready()` for spawned nodes — the same static/dynamic split as signal connections.
-- `call_group()` is fire-and-forget: no return values, no delivery guarantee to nodes not yet in the tree. Use it for notifications, never for queries. To query, use `get_tree().get_nodes_in_group()` and iterate.
-- Groups do not replace signals for single-receiver relationships. One known receiver means a signal or a call, not a broadcast.
+### Event Bus
 
-## Event Bus Boundaries
+An event bus is an autoload that contains only signals. It has the cost of [every global object](scene-and-node-architecture.md#autoloads), so these limits apply:
 
-An event bus is an autoload whose script contains only signal declarations — a named rendezvous point for events that must cross unrelated scene branches. GDQuest's guidance matches this handbook's ladder: call-down/signal-up for close-proximity nodes, an event bus only for cross-system communication (`gdquest.com/tutorial/godot/best-practices/signals/`).
-
-The official autoload best-practices page documents why this rung is expensive: global access destroys debuggability — "now that any object can call Sound.play() from anywhere, there's no longer an easy way to find the source of a bug" — and one faulty global object can break every caller (`docs.godotengine.org/en/stable/tutorials/best_practices/autoloads_versus_regular_nodes.html`). The same trade applies to a global signal hub, so the bus is bounded hard:
-
-- **Signals only.** The bus script declares signals and nothing else — no state, no methods with logic, no node references. The moment a bus accumulates state it becomes the centralized failure point the docs warn about; that system belongs in its own autoload with an owned API, routed through [../recipes/add-an-autoload.md](../recipes/add-an-autoload.md).
-- **Cross-system events only.** A bus signal is justified only when emitter and receivers share no ancestor that could reasonably mediate (e.g. `player_died` consumed by UI, audio, and save systems in separate branches). Parent-child and sibling communication never routes through the bus.
-- **Same naming contract.** Bus signals follow the past-tense rule and carry typed payloads; each one is registered via [../recipes/add-a-signal-contract.md](../recipes/add-a-signal-contract.md) so the full cross-system event surface is enumerable in one place.
-- **Emit from one owner.** Each bus signal has exactly one emitting system. Many receivers, one sender — a signal any system may emit is untraceable.
-- Never `free()` or `queue_free()` an autoload at runtime — the official docs state the engine will crash (`docs.godotengine.org/en/stable/tutorials/scripting/singletons_autoload.html`).
+- **Only signals.** No state, method or node reference. A system with state gets its own autoload.
+- **Only events between systems**, for example `player_died` for the interface, the audio and the save service. Never parent and child, or siblings.
+- **One sender for each signal.** If any system can emit it, nobody can trace it.
 
 ## Common Mistakes And Forbidden Patterns
 
-- Command-named signals (`open_door`, `play_sound`) — a signal that starts behavior instead of reporting it inverts the pattern; use a method call.
-- `get_parent()`, `owner`, or upward NodePaths in gameplay scripts to reach ancestors or siblings.
-- Editor-connecting signals for nodes that are instantiated at runtime — the connection exists only in the editing scene and silently never fires in the composed game.
-- String-based `connect("signal_name", ...)` where the Godot 4 typed form is available.
-- Routing local parent-child events through the event bus because the bus was already imported.
-- Event bus autoloads that grow state, helper methods, or node references.
-- Two systems emitting the same bus signal.
-- Group broadcasts used as queries, or a group created for a single receiver.
-- Signal handlers that immediately call back into the emitter — the payload was wrong; pass the data the receiver actually needs.
-- Untyped signal payloads (`signal changed(data)`) that force every receiver to re-validate shape.
+- A local event that goes through the bus because the bus was already there.
+- A payload such as `changed(data)` that each receiver must check again.
 
 ## Verification And Proof
 
-- `grep -rn "get_parent()" --include="*.gd"` returns only call sites with a documented engine-plumbing justification
-- every cross-scene and bus signal appears in the signal contract registry per [../recipes/add-a-signal-contract.md](../recipes/add-a-signal-contract.md)
-- unit tests watch or await the signal and assert both emission and payload for every contract signal — framework specifics in [../quality/testing.md](../quality/testing.md)
-- scene refactors re-verified in the editor's Node > Signals panel: no broken connections after node renames or moves
-- the event bus script diff shows only `signal` declarations; any other member fails review
-
-## Related
-
-- [scene-and-node-architecture.md](scene-and-node-architecture.md) — scene ownership and dependency-injection rules the wiring depends on
-- [gdscript-style-and-typing.md](gdscript-style-and-typing.md) — script order and typing rules for declarations
-- [../recipes/add-a-signal-contract.md](../recipes/add-a-signal-contract.md) — the fixed-shape procedure for new signal contracts
-- [../recipes/add-an-autoload.md](../recipes/add-an-autoload.md) — gate for any new autoload, including a bus
-- [../systems/multiplayer.md](../systems/multiplayer.md) — RPCs, not signals, cross the network boundary
+- A test asserts the emission and the payload of each contract signal.
+- The Signals panel in the editor shows no broken connection after a node was renamed or moved.
+- The script of the event bus contains only `signal` declarations and comments.
+- RPCs, not signals, cross the [network](../systems/multiplayer.md).

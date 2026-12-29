@@ -36,5 +36,7 @@ cp "$templates/dependabot.yml" .github/dependabot.yml
 cp "$templates/pull_request_template.md" .github/pull_request_template.md
 cp "$templates/project-settings-conventions.md" docs/project-settings.md
 cp "$templates/project-agents.md" AGENTS.md
+cp "$templates/project-readme.md" README.md
+cp "$templates/adr-template.md" decisions/0001-project-baseline.md
 git add --all
 echo "created $target. Next: run ./verify.sh there, then fill each <PLACEHOLDER>."

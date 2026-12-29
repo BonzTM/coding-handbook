@@ -1,75 +1,64 @@
 # Live Tuning And Telemetry
 
-Defaults for games that measure and adjust after release: what to instrument, how values change in production, and how quantitative data pairs with qualitative evidence before a design change counts as an improvement.
+Rules for games that measure and adjust after release. Game analytics finds patterns in player data and uses them for design and production decisions ([Seif El-Nasr, Drachen & Canossa, eds., *Game Analytics: Maximizing the Value of Player Data*, Springer 2013](https://link.springer.com/book/10.1007/978-1-4471-4769-5)).
 
 ## Default Approach
 
-| Concern | Default | Notes |
-|---|---|---|
-| instrumentation scope | events that answer a written design question | never "collect everything, ask later" |
-| tunable values | remote parameters with committed client defaults | the game must run with fetch failure |
-| change rollout | hypothesis first, segment first, then global | one experiment per value at a time |
-| interpretation | telemetry paired with a qualitative source | numbers say what; sessions say why |
-| data posture | minimum needed for the question, no PII in events | aggregate where the question allows |
+| Concern | Default |
+|---|---|
+| Instrumentation | events that answer a written design question |
+| Tunable values | remote parameters with defaults that are committed in the client |
+| Rollout | a written hypothesis, then a segment, then all players. One experiment for each value at a time |
+| Interpretation | telemetry paired with a qualitative source |
+| Data | the minimum for the question, no personal data in events, aggregates where the question allows |
 
-Game analytics is the practice of discovering and communicating patterns in player data to drive design and production decisions (Seif El-Nasr, Drachen & Canossa, *Game Analytics: Maximizing the Value of Player Data*, `link.springer.com/book/10.1007/978-1-4471-4769-5`). This doc owns how that practice is applied; the values being tuned are owned by [../disciplines/difficulty-and-balance.md](../disciplines/difficulty-and-balance.md) and [../disciplines/economy-and-progression.md](../disciplines/economy-and-progression.md).
+### Instrument A Question
 
-### Instrument The Design Question
+- Start each event as a written question about a pillar or a known risk. Name the metric, the decision that it informs, and the threshold that would cause a change. Do not ship an event that no question owns. "Collect everything, ask later" leads to few decisions and is a privacy liability.
+- Start from this set: session start and end; progress at checkpoints (start, complete, fail and quit); economy transactions with source, sink and resulting balance; steps of the onboarding funnel.
+- Each event has a stable schema: name, schema version, session ID, build ID, active config version, parameters. Never change the meaning of an event in place. Raise the version, so that comparisons with the past stay valid.
+- Keep raw player identifiers, chat and free text out of the parameters. The question is about populations, not persons. [data-handling.md](../../platform/process/data-handling.md) has the general rules for personal data.
 
-- Every instrumented event starts as a written question tied to a pillar or a known risk: name the metric, the decision it informs, and the threshold that would trigger a change. An event no question owns is telemetry debt — do not ship it.
-- Baseline event set, each mapped to its owning doc: session start and end; progression checkpoints — start, complete, fail, quit ([../disciplines/difficulty-and-balance.md](../disciplines/difficulty-and-balance.md)); economy transactions with source, sink, and resulting balance ([../disciplines/economy-and-progression.md](../disciplines/economy-and-progression.md)); onboarding funnel steps ([../disciplines/ux-and-onboarding.md](../disciplines/ux-and-onboarding.md)).
-- Events carry a stable schema: event name, schema version, session id, build id, active config version, parameters. Never redefine an event's meaning in place — bump the version so historical comparisons stay valid.
-- Keep raw player identifiers, chat, and free-text input out of event parameters; the design question is about populations, not persons.
+### Remote Values
 
-### Remote Tuning Values
+- Ship tunable parameters through remote config, and test a change on a segment before all players get it ([GameAnalytics on remote configs](https://gameanalytics.com/blog/live-ops-remote-configs-ab-testing-games)). Only the numbers of the [balance spec](../templates/balance-spreadsheet-spec.md) are tunable: costs, rewards, drop rates, timers, difficulty scalars. Never logic or content.
+- Commit a default for each value in the client. The client plays correctly when the fetch fails. A game that needs the config service to start is forbidden.
+- Limit each server value to a committed range in the client. Bad config gives a badly tuned game, never a broken one.
+- Log the active config version with each event, so that you can reconstruct any cohort and attribute any change.
+- A live tuning change is a design change. It gets the same review as a code change and updates the balance workbook in the same change. If it moves a promise at pillar level, write a [DDR](../decisions/design-decision-records.md).
 
-- Ship tunable parameters via remote config so values change without a client update, and test changes on a segment before global rollout (`gameanalytics.com/blog/live-ops-remote-configs-ab-testing-games`). The tunable surface is the numeric layer already specified in [../templates/balance-spreadsheet-spec.md](../templates/balance-spreadsheet-spec.md): costs, rewards, drop rates, timers, difficulty scalars — not logic, not content.
-- Every remote value has a committed default in the client, and the client plays correctly on fetch failure using those defaults. A game that needs the config service to boot is a forbidden pattern, not a live-ops feature.
-- Clamp server-supplied values to a sane committed range in the client. Bad config must degrade to a badly tuned game, never a broken one.
-- Every event logs the active config version, so any cohort can be reconstructed and any tuning change attributed.
-- A live tuning change is a design change: it gets the same review as a code change, updates the balance sheet source of truth in the same change, and a change that moves a pillar-level promise is recorded via [../decisions/design-decision-records.md](../decisions/design-decision-records.md).
+### Experiments
 
-### A/B Discipline
+Telemetry with large A/B and multivariate tests is the established way to tune retention in live games ([GDC Vault](https://gdcvault.com/play/1016149/Optimization-of-Online-Games-through), [practitioner article](https://www.gamedeveloper.com/business/a-b-tests-for-analysing-liveops-part-1)).
 
-- One written hypothesis per experiment, before launch: the variant, the decision metric, the expected direction, cohort size, minimum run length, and the ship/kill rule. Telemetry plus large-scale A/B and multivariate experimentation is the established mechanism for tuning retention on live games (`gdcvault.com/play/1016149/Optimization-of-Online-Games-through`; practitioner treatment: `gamedeveloper.com/business/a-b-tests-for-analysing-liveops-part-1`).
-- Predeclare the decision point and hold to it. Peeking mid-run and shipping the leading arm turns noise into policy; retention questions need their full day-7 or day-30 window.
-- Never run overlapping experiments on the same value or the same funnel step; attribution dies.
-- Close experiments completely: ship the winning arm as the committed default, delete the losing arm and its flag in the same change.
+- Before the launch, write one hypothesis: the variant, the decision metric, the expected direction, cohort size, minimum run length, and the rule to ship or kill.
+- Keep to the decision point. If you look early and ship the leading arm, noise becomes policy. Questions about retention need the full day-7 or day-30 window.
+- Never run two experiments at once on the same value or the same funnel step. You could not attribute the result.
+- Close an experiment completely. The winning arm becomes the committed default. Delete the losing arm and the flag in the same change.
 
-### Quantitative-Qualitative Pairing
+### Pair Numbers With Sessions
 
-- The pairing rule: telemetry tells you *what* players do, not *why* — so no telemetry-driven design change is accepted as an improvement until the metric movement is paired with at least one qualitative source that explains it: a playtest session, a session recording review, or structured player feedback. This is the canonical practitioner caveat on game analytics (see the digest of Seif El-Nasr et al. and the practitioner literature above).
-- A metric anomaly is a hypothesis, not a finding. Route it to [../quality/playtesting.md](../quality/playtesting.md) — run the session, capture the why in a [../templates/playtest-report.md](../templates/playtest-report.md), then tune.
-- The pairing runs both directions: a playtest observation that motivates a tuning change also names the telemetry that will confirm the fix landed at population scale.
+- Telemetry shows what players do, not why. Accept a change as an improvement only when at least one qualitative source explains the movement of the metric: a playtest, a review of session recordings, or structured player feedback.
+- An anomaly in a metric is a hypothesis, not a finding. Run a [session](../quality/playtesting.md), record the reason in a report, and then tune.
+- The other direction also applies. A playtest observation that causes a tuning change names the telemetry that will confirm the fix at scale.
 
 ### Ethical Guardrails
 
-- Instrument to deliver the experience the pillars promise ([../foundations/design-pillars-and-vision.md](../foundations/design-pillars-and-vision.md)). Metrics-first optimization of spend and session time against the player's interest is ethically contested in the field and forbidden here: engagement metrics serve the design, not the reverse. The psychology being leveraged is owned by [../foundations/player-psychology.md](../foundations/player-psychology.md), including its dark-pattern boundaries.
-- Every A/B arm must be a variant you would ship to every player. Experiments on live players are experiments on people; a "just to see" arm you would not defend publicly does not run.
-- Pair every engagement win metric with a counter-metric — churn, refund or complaint rate, session-length distribution tails — so a change that harms a minority of players cannot register as a pure win. This is a convention this handbook adopts.
-- Collect the minimum data the question needs, prefer aggregates, honor platform consent requirements, and never degrade gameplay when a player opts out of telemetry.
-- Never read low usage of an assistive or accessibility option as license to cut it: option usage measures reach, not necessity ([../disciplines/accessibility.md](../disciplines/accessibility.md)).
+- Measure to deliver what the [pillars](../foundations/design-pillars-and-vision.md) promise. Optimizing spending and session time against the interest of the player is forbidden. Engagement metrics serve the design, not the reverse. See the [needs of players](../foundations/player-psychology.md#use-the-models-with-care).
+- Each arm of an experiment is a variant that you would ship to every player. Do not run a "just to see" arm that you would not defend in public.
+- Pair each engagement metric with a counter-metric: churn, refund or complaint rate, or the tails of the session length. A change that harms a minority then cannot count as a pure win. This is a convention of this handbook.
+- Honor the consent rules of the platform. Never make the game worse for a player who opts out of telemetry.
+- Never cut an accessibility option because few players use it. Usage measures reach, not necessity.
 
 ## Common Mistakes And Forbidden Patterns
 
-- Collecting everything and hoping questions emerge later — storage-heavy, decision-light, and a privacy liability.
-- Shipping a remote-tunable value with no committed client default or no clamp range.
-- Redefining an event's meaning without a schema version bump, silently corrupting every historical comparison.
-- Declaring a metric movement a win with no qualitative explanation attached.
-- Peeking mid-experiment and shipping the leading arm before the predeclared window closes.
-- Overlapping experiments touching the same value or funnel step.
-- Tuning live values without updating the balance spreadsheet source of truth in the same change.
-- Dead experiment flags and orphaned losing arms left in the client.
-- A/B arms designed to probe how much friction or spend players will tolerate.
-- Player identifiers, free text, or chat content in event parameters.
+- An experiment arm that tests how much friction or spending players tolerate.
 
 ## Verification And Proof
 
-- every instrumented event maps to a written design question with a metric, decision, and threshold
-- the client boots and plays a full session with remote-config fetch forced to fail
-- a sampled event stream shows schema version, build id, and config version on every event, and no PII
-- the experiment log shows hypothesis, arms, cohort, run length, and decision rule dated before launch
-- each shipped tuning change references its paired qualitative source and its balance-sheet update
-- closed experiments leave no flags or losing arms in the client
-
-Related: [../quality/playtesting.md](../quality/playtesting.md), [../disciplines/difficulty-and-balance.md](../disciplines/difficulty-and-balance.md), [../disciplines/economy-and-progression.md](../disciplines/economy-and-progression.md), [../recipes/tune-a-difficulty-curve.md](../recipes/tune-a-difficulty-curve.md), [../recipes/balance-an-economy.md](../recipes/balance-an-economy.md), [scoping-and-production.md](scoping-and-production.md).
+- Each event maps to a written question with a metric, a decision and a threshold.
+- The client starts and plays a full session with the config fetch forced to fail.
+- A sample of the event stream shows the schema version, build ID and config version on each event, and no personal data.
+- The experiment log has the hypothesis, arms, cohort, run length and decision rule, dated before the launch.
+- Each shipped tuning change names its qualitative source and its workbook update.
+- Closed experiments leave no flags or losing arms in the client.

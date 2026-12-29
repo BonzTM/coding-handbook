@@ -1,89 +1,84 @@
 <!--
-Destination: design/balance/balance-spreadsheet-spec.md in the PROJECT repo.
-The workbook itself lives wherever the team keeps shared sheets; this spec pins its
-location, tab layout, columns, formulas, simulation hooks, and change-log rules so a
-reviewer can audit the numbers without asking the owner. Contract:
-- The workbook is the single source of truth for every tunable number. Shipped
-  configs and data files are EXPORTED from it, never hand-edited; a value in the
-  build with no workbook row is drift.
-- Update this spec in the SAME change that adds, removes, or renames a tab, column,
-  curve formula, or export key.
-- Rules embodied here are owned by game-design/disciplines/difficulty-and-balance.md
-  and game-design/disciplines/economy-and-progression.md; this file specifies the
-  artifact, not the method.
-- Replace every <PLACEHOLDER>. Delete tabs that genuinely do not apply, and say why.
+Copy to design/balance/balance-spreadsheet-spec.md in the project. The workbook lives where the team keeps shared sheets.
+With this spec, a reviewer can audit the numbers without asking the owner.
+Update it in the same change that adds, removes or renames a tab, column, curve formula or export key.
+This file specifies the artifact, not the method. The method is in
+[difficulty-and-balance.md](<HANDBOOK_URL>/disciplines/difficulty-and-balance.md) and
+[economy-and-progression.md](<HANDBOOK_URL>/disciplines/economy-and-progression.md).
+Replace each <PLACEHOLDER>. Delete a tab that does not apply, and say why.
 -->
 
 # Balance Spreadsheet Spec: <PROJECT_NAME>
 
-One-line purpose: the committed numeric model for <PROJECT_NAME> — every cost, reward, drop rate, timer, and difficulty scalar, with the derivation that justifies it.
+The committed numeric model of <PROJECT_NAME>: each cost, reward, drop rate, timer and difficulty scalar, with the derivation that justifies it.
 
 ## Purpose And Scope
 
 - **Workbook location:** <URL OR REPO PATH>. Access: <WHO CAN EDIT / WHO CAN VIEW>.
 - **Owner:** <PERSON OR ROLE>. Changes land by <EDIT DIRECTLY | REVIEWED COPY | PR ON EXPORTED FILES>.
 - **Last updated** `<DATE>` · **Sync trigger** <MODEL, SCHEMA OR EXPORT CHANGE>
-- **In scope:** every player-facing tunable number — object costs and benefits, resource faucet and sink rates, XP and progression thresholds, drop tables, timers, difficulty scalars, DDA floor/ceiling bounds. If a designer would ever want to retune it, it has a row here.
-- **Out of scope:** logic, content, and narrative. The live-tuning surface is this numeric layer only (see game-design/operations/live-tuning-and-telemetry.md).
-- **Export path:** workbook tab -> `design/balance/<TAB>.csv` -> <GENERATOR SCRIPT> -> engine data files or <REMOTE-CONFIG NAMESPACE>. Commit the CSV and the generated files. CI runs the generator in check mode and fails on a difference. Hand-editing an exported or generated file is a defect; fix the workbook and export again. Godot projects follow godot/foundations/resources-and-data.md (### Numbers From The Balance Workbook) in the same handbook repository.
+- **Single source:** the workbook holds every tunable number. A value in the build without a row in the workbook is drift.
+- **In scope:** object costs and benefits, faucet and sink rates, XP and progression thresholds, drop tables, timers, difficulty scalars, floor and ceiling of dynamic difficulty (DDA). If a designer would ever retune it, it has a row here.
+- **Out of scope:** logic, content and narrative.
+- **Export path:** workbook tab -> `design/balance/<TAB>.csv` -> <GENERATOR SCRIPT> -> engine data files or <REMOTE-CONFIG NAMESPACE>. Commit the CSV and the generated files. CI runs the generator in check mode and fails on a difference. Never edit an exported or generated file by hand. Fix the workbook and export again. For Godot, see [numbers from the balance workbook](<HANDBOOK_URL>/../godot/foundations/resources-and-data.md#numbers-from-the-balance-workbook).
 
 ## Tab Layout
 
-One tab per concern; no numbers live outside these tabs. No merged cells, no color-as-data, no blank spacer rows — every tab must survive a machine export.
+One tab for each concern. No number lives outside these tabs. No merged cells, no color as data, no blank spacer rows: each tab must survive a machine export.
 
-| Tab | Owns | Feeds |
+| Tab | Holds | Feeds |
 |---|---|---|
-| `Objects` | one row per balanceable object: all cost and benefit terms | `Curves`, `Export` |
-| `Resources` | one row per resource/currency: faucets, sinks, intended net flow per session, terminal player value | `Simulation`, `Export` |
-| `Curves` | fitted cost-curve parameters, one named fit per resource domain; exchange-rate assumptions | `Objects` deviation columns |
-| `DifficultyCurve` | one row per level/chapter: skill tested, target fail rate, target completion time, target quit rate, planned rest valleys, predicted and measured values | difficulty tuning (game-design/recipes/tune-a-difficulty-curve.md) |
-| `Simulation` | behavior profiles, session counts, pool histories, drift and target bands | economy sign-off (game-design/recipes/balance-an-economy.md) |
+| `Objects` | one row for each object that needs balance, with all cost and benefit terms | `Curves`, `Export` |
+| `Resources` | one row for each resource or currency: faucets, sinks, intended net flow per session, terminal player value | `Simulation`, `Export` |
+| `Curves` | the parameters of the fitted cost curves, one named fit per resource domain; exchange-rate assumptions | the deviation columns of `Objects` |
+| `DifficultyCurve` | one row per level/chapter: skill tested, target fail rate, target completion time, target quit rate, planned rest valleys, predicted and measured values | [difficulty tuning](<HANDBOOK_URL>/recipes/tune-a-difficulty-curve.md) |
+| `Simulation` | behavior profiles, session counts, pool histories, drift and target bands | [economy sign-off](<HANDBOOK_URL>/recipes/balance-an-economy.md) |
 | `Export` | flattened `key -> value` view of everything that ships | build data / remote config |
 | `ChangeLog` | append-only history of every value change | review and rollback |
 
-- Add project-specific tabs (`DropTables`, `Matchups`, <OTHERS>) only with a row in this table and columns specified below in the same change.
-- `Matchups` (if the game has intransitive counter relationships): one row per option pair with intended win rate at equal skill; the counter-cycle rules live in game-design/disciplines/difficulty-and-balance.md.
+- Add a project tab (`DropTables`, `Matchups`, <OTHERS>) only with a row in this table and with its columns specified below, in the same change.
+- `Matchups`, for a game with counter relationships, has one row per pair of options with the intended win rate at equal skill.
 
 ## Cost And Benefit Columns
 
-`Objects` tab. Every cost and benefit is its own column with a stated unit — never a prose blob. Hidden terms are the usual source of "mystery" imbalance (Ian Schreiber, Game Balance Concepts Level 3, `gamebalanceconcepts.wordpress.com/2010/07/21/level-3-transitive-mechanics-and-cost-curves/`).
+In `Objects`, each cost and benefit is its own column with a unit, never prose. Hidden terms are the usual source of "mystery" imbalance.
 
 | Column | Type | Rule |
 |---|---|---|
-| `id` | string | stable, matches the build's data id; never reused |
+| `id` | string | stable, matches the data id of the build; never reused |
 | `name` | string | display name, informational only |
 | `domain` | enum | the resource domain whose curve prices this object (one curve per domain) |
-| `cost_<term>` (one column per term) | number + unit | resource price, drawback magnitude, setup requirement, opportunity cost — every term the player gives up |
-| `benefit_<term>` (one column per term) | number + unit | every term the player gains |
-| `cost_total` | formula | weighted sum of `cost_*` — weights live in `Curves`, never inline |
+| `cost_<term>` (one column per term) | number + unit | each term that the player gives up: resource price, drawback magnitude, setup requirement, opportunity cost |
+| `benefit_<term>` (one column per term) | number + unit | each term that the player gains |
+| `cost_total` | formula | weighted sum of `cost_*`. The weights live in `Curves`, never inline |
 | `benefit_total` | formula | weighted sum of `benefit_*` |
-| `curve_benefit` | formula | benefit predicted by the domain's fitted curve at `cost_total` |
+| `curve_benefit` | formula | benefit that the curve of the domain predicts at `cost_total` |
 | `deviation` | formula | `benefit_total - curve_benefit`; computed, never typed |
-| `deviation_note` | text | required when `abs(deviation) > <THRESHOLD>`: why this object deliberately sits off the curve, with DDR link if it moves an invariant |
-| `derivation` | text/link | where the raw terms came from: playtest, sim run, comparable object, or DDR |
+| `deviation_note` | text | required when `abs(deviation) > <THRESHOLD>`: why the object is off the curve on purpose, with a DDR link if it moves an invariant |
+| `derivation` | text/link | where the raw terms came from: playtest, simulation run, comparable object, or DDR |
 
-- Adding a new cost or benefit term means a new column plus a weight row in `Curves` — updating every existing object's row in the same change, not just the new object's.
-- `Resources` tab columns: `resource`, `faucets` (each with rate per session), `sinks` (each with rate per session), `net_flow_target` (band, not a point), `terminal_value` (the player desire it ultimately serves). Required per game-design/disciplines/economy-and-progression.md; a faucet with no listed sink fails review.
+- A new cost or benefit term needs a new column and a weight row in `Curves`. Update the row of every existing object in the same change.
+- `Resources` has these columns: `resource`, `faucets` (each with rate per session), `sinks` (each with rate per session), `net_flow_target` (a band, not a point), `terminal_value` (the player desire that it serves). A faucet without a sink fails review.
 
 ## Curve Formulas
 
-- One fitted curve per resource domain, stored as named parameters in `Curves` (e.g. `curve_<domain>_a`, `curve_<domain>_b` for `benefit = a * cost^b`), so `curve_benefit` formulas reference names, not cell coordinates. Current fits: <LIST DOMAIN -> FORMULA + PARAMETERS + DATE FITTED>.
-- Late-game fit check per domain — <SHARED OR SEPARATE FIT, EVIDENCE AND BREAKPOINT IF USED>. See game-design/disciplines/difficulty-and-balance.md.
-- Cross-currency comparisons require an explicit exchange-rate row in `Curves`: `<CURRENCY_A> = <RATE> * <CURRENCY_B>`, with the DDR that set it. No formula may convert currencies with an inline constant.
-- Refitting a curve is a design decision, not maintenance: it reprices every object in the domain. Record it via game-design/decisions/design-decision-records.md and log it in `ChangeLog` with the old and new parameters.
-- A reviewer must be able to recompute any object's `deviation` from its row plus `Curves` alone. If recomputation needs a hidden constant, the spec is broken — fix it.
+- Store one fitted curve per resource domain as named parameters in `Curves`, for example `curve_<domain>_a` and `curve_<domain>_b` for `benefit = a * cost^b`. Formulas then use names, not cell coordinates. Current fits: <LIST DOMAIN -> FORMULA + PARAMETERS + DATE FITTED>.
+- Late-game fit check per domain — <SHARED OR SEPARATE FIT, EVIDENCE AND BREAKPOINT IF USED>. See [cost curves](<HANDBOOK_URL>/disciplines/difficulty-and-balance.md#cost-curves).
+- A comparison between currencies needs an exchange-rate row in `Curves`: `<CURRENCY_A> = <RATE> * <CURRENCY_B>`, with the DDR that set it. No formula converts currencies with an inline constant.
+- A new fit reprices every object in the domain. It is a design decision. Write a DDR, and log the old and new parameters in `ChangeLog`.
+- A reviewer can recompute the `deviation` of any object from its row and `Curves` alone. If a hidden constant is needed, the spec is broken.
 
-## Simulation Hooks
+## Simulation
 
-- **Model:** <SPREADSHEET FLOW TAB | MACHINATIONS MODEL AT URL + VERSION>. If external, pin the model version next to the workbook and keep its inputs mirrored in `Simulation` so results are reviewable without the tool (Adams & Dormans, *Game Mechanics: Advanced Game Design*, ch. 5).
+- **Model:** <SPREADSHEET FLOW TAB | MACHINATIONS MODEL AT URL + VERSION>. For an external model, pin its version next to the workbook and copy its inputs into `Simulation`, so that a reviewer does not need the tool.
 - **Profiles** — median at intended pace, no-spend floor and maximum-efficiency optimizer. For each, specify <SESSION LENGTH, FREQUENCY, ACTIVITY MIX, SPENDING RULE, FEASIBLE LIMITS>. Record profile changes in `ChangeLog` with the DDR.
-- **Run:** every faucet or sink change re-runs the simulation for <N> sessions per profile before merge (owned by game-design/disciplines/economy-and-progression.md). Record per profile, per resource: net currency drift, and whether it lands inside `net_flow_target`.
+- **Run:** each faucet or sink change runs the simulation again for <N> sessions per profile before merge. Record for each profile and resource the net drift, and whether it is inside `net_flow_target`.
 - **Outputs live in the workbook.** Record <RUN DATE, INPUT REVISION, STARTING POOLS, DRIFT AND POOL HISTORY PER PROFILE, EXPECTED BANDS, PASS OR FAIL>. Link the scenario record when comparing revisions. Retain the prior run for comparison.
-- **DDA bounds:** if the project ships any dynamic difficulty adjuster, its floor and ceiling values are rows here (`dda_<param>_floor`, `dda_<param>_ceiling`), per the bounded-adjuster rule in game-design/disciplines/difficulty-and-balance.md.
+- **DDA bounds:** if the project ships any dynamic difficulty, its floor and ceiling are rows here (`dda_<param>_floor`, `dda_<param>_ceiling`).
 
-## Change Log Discipline
+## Change Log
 
-`ChangeLog` is append-only. Every value change — including reverts and corrections — is a new row. Never edit or delete history.
+`ChangeLog` is append-only. Each value change is a new row, also a revert or a correction. Never edit or delete a row.
 
 | Column | Rule |
 |---|---|
@@ -91,18 +86,10 @@ One tab per concern; no numbers live outside these tabs. No merged cells, no col
 | `author` | who changed it |
 | `keys` | export keys or object ids touched |
 | `old -> new` | exact values, both sides |
-| `predicted_drift` | sim result for economy-touching changes; `n/a` with reason otherwise |
-| `rationale` | the evidence: playtest finding, telemetry query, curve deviation, or DDR link — "felt right" fails review |
+| `predicted_drift` | simulation result for a change that touches the economy; otherwise `n/a` with a reason |
+| `rationale` | the evidence: playtest finding, telemetry query, curve deviation, or DDR link. "Felt right" fails review |
 | `rollout` | <TEST SEGMENT AND GLOBAL ROLLOUT FOR LIVE VALUES, OR OFFLINE BUILD ID> |
 
-- A change that moves a stated invariant (net-flow target band, curve parameters, exchange rate, DDA bounds, profile definitions) additionally requires a DDR; the row links it.
-- The workbook, the exported config, and this spec move in the same change — a build value that disagrees with its workbook row is the defect flagged by game-design/checklists/design-review.md.
-- Handoff rule: every value's `derivation` must let a new owner rebuild the number without asking anyone (see game-design/onboarding-and-handoff.md). Restore missing derivations before transferring ownership.
-
-## Related
-
-- Balance method these tabs implement: game-design/disciplines/difficulty-and-balance.md
-- Resource flows and simulation contract: game-design/disciplines/economy-and-progression.md
-- Working procedures: game-design/recipes/balance-an-economy.md, game-design/recipes/tune-a-difficulty-curve.md
-- Shipping values live: game-design/operations/live-tuning-and-telemetry.md
-- Invariant changes: game-design/decisions/design-decision-records.md
+- A change that moves an invariant (net-flow target band, curve parameters, exchange rate, DDA bounds, profile definitions) also needs a DDR. The row links it.
+- The workbook, the exported config and this spec change together.
+- Each `derivation` lets a new owner rebuild the number without asking anyone.
