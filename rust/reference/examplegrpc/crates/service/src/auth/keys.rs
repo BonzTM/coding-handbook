@@ -102,7 +102,7 @@ impl fmt::Debug for KeySet {
     }
 }
 
-/// The task that keeps a [`KeySet`] current. Run it until the process stops.
+/// The task that keeps the signing keys current. Run it until the process stops.
 pub struct KeyRefresher {
     http: Client,
     config: TokenConfig,
