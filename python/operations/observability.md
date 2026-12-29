@@ -12,9 +12,9 @@ Logs, metrics, traces and probes in a Python service.
 
 ### Correlation
 
-- `EnvelopeMiddleware` checks the request ID, stores it in the `request_id` context variable and resets it at the end. Two requests at once keep their own ID.
+- `EnvelopeMiddleware` checks the request ID, stores it in the `request_id` context variable and resets it at the end. A `ContextVar` belongs to one task and its children, so [two requests at once](../../platform/operations.md#logs) keep their own ID. A plain module variable does not do that.
 - The `source` context variable holds the client address, or the service that sent an event. The audit sink reads it.
-- These variables serve the log sinks only. Do not carry a principal, a session or a dependency in it, except where a framework gives no other way, as in a gRPC interceptor.
+- These variables serve the log sinks only. Do not carry a principal, a session or a dependency in them, except where a framework gives no other way, as in a gRPC interceptor.
 - A worker starts its own span. It takes the trace of an event from the message.
 - Send the request ID to another service of the suite in `X-Request-Id`. `traceparent` goes out through the client instrumentation.
 
@@ -40,7 +40,7 @@ WARNING: The contributed instrumentations still emit old metric names by default
 
 Add a manual span only for a use case or a phase that no library span explains. Do not wrap a helper or repeat a client span.
 
-FastAPI records the query string in `url.query`, and the client instrumentation in `url.full`. The instrumentations also record exception text. `Telemetry` [removes both](../../platform/operations.md#traces) before export. `SQLAlchemyInstrumentor` accepts one engine for each process and ignores a second call. SQL spans contain the statement text without values. Do not record headers or bodies.
+FastAPI records the query string in `url.query`, and the client instrumentation in `url.full`. The instrumentations also record exception text. `Telemetry` [removes both](../../platform/operations.md#traces) before export, and sets `error.type` to the SQLSTATE on a failed SQL span. `SQLAlchemyInstrumentor` accepts one engine for each process and ignores a second call. SQL spans contain the statement text without values. Do not record headers or bodies.
 
 ### Sampling
 

@@ -1,11 +1,12 @@
 # Destination: .github/workflows/release.yml. Keep one path: `image` for a service,
 # `build-package` and `publish-package` for a library. Delete the other.
-# In a suite repository, change the tag filter to "<service>/v*".
+# In a suite repository, change every line with the comment "suite". The tag is then
+# "<service>/v1.2.3". An image tag cannot contain a slash, so the steps use the part after it.
 name: release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*"] # suite: ["<service>/v*"]
 
 permissions:
   contents: read
@@ -15,7 +16,11 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IMAGE: ghcr.io/<org>/<repo>
+  IMAGE: ghcr.io/<org>/<repo> # suite: ghcr.io/<org>/<service>
+
+defaults:
+  run:
+    working-directory: . # suite: services/<service>
 
 jobs:
   verify:
@@ -28,8 +33,11 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
+          # suite: working-directory: services/<service>
       - name: Require the tag to equal the package version
-        run: test "${GITHUB_REF_NAME##*v}" = "$(uv version --short)"
+        run: |
+          tag="${GITHUB_REF_NAME##*/}"
+          test "${tag#v}" = "$(uv version --short)"
       - run: make verify
       # Delete this step when the project has no integration tests. pytest fails when it selects none.
       - run: make test-integration
@@ -60,7 +68,7 @@ jobs:
       - id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: .
+          context: . # suite: services/<service>
           build-args: |
             VERSION=${{ github.ref_name }}
             COMMIT=${{ github.sha }}
@@ -82,7 +90,7 @@ jobs:
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          docker buildx imagetools create --tag "${IMAGE}:${GITHUB_REF_NAME}" "${IMAGE}@${DIGEST}"
+          docker buildx imagetools create --tag "${IMAGE}:${GITHUB_REF_NAME##*/}" "${IMAGE}@${DIGEST}"
           echo "Deploy \`${IMAGE}@${DIGEST}\`" >> "${GITHUB_STEP_SUMMARY}"
 
   build-package:
@@ -96,13 +104,14 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
+          # suite: working-directory: services/<service>
       - run: uv build --no-sources
       - run: uv run --isolated --no-project --with dist/*.whl python -c "import <app>"
       - run: uv run --isolated --no-project --with dist/*.tar.gz python -c "import <app>"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
-          path: dist/
+          path: dist/ # suite: services/<service>/dist/
 
   # Only this job can publish. It runs no project code.
   publish-package:

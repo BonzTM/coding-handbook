@@ -55,13 +55,18 @@ async def test_statements_and_pool_use_the_stable_names(
 
 
 @pytest.mark.parametrize(
-    "statement", ["INSERT INTO pg_temp.contact VALUES (:email)", "SELECT CAST(:email AS int)"]
+    ("statement", "code"),
+    [
+        ("INSERT INTO pg_temp.contact VALUES (:email)", "SQLSTATE 23514, constraint contact_"),
+        ("SELECT CAST(:email AS int)", "SQLSTATE 22000"),
+        ("SELECT CAST(CAST(:email AS text) AS date)", "SQLSTATE 22007"),
+    ],
 )
 @pytest.mark.integration
 @pytest.mark.usefixtures("instrumentor")
 @pytest.mark.asyncio
 async def test_refused_value_reaches_neither_the_log_nor_a_span(
-    settings: Settings, database_url: str, statement: str
+    settings: Settings, database_url: str, statement: str, code: str
 ) -> None:
     spans = InMemorySpanExporter()
     telemetry = Telemetry(settings, span_processors=[SimpleSpanProcessor(spans)])
@@ -79,5 +84,7 @@ async def test_refused_value_reaches_neither_the_log_nor_a_span(
     record = logging.makeLogRecord({"exc_info": (type(failure.value), failure.value, None)})
     line = JsonFormatter("orders", "test").format(record)
     exported = [span.to_json() for span in spans.get_finished_spans()]
-    assert any(statement.partition(" ")[0] in span and "ERROR" in span for span in exported)
+    failed = [span for span in spans.get_finished_spans() if not span.status.is_ok]
+    assert [(span.attributes or {}).get("error.type") for span in failed] == [code[9:14]]
+    assert code in line
     assert email not in line + "".join(exported)
