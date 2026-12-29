@@ -1,66 +1,57 @@
 import type { Logger } from "pino";
-
 import type { Clock } from "../core/clock.js";
-import type { Metrics } from "../telemetry/metrics.js";
-import type { Waiter } from "./backoff.js";
-import type { Broker } from "./broker.js";
-import { parseEnvelope } from "./envelope.js";
+import { delay } from "../lib/lifecycle/timing.js";
+import type { Instruments } from "../telemetry/instruments.js";
+import { errorFields } from "../telemetry/logger.js";
+import type { Broker, OutgoingMessage } from "./broker.js";
 
-export type OutboxRecord = Readonly<{
-  id: string;
-  topic: string;
-  eventType: string;
-  body: string;
-  createdAt: Date;
-  sentAt?: Date;
-}>;
+const CLAIM_LEASE_MS = 30_000;
 
 export interface OutboxStore {
-  add(record: OutboxRecord, signal: AbortSignal): Promise<void>;
-  pending(limit: number, signal: AbortSignal): Promise<readonly OutboxRecord[]>;
-  markSent(id: string, sentAt: Date, signal: AbortSignal): Promise<void>;
+  /**
+   * Claims unsent messages until the lease ends. Two relays never hold the same
+   * claim. In PostgreSQL, use `FOR UPDATE SKIP LOCKED`.
+   */
+  claim(
+    limit: number,
+    now: Date,
+    leaseUntil: Date,
+  ): Promise<readonly OutgoingMessage[]>;
+  markSent(id: string): Promise<void>;
 }
 
-export class MemoryOutboxStore implements OutboxStore {
-  readonly #order: string[] = [];
-  readonly #records = new Map<string, OutboxRecord>();
+type Entry = Readonly<{ message: OutgoingMessage; claimedUntil: Date }>;
 
-  add(record: OutboxRecord, signal: AbortSignal): Promise<void> {
-    const aborted = abortFailure(signal, "outbox add aborted");
-    if (aborted !== undefined) return Promise.reject(aborted);
-    if (!this.#records.has(record.id)) this.#order.push(record.id);
-    this.#records.set(record.id, Object.freeze({ ...record }));
-    return Promise.resolve();
+export class MemoryOutbox implements OutboxStore {
+  readonly #entries = new Map<string, Entry>();
+
+  get size(): number {
+    return this.#entries.size;
   }
 
-  pending(limit: number, signal: AbortSignal): Promise<readonly OutboxRecord[]> {
-    const aborted = abortFailure(signal, "outbox read aborted");
-    if (aborted !== undefined) return Promise.reject(aborted);
-    const pending: OutboxRecord[] = [];
-    for (let index = 0; index < this.#order.length && pending.length < limit; index += 1) {
-      const id = this.#order[index];
-      if (id === undefined) throw new Error("outbox order invariant failed");
-      const record = this.#records.get(id);
-      if (record === undefined) throw new Error("outbox record invariant failed");
-      if (record.sentAt === undefined) pending.push(record);
+  /** A durable store writes this row in the transaction of the state change. */
+  add(message: OutgoingMessage): void {
+    this.#entries.set(message.id, { message, claimedUntil: new Date(0) });
+  }
+
+  claim(
+    limit: number,
+    now: Date,
+    leaseUntil: Date,
+  ): Promise<readonly OutgoingMessage[]> {
+    const free = [...this.#entries.values()]
+      .filter(({ claimedUntil }) => claimedUntil <= now)
+      .slice(0, limit)
+      .map(({ message }) => message);
+    for (const message of free) {
+      this.#entries.set(message.id, { message, claimedUntil: leaseUntil });
     }
-    return Promise.resolve(pending);
+    return Promise.resolve(free);
   }
 
-  markSent(id: string, sentAt: Date, signal: AbortSignal): Promise<void> {
-    const aborted = abortFailure(signal, "outbox mark-sent aborted");
-    if (aborted !== undefined) return Promise.reject(aborted);
-    const record = this.#records.get(id);
-    if (record === undefined) return Promise.reject(new Error(`unknown outbox record ${id}`));
-    this.#records.set(id, Object.freeze({ ...record, sentAt }));
+  markSent(id: string): Promise<void> {
+    this.#entries.delete(id);
     return Promise.resolve();
-  }
-
-  pendingCount(): number {
-    return this.#order.reduce((count, id) => {
-      const record = this.#records.get(id);
-      return count + (record?.sentAt === undefined ? 1 : 0);
-    }, 0);
   }
 }
 
@@ -70,8 +61,7 @@ export type OutboxRelayOptions = Readonly<{
   store: OutboxStore;
   broker: Broker;
   clock: Clock;
-  waiter: Waiter;
-  metrics: Metrics;
+  instruments: Instruments;
   logger: Logger;
 }>;
 
@@ -82,49 +72,38 @@ export class OutboxRelay {
     this.#options = options;
   }
 
-  async flush(signal: AbortSignal): Promise<number> {
-    const records = await this.#options.store.pending(this.#options.batchSize, signal);
+  /** Publishes until the signal aborts. A failed batch is tried again. */
+  async run(signal: AbortSignal): Promise<void> {
+    const isActive = (): boolean => !signal.aborted;
+    while (isActive()) {
+      try {
+        const published = await this.publishBatch(signal);
+        if (published === this.#options.batchSize) continue;
+      } catch (error: unknown) {
+        if (isActive()) {
+          this.#options.logger.warn(errorFields(error), "outbox batch failed");
+        }
+      }
+      await delay(this.#options.pollIntervalMs, signal);
+    }
+  }
+
+  async publishBatch(signal: AbortSignal): Promise<number> {
+    const { store, broker, clock, batchSize, instruments } = this.#options;
+    const now = clock.now();
+    const leaseUntil = new Date(now.getTime() + CLAIM_LEASE_MS);
+    const messages = await store.claim(batchSize, now, leaseUntil);
     let published = 0;
-    for (const record of records) {
-      await this.#publish(record, signal);
-      published += 1;
+    try {
+      for (const message of messages) {
+        await broker.publish(message, signal);
+        // A crash here publishes the message again. The inbox removes it.
+        await store.markSent(message.id);
+        published += 1;
+      }
+    } finally {
+      instruments.published(published);
     }
     return published;
   }
-
-  async run(signal: AbortSignal): Promise<void> {
-    try {
-      while (!signal.aborted) {
-        await this.#options.waiter.wait(this.#options.pollIntervalMs, signal);
-        signal.throwIfAborted();
-        await this.#flushOrLog(signal);
-      }
-    } catch (error: unknown) {
-      if (!signal.aborted) throw error;
-    }
-  }
-
-  async #publish(record: OutboxRecord, signal: AbortSignal): Promise<void> {
-    const envelope = parseEnvelope(record.body);
-    await this.#options.broker.publish(
-      record.topic,
-      { deliveryId: record.id, body: record.body },
-      signal,
-    );
-    await this.#options.store.markSent(record.id, this.#options.clock.now(), signal);
-    this.#options.metrics.published(envelope.type);
-  }
-
-  async #flushOrLog(signal: AbortSignal): Promise<void> {
-    try {
-      await this.flush(signal);
-    } catch (error: unknown) {
-      if (!signal.aborted) this.#options.logger.warn({ err: error }, "outbox relay scan failed");
-    }
-  }
-}
-
-function abortFailure(signal: AbortSignal, fallback: string): Error | undefined {
-  if (!signal.aborted) return undefined;
-  return signal.reason instanceof Error ? signal.reason : new Error(fallback);
 }

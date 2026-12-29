@@ -1,22 +1,21 @@
 import { describe, expect, it } from "vitest";
-
 import { loadConfig } from "./index.js";
 
 describe("loadConfig", () => {
-  it("parses defaults and bounded numeric overrides", () => {
-    const config = loadConfig({ NODE_ENV: "test", CONSUMER_CONCURRENCY: "8" });
-    expect(config.CONSUMER_CONCURRENCY).toBe(8);
-    expect(config.HEALTH_PORT).toBe(3_001);
+  it("applies the platform defaults", () => {
+    expect(loadConfig({})).toMatchObject({
+      environment: "production",
+      http: { port: 8080 },
+      shutdown: { drainDelayMs: 5_000, inFlightMs: 15_000, closeMs: 5_000 },
+    });
   });
 
-  it("rejects malformed and inconsistent backoff values", () => {
-    expect(() => loadConfig({ NODE_ENV: "test", CONSUMER_CONCURRENCY: "unbounded" })).toThrow();
-    expect(() =>
-      loadConfig({
-        NODE_ENV: "test",
-        CONSUMER_BASE_BACKOFF_MS: "200",
-        CONSUMER_MAX_BACKOFF_MS: "100",
-      }),
-    ).toThrow(/CONSUMER_MAX_BACKOFF_MS/);
+  it.each([
+    [{ CONSUMER_CONCURRENCY: "0" }],
+    [{ HTTP_PORT: "12x" }],
+    [{ APP_ENV: "Production" }],
+    [{ DRAIN_DELAY_MS: "10000", IN_FLIGHT_TIMEOUT_MS: "20000" }],
+  ])("rejects %j", (env) => {
+    expect(() => loadConfig(env)).toThrow("invalid configuration");
   });
 });

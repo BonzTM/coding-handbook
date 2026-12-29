@@ -12,18 +12,25 @@
     "lint": "eslint . --max-warnings 0 && node check-imports.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:integration": "npm run build && vitest run --config vitest.integration.config.mjs",
     "audit": "npm audit --audit-level=high",
     "build": "tsc --project tsconfig.build.json",
-    "start": "node dist/main.js",
+    "start": "node --env-file-if-exists=.env dist/main.js",
     "verify": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run audit && npm run build"
   },
   "dependencies": {
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/instrumentation-http": "0.303.0",
+    "@opentelemetry/resources": "3.2.0",
+    "@opentelemetry/sdk-node": "0.303.0",
     "fastify": "5.12.10",
     "pino": "10.4.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@opentelemetry/sdk-metrics": "3.2.0",
+    "@opentelemetry/sdk-trace": "3.2.0",
     "@types/node": "26.6.12",
     "@typescript/native": "npm:typescript@7.1.2",
     "eslint": "10.17.0",
@@ -31,7 +38,10 @@
     "globals": "17.15.1",
     "prettier": "3.10.3",
     "typescript": "npm:@typescript/typescript6@6.0.2",
-    "typescript-eslint": "8.79.0",
+    "typescript-eslint": "8.77.0",
     "vitest": "5.1.2"
+  },
+  "allowScripts": {
+    "protobufjs": false
   }
 }

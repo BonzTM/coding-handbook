@@ -1,0 +1,35 @@
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { OtlpReceiver } from "../testutil/otlp-receiver.js";
+import { ServiceProcess } from "../testutil/service-process.js";
+
+let worker: ServiceProcess;
+let collector: OtlpReceiver;
+
+beforeEach(async () => {
+  collector = await OtlpReceiver.start();
+  worker = await ServiceProcess.start({
+    DRAIN_DELAY_MS: "1000",
+    OTEL_EXPORTER_OTLP_ENDPOINT: collector.endpoint,
+    OTEL_EXPORTER_OTLP_PROTOCOL: "http/json",
+  });
+});
+
+afterEach(async () => {
+  worker.kill();
+  await collector.stop();
+});
+
+const probe = async (path: string) =>
+  (await fetch(`${worker.url}${path}`)).status;
+
+it("answers the probes, drains on SIGTERM and exits 0", async () => {
+  expect(await probe("/livez")).toBe(200);
+  expect(await probe("/readyz")).toBe(200);
+  expect(await probe("/metrics")).toBe(404);
+  worker.terminate();
+  await worker.logged("shutdown started");
+
+  expect(await probe("/readyz")).toBe(503);
+  expect(await probe("/livez")).toBe(200);
+  expect(await worker.exitCode).toBe(0);
+});

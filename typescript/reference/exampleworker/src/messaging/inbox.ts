@@ -1,47 +1,70 @@
-export type InboxOutcome = "processed" | "duplicate";
+/** The identity of an event across deliveries. */
+export type EventKey = Readonly<{ source: string; id: string }>;
 
-export interface InboxStore {
-  executeOnce(
-    key: string,
-    operation: () => Promise<void>,
-    signal: AbortSignal,
+export type InboxOutcome = "applied" | "duplicate";
+
+/**
+ * The state that the consumer keeps in its own database.
+ *
+ * A durable store must:
+ * - write the inbox row and the effect in one transaction;
+ * - commit `beginAttempt` before the work, so that a crash also counts.
+ */
+export interface Inbox {
+  /** Counts an attempt and returns the total, starting at 1. */
+  beginAttempt(event: EventKey): Promise<number>;
+  /** Takes one attempt back, because an outage or a shutdown ended it. */
+  takeBackAttempt(event: EventKey): Promise<void>;
+  applyOnce(
+    event: EventKey,
+    effect: () => Promise<void>,
   ): Promise<InboxOutcome>;
-  has(key: string): boolean;
+  /** Rejects while the database is unavailable. */
+  check(): Promise<void>;
 }
 
-export class MemoryInboxStore implements InboxStore {
-  readonly #completed = new Set<string>();
-  readonly #inFlight = new Map<string, Promise<void>>();
+export class MemoryInbox implements Inbox {
+  readonly #attempts = new Map<string, number>();
+  readonly #applied = new Map<string, Promise<void>>();
 
-  async executeOnce(
-    key: string,
-    operation: () => Promise<void>,
-    signal: AbortSignal,
+  beginAttempt(event: EventKey): Promise<number> {
+    const count = (this.#attempts.get(keyOf(event)) ?? 0) + 1;
+    this.#attempts.set(keyOf(event), count);
+    return Promise.resolve(count);
+  }
+
+  takeBackAttempt(event: EventKey): Promise<void> {
+    const count = this.#attempts.get(keyOf(event)) ?? 0;
+    this.#attempts.set(keyOf(event), Math.max(0, count - 1));
+    return Promise.resolve();
+  }
+
+  async applyOnce(
+    event: EventKey,
+    effect: () => Promise<void>,
   ): Promise<InboxOutcome> {
-    signal.throwIfAborted();
-    if (this.#completed.has(key)) return "duplicate";
-    const current = this.#inFlight.get(key);
-    if (current !== undefined) {
-      await current;
-      signal.throwIfAborted();
+    const key = keyOf(event);
+    const earlier = this.#applied.get(key);
+    if (earlier !== undefined) {
+      await earlier;
       return "duplicate";
     }
-    return this.#executeFirst(key, operation);
-  }
-
-  has(key: string): boolean {
-    return this.#completed.has(key);
-  }
-
-  async #executeFirst(key: string, operation: () => Promise<void>): Promise<InboxOutcome> {
-    const task = operation();
-    this.#inFlight.set(key, task);
+    const work = effect();
+    this.#applied.set(key, work);
     try {
-      await task;
-      this.#completed.add(key);
-      return "processed";
-    } finally {
-      this.#inFlight.delete(key);
+      await work;
+      return "applied";
+    } catch (error: unknown) {
+      this.#applied.delete(key);
+      throw error;
     }
   }
+
+  check(): Promise<void> {
+    return Promise.resolve();
+  }
+}
+
+function keyOf({ source, id }: EventKey): string {
+  return JSON.stringify([source, id]);
 }
