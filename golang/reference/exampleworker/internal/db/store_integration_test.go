@@ -326,8 +326,8 @@ func TestASlowBrokerDoesNotUndoTheRelay(t *testing.T) {
 	if n, err := store.Redrive(t.Context(), 1, func(context.Context, messaging.Message) error {
 		time.Sleep(600 * time.Millisecond)
 		return nil
-	}); n != 1 || err != nil {
-		t.Errorf("Redrive() = %d, %v", n, err)
+	}); n.Sent != 1 || err != nil {
+		t.Errorf("Redrive() = %+v, %v", n, err)
 	}
 }
 
@@ -375,16 +375,16 @@ func TestRedrive(t *testing.T) {
 		}
 	}
 	down := errors.New("broker down")
-	if n, err := store.Redrive(t.Context(), 10, func(context.Context, messaging.Message) error { return down }); n != 0 || !errors.Is(err, down) {
-		t.Errorf("Redrive() without a broker = %d, %v", n, err)
+	if n, err := store.Redrive(t.Context(), 10, func(context.Context, messaging.Message) error { return down }); n.Sent != 0 || !errors.Is(err, down) {
+		t.Errorf("Redrive() without a broker = %+v, %v", n, err)
 	}
 	var sent []string
 	n, err := store.Redrive(t.Context(), 10, func(_ context.Context, m messaging.Message) error {
 		sent = append(sent, string(m.Body))
 		return nil
 	})
-	if n != 2 || err != nil || !slices.Equal(sent, []string{"a", "b"}) || count(t, pool, "dead_letters") != 0 {
-		t.Errorf("Redrive() = %d, %v, sent %v", n, err, sent)
+	if n.Sent != 2 || err != nil || !slices.Equal(sent, []string{"a", "b"}) || count(t, pool, "dead_letters") != 0 {
+		t.Errorf("Redrive() = %+v, %v, sent %v", n, err, sent)
 	}
 }
 

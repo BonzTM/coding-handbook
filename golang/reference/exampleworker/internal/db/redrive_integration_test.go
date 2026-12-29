@@ -3,11 +3,13 @@
 package db_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,6 +21,7 @@ import (
 	"github.com/example/exampleworker/internal/db"
 	"github.com/example/exampleworker/internal/events"
 	"github.com/example/exampleworker/internal/messaging"
+	"github.com/example/exampleworker/internal/telemetry"
 	"github.com/example/exampleworker/internal/testutil"
 )
 
@@ -126,11 +129,11 @@ func TestARepeatedRedriveLosesNothing(t *testing.T) {
 				}
 				return lost
 			})
-			if sent != 1 || !errors.Is(err, lost) {
-				t.Fatalf("first run: %d sent, %v", sent, err)
+			if sent.Sent != 1 || !errors.Is(err, lost) {
+				t.Fatalf("first run: %+v, %v", sent, err)
 			}
-			if sent, err = catalog.Redrive(t.Context(), 10, queue.Publish); sent != 2 || err != nil {
-				t.Fatalf("second run: %d sent, %v", sent, err)
+			if sent, err = catalog.Redrive(t.Context(), 10, queue.Publish); sent.Sent != 2 || err != nil {
+				t.Fatalf("second run: %+v, %v", sent, err)
 			}
 
 			var applied []string
@@ -149,5 +152,75 @@ func TestARepeatedRedriveLosesNothing(t *testing.T) {
 				t.Errorf("applied %v, want %v, and %d dead letters are left", applied, want, count(t, pool, "dead_letters"))
 			}
 		})
+	}
+}
+
+// The oldest dead letter is over the size limit of the broker, so it never leaves.
+func TestARefusedDeadLetterDoesNotBlockTheOthers(t *testing.T) {
+	store, pool := open(t)
+	queue := startBroker(t)
+	large := bytes.Replace(body("large"), []byte(`"data":{}`), []byte(`"data":{"name":"`+strings.Repeat("n", 1<<20)+`"}`), 1)
+	keep(t, store, large, body("e2"), body("e3"))
+	logs := &testutil.Lines{}
+	err := messaging.Redrive(t.Context(), store, queue, 2, telemetry.NewLogger(logs, telemetry.Identity{}, slog.LevelInfo))
+	if !errors.Is(err, messaging.ErrRefused) {
+		t.Errorf("Redrive() error = %v, want ErrRefused for the exit code", err)
+	}
+	events := take(t, queue)
+	arrived := make([]string, 0, len(events))
+	for _, e := range events {
+		arrived = append(arrived, e.ID)
+	}
+	if !slices.Equal(arrived, []string{"e2", "e3"}) || count(t, pool, "dead_letters") != 1 {
+		t.Errorf("arrived %v, and %d dead letters stay, want e2, e3 and one", arrived, count(t, pool, "dead_letters"))
+	}
+	named := logs.Find(t, "the broker refuses a dead letter; it stays")
+	if len(named) != 1 || named[0]["event_id"] != "large" || named[0]["dead_letter"] != float64(1) {
+		t.Errorf("records of what stayed = %v", named)
+	}
+}
+
+// brokenBroker takes no message. down is its answer to the question after it.
+type brokenBroker struct {
+	calls int
+	down  error
+}
+
+func (b *brokenBroker) Publish(context.Context, messaging.Message) error {
+	b.calls++
+	return errors.New("not stored")
+}
+
+func (b *brokenBroker) Answers(context.Context) error { return b.down }
+
+// A dead letter can be something that is not an event. Its position still names it.
+func TestARefusedMessageWithoutAnEventHasItsPosition(t *testing.T) {
+	store, _ := open(t)
+	keep(t, store, []byte("hello"))
+	logs := &testutil.Lines{}
+	err := messaging.Redrive(t.Context(), store, &brokenBroker{}, 10, telemetry.NewLogger(logs, telemetry.Identity{}, slog.LevelInfo))
+	named := logs.Find(t, "the broker refuses a dead letter; it stays")
+	if !errors.Is(err, messaging.ErrRefused) || len(named) != 1 || named[0]["dead_letter"] != float64(1) || named[0]["event_id"] != nil {
+		t.Errorf("Redrive() error = %v, records = %v", err, named)
+	}
+}
+
+func TestARedriveStopsWithoutABroker(t *testing.T) {
+	store, pool := open(t)
+	keep(t, store, body("e1"), body("e2"), body("e3"))
+	queue := &brokenBroker{down: errors.New("no answer")}
+	err := messaging.Redrive(t.Context(), store, queue, 10, slog.New(slog.DiscardHandler))
+	if err == nil || errors.Is(err, messaging.ErrRefused) || queue.calls != 1 || count(t, pool, "dead_letters") != 3 {
+		t.Errorf("Redrive() error = %v after %d calls, and %d dead letters stay", err, queue.calls, count(t, pool, "dead_letters"))
+	}
+}
+
+func keep(t *testing.T, store *db.Postgres, bodies ...[]byte) {
+	t.Helper()
+	for _, b := range bodies {
+		letter := messaging.DeadLetter{Topic: topic, Body: b, Class: messaging.ClassExhausted, Reason: "bug", Attempts: 5}
+		if err := store.Store(t.Context(), letter); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

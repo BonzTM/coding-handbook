@@ -21,7 +21,7 @@ A message goes to the `dead_letters` table after five failed attempts, or at onc
 
 1. Read the `class` and `reason` columns of `dead_letters`.
 2. Fix the cause.
-3. Publish up to 100 messages again: `exampleworker -redrive 100`.
+3. Publish up to 100 messages again: `exampleworker -redrive 100`. A message that the broker refuses stays, and the command continues with the next one. It then ends with exit code 1, and the log names each message that stayed.
 
 The worker drops a message that it already processed, so a second redrive has no effect.
 
