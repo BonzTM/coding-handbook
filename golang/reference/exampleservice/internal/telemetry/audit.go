@@ -4,116 +4,46 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"time"
 )
 
-// Audit logging implements golang/operations/security.md ### Audit Logging:
-// audit logs answer "who did what, to what, when, and with what result" for
-// security- and compliance-relevant actions. They are DISTINCT from the
-// operational/access logs that telemetry.NewLogger produces: this logger has its
-// OWN handler and sink so audit evidence can carry its own retention, access
-// controls, and integrity guarantees, and is never sampled or rotated with the
-// access log.
-//
-// The schema is fixed and low-cardinality. Records carry the full who/what/
-// when/where on every entry and NEVER carry secrets or PII payloads — the fact
-// and identity of an action (actor, action, resource id, result), not its
-// sensitive contents.
-
-// AuditResult is the low-cardinality outcome of an audited action. A denial or
-// failure is as important to record as a success, so the set is closed and
-// explicit rather than a free-form string.
+// AuditResult is the outcome of an audited action.
 type AuditResult string
 
+// The audit results that platform/security.md defines.
 const (
-	// AuditSuccess marks an allowed, completed action (e.g. a created widget).
 	AuditSuccess AuditResult = "success"
-	// AuditFailure marks an authentication failure: the caller could not be
-	// established (missing or invalid credential).
 	AuditFailure AuditResult = "failure"
-	// AuditDenied marks an authorization denial: the caller is known but lacks the
-	// required role or ownership for the action.
-	AuditDenied AuditResult = "denied"
+	AuditDenied  AuditResult = "denied"
 )
 
-// AuditEvent is one audit record. Every field is non-sensitive identity or
-// metadata: Actor/Tenant identify WHO, Action/Resource identify WHAT, Result is
-// the outcome, Time is WHEN (UTC), and RequestID is WHERE (the correlation id).
-// No token, header, body, or other payload is ever placed on this struct.
+// AuditEvent says who did what to which resource. It holds identifiers only.
+// Never put a token, a request body or personal data in it.
 type AuditEvent struct {
-	// Actor is the principal subject ("sub"). Empty for an authentication failure
-	// where no principal was established.
-	Actor string
-	// Tenant is the principal's tenant/org. Empty when no principal is established.
-	Tenant string
-	// Action is the audited operation, e.g. "authenticate", "authorize",
-	// "widget.create". Low-cardinality and stable.
-	Action string
-	// Resource is the target resource identifier (an id or route), never its
-	// contents. Empty when the action has no specific target (e.g. an authn
-	// failure before routing to a resource).
+	Actor    string
+	Tenant   string
+	Action   string
 	Resource string
-	// Result is the outcome: success, failure, or denied.
-	Result AuditResult
-	// RequestID is the correlation id tying the audit record to the access log and
-	// trace for the same request.
-	RequestID string
+	Result   AuditResult
 }
 
-// AuditLogger emits structured audit events to a dedicated sink. It wraps a
-// private *slog.Logger so callers cannot reach the underlying handler and mix
-// operational logs into the audit stream. Time is stamped from an injected
-// clock (UTC) so records are deterministic in tests and consistent with
-// foundations/time.md (no ambient wall-clock reads in reusable packages).
-type AuditLogger struct {
-	logger *slog.Logger
-	now    func() time.Time
+// AuditLogger writes audit records to the log stream with "stream": "audit".
+type AuditLogger struct{ logger *slog.Logger }
+
+// NewAuditLogger returns a logger with a fixed level. LOG_LEVEL does not affect
+// it, so an operator cannot silence the audit trail by accident.
+func NewAuditLogger(w io.Writer, id Identity) *AuditLogger {
+	return &AuditLogger{slog.New(newHandler(w, id, slog.LevelInfo)).With("stream", "audit")}
 }
 
-// AuditClock supplies the audit timestamp. Production wires the system clock;
-// tests wire a fixed clock for deterministic records.
-type AuditClock interface {
-	Now() time.Time
-}
-
-// NewAuditLogger builds an AuditLogger writing JSON records to w, which is the
-// audit sink — SEPARATE from the application logger's writer so audit evidence
-// is governed independently. The handler is fixed to JSON at info level: audit
-// records are evidence, not debug output, and are not level-filtered away. The
-// clock stamps each record's UTC time.
-func NewAuditLogger(w io.Writer, clock AuditClock) *AuditLogger {
-	// A dedicated handler with a stable "audit" marker attribute so a downstream
-	// collector can route this stream even if writers are later multiplexed.
-	h := slog.NewJSONHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo})
-	logger := slog.New(h).With("log_type", "audit")
-	return &AuditLogger{logger: logger, now: clock.Now}
-}
-
-// Emit writes one audit event. The record carries the fixed who/what/when/where
-// schema; the timestamp is forced to UTC. Emit is safe for concurrent use (the
-// slog handler serializes writes). It deliberately accepts only an AuditEvent so
-// no caller can attach arbitrary (possibly sensitive) attributes to the stream.
+// Emit writes one record. The context supplies the request ID and the source.
+// A failed authentication has no actor, so the source is the only lead.
 func (a *AuditLogger) Emit(ctx context.Context, e AuditEvent) {
-	a.logger.LogAttrs(ctx, slog.LevelInfo, "audit",
+	a.logger.LogAttrs(ctx, slog.LevelInfo, "audit event",
+		slog.String("source", sourceFrom(ctx)),
 		slog.String("actor", e.Actor),
 		slog.String("tenant", e.Tenant),
 		slog.String("action", e.Action),
 		slog.String("resource", e.Resource),
 		slog.String("result", string(e.Result)),
-		slog.Time("time", a.now().UTC()),
-		slog.String("request_id", e.RequestID),
 	)
 }
-
-// NopAuditLogger returns an AuditLogger that discards records. It is the default
-// when no audit sink is wired (e.g. in tests that do not assert on audit
-// output), so callers never need a nil check before Emit.
-func NopAuditLogger() *AuditLogger {
-	return NewAuditLogger(io.Discard, systemClock{})
-}
-
-// systemClock is the default UTC clock used by NopAuditLogger so the package has
-// no ambient dependency on the wall clock at construction sites.
-type systemClock struct{}
-
-func (systemClock) Now() time.Time { return time.Now() }

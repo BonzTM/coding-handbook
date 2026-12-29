@@ -1,34 +1,33 @@
 # Recipe: Add HTTP Endpoint
 
-Use this when a feature adds or changes one HTTP route.
+Use this when a feature adds or changes one route. Rules: [http-services.md](../services/http-services.md) and the [HTTP contract](../../platform/http-contract.md). Example: [exampleservice](../reference/exampleservice/internal/api/http/).
 
 ## Files To Touch
 
-- `internal/api/http/handlers.go` or a route-specific handler file
-- `internal/api/http/server.go` or router wiring
-- `internal/api/http/errors.go` if status mapping changes
-- `internal/core/...` for business logic
-- transport and core tests
+- `api/openapi.yaml`
+- `internal/core/` for the use case
+- `internal/db/` when the use case needs data
+- `internal/api/http/handlers.go`, `server.go`, and `problem.go` for a new error
+- the tests of each package
 
 ## Steps
 
-1. Define request and response DTOs in the HTTP package, not in core.
-2. Add or update the core method that owns the behavior.
-3. Implement the handler: decode, validate, call core, map errors, encode response.
-4. Register the route on the mux using a stable method and path pattern.
-5. Ensure middleware already covers request ID, recovery, access logging, and auth if needed.
-6. Add telemetry for the route through existing middleware or explicit metrics hooks.
+1. Describe the route in `api/openapi.yaml`: inputs, outputs and every error status.
+2. Write the use case. Start it with `core.Authorize(ctx, role)`. Pass the tenant to every query.
+3. Write a failing test of the complete chain for one success and for each error.
+4. Write the handler: decode, call the use case, respond.
+5. Register the route in `routes()` with its role. Wrap a create in `s.idempotent`.
+6. Map a new domain error in `problem.go`.
+7. For a list, use the cursor and the page limits of the reference.
 
-## Invariants To Preserve
+## Invariants
 
-- no database calls directly from the handler
-- request context flows through the full call chain
-- response status mapping is consistent with existing transport behavior
-- request bodies are size-limited and validated before core logic runs
+- The handler has no rule and no SQL.
+- The access record, the metric and the problem shape come from the chain. Do not add your own.
+- A resource of another tenant is a 404.
 
 ## Proof
 
-- handler tests with `httptest`
-- one negative test for validation or auth
-- one smoke request against a local server
-- log or metric review showing the new route is observable
+- The tests validate each response against the contract.
+- `make verify`, and `make integration` for a new query.
+- `make api-breaking BASE=origin/main`.

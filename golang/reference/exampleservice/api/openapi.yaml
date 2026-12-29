@@ -1,0 +1,128 @@
+openapi: 3.1.0
+info:
+  title: exampleservice
+  version: 1.0.0
+  description: Widgets of a tenant. The shared rules are in platform/http-contract.md of the handbook.
+servers:
+  - url: http://localhost:8080
+security:
+  - bearer: []
+paths:
+  /widgets:
+    get:
+      operationId: listWidgets
+      summary: List the widgets of the tenant. Requires the role widgets.reader.
+      parameters:
+        - {$ref: "#/components/parameters/RequestId"}
+        - name: pageSize
+          in: query
+          description: The server clamps a value above 100.
+          schema: {type: integer, minimum: 1, default: 20}
+        - name: cursor
+          in: query
+          description: The nextCursor of the previous page.
+          schema: {type: string}
+      responses:
+        "200":
+          description: One page, ordered by creation time.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/WidgetPage"}
+        default: {$ref: "#/components/responses/Problem"}
+    post:
+      operationId: createWidget
+      summary: Create a widget. Requires the role widgets.writer.
+      parameters:
+        - {$ref: "#/components/parameters/RequestId"}
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: A retry with the same key and body returns the first response for 24 hours.
+          schema: {type: string, pattern: "^[A-Za-z0-9._:-]{1,128}$"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CreateWidget"}
+      responses:
+        "201":
+          description: The widget was created now or by an earlier request with the same key.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Widget"}
+        default: {$ref: "#/components/responses/Problem"}
+  /widgets/{id}:
+    get:
+      operationId: getWidget
+      summary: Get one widget. Requires the role widgets.reader.
+      parameters:
+        - {$ref: "#/components/parameters/RequestId"}
+        - name: id
+          in: path
+          required: true
+          schema: {type: string}
+      responses:
+        "200":
+          description: The widget.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Widget"}
+        default: {$ref: "#/components/responses/Problem"}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer, bearerFormat: JWT}
+  parameters:
+    RequestId:
+      name: X-Request-Id
+      in: header
+      description: The server replaces a value that does not match the pattern.
+      schema: {type: string}
+  responses:
+    Problem:
+      description: Any failure. Clients branch on the member `code`.
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+  schemas:
+    CreateWidget:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 128}
+    Widget:
+      type: object
+      required: [id, name, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        createdAt: {type: string, format: date-time}
+    WidgetPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/Widget"}
+        nextCursor:
+          type: [string, "null"]
+          description: null on the last page.
+    Problem:
+      type: object
+      required: [type, title, status, detail, code, requestId]
+      properties:
+        type: {type: string}
+        title: {type: string}
+        status: {type: integer}
+        detail: {type: string}
+        code: {type: string}
+        requestId: {type: string}
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, code, message]
+            properties:
+              field: {type: string}
+              code: {type: string}
+              message: {type: string}

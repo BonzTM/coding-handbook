@@ -1,50 +1,30 @@
-<!--
-Template: downstream CONTRIBUTING.md for a repo built on the Go handbook.
-Copy to the repo root as CONTRIBUTING.md and replace every <PLACEHOLDER>.
-Keep it short — it routes contributors to the handbook; it does not restate it.
--->
+<!-- Fill each <placeholder>. Then delete this comment. -->
 
-# Contributing To <PROJECT_NAME>
+# Contributing To <app>
 
-Thanks for contributing. This repo follows the [Go Project Handbook](<HANDBOOK_URL>); this file is the local entry point and points at the handbook for the detail. When in doubt, the handbook is the contract.
+This project follows the [Go handbook](<HANDBOOK_URL>/README.md).
 
-## Setup
+## Set Up
 
 ```bash
-git clone <REPO_URL>
-cd <REPO_DIR>
+git clone https://github.com/<org>/<repo>.git
+cd <repo>
 make verify
 ```
 
-`make verify` is the single gate: it runs tidy, fmt-check, lint, `go vet`, tests, `-race`, `govulncheck`, and build. It must be green before you open a PR. Coverage is a separate `make cover`. Requires Go <GO_VERSION> or newer; tool dependencies are managed via `go get -tool` / `go tool` (no `tools.go`).
+You need the Go version of `go.mod` and a C compiler for the race detector. Go downloads the tools of `tools/go.mod` on first use.
 
-A complete worked example of the layout and proof style lives in <REFERENCE_SERVICE_PATH_OR_LINK>.
+## Change
 
-## Branches, Commits, And PRs
+1. Create a branch from `main`: `feature/<topic>`, `fix/<topic>`, `chore/<topic>` or `bug/<topic>`.
+2. Make one change. Put a refactor in its own pull request.
+3. Add a test that fails without the change.
+4. Run `make verify`.
+5. Open a pull request. Its title is a [Conventional Commit](https://www.conventionalcommits.org/en/v1.0.0/) subject, because the squash merge uses it.
 
-Follow [foundations/git-workflow.md](<HANDBOOK_URL>/foundations/git-workflow.md):
+`main` accepts a pull request when the gate passes. When the project has a second maintainer, a person other than the author must also approve. The full rules are in [git-workflow.md](<HANDBOOK_URL>/foundations/git-workflow.md) and the [definition of done](<HANDBOOK_URL>/checklists/feature-definition-of-done.md).
 
-- Trunk-based: branch off `main`, keep the branch short-lived, delete it after merge. `main` is protected.
-- Keep PRs small and single-purpose (guideline: under ~400 lines of human-authored diff). Split refactors from behavior changes.
-- Write the PR title as a [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) subject — `type(scope): description`, imperative mood — because we **squash-merge** and that title becomes the commit on `main` and feeds the CHANGELOG and SemVer bump.
-- Put the WHY in the commit/PR body. Link the issue or ADR for architectural changes.
-- A PR merges only after CI `make verify` is green and at least one non-author approval. Fill in the PR template at <PR_TEMPLATE_PATH>.
+## Report
 
-## Definition Of Done
-
-A change is not done until it clears the project's done bar — see [checklists/feature-definition-of-done.md](<HANDBOOK_URL>/checklists/feature-definition-of-done.md). In short:
-
-- Behavior is implemented at the right boundary and covered by tests that fail without the change; DB and external boundaries have real integration tests.
-- Contracts, config keys, and exported symbols are documented; backward-incompatible changes carry a deprecation plan.
-- `make verify` is green from a clean tree; coverage did not regress on mandatory paths.
-- Operator-visible changes (new env vars, migrations, ports, contract changes) have a `CHANGELOG.md` entry — see <CHANGELOG_PATH>.
-
-## Where To File Issues
-
-- Bugs and feature requests: <ISSUE_TRACKER_URL>
-- Security reports: do **not** open a public issue — follow <SECURITY_POLICY_PATH> (`SECURITY.md`).
-- Proposing a change to an architectural decision: open an ADR per <ADR_PROCESS_PATH> before the implementing PR.
-
-## Maintainers
-
-Code ownership and review routing: <CODEOWNERS_PATH>. Questions: <CONTACT_CHANNEL>.
+- Bug or request: <issue tracker>
+- Vulnerability: do not open an issue. Follow the [security policy](.github/SECURITY.md).

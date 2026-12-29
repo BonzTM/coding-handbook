@@ -7,90 +7,46 @@ import (
 	"github.com/example/examplegrpc/internal/config"
 )
 
-func TestLoadDefaults(t *testing.T) {
-	cfg, err := config.Load(nil)
+func set(t *testing.T, values map[string]string) {
+	t.Helper()
+	for key, value := range values {
+		t.Setenv(key, value)
+	}
+}
+
+func TestLoadInDevelopment(t *testing.T) {
+	set(t, map[string]string{"APP_ENV": "development", "AUTH_ENABLED": "false"})
+	cfg, err := config.Load()
 	if err != nil {
-		t.Fatalf("Load: %v", err)
+		t.Fatal(err)
 	}
-	if cfg.GRPC.Addr != ":9090" {
-		t.Errorf("GRPC.Addr = %q, want :9090", cfg.GRPC.Addr)
-	}
-	if cfg.HTTP.Addr != ":8080" {
-		t.Errorf("HTTP.Addr = %q, want :8080", cfg.HTTP.Addr)
-	}
-	if cfg.Auth.Enabled {
-		t.Error("Auth.Enabled should default to false (local/dev)")
+	if cfg.GRPC.Addr != "127.0.0.1:9090" || cfg.ProbeAddr != "127.0.0.1:8080" || !cfg.GRPC.Reflection {
+		t.Errorf("config = %+v", cfg)
 	}
 }
 
-func TestLoadFlagsOverride(t *testing.T) {
-	cfg, err := config.Load([]string{"-grpc-addr", ":7000", "-log-level", "debug"})
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.GRPC.Addr != ":7000" {
-		t.Errorf("GRPC.Addr = %q, want :7000", cfg.GRPC.Addr)
-	}
-}
-
-func TestLoadEnvMalformedFailsFast(t *testing.T) {
-	t.Setenv("GRPC_MAX_RECV_MSG_BYTES", "not-a-number")
-	_, err := config.Load(nil)
-	if err == nil {
-		t.Fatal("Load accepted a malformed env value")
-	}
-	if !strings.Contains(err.Error(), "GRPC_MAX_RECV_MSG_BYTES") {
-		t.Errorf("error must name the bad key, got: %v", err)
-	}
-}
-
-func TestValidateAuthTokenRequired(t *testing.T) {
-	_, err := config.Load([]string{"-auth-enabled", "-auth-token", ""})
-	if err == nil {
-		t.Fatal("Load accepted auth enabled with empty token")
-	}
-	if !strings.Contains(err.Error(), "AUTH_TOKEN") {
-		t.Errorf("error must mention AUTH_TOKEN, got: %v", err)
-	}
-}
-
-func TestValidateSampleRatioRange(t *testing.T) {
-	_, err := config.Load([]string{"-trace-sample-ratio", "1.5"})
-	if err == nil {
-		t.Fatal("Load accepted out-of-range sample ratio")
-	}
-}
-
-func TestValidateTLSCertKeyRequiredTogether(t *testing.T) {
-	_, err := config.Load([]string{"-grpc-tls-cert-file", "/tmp/cert.pem"})
-	if err == nil {
-		t.Fatal("Load accepted a cert without a key")
-	}
-	if !strings.Contains(err.Error(), "GRPC_TLS_KEY_FILE") {
-		t.Errorf("error must name the missing key, got: %v", err)
-	}
-}
-
-func TestValidateClientCARequiresServerTLS(t *testing.T) {
-	_, err := config.Load([]string{"-grpc-tls-client-ca-file", "/tmp/ca.pem"})
-	if err == nil {
-		t.Fatal("Load accepted an mTLS client CA without server TLS")
-	}
-	if !strings.Contains(err.Error(), "GRPC_TLS_CLIENT_CA_FILE") {
-		t.Errorf("error must name the client-CA key, got: %v", err)
-	}
-}
-
-func TestTLSConfigPosture(t *testing.T) {
-	if (config.TLSConfig{}).Enabled() {
-		t.Error("empty TLSConfig must not be Enabled")
-	}
-	server := config.TLSConfig{CertFile: "c", KeyFile: "k"}
-	if !server.Enabled() || server.MutualTLS() {
-		t.Errorf("server TLS posture wrong: enabled=%v mtls=%v", server.Enabled(), server.MutualTLS())
-	}
-	mtls := config.TLSConfig{CertFile: "c", KeyFile: "k", ClientCAFile: "ca"}
-	if !mtls.MutualTLS() {
-		t.Error("cert+key+clientCA must be MutualTLS")
+func TestLoadRejects(t *testing.T) {
+	for name, tc := range map[string]struct {
+		env  map[string]string
+		want string
+	}{
+		"no settings at all":           {nil, "AUTH_ISSUER is required"},
+		"memory store in production":   {map[string]string{"APP_ENV": "production"}, "keeps its data in memory"},
+		"no authentication in staging": {map[string]string{"APP_ENV": "staging", "AUTH_ENABLED": "false"}, `AUTH_ENABLED=false is not allowed when APP_ENV is "staging"`},
+		"plaintext in production":      {map[string]string{"APP_ENV": "production"}, "GRPC_TLS_BY_PLATFORM=true"},
+		"plain issuer":                 {map[string]string{"AUTH_ISSUER": "http://identity.example.com"}, "AUTH_ISSUER must be an https URL"},
+		"plain JWKS URL":               {map[string]string{"AUTH_JWKS_URL": "http://identity.example.com"}, "must be an https URL"},
+		"certificate without key":      {map[string]string{"GRPC_TLS_CERT_FILE": "tls.crt"}, "together"},
+		"client CA without TLS":        {map[string]string{"GRPC_TLS_CLIENT_CA_FILE": "ca.crt"}, "needs GRPC_TLS_CERT_FILE"},
+		"port out of range":            {map[string]string{"GRPC_PORT": "70000"}, "GRPC_PORT must be a port number"},
+		"duration without a unit":      {map[string]string{"GRPC_CALL_TIMEOUT": "10"}, "GRPC_CALL_TIMEOUT must be a duration"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			set(t, tc.env)
+			_, err := config.Load()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Load() error = %v, want %q", err, tc.want)
+			}
+		})
 	}
 }

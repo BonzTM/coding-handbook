@@ -1,35 +1,28 @@
 # Recipe: Add Background Worker
 
-Use this when the repo needs polling, scheduled work, queue consumption, or asynchronous retries.
+Use this when a process does work that no request waits for. For events, use [add-event-consumer.md](add-event-consumer.md). For a schedule, use [add-scheduled-job.md](add-scheduled-job.md). Rules: [context-and-concurrency.md](../foundations/context-and-concurrency.md).
 
 ## Files To Touch
 
-- a worker package under `internal/worker` or the owning subsystem
-- `cmd/<app>/main.go` or `internal/runtime` wiring
-- telemetry or readiness code if the worker affects service state
-- worker tests and shutdown tests
+- the package that owns the work
+- `cmd/<app>/main.go`: `Process.Tasks`
+- `internal/config/` for the interval and the limits
 
 ## Steps
 
-1. Define a worker struct with explicit dependencies and a `Run(ctx context.Context) error`-style entrypoint.
-2. Implement the loop around `select` on `ctx.Done()` plus the work trigger.
-3. Decide retry, backoff, and idempotency behavior before writing the happy path.
-4. Start the worker from a supervised owner such as `errgroup.Group`.
-5. Make shutdown bounded and observable.
+1. Write one unit of work: `func (w *Worker) RunOnce(ctx context.Context) error`.
+2. Add it as a task: `runtime.Every(interval, "name", w.RunOnce, logger)`. For another trigger, write a `runtime.Task` that returns when its context ends.
+3. Give each unit a timeout and a limit on its size. Work through a backlog in batches.
+4. Make a repeated unit harmless. The process can stop in the middle.
+5. Record the age of the oldest open item.
 
-## Invariants To Preserve
+## Invariants
 
-- every goroutine has an owner and a stop path
-- retries do not create duplicate external side effects without an idempotency story
-- worker failures are logged and surfaced at the right boundary
-- readiness reflects whether the worker must be healthy before traffic is accepted
-- queue-backed workers also preserve ordering, ack timing, and DLQ policy according to the documented contract
+- `Process` owns the goroutine and waits for it.
+- A failed unit is a warning and a retry at the next interval. It does not end the process.
+- Two instances can run the unit at the same time. Lock the rows with `FOR UPDATE SKIP LOCKED`, or accept it.
 
 ## Proof
 
-- `go test -race` for the worker package or owning package
-- cancellation test proving bounded shutdown
-- retry or backoff test for failure paths
-- local smoke test showing start, stop, and error telemetry
-
-If the worker consumes brokered messages, also read [add-event-consumer.md](add-event-consumer.md).
+- A test in a `synctest` bubble: it runs at the interval, continues after an error, and ends with its context.
+- `make verify`

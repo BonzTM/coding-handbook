@@ -1,57 +1,25 @@
 # Handoff Checklist
 
-Ownership-transfer checklist for a Go repo built from this handbook. Walk it with both the outgoing and incoming owner present. See [../onboarding-and-handoff.md](../onboarding-and-handoff.md) for the day-one reading path and the questions the new owner must be able to answer.
+For the transfer of a project to a new owner. [onboarding-and-handoff.md](../onboarding-and-handoff.md) has the reading path and the questions.
 
-## Ownership And Access
+## Knowledge
 
-- [ ] `CODEOWNERS` updated so reviews and notifications route to the new owner; old owner removed where no longer warranted.
-- [ ] Deploy and production access granted to the new owner.
-- [ ] Deploy and production access revoked from the outgoing owner where it should not outlive their ownership.
-- [ ] Any cloud, registry, or infra console roles transferred or reassigned.
-- [ ] New owner can authenticate to every system needed to build, deploy, and operate the repo, verified live.
+- [ ] `README.md`, `AGENTS.md`, the runbook and `decisions/` describe the system of today.
+- [ ] Each open decision and each known problem is an issue.
+- [ ] Things that only the old owner knew are written down.
 
-## On-Call And Escalation
+## Access
 
-- [ ] New owner added to the on-call rotation; outgoing owner removed.
-- [ ] Escalation path documented (who to page, in what order) and confirmed reachable by the new owner.
-- [ ] Alert routes and dashboard ownership transferred so pages and metrics reach the new owner.
-
-## Secrets And Configuration
-
-- [ ] Location of every secret documented (store, path, scope).
-- [ ] Rotation procedure documented for each secret, with who is now responsible.
-- [ ] `.env.example` confirmed in sync with the current `internal/config` loader.
-- [ ] New owner has access to read and rotate secrets, verified live.
-
-## Decisions And Knowledge
-
-- [ ] All open and proposed ADRs in `decisions/` surfaced to the new owner with current status.
-- [ ] Undocumented decisions and tribal knowledge converted into an ADR or runbook entry before transfer.
-- [ ] Rationale behind the load-bearing architectural choices walked through and understood.
-
-## Operations And Maintenance
-
-- [ ] Runbook confirmed current: deploy steps, rollback, SLOs, alerts, and dashboards match reality today.
-- [ ] SLOs and their dashboards identified and accessible to the new owner.
-- [ ] Known failure modes and first fixes reviewed.
-- [ ] Dependency-update ownership transferred, including who runs `make vuln` and acts on findings.
-- [ ] Release and tagging procedure (`v1.2.3`, who triggers, how to roll back) walked through.
+- [ ] The new owner can deploy, read the telemetry and reach the database through the approved path.
+- [ ] The new owner is in `CODEOWNERS`, in the on-call plan and in the alert routes.
+- [ ] Each secret has a location and a rotation procedure. The secrets that the old owner knew are rotated.
+- [ ] The access of the old owner ends on a date.
 
 ## Verification
 
-The handoff is complete only when the new owner can do the following unaided, from a clean checkout, without the outgoing owner present:
+The new owner does these alone:
 
-```bash
-# 1. Clean checkout passes the canonical safety gate locally.
-make verify
-
-# 2. Vulnerability and dependency posture is current.
-make vuln
-
-# 3. New owner performs a deploy dry-run independently.
-#    (Use the project's documented dry-run / staging deploy command.)
-```
-
-- [ ] New owner ran `make verify` from a clean clone and it passed on their machine.
-- [ ] New owner performed a deploy dry-run independently.
-- [ ] New owner can answer every day-one question in [../onboarding-and-handoff.md](../onboarding-and-handoff.md) without help.
+- [ ] `make verify` and `make integration` in a new clone.
+- [ ] A deployment and a rollback in a test environment.
+- [ ] One alert, from the page to the runbook step that ends it.
+- [ ] A restore of a backup into a test database.

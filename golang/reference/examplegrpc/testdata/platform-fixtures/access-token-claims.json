@@ -1,0 +1,11 @@
+{
+  "iss": "https://identity.example.com",
+  "sub": "user-1",
+  "aud": ["orders"],
+  "exp": 1798570800,
+  "iat": 1798567200,
+  "jti": "0197a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+  "client_id": "orders-web",
+  "tenant_id": "tenant-1",
+  "roles": ["orders.reader", "orders.writer"]
+}
