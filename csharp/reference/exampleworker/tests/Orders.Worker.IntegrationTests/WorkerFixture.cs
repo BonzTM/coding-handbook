@@ -78,6 +78,9 @@ public sealed class WorkerFixture : IAsyncLifetime
         return CreateContext(owner.ConnectionString);
     }
 
+    internal static DatabasePing CreatePing(string connectionString)
+        => new(Options.Create(new DatabaseOptions { Default = connectionString }));
+
     public static WorkerDbContext CreateContext(string connectionString, params IInterceptor[] interceptors)
     {
         var options = new DbContextOptionsBuilder<WorkerDbContext>();

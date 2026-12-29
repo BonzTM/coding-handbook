@@ -2,12 +2,18 @@ using System.Diagnostics.Metrics;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+using NATS.Client.Core;
+using NATS.Client.JetStream;
 
 using Orders.Worker.Core.Events;
 using Orders.Worker.Core.Messaging;
 using Orders.Worker.Core.Shipments;
 using Orders.Worker.Infrastructure.Data;
+using Orders.Worker.Infrastructure.Health;
 using Orders.Worker.Infrastructure.Messaging;
 using Orders.Worker.Infrastructure.Telemetry;
 
@@ -56,6 +62,45 @@ public sealed class NatsBrokerTests(WorkerFixture fixture)
 
         await deliveries.Current.AcknowledgeAsync(Token);
         Assert.Equal(0, (await broker.MeasureAsync(Token)).Messages);
+    }
+
+    /// <summary>
+    /// The connection stays open when the consumer is missing or gone. The worker then
+    /// receives nothing, and must not look healthy.
+    /// </summary>
+    [Fact]
+    public async Task Readiness_NeedsAConsumerThatCanReceive()
+    {
+        await using var broker = fixture.CreateBroker(_consumer);
+        var readiness = new BrokerReadinessCheck(broker);
+        var before = await readiness.CheckHealthAsync(new HealthCheckContext(), Token);
+        await using var deliveries = broker.ReadAllAsync(Token).GetAsyncEnumerator(Token);
+        await PublishAfterStartAsync(broker, deliveries, Events.Placed());
+        await deliveries.Current.AcknowledgeAsync(Token);
+        var receiving = await readiness.CheckHealthAsync(new HealthCheckContext(), Token);
+
+        await using var connection = new NatsConnection(new NatsOpts { Url = fixture.NatsServers });
+        await new NatsJSContext(connection).DeleteConsumerAsync("EVENTS", _consumer, Token);
+        await Assert.ThrowsAnyAsync<NatsException>(async () => await deliveries.MoveNextAsync());
+        var gone = await readiness.CheckHealthAsync(new HealthCheckContext(), Token);
+
+        Assert.True(await broker.IsReachableAsync(Token));
+        Assert.Equal(
+            [HealthStatus.Unhealthy, HealthStatus.Healthy, HealthStatus.Unhealthy],
+            [before.Status, receiving.Status, gone.Status]);
+    }
+
+    /// <summary>The rule for the address is worth nothing if the client falls back to plaintext.</summary>
+    [Fact]
+    public async Task TlsAddress_RefusesAServerWithoutTls()
+    {
+        await using var broker = new NatsBroker(Options.Create(new BrokerOptions
+        {
+            Servers = fixture.NatsServers.Replace("nats://", "tls://", StringComparison.Ordinal),
+            Consumer = _consumer,
+        }));
+
+        await Assert.ThrowsAnyAsync<NatsException>(() => broker.IsReachableAsync(Token));
     }
 
     [Fact]
@@ -119,6 +164,7 @@ public sealed class NatsBrokerTests(WorkerFixture fixture)
             .AddSingleton(TimeProvider.System)
             .AddSingleton<IEventPublisher>(broker)
             .AddScoped(_ => WorkerFixture.CreateContext(database))
+            .AddSingleton(_ => WorkerFixture.CreatePing(database))
             .AddSingleton(new ConsumerName("orders-worker"))
             .AddScoped<IShipmentStore, ShipmentStore>()
             .AddScoped<IDeliveryStore, DeliveryStore>()

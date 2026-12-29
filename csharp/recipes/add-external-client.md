@@ -37,14 +37,46 @@ Use this to call another HTTP service. [resilience.md](../operations/resilience.
            client.BaseAddress = provider.GetRequiredService<IOptions<PaymentGatewayOptions>>().Value.BaseAddress;
            client.Timeout = Timeout.InfiniteTimeSpan; // the handler below owns every timeout
        })
-       .AddStandardResilienceHandler(options =>
+       .AddStandardResilienceHandler()
+       .Configure((options, provider) =>
        {
            options.AttemptTimeout.Timeout = TimeSpan.FromSeconds(3);
            options.TotalRequestTimeout.Timeout = TimeSpan.FromSeconds(9); // inside the deadline of the request
            options.Retry.MaxRetryAttempts = 2; // after the first attempt: three in total
            options.Retry.Delay = TimeSpan.FromMilliseconds(200);
-           options.Retry.DisableForUnsafeHttpMethods();
+           options.RetryInsideTheTotalTimeout(provider.GetRequiredService<TimeProvider>());
+           options.Retry.DisableForUnsafeHttpMethods(); // last, because it wraps the rule above
        });
+   ```
+
+   The handler follows every `Retry-After`. This rule stops a retry whose wait does not fit into the total timeout:
+
+   ```csharp
+   private static readonly ResiliencePropertyKey<DateTimeOffset> _endsAt = new("total-timeout-ends-at");
+
+   /// <summary>
+   /// The handler follows every Retry-After. A wait that ends after the total timeout
+   /// holds the request for nothing, so such an answer ends the call at once.
+   /// </summary>
+   private static void RetryInsideTheTotalTimeout(this HttpStandardResilienceOptions options, TimeProvider time)
+   {
+       options.TotalRequestTimeout.TimeoutGenerator = args =>
+       {
+           args.Context.Properties.Set(_endsAt, time.GetUtcNow() + options.TotalRequestTimeout.Timeout);
+           return ValueTask.FromResult(options.TotalRequestTimeout.Timeout);
+       };
+       options.Retry.ShouldHandle = args => ValueTask.FromResult(
+           HttpClientResiliencePredicates.IsTransient(args.Outcome)
+           && time.GetUtcNow() + RequestedWait(args.Outcome.Result, time) < args.Context.Properties.GetValue(_endsAt, default));
+   }
+
+   private static TimeSpan RequestedWait(HttpResponseMessage? response, TimeProvider time)
+       => response?.Headers.RetryAfter switch
+       {
+           { Delta: { } delta } => delta,
+           { Date: { } date } => date - time.GetUtcNow(),
+           _ => TimeSpan.Zero,
+       };
    ```
 
 6. For a write that must be retried, send an `Idempotency-Key` that the other service supports. Only then allow the retry.
@@ -66,7 +98,7 @@ Use a fake `HttpMessageHandler`. No network is necessary. [ExternalClientTests](
 
 - The request has the expected path, headers and body, and the answer becomes the Core type. An unknown member in the answer changes nothing.
 - A 401, a 404 and broken JSON give the documented result.
-- Resolve the client from the real registration with `ConfigurePrimaryHttpMessageHandler`: a failing `GET` makes three calls, and a failing `POST` one.
+- Resolve the client from the real registration with `ConfigurePrimaryHttpMessageHandler`: a failing `GET` makes three calls, a failing `POST` one, and a `Retry-After` beyond the total timeout one.
 - A handler that waits forever gives `DependencyUnavailableException` after the attempt timeout, and the endpoint answers 503. A cancelled token ends the call at once.
 - The start fails without the base address.
 - `pwsh ./verify.ps1`

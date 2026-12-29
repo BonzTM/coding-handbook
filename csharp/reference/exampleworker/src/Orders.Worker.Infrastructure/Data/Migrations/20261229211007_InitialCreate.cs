@@ -7,7 +7,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace Orders.Worker.Infrastructure.Data.Migrations;
 
 /// <inheritdoc />
-public partial class _20261229192644_InitialCreate : Migration
+public partial class _20261229211007_InitialCreate : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -54,6 +54,7 @@ public partial class _20261229192644_InitialCreate : Migration
                     .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityAlwaysColumn),
                 event_id = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: false),
                 event_type = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: false),
+                message_id = table.Column<string>(type: "character varying(256)", maxLength: 256, nullable: false),
                 body = table.Column<byte[]>(type: "bytea", nullable: false),
                 created_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
                 refusals = table.Column<int>(type: "integer", nullable: false),

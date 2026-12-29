@@ -6,21 +6,25 @@ using Orders.Worker.Infrastructure.Messaging;
 namespace Orders.Worker.Infrastructure.Health;
 
 /// <summary>PostgreSQL answers. The registration bounds the check to one second.</summary>
-internal sealed class DatabaseReadinessCheck(WorkerDbContext db) : IHealthCheck
+internal sealed class DatabaseReadinessCheck(DatabasePing database) : IHealthCheck
 {
     public async Task<HealthCheckResult> CheckHealthAsync(
         HealthCheckContext context, CancellationToken cancellationToken = default)
-        => await db.Database.AnswersAsync(cancellationToken).ConfigureAwait(false)
+        => await database.AnswersAsync(cancellationToken).ConfigureAwait(false)
             ? HealthCheckResult.Healthy()
             : HealthCheckResult.Unhealthy("PostgreSQL does not answer.");
 }
 
-/// <summary>NATS answers a ping. The registration bounds the check to one second.</summary>
+/// <summary>
+/// NATS answers a ping, and the consumer can receive. A missing stream or a missing
+/// right leaves the connection open, and a worker that receives nothing would look
+/// healthy. The registration bounds the check to one second.
+/// </summary>
 internal sealed class BrokerReadinessCheck(NatsBroker broker) : IHealthCheck
 {
     public async Task<HealthCheckResult> CheckHealthAsync(
         HealthCheckContext context, CancellationToken cancellationToken = default)
-        => await broker.IsReachableAsync(cancellationToken).ConfigureAwait(false)
+        => broker.IsReceiving && await broker.IsReachableAsync(cancellationToken).ConfigureAwait(false)
             ? HealthCheckResult.Healthy()
-            : HealthCheckResult.Unhealthy("NATS does not answer.");
+            : HealthCheckResult.Unhealthy("The consumer cannot receive.");
 }

@@ -16,7 +16,7 @@ partial class WorkerDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261229192644_InitialCreate";
+    public override string LastMigrationId => "20261229211007_InitialCreate";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -173,6 +173,12 @@ partial class WorkerDbContextModelSnapshot : ModelSnapshot
                     .HasMaxLength(256)
                     .HasColumnType("character varying(256)")
                     .HasColumnName("event_type");
+
+                b.Property<string>("MessageId")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)")
+                    .HasColumnName("message_id");
 
                 b.Property<int>("Refusals")
                     .HasColumnType("integer")

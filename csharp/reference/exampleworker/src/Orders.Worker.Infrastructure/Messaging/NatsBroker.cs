@@ -25,6 +25,8 @@ internal sealed class NatsBroker : IMessageSource, IEventPublisher, IAsyncDispos
     private readonly NatsJSContext _jetStream;
     private readonly BrokerOptions _options;
 
+    private volatile bool _isReceiving;
+
     public NatsBroker(IOptions<BrokerOptions> options)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -40,19 +42,34 @@ internal sealed class NatsBroker : IMessageSource, IEventPublisher, IAsyncDispos
         _jetStream = new NatsJSContext(_connection);
     }
 
+    /// <summary>True from the time when the consumer exists until a read fails. An idle stream stays true.</summary>
+    public bool IsReceiving => _isReceiving;
+
     public async IAsyncEnumerable<Delivery> ReadAllAsync(
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var consumer = await PrepareConsumerAsync(cancellationToken).ConfigureAwait(false);
-        while (true)
+        try
         {
-            var message = await consumer.NextAsync<byte[]>(
-                opts: new NatsJSNextOpts { Expires = _pullWait }, cancellationToken: cancellationToken)
-                .ConfigureAwait(false);
-            if (message is not null)
+            var consumer = await PrepareConsumerAsync(cancellationToken).ConfigureAwait(false);
+            _isReceiving = true;
+            while (true)
             {
+                var message = await consumer.NextAsync<byte[]>(
+                    opts: new NatsJSNextOpts { Expires = _pullWait }, cancellationToken: cancellationToken)
+                    .ConfigureAwait(false);
+                if (message is null)
+                {
+                    // A deleted consumer looks like an idle one. This request fails, and the loop makes it again.
+                    await consumer.RefreshAsync(cancellationToken).ConfigureAwait(false);
+                    continue;
+                }
+
                 yield return new NatsDelivery(message);
             }
+        }
+        finally
+        {
+            _isReceiving = false;
         }
     }
 
@@ -76,7 +93,7 @@ internal sealed class NatsBroker : IMessageSource, IEventPublisher, IAsyncDispos
     }
 
     public async Task PublishAsync(
-        string eventId, string eventType, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
+        string messageId, string eventType, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
     {
         int limit = _connection.ServerInfo?.MaxPayload ?? int.MaxValue;
         if (body.Length > limit)
@@ -87,7 +104,7 @@ internal sealed class NatsBroker : IMessageSource, IEventPublisher, IAsyncDispos
         var acknowledgement = await _jetStream.PublishAsync(
             eventType,
             body,
-            opts: new NatsJSPubOpts { MsgId = eventId },
+            opts: new NatsJSPubOpts { MsgId = messageId },
             headers: new NatsHeaders { ["Content-Type"] = CloudEvent.ContentType },
             cancellationToken: cancellationToken).ConfigureAwait(false);
         if (acknowledgement.Error is { } error)

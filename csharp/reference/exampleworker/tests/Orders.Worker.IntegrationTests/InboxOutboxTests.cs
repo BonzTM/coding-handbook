@@ -27,12 +27,17 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
     private readonly RecordingPublisher _publisher = new();
     private readonly ConsumerName _consumer = new("orders-worker");
     private string _database = string.Empty;
+    private DatabasePing? _ping;
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    public async ValueTask InitializeAsync() => _database = await fixture.CreateDatabaseAsync(Token);
+    public async ValueTask InitializeAsync()
+    {
+        _database = await fixture.CreateDatabaseAsync(Token);
+        _ping = WorkerFixture.CreatePing(_database);
+    }
 
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    public ValueTask DisposeAsync() => _ping!.DisposeAsync();
 
     [Fact]
     public async Task DuplicateEvent_HasOneEffect()
@@ -91,7 +96,7 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
         await using var db = WorkerFixture.CreateContext(_database);
         Assert.Equal(
             await db.OutboxMessages.OrderBy(m => m.Sequence).Select(m => m.EventId).ToArrayAsync(Token),
-            _publisher.EventIds);
+            _publisher.MessageIds);
     }
 
     [Fact]
@@ -110,8 +115,8 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
         Assert.Equal(1, broken.Sent);
         Assert.NotNull(broken.Failure);
         Assert.Equal(2, repaired.Sent);
-        Assert.Equal(3, _publisher.EventIds.Distinct().Count());
-        Assert.Equal(3, _publisher.EventIds.Count);
+        Assert.Equal(3, _publisher.MessageIds.Distinct().Count());
+        Assert.Equal(3, _publisher.MessageIds.Count);
     }
 
     /// <summary>One event that the broker never takes must not stop the others (platform/events.md, Publish).</summary>
@@ -138,7 +143,7 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
         Assert.Equal((1, null), (next.Sent, next.Failure));
         Assert.Equal((1, 0), redriven);
         Assert.Equal(1, last.Sent);
-        Assert.Equal(refused, _publisher.EventIds[^1]);
+        Assert.DoesNotContain(refused, _publisher.MessageIds); // It went out with a new message ID.
     }
 
     /// <summary>A server can end sessions that are idle in a transaction. The relay needs more time than that.</summary>
@@ -176,8 +181,8 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
         var third = await RelayAsync();
 
         Assert.Equal((2, 2, 0), (first.Sent, second.Sent, third.Sent));
-        Assert.Equal(4, _publisher.EventIds.Count);
-        Assert.Equal(4, _publisher.EventIds.Distinct().Count());
+        Assert.Equal(4, _publisher.MessageIds.Count);
+        Assert.Equal(4, _publisher.MessageIds.Distinct().Count());
     }
 
     [Fact]
@@ -187,7 +192,7 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
         await HandleAsync(Events.Placed());
         _publisher.During = async token =>
         {
-            if (_publisher.EventIds.Count == 1)
+            if (_publisher.MessageIds.Count == 1)
             {
                 _time.Advance(OutboxRelay.PublishTimeout);
                 await Task.Delay(Timeout.Infinite, token);
@@ -201,8 +206,8 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
         Assert.Equal(1, broken.Sent);
         Assert.IsAssignableFrom<OperationCanceledException>(broken.Failure);
         Assert.Equal(1, repaired.Sent);
-        Assert.Equal(2, _publisher.EventIds.Distinct().Count());
-        Assert.Equal(2, _publisher.EventIds.Count);
+        Assert.Equal(2, _publisher.MessageIds.Distinct().Count());
+        Assert.Equal(2, _publisher.MessageIds.Count);
     }
 
     [Fact]
@@ -228,7 +233,7 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
         await using var db = WorkerFixture.CreateContext(_database);
         Assert.True(await HandleAsync(placed));
 
-        int attempt = await new DeliveryStore(db, other, _time).BeginAttemptAsync(placed, Token);
+        int attempt = await new DeliveryStore(db, _ping!, other, _time).BeginAttemptAsync(placed, Token);
         await db.Shipments.ExecuteDeleteAsync(Token); // The other consumer has its own table in a real service.
         var shipment = await new ShipmentRequester(new ShipmentStore(db, other, _time), _time).HandleAsync(placed, Token);
 
@@ -257,7 +262,7 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
 
         Assert.Equal(0, second.Sent);
         Assert.Equal(1, (await first).Sent);
-        Assert.Single(_publisher.EventIds);
+        Assert.Single(_publisher.MessageIds);
     }
 
     [Fact]
@@ -278,6 +283,48 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
         Assert.Equal((1, 1, 1), await CountAsync());
     }
 
+    /// <summary>The second letter fails after its effect, and an operator runs the command again at once.</summary>
+    [Fact]
+    public async Task FailedRedrive_SendsEachRefusedEventOnce_OldestFirst()
+    {
+        var placed = await RedriveWithOneFailureAsync(DeadLetterRecord.Outbox);
+
+        await using var db = WorkerFixture.CreateContext(_database);
+        Assert.Equal(
+            [placed[0].Id, placed[2].Id, placed[1].Id],
+            await db.OutboxMessages.OrderBy(m => m.Sequence).Select(m => m.EventId).ToArrayAsync(Token));
+    }
+
+    [Fact]
+    public async Task FailedRedrive_AppliesEachReceivedEventOnce()
+    {
+        await RedriveWithOneFailureAsync(_consumer.Value);
+
+        Assert.Equal((3, 3, 3), await CountAsync());
+    }
+
+    /// <summary>The broker still knows the first message ID, and would drop the event.</summary>
+    [Fact]
+    public async Task RedrivenOutboxRow_HasANewMessageId_AndTheSameEventId()
+    {
+        await HandleAsync(Events.Placed());
+        await RelayAsync();
+        await using var db = WorkerFixture.CreateContext(_database);
+        var sent = await db.OutboxMessages.SingleAsync(Token);
+        await db.AddDeadLetterAsync(
+            DeadLetterRecord.Outbox,
+            new DeadLetter(DeadLetterClass.Exhausted, "too large", 5, sent.Body),
+            _time.GetUtcNow(),
+            Token);
+
+        await RedriveAsync(DeadLetterClass.Exhausted);
+        var relayed = await RelayAsync();
+
+        Assert.Equal(1, relayed.Sent);
+        Assert.Equal(2, _publisher.MessageIds.Distinct().Count());
+        Assert.Equal(1, await db.OutboxMessages.Select(m => m.EventId).Distinct().CountAsync(Token));
+    }
+
     [Fact]
     public async Task Attempts_AreCountedForEachEvent_UntilItIsProcessed()
     {
@@ -294,14 +341,18 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
         Assert.Equal([1, 2, 2, 1, 0], [first, second, afterOutage, other, processed]);
     }
 
+    /// <summary>The handler and the relay use the whole pool. That is load, and not an outage.</summary>
     [Fact]
-    public async Task Store_ReportsAnOutage()
+    public async Task Ping_IgnoresAFullPool_AndReportsAnOutage()
     {
-        await using var up = WorkerFixture.CreateContext(_database);
-        await using var down = WorkerFixture.CreateContext("Host=127.0.0.1;Port=1;Database=worker");
+        string single = new NpgsqlConnectionStringBuilder(_database) { MaxPoolSize = 1 }.ConnectionString;
+        await using var busy = WorkerFixture.CreateContext(single);
+        await busy.Database.OpenConnectionAsync(Token);
+        await using var ping = WorkerFixture.CreatePing(single);
+        await using var down = WorkerFixture.CreatePing("Host=127.0.0.1;Port=1;Database=worker");
 
-        Assert.True(await new DeliveryStore(up, _consumer, _time).IsAvailableAsync(Token));
-        Assert.False(await new DeliveryStore(down, _consumer, _time).IsAvailableAsync(Token));
+        Assert.True(await ping.AnswersAsync(Token));
+        Assert.False(await down.AnswersAsync(Token));
     }
 
     [Fact]
@@ -359,29 +410,54 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
         return await new OutboxRelay(db, _publisher, _time).PublishPendingAsync(Token);
     }
 
+    /// <summary>Three letters. The mark of the second one fails in the first run.</summary>
+    private async Task<CloudEvent[]> RedriveWithOneFailureAsync(string queue)
+    {
+        CloudEvent[] placed = [Events.Placed("order-1"), Events.Placed("order-2"), Events.Placed("order-3")];
+        await using var owner = fixture.CreateOwnerContext(_database);
+        foreach (var item in placed)
+        {
+            string reason = item == placed[1] ? "second" : "other";
+            await owner.AddDeadLetterAsync(
+                queue, new DeadLetter(DeadLetterClass.Exhausted, reason, 5, item.ToJson()), _time.GetUtcNow(), Token);
+            _time.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        await owner.Database.ExecuteSqlAsync(
+            $"ALTER TABLE dead_letters ADD CONSTRAINT broken CHECK (redriven_at IS NULL OR reason <> 'second')", Token);
+        var first = await RedriveAsync(DeadLetterClass.Exhausted);
+        await owner.Database.ExecuteSqlAsync($"ALTER TABLE dead_letters DROP CONSTRAINT broken", Token);
+        var second = await RedriveAsync(DeadLetterClass.Exhausted);
+        var third = await RedriveAsync(DeadLetterClass.Exhausted);
+
+        Assert.Equal([(2, 1), (1, 0), (0, 0)], [first, second, third]);
+        return placed;
+    }
+
     private async Task AddDeadLetterAsync(DeadLetterClass deadLetterClass, byte[] body)
     {
         await using var db = WorkerFixture.CreateContext(_database);
-        await new DeliveryStore(db, _consumer, _time).AddDeadLetterAsync(new DeadLetter(deadLetterClass, "reason", 5, body), Token);
+        await new DeliveryStore(db, _ping!, _consumer, _time).AddDeadLetterAsync(new DeadLetter(deadLetterClass, "reason", 5, body), Token);
     }
 
     private async Task<int> BeginAttemptAsync(CloudEvent placed)
     {
         await using var db = WorkerFixture.CreateContext(_database);
-        return await new DeliveryStore(db, _consumer, _time).BeginAttemptAsync(placed, Token);
+        return await new DeliveryStore(db, _ping!, _consumer, _time).BeginAttemptAsync(placed, Token);
     }
 
     private async Task TakeBackAttemptAsync(CloudEvent placed)
     {
         await using var db = WorkerFixture.CreateContext(_database);
-        await new DeliveryStore(db, _consumer, _time).TakeBackAttemptAsync(placed, Token);
+        await new DeliveryStore(db, _ping!, _consumer, _time).TakeBackAttemptAsync(placed, Token);
     }
 
     private async Task<(int Applied, int Failed)> RedriveAsync(DeadLetterClass deadLetterClass)
     {
         await using var db = WorkerFixture.CreateContext(_database);
         var requester = new ShipmentRequester(new ShipmentStore(db, _consumer, _time), _time);
-        return await new DeadLetterRedriver(db, _consumer, requester, _time).RedriveAsync(deadLetterClass, Token);
+        return await new DeadLetterRedriver(
+            db, _ping!, _consumer, requester, _time, NullLogger<DeadLetterRedriver>.Instance).RedriveAsync(deadLetterClass, Token);
     }
 
     private async Task<(int Shipments, int Inbox, int Outbox)> CountAsync()
@@ -395,7 +471,7 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
 
     private sealed class RecordingPublisher : IEventPublisher
     {
-        public List<string> EventIds { get; } = [];
+        public List<string> MessageIds { get; } = [];
 
         public int? FailAt { get; set; }
 
@@ -405,20 +481,20 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
         public Func<CancellationToken, Task> During { get; set; } = _ => Task.CompletedTask;
 
         public async Task PublishAsync(
-            string eventId, string eventType, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
+            string messageId, string eventType, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
         {
             await During(cancellationToken);
-            if (eventId == Refused)
+            if (messageId == Refused)
             {
                 throw new EventRefusedException("too large");
             }
 
-            if (EventIds.Count + 1 == FailAt)
+            if (MessageIds.Count + 1 == FailAt)
             {
                 throw new InvalidOperationException("The broker does not answer.");
             }
 
-            EventIds.Add(eventId);
+            MessageIds.Add(messageId);
         }
     }
 

@@ -109,7 +109,7 @@ internal sealed class OutboxRelay(WorkerDbContext db, IEventPublisher publisher,
             try
             {
                 using var timeout = new CancellationTokenSource(PublishTimeout, time);
-                await publisher.PublishAsync(message.EventId, message.EventType, message.Body, timeout.Token)
+                await publisher.PublishAsync(message.MessageId, message.EventType, message.Body, timeout.Token)
                     .ConfigureAwait(false);
             }
 #pragma warning disable CA1031 // The caller reports it, after the rows that were sent are marked.

@@ -12,8 +12,8 @@ using Orders.Worker.Infrastructure.Data;
 namespace Orders.Worker.Infrastructure.Data.Migrations;
 
 [DbContext(typeof(WorkerDbContext))]
-[Migration("20261229192644_InitialCreate")]
-partial class _20261229192644_InitialCreate
+[Migration("20261229211007_InitialCreate")]
+partial class _20261229211007_InitialCreate
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -171,6 +171,12 @@ partial class _20261229192644_InitialCreate
                     .HasMaxLength(256)
                     .HasColumnType("character varying(256)")
                     .HasColumnName("event_type");
+
+                b.Property<string>("MessageId")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("character varying(256)")
+                    .HasColumnName("message_id");
 
                 b.Property<int>("Refusals")
                     .HasColumnType("integer")

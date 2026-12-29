@@ -53,6 +53,7 @@ public static class OrdersInfrastructureExtensions
         services.AddScoped<OrderService>();
 
         // The cached result needs one instance for all probes.
+        services.AddSingleton<DatabasePing>();
         services.AddSingleton<DatabaseReadinessCheck>();
         services.AddHealthChecks().AddCheck<DatabaseReadinessCheck>(
             "database", tags: ["ready"], timeout: TimeSpan.FromSeconds(1));

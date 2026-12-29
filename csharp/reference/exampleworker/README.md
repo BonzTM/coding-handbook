@@ -16,7 +16,7 @@ nats pub orders.order.placed.v1 "$(cat ../../../platform/fixtures/event.json)"
 docker compose exec postgres psql -U owner -d worker -c 'select * from shipments'
 ```
 
-Every other environment needs `ConnectionStrings__Default`, `Broker__Servers` and `Broker__CredentialsFile`. The worker does not start without them. The platform team creates the stream. [appsettings.json](src/Orders.Worker/appsettings.json) documents every key.
+Every other environment needs `ConnectionStrings__Default`, `Broker__Servers` and `Broker__CredentialsFile`. The worker does not start without them, or with an address that is not `tls://`. The platform team creates the stream. [appsettings.json](src/Orders.Worker/appsettings.json) documents every key.
 
 ## Redrive Dead Letters
 
@@ -26,7 +26,7 @@ WARNING: Repair the cause first. A message that still fails keeps its record.
 2. Repair the cause.
 3. Run the image with `--redrive invalid`, `--redrive permanent` or `--redrive exhausted`.
 
-The command applies a received event in this worker only. Other consumers do not receive it again. An event that the broker refused (`queue` is `outbox`) goes back to the outbox. The inboxes make a second run safe.
+The command applies a received event in this worker only. Other consumers do not receive it again. An event that the broker refused (`queue` is `outbox`) goes back to the outbox. Each record has its own transaction, so a second run is safe.
 
 ## Verify It
 
