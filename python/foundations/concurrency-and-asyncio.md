@@ -19,7 +19,7 @@ Use asyncio for concurrent I/O in services and workers. Keep a simple CLI synchr
 
 - Bound work with `asyncio.timeout()`. A retry uses what is left of the total. If the caller has a shorter limit, that limit wins.
 - The time that a task waits for a semaphore is part of the total. Enter the timeout first.
-- Clean up in `finally`. If you catch `CancelledError`, raise it again.
+- Clean up in `finally`. If you catch `CancelledError`, raise it again. `TaskGroup` and `asyncio.timeout()` use it themselves, and they misbehave when it disappears.
 - `asyncio.shield()` needs a comment that names the owner and the outer limit. Shield only the smallest step, and still await it.
 
 ### Limits
@@ -54,9 +54,10 @@ Prefer immutable values with one owner. Hold an `asyncio.Lock` only for a short 
 | readiness fails, workers take no new pass | `DrainingServer.shutdown()` sets `Lifecycle.draining` |
 | the listener still accepts | uvicorn `timeout_lame_duck` |
 | accepted requests finish, then late ones are cancelled | uvicorn `timeout_graceful_shutdown` |
-| the worker finishes or is cancelled, clients and pool close, telemetry flushes | lifespan, with `shutdown_close_seconds` |
+| the worker finishes, or is cancelled when the in-flight budget ends | lifespan, with `_worker_budget()` |
+| clients and pool close, telemetry flushes | lifespan, with `shutdown_close_seconds` |
 
-A second SIGINT ends the drain delay. It is for a person at a terminal. The platform sends SIGKILL when the grace period ends.
+WARNING: A second SIGINT stops at once. uvicorn abandons open requests and skips the lifespan shutdown, so workers, pools and telemetry do not close. It is for a person at a terminal. The platform sends SIGKILL when the grace period ends.
 
 ## Common Mistakes And Forbidden Patterns
 

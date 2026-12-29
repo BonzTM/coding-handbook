@@ -18,15 +18,19 @@ Core never calls `model_validate` and never receives a dictionary. Use the stand
 ### One Model For Each Direction
 
 - An adapter owns its wire models. Map them once to core values. Never return a dataclass or an ORM row.
-- A request model that this service owns sets `extra="forbid"` and `strict=True`.
+- A request model that this service owns inherits from `RequestModel`. It sets `extra="forbid"`, `strict=True` and `validate_by_name=False`.
 - A model for a response or event of another service sets `extra="ignore"` and `strict=True`. It validates only the fields that it uses.
 - Do not use one model for both.
 
 ```python
-class CreateWidgetRequest(WireModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
+class CreateWidgetRequest(RequestModel):
     display_name: str = Field(min_length=1, max_length=64)
+    owner_id: Identifier
+    due_at: Instant
+    size: Annotated[Size, Field(strict=False)]  # a StrEnum
 ```
+
+WARNING: FastAPI validates parsed JSON, not JSON text. Strict mode then refuses the text form of a `UUID`, a `datetime`, an enum or a `Decimal`, and every valid request fails. Use `Identifier` and `Instant` from [`dto.py`](../reference/exampleservice/src/exampleservice/api/http/dto.py), and `Field(strict=False)` for the others. `Instant` also refuses a number, which Pydantic would read as a Unix time. `model_validate_json()` on a response or an event does not have this problem.
 
 Strict mode stops Pydantic from turning `"1"` into `1`, which hides a defect of the sender. A normalization, such as trimming, is a named rule with a test. Pydantic documents [`extra`](https://docs.pydantic.dev/latest/api/config/#pydantic.config.ConfigDict.extra) and [strict mode](https://docs.pydantic.dev/latest/concepts/strict_mode/).
 
@@ -34,7 +38,7 @@ Strict mode stops Pydantic from turning `"1"` into `1`, which hides a defect of 
 
 Put `alias_generator=to_camel` and `validate_by_name=True` in one base class. Always dump with `by_alias=True`. FastAPI does this for returned models. A hand-built `Response` must do it itself.
 
-The generator derives the wire name from the Python name, so a rename in Python changes the contract. The exact-key tests catch this. Set an explicit alias when the generated name is wrong, for example for an acronym. Do not accept an old and a new spelling at the same time, because that publishes two contracts.
+The generator derives the wire name from the Python name, so a rename in Python changes the contract. The exact-key tests catch this. Set an explicit alias when the generated name is wrong, for example for an acronym. Do not accept an old and a new spelling at the same time, because that publishes two contracts. For the same reason a request model does not accept the Python name.
 
 ### Presence
 
@@ -44,7 +48,7 @@ The generator derives the wire name from the Python name, so a rename in Python 
 
 ### Values
 
-- Convert to UTC before you build a model. Pydantic writes an aware UTC `datetime` with `Z`. Use `AwareDatetime` for input, because a plain `datetime` accepts a naive value.
+- Convert to UTC before you build a model. Pydantic writes an aware UTC `datetime` with `Z`. Use `Instant` in a request and `AwareDatetime` in a consumed model, because a plain `datetime` accepts a naive value.
 - Give every string, number and collection a bound in the model, and align it with the column. Reject a large value before you normalize it.
 - Send binary data with its own content type, or as a base64 field with a limit on the decoded size.
 - Name the unit of a duration (`timeoutMillis`) and convert it once to `timedelta`.

@@ -8,7 +8,7 @@ How failures travel through the code, and how records leave the process.
 
 ### Exceptions
 
-- `core/errors.py` defines an exception for each condition that a caller branches on. No other hierarchy is necessary.
+- `core/errors.py` defines an exception for each condition that a caller branches on. A service needs no base exception, because `problems.py` maps each class. A library has one, so that a caller can catch every failure of the library.
 - An outcome that every caller must handle is a return value, for example `Order | None` from a repository. Do not use an exception for it.
 - Catch only to map, retry within a bound, compensate or add context. Use `raise New from error`.
 - Catch the narrowest type. `except Exception` belongs only in the recovery middleware, the worker loop and the readiness check.
@@ -31,7 +31,9 @@ WARNING: Do not register `exception_handler(Exception)`. Starlette runs it outsi
 - Keep the `httpx2` logger at `WARNING`. At `INFO` it logs full URLs.
 - The formatter adds the service, request and trace fields. Call sites do not repeat them.
 - Log an error once, where it is handled. Use `logger.exception` only inside a handler.
-- Create the engine with `hide_parameters=True`, because `error_message` is logged.
+- Exception text can contain personal data. The formatter therefore writes only the first line of each exception in the chain, without a query string, and no text for a `DataError` of the driver. PostgreSQL puts the failing row on the second line (`DETAIL:`), and Pydantic the input.
+- Set `hide_parameters=True` on the engine and `hide_input_in_errors=True` on every model and settings class. They also protect output that does not go through the formatter.
+- Do not put a value from outside into the text of an exception.
 - A library adds only `logging.NullHandler`.
 
 ## Common Mistakes And Forbidden Patterns

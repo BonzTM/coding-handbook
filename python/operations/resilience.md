@@ -32,7 +32,7 @@ A total that starts after the wait does not limit anything under load. The timeo
 ### Retries
 
 - Retry only an idempotent call, and only 429, 502, 503, 504 or a transport failure.
-- Use exponential backoff with full jitter. Honor `Retry-After` when it fits in the total.
+- Use exponential backoff with full jitter: wait `uniform(0, min(cap, base * 2**attempt))` seconds. A fixed delay plus a little jitter keeps the callers in step. Honor `Retry-After` when it fits in the total.
 - Write the small loop yourself and inject clock, sleep and random source. Tenacity needs an ADR.
 - A timeout after a write is ambiguous. Send an idempotency key, or do not retry.
 - Retry in one layer only.
@@ -55,11 +55,11 @@ Size them together for the maximum number of replicas. A queue also needs a size
 
 - A required dependency that fails gives 503 with `Retry-After`. Map it once, in the adapter.
 - A fallback or stale value needs a product decision and a visible mark.
-- Do not add a circuit breaker by default. Timeouts, limits and bounded retries come first. An ADR names the measured failure that they did not contain, the open, half-open and closed rules, the fallback, and how operators see the state. A breaker in one process says nothing about the others. It never replaces a timeout.
+- Do not add a circuit breaker by default. Timeouts, limits and bounded retries come first. An ADR names the measured failure that they did not contain, the failure window, the open, half-open and closed rules, the cooldown, the fallback, and how operators see the state. A breaker in one process says nothing about the others. It never replaces a timeout. Put it between the semaphore and the attempts. Inside the attempts, the loop retries against an open breaker.
 
 ## Common Mistakes And Forbidden Patterns
 
-- An external wait without a timeout.
+- A wait for a call, a lock, a queue, a statement or a subprocess without a timeout.
 - A new full timeout for each retry.
 - A retry of a 4xx, a parse error or a non-idempotent write.
 - A shared semaphore for unrelated dependencies.
@@ -71,6 +71,6 @@ Size them together for the maximum number of replicas. A queue also needs a size
 uv run pytest tests/unit/clients
 ```
 
-Use an injected clock. Prove each retryable and permanent outcome, exhaustion, a full semaphore and an oversized response. Test the limits together with a load test against a deployed environment.
+Use an injected clock. Prove each retryable and permanent outcome, exhaustion, a full semaphore and an oversized response. After a timeout, no task, connection or slot stays in use. Test the limits together with a load test against a deployed environment.
 
 Related: [add external client](../recipes/add-external-client.md), [concurrency and asyncio](../foundations/concurrency-and-asyncio.md).

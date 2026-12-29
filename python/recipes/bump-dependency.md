@@ -11,7 +11,7 @@ Use this for a direct update, or to review an update pull request.
 ## Steps
 
 1. Read the release notes and advisories. Look for a new Python floor and removed names. For a new major version, answer [the approval questions](../decisions/framework-selection.md#approval-questions) again: maintenance, license, types and transitive packages.
-2. Run `uv add --bounds exact '<package>'` for a direct package, or `uv lock --upgrade-package <package>` for a transitive one.
+2. Run `uv add '<package>==<version>'` for a direct package. Without a version, uv keeps the existing pin and still exits 0. Run `uv lock --upgrade-package <package>` for a transitive one. To remove a package, run `uv remove <package>`, then delete its imports, settings, extras, and mypy and Ruff exceptions.
 3. Read `git diff pyproject.toml uv.lock`. Explain every direct change and each new transitive package.
 4. Move packages of one family together: the OpenTelemetry API, SDK and exporter, or `grpcio` with its tools and stubs.
 5. For the interpreter, change `.python-version`, both `Dockerfile` tags and their digest. Check that the compiled packages have wheels.

@@ -13,7 +13,7 @@ Use this to add or change a route. [The HTTP contract](../../platform/http-contr
 ## Steps
 
 1. Write the use case. It takes the `Principal`, checks the role and filters by tenant.
-2. Add the wire models. A request model forbids unknown fields and bounds every value.
+2. Add the wire models. A request model inherits from `RequestModel` and bounds every value. Use [`Identifier`, `Instant` and `strict=False`](../foundations/serialization.md#one-model-for-each-direction) for values that JSON sends as text.
 3. Add the route with an `operation_id` and a response model. Take the caller from `Caller`.
 4. For a `POST` that creates something, follow [add idempotent write](add-idempotent-write.md).
 5. For a list, use a cursor and the shared page parameters. Copy `list_orders`.

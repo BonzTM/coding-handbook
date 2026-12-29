@@ -35,7 +35,7 @@ A pull request from a fork gets no secrets. The release jobs do not cache, so th
 ### Release A Service
 
 1. Finish [the release checklist](../checklists/release.md).
-2. Tag the merged commit `v<version>`. The tag must equal `[project].version`. Protect `v*` tags in the repository settings.
+2. Sign a tag on the merged commit: `git tag --sign v<version>`. The attestation covers the image, not the tag. The tag must equal `[project].version`. Protect `v*` tags in the repository settings.
 3. The workflow repeats the gate, builds one image with an SBOM and provenance, scans it, signs the attestation, and adds the tag last.
 4. Deploy the digest from the job summary to each environment. Never build again.
 

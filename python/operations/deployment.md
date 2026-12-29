@@ -20,7 +20,7 @@ Copy the [Dockerfile](../reference/exampleservice/Dockerfile) and [.dockerignore
 
 ### Process
 
-One uvicorn process runs in one container. The platform adds replicas. `main()` sets the host, port, timeouts and shutdown budgets from settings. Do not use `--reload` or `--workers`.
+One uvicorn process runs in one container. The platform adds replicas. `main()` sets the host, port, timeouts and shutdown budgets from settings. Do not use `--reload`. Do not use `--workers`: the admission limit, the drain state, the key cache and the pool exist once in each process, so workers multiply the limits, and a probe sees only one of them. See [ADR 0003](../decisions/0003-one-process-standard-loop.md).
 
 ### Shutdown
 
@@ -41,7 +41,12 @@ The defaults are 5 seconds of drain delay, 15 seconds for accepted requests and 
 3. If it fails, stop. The old version still runs.
 4. Apply the Deployment.
 
-The Job uses its own database user, which can change the schema. The application user cannot.
+The Job uses its own database user, which can change the schema. The application user cannot. A new table belongs to the user of the Job, and nobody else [can use it](https://www.postgresql.org/docs/current/ddl-priv.html). Run this once as the user of the Job, or the first query after the rollout fails:
+
+```sql
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO <application-user>;
+```
 
 ### Rollback
 
