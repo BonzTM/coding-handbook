@@ -31,7 +31,7 @@ Read this file first; use [maintainer-reference.md](maintainer-reference.md) for
 ## Repo-Wide Invariants
 
 - **One package first**: one root `package.json`; npm workspaces require an ADR.
-- **Pinned runtime**: Node.js 24 LTS in `engines` and `.nvmrc`; CI uses the pin and `npm ci`.
+- **Pinned runtime**: the newest Node.js LTS line in `engines` and the exact release in `.nvmrc`; CI uses the pin and `npm ci`.
 - **ESM only**: `type: module`; backend imports and output obey NodeNext. No new CommonJS.
 - **Strict types**: TypeScript strict baseline is mandatory; `any`, unchecked assertions, and floating promises are forbidden.
 - **Boundary parsing**: Zod parses HTTP, env, database rows, messages, files, and external responses before domain use.

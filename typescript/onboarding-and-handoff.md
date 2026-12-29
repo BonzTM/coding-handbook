@@ -18,7 +18,7 @@ Missing project documentation, access, proof, or operational knowledge is a hand
 | 2 | `AGENTS.md` | invariants, routing, verification contract |
 | 3 | `decisions/` | accepted, superseded, and open consequential choices |
 | 4 | source boundaries | `api -> core <- db`, frontend features, composition, lifecycle |
-| 5 | `npm ci && npm run verify` | clean Node 24 environment and executable proof gate |
+| 5 | `npm ci && npm run verify` | clean environment on the pinned Node and executable proof gate |
 | 6 | built artifact and runbook | production runtime, deploy, SLOs, alerts, mitigation, rollback |
 
 The new owner does not own the project until the clean gate and production-shaped smoke test work on their machine without the outgoing owner acting.

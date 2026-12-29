@@ -24,7 +24,7 @@ Use with [the bump recipe](../recipes/bump-dependency.md).
 - [ ] `npm ls <package>` resolves the intended version and valid peer graph.
 - [ ] Targeted success, negative, runtime ESM, and type compatibility tests pass.
 - [ ] `npm audit --audit-level=high` passes or an approved time-bounded exception is linked.
-- [ ] `npm run verify` is green on Node 24.
+- [ ] `npm run verify` is green on the pinned Node.
 - [ ] Required image, packed-consumer, browser, PostgreSQL, or external-boundary smoke test passes.
 
 ## Merge And Follow-Up

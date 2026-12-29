@@ -6,7 +6,7 @@ This handbook is the default engineering contract for new TypeScript repositorie
 
 - Humans: read this file, then follow the reading path for the project shape.
 - Agents: read [AGENTS.md](AGENTS.md), route the change, then read the named topical docs and recipes.
-- Defaults: one npm package, Node.js 24 LTS, ESM, the newest TypeScript compiler supported by the pinned type-aware lint toolchain, strict type checking, Zod at trust boundaries, and `npm run verify` as the canonical gate.
+- Defaults: one npm package, the newest Node.js LTS line, ESM, current TypeScript, strict type checking, Zod at trust boundaries, and `npm run verify` as the canonical gate.
 
 ## Reading Paths
 
@@ -24,7 +24,7 @@ Every shape adopts [quality/linting.md](quality/linting.md), [foundations/data-m
 
 ## Non-Negotiables
 
-- Pin Node.js 24 in `engines` and `.nvmrc`; commit `package-lock.json`; use `npm ci` in CI.
+- Pin the newest Node.js LTS line in `engines` and the exact release in `.nvmrc`; commit `package-lock.json`; use `npm ci` in CI.
 - Ship ESM only. Backend production builds are JavaScript emitted by `tsc`; native type stripping is a bounded development convenience, never the type checker or deployment artifact.
 - Keep `src/api` and `src/db` pointed inward at `src/core`; core code does not import transport, persistence, framework, or process-global configuration.
 - Parse every trust boundary with Zod. Raw HTTP, environment, database, queue, and third-party values do not cross into domain logic.
@@ -39,8 +39,8 @@ Every shape adopts [quality/linting.md](quality/linting.md), [foundations/data-m
 
 | Concern | Default | Reach for something else when |
 |---|---|---|
-| Runtime | Node.js 24 LTS, ESM | another runtime is an organizational constraint, via ADR |
-| Language/build | current stable TypeScript; `tsc` for backend; Vite for frontend | a library needs a multi-format publishing build, via ADR |
+| Runtime | newest Node.js LTS line, ESM | another runtime is an organizational constraint, via ADR |
+| Language/build | current stable TypeScript for `tsc`, with a second compiler for lint ([ADR 0002](decisions/0002-typescript-7-side-by-side.md)); Vite for frontend | a library needs a multi-format publishing build, via ADR |
 | Package manager | npm, committed lockfile, `npm ci` | workspace scale and measured install pressure justify pnpm, via ADR |
 | HTTP | Fastify v5 with Zod type provider | Express 5 compatibility is required by middleware or an inherited app |
 | Validation | Zod 4 at every trust boundary | a published JSON Schema is the controlling contract and generation is proven |
@@ -53,7 +53,7 @@ Every shape adopts [quality/linting.md](quality/linting.md), [foundations/data-m
 | Observability | OpenTelemetry JS traces/metrics, Pino logs, OTLP | the platform requires a compatible exporter or collector topology |
 | Time | injected `Clock`; `Date` at the edge | Temporal is available across every supported runtime or an approved polyfill is adopted |
 
-See [decisions/framework-selection.md](decisions/framework-selection.md) for rationale and escalation rules. Current platform claims are anchored in the [TypeScript download page](https://www.typescriptlang.org/download/), [Node.js 24 documentation](https://nodejs.org/download/release/latest-v24.x/docs/api/), [Fastify reference](https://fastify.dev/docs/latest/Reference/), [Vitest guide](https://vitest.dev/guide/), and [React versions](https://react.dev/versions).
+See [decisions/framework-selection.md](decisions/framework-selection.md) for rationale and escalation rules. Exact versions live only in the files that [templates/README.md](templates/README.md#version-homes) names. Current platform claims are anchored in the [TypeScript download page](https://www.typescriptlang.org/download/), [Node.js documentation](https://nodejs.org/docs/latest/api/), [Fastify reference](https://fastify.dev/docs/latest/Reference/), [Vitest guide](https://vitest.dev/guide/), and [React versions](https://react.dev/versions).
 
 ## Handbook Map
 

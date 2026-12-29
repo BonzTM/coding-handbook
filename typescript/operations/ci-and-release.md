@@ -26,7 +26,7 @@ Integration is explicit, normally `npm run test:integration`, and runs in a sepa
 
 ### CI Environment
 
-Pin Node 24, the package manager behavior, runner image, actions, PostgreSQL image, and container builder. Grant least permissions, isolate untrusted pull requests from release secrets, and use short-lived identity for publishing where supported.
+Pin Node, the package manager behavior, runner image, actions, PostgreSQL image, and container builder. Grant least permissions, isolate untrusted pull requests from release secrets, and use short-lived identity for publishing where supported.
 
 Cache only content addressed by lockfile, runtime, platform, and tool version. Cache is an accelerator, never required state. Generated artifacts and builds reproduce after cache deletion.
 
@@ -80,7 +80,7 @@ An urgent vulnerability release preserves reproducibility, review, and artifact 
 
 ## Verification And Proof
 
-- A clean checkout on Node 24 completes the canonical install, format, lint, type, test, audit, and build sequence.
+- A clean checkout on the pinned Node completes the canonical install, format, lint, type, test, audit, and build sequence.
 - CI invokes repository scripts and the Makefile remains a one-line shim.
 - Required Testcontainers integration runs against pinned PostgreSQL.
 - Cache deletion does not change generated output, tests, build, or packed library contents.

@@ -11,7 +11,7 @@ Use the defaults below for new projects. An inherited repository keeps its estab
 Before adding or replacing a dependency, answer:
 
 1. What repo-owned problem cannot the platform or current dependency solve safely?
-2. Is the package maintained, licensed appropriately, typed, ESM-compatible, and compatible with Node 24 or supported browsers?
+2. Is the package maintained, licensed appropriately, typed, ESM-compatible, and compatible with the pinned Node or supported browsers?
 3. What transitive code, install scripts, native binaries, runtime permissions, and vulnerability exposure enter the graph?
 4. How will the boundary be tested, observed, upgraded, and removed?
 5. Is the choice reversible? If not, where is the accepted ADR?
@@ -22,8 +22,8 @@ The lockfile diff is part of the review. Package popularity is not a substitute 
 
 | Concern | Default and rationale | Reach for something else when |
 |---|---|---|
-| Runtime | Node.js 24 LTS: stable production line with built-in fetch, Web Streams, AbortController, test runner, env-file support, and a stable permission model | the organization mandates another runtime and its compatibility is proven |
-| Compiler | newest TypeScript supported by the pinned type-aware lint toolchain, locally pinned (currently TypeScript 6.0.3 because typescript-eslint 8 does not support TypeScript 7, which is current stable at verification time); `tsc` owns type checking and backend emission | a frontend framework owns emit; `tsc --noEmit` still gates types |
+| Runtime | newest Node.js line with LTS status: built-in fetch, Web Streams, AbortController, test runner, env-file support, and a stable permission model | the organization mandates another runtime and its compatibility is proven |
+| Compiler | current stable TypeScript for `tsc`, which owns type checking and backend emission; ESLint and the import check use a second package ([ADR 0002](0002-typescript-7-side-by-side.md)) | a frontend framework owns emit; `tsc --noEmit` still gates types |
 | Modules | ESM-only, `type: module`, NodeNext on backend and bundler resolution on frontend | publishing consumers require multiple formats, via ADR and export tests |
 | Package manager | npm with committed `package-lock.json`; `npm ci` in CI | workspace scale and measured constraints justify pnpm; never mix lockfiles |
 | HTTP framework | Fastify v5: explicit plugin encapsulation, hooks, schemas, injection testing, and Pino integration | Express 5 compatibility is required by inherited middleware or platform conventions |
@@ -42,7 +42,7 @@ The lockfile diff is part of the review. Package popularity is not a substitute 
 | Telemetry | OpenTelemetry JS for traces and metrics; Pino for logs; OTLP export | the platform requires a compatible exporter; OTel JS logs remain non-default while their SDK status is development |
 | Containers | multi-stage OCI image, Debian slim or distroless runtime, non-root | native dependencies have proven Alpine/musl support and size gains justify the tradeoff |
 
-Fastify’s current reference identifies v5.11.x, while its TypeScript type-provider documentation lists Zod support; Zod 4 is stable. See [Fastify reference](https://fastify.dev/docs/latest/Reference/), [Fastify type providers](https://fastify.dev/docs/latest/Reference/Type-Providers/), and [Zod versioning](https://zod.dev/v4/versioning).
+See [Fastify reference](https://fastify.dev/docs/latest/Reference/), [Fastify type providers](https://fastify.dev/docs/latest/Reference/Type-Providers/), and [Zod versioning](https://zod.dev/v4/versioning).
 
 ### pg Versus Query Builders And ORMs
 
@@ -80,4 +80,4 @@ Framework-specific objects stop at adapters. Domain code accepts typed values an
 - The integration is behind a narrow adapter and has negative-path tests.
 - Any exception has an accepted ADR with migration and rollback.
 
-Current platform anchors: [Node.js releases](https://nodejs.org/en/about/previous-releases), [Node TypeScript support](https://nodejs.org/download/release/latest-v24.x/docs/api/typescript.html), [TypeScript download](https://www.typescriptlang.org/download/), [OpenTelemetry JS status](https://opentelemetry.io/docs/languages/js/), and [node-pg-migrate](https://www.npmjs.com/package/node-pg-migrate).
+Current platform anchors: [Node.js releases](https://nodejs.org/en/about/previous-releases), [Node TypeScript support](https://nodejs.org/docs/latest/api/typescript.html), [TypeScript download](https://www.typescriptlang.org/download/), [OpenTelemetry JS status](https://opentelemetry.io/docs/languages/js/), and [node-pg-migrate](https://www.npmjs.com/package/node-pg-migrate).

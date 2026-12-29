@@ -25,7 +25,7 @@ Use this for one direct or security-driven dependency upgrade.
 6. Update the narrow adapter and negative-path tests.
 7. Run `npm ls <package>` and the dependency-specific smoke test.
 8. Run audit and record any reachable exception with owner and expiry.
-9. Run the clean canonical gate on Node 24.
+9. Run the clean canonical gate on the pinned Node.
 
 ## Invariants To Preserve
 
@@ -39,7 +39,7 @@ Use this for one direct or security-driven dependency upgrade.
 ## Proof
 
 - `git diff -- package.json package-lock.json` is reviewed.
-- `npm ci` succeeds from a clean checkout on Node 24.
+- `npm ci` succeeds from a clean checkout on the pinned Node.
 - Targeted compatibility and negative-path tests pass.
 - `npm audit --audit-level=high` passes or links an accepted exception.
 - `npm run verify` is green.

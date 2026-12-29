@@ -17,7 +17,7 @@ The worker uses Fastify only for the small probe/metrics sidecar. This keeps the
 
 ## Requirements
 
-- Node.js 24.18.0 (pinned in `.nvmrc` and the container)
+- Node.js, in the release that `.nvmrc` pins
 - npm and the committed `package-lock.json`
 - No broker, database, collector, or network service for the default gate
 

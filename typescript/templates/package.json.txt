@@ -14,7 +14,7 @@
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.mjs",
     "audit": "npm audit --audit-level=high",
-    "build": "tsc",
+    "build": "tsc --project tsconfig.build.json",
     "start": "node dist/main.js",
     "migrate": "node-pg-migrate",
     "verify": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run audit && npm run build"

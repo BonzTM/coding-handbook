@@ -121,7 +121,7 @@ let container: StartedPostgreSqlContainer;
 let pool: Pool;
 
 beforeAll(async () => {
-  container = await new PostgreSqlContainer("postgres:17.6").start();
+  container = await new PostgreSqlContainer(POSTGRES_IMAGE).start();
   pool = new Pool({ connectionString: container.getConnectionUri() });
   await runMigrations(pool);
 }, 60_000);

@@ -11,7 +11,7 @@
 
 ## Requirements
 
-- Node.js 24.18.0
+- Node.js, in the release that `.nvmrc` pins
 - npm and the committed `package-lock.json`
 - Docker for PostgreSQL integration tests when applicable
 

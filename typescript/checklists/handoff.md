@@ -11,7 +11,7 @@ Use with [onboarding-and-handoff.md](../onboarding-and-handoff.md).
 
 ## Build And Delivery
 
-- [ ] Incoming owner completes clean Node 24 `npm ci` and `npm run verify` unaided.
+- [ ] Incoming owner completes `npm ci` on the pinned Node and `npm run verify` unaided.
 - [ ] Incoming owner builds and runs the production ESM artifact, frontend bundle, image, or packed library.
 - [ ] CI/release permissions, artifact provenance, deploy stages, and rollback are understood.
 - [ ] A deploy dry-run and rollback walkthrough succeed without the outgoing owner acting.

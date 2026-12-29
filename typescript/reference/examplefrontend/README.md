@@ -13,7 +13,7 @@ A complete React 19 and Vite widget administration application that proves the T
 
 ## Requirements
 
-- Node.js 24.18.0 (pinned in `.nvmrc`)
+- Node.js, in the release that `.nvmrc` pins
 - npm and the committed `package-lock.json`
 - The sibling [exampleservice](../exampleservice/) on port 3000 for live API development, or the opt-in MSW browser worker
 

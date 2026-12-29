@@ -10,7 +10,7 @@ Fast-path contract for this repository. The TypeScript handbook at `<HANDBOOK_PA
 
 ## Invariants
 
-- Node 24, npm, one package, committed lockfile, ESM only.
+- One pinned Node release, npm, one package, committed lockfile, ESM only.
 - Strict TypeScript; Zod parses every trust boundary.
 - Backend dependencies preserve `src/api -> src/core <- src/db`.
 - Async work has owner, timeout, cancellation, bounds, and observed failure.

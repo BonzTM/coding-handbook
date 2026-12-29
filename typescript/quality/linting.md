@@ -8,7 +8,7 @@ Use ESLint flat config for correctness and Prettier for formatting; both fail CI
 
 ### Blessed Flat Configuration
 
-Build `eslint.config.mjs` with typescript-eslint v8 flat config. Apply `tseslint.configs.strictTypeChecked` and `tseslint.configs.stylisticTypeChecked` to TypeScript source:
+Build `eslint.config.mjs` with typescript-eslint flat config. Apply `tseslint.configs.strictTypeChecked` and `tseslint.configs.stylisticTypeChecked` to TypeScript source:
 
 ```js
 import eslint from "@eslint/js";

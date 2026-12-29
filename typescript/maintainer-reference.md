@@ -6,7 +6,7 @@
 
 The handbook standardizes one package and one deployable first because repository, package, runtime, and ownership boundaries should not diverge before the product requires them. npm workspaces, shared packages, and extra deployables add independent release and compatibility surfaces; they require an ADR.
 
-Node 24 LTS is the production runtime. Production backend code is emitted by TypeScript and runs as ESM. Node's native type stripping is not the compiler, ignores `tsconfig.json`, and is not the deployed build. Frontends use Vite-owned emit and retain `tsc --noEmit` as the type gate.
+The newest Node LTS line is the production runtime. Production backend code is emitted by TypeScript and runs as ESM. Node's native type stripping is not the compiler, ignores `tsconfig.json`, and is not the deployed build. Frontends use Vite-owned emit and retain `tsc --noEmit` as the type gate.
 
 Strict compiler and typed-lint settings make accidental uncertainty visible. They do not validate runtime input. Zod establishes trust at HTTP, environment, database, message, file, browser-storage, and external-response boundaries; internal code then works with typed domain values.
 
@@ -114,7 +114,7 @@ The narrowest meaningful test runs first. Broader proof follows the blast radius
 ## Primary Sources
 
 - [Node.js releases](https://nodejs.org/en/about/previous-releases)
-- [Node.js TypeScript support](https://nodejs.org/download/release/latest-v24.x/docs/api/typescript.html)
+- [Node.js TypeScript support](https://nodejs.org/docs/latest/api/typescript.html)
 - [TypeScript downloads](https://www.typescriptlang.org/download/)
 - [typescript-eslint typed linting](https://typescript-eslint.io/getting-started/typed-linting/)
 - [Vitest configuration](https://vitest.dev/config/)

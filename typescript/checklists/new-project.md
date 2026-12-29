@@ -6,7 +6,7 @@ Use this after spec intake to create a TypeScript repository.
 
 - [ ] Copy applicable artifacts from [../templates/README.md](../templates/README.md) and replace every `<PLACEHOLDER>`.
 - [ ] Choose backend, frontend, worker, CLI, or library shape; compare the matching [service](../reference/exampleservice/), [worker](../reference/exampleworker/), or [frontend](../reference/examplefrontend/) exemplar; and remove unused template blocks.
-- [ ] `package.json`, `.nvmrc`, CI, and Docker agree on Node 24.
+- [ ] `package.json`, `.nvmrc`, CI, and Docker agree on one Node release.
 - [ ] One npm package, `type: module`, and one committed `package-lock.json` exist.
 - [ ] Backend NodeNext or frontend Bundler tsconfig matches [project setup](../foundations/project-setup.md).
 - [ ] Flat ESLint and Prettier match [linting](../quality/linting.md).
@@ -31,6 +31,6 @@ Use this after spec intake to create a TypeScript repository.
 ## Proof
 
 - [ ] `rg '<[A-Z][A-Z0-9_-]*>'` finds no unresolved required placeholder.
-- [ ] Clean Node 24 checkout completes `npm ci` without lockfile change.
+- [ ] A clean checkout on the pinned Node completes `npm ci` without lockfile change.
 - [ ] `npm run verify` is green.
 - [ ] Built artifact starts, becomes ready, receives `SIGTERM`, drains, and exits within budget.

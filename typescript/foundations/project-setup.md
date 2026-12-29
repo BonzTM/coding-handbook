@@ -4,12 +4,12 @@ Standard repository shape for TypeScript services, workers, libraries, and React
 
 ## Default Approach
 
-Start with one npm package, one deployable, ESM, Node.js 24 LTS, and the newest TypeScript compiler supported by the pinned type-aware lint toolchain. The current template uses TypeScript 6 because typescript-eslint 8 does not support TypeScript 7; do not bypass peer compatibility to claim a newer compiler. Node.js 26 is Current, but Current is not the production pin.
+Start with one npm package, one deployable, ESM, the newest Node.js line with LTS status, and current stable TypeScript. Two TypeScript packages are installed on purpose. See [ADR 0002](../decisions/0002-typescript-7-side-by-side.md).
 
 ### Runtime And Package Contract
 
-- Set `"type": "module"` and `"engines": { "node": "24.x" }`.
-- Pin the same Node 24 release line in `.nvmrc` and CI.
+- Set `"type": "module"`. Set `engines.node` to the LTS line, for example `"26.x"`.
+- Pin the exact release in `.nvmrc`. CI reads that file. The Dockerfile uses the same release.
 - Commit `package-lock.json`; use `npm ci` in CI and release builds.
 - Pin direct tool dependencies in `devDependencies`; invoke them through npm scripts.
 - Do not introduce workspaces until multiple independently owned packages justify an ADR.
@@ -39,49 +39,7 @@ Enable `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `noIm
 
 Backends use `module` and `moduleResolution` set to `NodeNext`. Frontends use bundler resolution and Vite-owned emit. `tsc --noEmit` remains the type gate for every shape.
 
-The backend `tsconfig.json` starts here:
-
-```jsonc
-{
-  "compilerOptions": {
-    "target": "ES2024",
-    "lib": ["ES2024"],
-    "module": "NodeNext",
-    "moduleResolution": "NodeNext",
-    "rootDir": "src",
-    "outDir": "dist",
-    "strict": true,
-    "noUncheckedIndexedAccess": true,
-    "exactOptionalPropertyTypes": true,
-    "noImplicitOverride": true,
-    "verbatimModuleSyntax": true,
-    "isolatedModules": true,
-    "noFallthroughCasesInSwitch": true,
-    "skipLibCheck": true,
-    "sourceMap": true,
-    "declaration": true
-  },
-  "include": ["src/**/*.ts"],
-  "exclude": ["dist", "node_modules"]
-}
-```
-
-Frontend configuration extends the same strict base and changes only the build boundary:
-
-```jsonc
-{
-  "compilerOptions": {
-    "target": "ES2022",
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "module": "ESNext",
-    "moduleResolution": "Bundler",
-    "rootDir": ".",
-    "jsx": "react-jsx",
-    "noEmit": true
-  },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "vite.config.ts"]
-}
-```
+Copy [tsconfig.json](../templates/tsconfig.json) for a backend or [tsconfig.frontend.json](../templates/tsconfig.frontend.json) for React. Set `types` explicitly: the compiler no longer includes every `@types` package by default. A backend build uses [tsconfig.build.json](../templates/tsconfig.build.json), which excludes tests from `dist/`.
 
 ### Scripts And Artifacts
 
@@ -94,7 +52,7 @@ Keep the package anatomy explicit and the gate readable:
   "name": "example-service",
   "private": true,
   "type": "module",
-  "engines": { "node": "24.x" },
+  "engines": { "node": "26.x" },
   "scripts": {
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -103,7 +61,7 @@ Keep the package anatomy explicit and the gate readable:
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.mjs",
     "audit": "npm audit --audit-level=high",
-    "build": "tsc",
+    "build": "tsc --project tsconfig.build.json",
     "verify": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run audit && npm run build"
   }
 }
@@ -129,11 +87,11 @@ Commit `.env.example` with names and safe placeholders, never real values. Parse
 
 ## Verification And Proof
 
-- A clean checkout succeeds with `npm ci` on the pinned Node 24 runtime.
+- A clean checkout succeeds with `npm ci` on the pinned Node release.
 - `npm run typecheck` reports zero diagnostics under the strict baseline.
 - The backend artifact runs from `dist/`; the frontend production bundle loads directly.
 - `npm run verify` performs format check, lint, typecheck, Vitest, audit policy, and build.
 - The lockfile, `.nvmrc`, `engines`, CI image, and container builder agree.
 - No ignored local state or secret appears in the committed tree or artifact.
 
-Related: [module-design.md](module-design.md), [../quality/linting.md](../quality/linting.md), and [../operations/ci-and-release.md](../operations/ci-and-release.md). Platform anchors: [TypeScript download](https://www.typescriptlang.org/download/), [Node.js releases](https://nodejs.org/en/about/previous-releases), and [Node.js TypeScript support](https://nodejs.org/download/release/latest-v24.x/docs/api/typescript.html).
+Related: [module-design.md](module-design.md), [../quality/linting.md](../quality/linting.md), and [../operations/ci-and-release.md](../operations/ci-and-release.md). Platform anchors: [TypeScript download](https://www.typescriptlang.org/download/), [Node.js releases](https://nodejs.org/en/about/previous-releases), and [Node.js TypeScript support](https://nodejs.org/docs/latest/api/typescript.html).

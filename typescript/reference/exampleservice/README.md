@@ -14,9 +14,9 @@ A complete Fastify and PostgreSQL widget service that proves the TypeScript hand
 
 ## Requirements
 
-- Node.js 24.18.0 (pinned in `.nvmrc` and the container)
+- Node.js, in the release that `.nvmrc` pins
 - npm and the committed `package-lock.json`
-- PostgreSQL 17 for a running service
+- PostgreSQL for a running service
 - Docker for the explicit Testcontainers integration suite
 
 ## Setup And Run
@@ -94,7 +94,7 @@ The default tests exclude real infrastructure. Run the PostgreSQL suite explicit
 npm run test:integration
 ```
 
-The integration suite starts pinned `postgres:17.6`, applies the same `node-pg-migrate` SQL files used by deployment, and proves timestamps, CRUD, optimistic versions, and atomic idempotent replay against PostgreSQL.
+The integration suite starts a pinned PostgreSQL image, applies the same `node-pg-migrate` SQL files used by deployment, and proves timestamps, CRUD, optimistic versions, and atomic idempotent replay against PostgreSQL.
 
 ## Release And Recovery
 

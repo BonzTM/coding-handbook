@@ -6,11 +6,21 @@ Copy these files into a new repository, rename encoded destinations, replace eve
 
 A filename may encode its destination when the literal name would be awkward in this documentation repository. Remove `.txt` and expand hyphens as shown below. `github-workflows-ci.yml`, for example, becomes `.github/workflows/ci.yml`; `src-main.ts.txt` becomes `src/main.ts`.
 
-## Version Pins
+## Version Homes
 
-The package template pins direct dependencies. Treat the manifest and generated lockfile as one reviewed unit. Runtime surfaces use Node `24.18.0`, TypeScript `6.0.3` (the newest compiler supported by typescript-eslint `8.65.0`), Fastify `5.12.10`, fastify-type-provider-zod `6.1.0`, Zod `4.6.7`, Pino `10.3.1`, `pg` `8.22.0`, `node-pg-migrate` `9.0.0`, Jest `30.4.2` with Babel `7.29.7`, Testcontainers PostgreSQL `12.0.4`, ESLint `9.39.5` (the newest line supported by jsx-a11y `6.10.2`), and Prettier `3.9.6`. The frontend reference additionally pins React `19.2.8`, Vite `8.4.4`, `@vitejs/plugin-react` `6.0.5`, React Router `7.18.8`, TanStack Query `5.101.4`, and MSW `2.15.0`. Verify current compatibility through [Node releases](https://nodejs.org/en/about/previous-releases), [npm package metadata](https://www.npmjs.com/), and the governing docs before refreshing a pin.
+Each exact version has one home. Prose links here. See [track current stable versions](../../platform/decisions/0002-current-stable-versions.md).
 
-Use [exampleservice](../reference/exampleservice/) for the complete backend assembly, [exampleworker](../reference/exampleworker/) for the event-worker assembly, and [examplefrontend](../reference/examplefrontend/) for the React/Vite variant. Templates are intentionally shape-neutral where the reference packages need different composition.
+| Version | Home |
+|---|---|
+| npm packages | `package.json` and `package-lock.json` |
+| Node.js | `.nvmrc`; the Dockerfile base image and `engines` follow it |
+| PostgreSQL | `docker-compose.yml`; the integration test uses the same tag |
+| GitHub Actions | full commit SHA and version comment in each workflow |
+
+Two packages stay behind their newest release or need an override. The reasons:
+
+- `typescript` is the TypeScript 6 API package. See [ADR 0002](../decisions/0002-typescript-7-side-by-side.md).
+- `eslint-plugin-jsx-a11y` 6.10.2 declares support up to ESLint 9. The `overrides` entry lets it run on ESLint 10, where its rules work. Remove the entry when the plugin declares support.
 
 ## Project Baseline
 
@@ -18,6 +28,7 @@ Use [exampleservice](../reference/exampleservice/) for the complete backend asse
 |---|---|---|---|
 | [package.json.txt](package.json.txt) | `package.json` | Backend package and canonical scripts. | [Project setup](../foundations/project-setup.md) |
 | [tsconfig.json](tsconfig.json) | `tsconfig.json` | Backend NodeNext strict compiler baseline. | [Project setup](../foundations/project-setup.md) |
+| [tsconfig.build.json](tsconfig.build.json) | `tsconfig.build.json` | Backend emit without tests. | [Project setup](../foundations/project-setup.md) |
 | [tsconfig.frontend.json](tsconfig.frontend.json) | frontend `tsconfig.json` | React/Vite strict compiler baseline. | [Project setup](../foundations/project-setup.md) |
 | [check-imports.mjs](check-imports.mjs) | `check-imports.mjs` | Resolve source dependencies and reject cycles and forbidden imports during lint. | [Module design](../foundations/module-design.md) |
 | [eslint.config.mjs](eslint.config.mjs) | `eslint.config.mjs` | Typed backend and frontend lint policy. | [Linting](../quality/linting.md) |

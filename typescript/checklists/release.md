@@ -7,7 +7,7 @@ Use this for an application deploy or npm library publication.
 - [ ] Release commit is approved, green, and contains the intended version and lockfile.
 - [ ] Changelog covers config, migration, contract, dependency, security, resource, and manual changes.
 - [ ] Breaking changes include compatibility window and consumer/operator migration.
-- [ ] `npm ci` and `npm run verify` pass on Node 24 from a clean checkout.
+- [ ] `npm ci` and `npm run verify` pass on the pinned Node from a clean checkout.
 - [ ] Required Testcontainers, contract, accessibility, and security jobs are green.
 
 ## Artifact

@@ -31,5 +31,5 @@ Use this before marking a feature complete.
 
 - [ ] Targeted tests and required real-boundary integration tests are green.
 - [ ] Production ESM artifact, frontend bundle, image, or packed library smoke test passes.
-- [ ] `npm run verify` is green from a clean Node 24 install.
+- [ ] `npm run verify` is green from a clean install on the pinned Node.
 - [ ] No acceptance criterion depends on undocumented manual knowledge.

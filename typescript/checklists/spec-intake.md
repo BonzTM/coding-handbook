@@ -8,7 +8,7 @@ Resolve these decisions before implementation. Link every answer to the spec, is
 - [ ] Users, operators, and independently deployed consumers are identified.
 - [ ] Success behavior, negative outcomes, and stable contract surfaces are written.
 - [ ] Compatibility window and deprecation expectations are recorded.
-- [ ] Runtime is Node 24 LTS, one npm package, ESM, unless an accepted ADR says otherwise.
+- [ ] Runtime is the pinned Node LTS line, one npm package, ESM, unless an accepted ADR says otherwise.
 
 ## Trust And Data
 

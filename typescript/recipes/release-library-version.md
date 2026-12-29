@@ -16,7 +16,7 @@ Use this when publishing a TypeScript package version.
 2. Select the semantic version; any incompatible public behavior requires a major.
 3. Move relevant changelog entries from `Unreleased` to the release version and date.
 4. Confirm every documented subpath appears in `exports` and internal paths do not.
-5. Run the canonical gate from a clean Node 24 install.
+5. Run the canonical gate from a clean install on the pinned Node.
 6. Build once, then create and inspect the tarball:
 
    ```bash
