@@ -1,115 +1,90 @@
 # Style and Review
 
-Idioms and review heuristics that keep C# code obvious, boring, and resilient.
+How C# code looks here, and what a reviewer asks. [.editorconfig](../templates/.editorconfig) decides formatting, naming and `var`, and the build enforces it. Change that file when you disagree. Do not discuss it in a pull request.
 
 ## Default Approach
 
-The `.editorconfig` is law, and `dotnet format` enforces it. Prefer clarity over cleverness; a reviewer should never have to argue taste that a config file already decided.
+### Files
 
-### Formatting And Configuration
-
-- Copy the `.editorconfig` from the template ([../templates/README.md](../templates/README.md)); it is the single source for style rules, naming rules, and analyzer severities. Style debates end by editing it, not by per-file exceptions.
-- `dotnet format --verify-no-changes` is the format gate inside `pwsh ./verify.ps1`; unformatted code does not merge. `EnforceCodeStyleInBuild=true` makes style diagnostics build diagnostics, and `TreatWarningsAsErrors=true` makes them failures — the analyzer setup lives in [../quality/linting.md](../quality/linting.md).
-- File-scoped namespaces, always (`namespace Orders.Core;`) — one less indent level on every file, enforced by `.editorconfig`.
-- One top-level type per file, file named after the type (`OrderService.cs`). Small private nested types and a type's tightly coupled companions (e.g. an enum used only by that type) may share the file; a second public type may not.
-- `usings` are sorted with `System` first (the formatter does this); `ImplicitUsings` stays enabled so files carry only the non-obvious imports.
+- One top-level type in a file, with the name of the type. A small enum or record that belongs only to that type may stay with it. The wire types of one resource may share a file, because they change together.
+- Use file-scoped namespaces. The namespace is the folder.
+- Do not use `#region`. Split the class.
 
 ### Naming
 
-- Types, methods, properties, events, constants: `PascalCase`. Locals and parameters: `camelCase`. Private fields: `_camelCase`.
-- Interfaces carry the `I` prefix (`IOrderRepository`); type parameters carry `T` (`TKey`, `TResult`).
-- Async methods returning `Task`/`ValueTask`/`IAsyncEnumerable` carry the `Async` suffix (`CreateOrderAsync`), including private ones. The suffix is the call-site signal that an `await` is owed — see [cancellation-and-async.md](cancellation-and-async.md).
-- Acronyms follow .NET casing: two-letter acronyms stay upper (`IO`), longer ones are cased as words (`HttpClient`, `JsonSerializer`), and identifiers use `Id`, `Db`, `Ok` — `OrderId`, not `OrderID`.
-- No Hungarian notation, no type-encoding prefixes (`strName`, `iCount`), no abbreviations that save three characters at the cost of a grep (`cfg`, `mgr`, `svc`).
-- Avoid stutter across the namespace qualifier: `Orders.Core.Order`, not `Orders.Core.OrdersOrder`; a class named after its namespace fights the reader.
-- Name length scales with scope: `i` is fine in a three-line loop; anything class-level or long-lived gets a descriptive name.
-- The `.editorconfig` naming rules enforce the mechanical part (prefixes, casing) as build diagnostics; the judgment part is review.
+| Item | Form | Example |
+|---|---|---|
+| type, method, property, constant | PascalCase | `OrderService` |
+| local, parameter | camelCase | `orderId` |
+| private field | `_camelCase` | `_orders` |
+| interface, type parameter | prefix `I`, `T` | `IOrderRepository`, `TKey` |
+| method that returns a task or an async stream | suffix `Async`, also when private | `CreateAsync` |
+| acronym | two letters stay large, longer ones are words | `IO`, `HttpClient`, `OrderId` |
 
-### Documentation Standards
+- Do not shorten words (`cfg`, `mgr`), and do not put the type into a name (`strName`). Nobody finds them again.
+- Do not repeat the namespace: `Orders.Core.Order`, not `OrdersOrder`. Give a type a name that is clear without its namespace: `PricingCalculator`, not `Calculator`.
+- A short name is fine in a loop of three lines. A field needs a full one.
 
-Docs are part of the contract. Treat them with the same rigor as the code they describe.
+### Documentation
 
-- Every public type and member carries an XML doc comment (`///`) that states the contract — preconditions, exceptions thrown, null behavior, thread safety, ownership of returned values — not a restatement of the signature. If `<summary>` only repeats the name, delete it or replace it with the contract.
-- Libraries set `GenerateDocumentationFile=true`, which both ships the IntelliSense XML and turns missing public docs into `CS1591` diagnostics — under warnings-as-errors, an undocumented public member fails the build. Services document their public seams (Core interfaces, DTOs, shared constructs); endpoint lambdas and internals document themselves through naming and tests.
-- Use the structural tags where they carry contract: `<param>` for non-obvious parameters, `<returns>` when the shape needs explaining, `<exception cref="...">` for every deliberately thrown exception type, `<remarks>` for usage constraints. `<inheritdoc/>` on implementations keeps the contract stated once, on the interface.
-- Prefer `<see cref="..."/>` links over prose type names; the compiler verifies them, so docs cannot silently dangle after a rename.
-- Deprecate in-band with `[Obsolete("...; use X.")]` so every call site gets an analyzer-visible warning — prose or changelog-only deprecation reaches nobody. The full deprecation and removal sequence lives in [contracts-and-compatibility.md](contracts-and-compatibility.md).
-- Doc-as-code: architecture notes, design rationale, and diagrams live in the repo (ADRs per [../decisions/architecture-decision-records.md](../decisions/architecture-decision-records.md)), versioned and reviewed in the same PR as the change they describe. A wiki or slide deck that drifts from `main` is worse than no doc.
+- An XML comment states the contract: conditions, exceptions, null, thread safety, who disposes the result. Delete a comment that repeats the name.
+- A library documents every public member (CS1591). A service documents its ports, its wire types and its shared constructs.
+- Comments of wire types appear in the public OpenAPI document. Write them for the client.
+- Use `<exception cref>` for each exception that you throw on purpose, and `<inheritdoc/>` on an implementation. A `cref` breaks the build after a rename, and a name in plain text does not.
+- Mark an old member with `[Obsolete]`. Nobody reads a note in a changelog at the call site.
+- Architecture notes live in the repository, and change in the same pull request.
+- A comment in the code explains why, not what.
 
 ### API Shape
 
-- Accept the narrowest abstraction the caller benefits from (`IReadOnlyList<T>`, an `IOrderRepository` port); return concrete or well-known types you own the implementation of.
-- Use constructors (or factories) when invariants must hold or dependencies must be injected — see [data-modeling.md](data-modeling.md); dependencies arrive by constructor injection, never a service locator.
-- Keep boolean parameters rare; `Publish(order, true, false)` is unreadable at the call site. Prefer a two-value enum or a second method name.
-- Default to the least visibility: `internal` unless a caller outside the assembly needs it, `sealed` unless designed for inheritance. `InternalsVisibleTo` is for the matching test project only, per [solution-and-project-design.md](solution-and-project-design.md).
+- Use the least visibility: `internal` and `sealed` until somebody needs more.
+- Accept the smallest type that you need, for example `IReadOnlyList<T>`. Return a concrete type.
+- Get dependencies through the constructor. Do not pass `IServiceProvider` around.
+- Avoid boolean parameters. `Publish(order, true, false)` says nothing. Use an enum or a second method.
+- No mutable static state. `static readonly` is for data that never changes.
 
-### Expression Bodies And var
+### Code Shape
 
-- Expression-bodied members (`=>`) only when the body is a single expression that fits on one line and reads as a definition (`public int Count => _lines.Count;`). The moment it needs a second clause, a ternary-inside-a-ternary, or a line wrap, use a block body. Expression bodies are for *what it is*, not for compressing *what it does*.
-- `var` when the type is apparent from the right-hand side (`var order = new Order(...)`, `var lines = order.Lines`); the explicit type when it is not (`decimal total = Subtotal(order);` — a bare method call tells the reader nothing). The `.editorconfig` encodes this stance; do not fight it file by file.
+- Leave early, and keep the main path at the left. Begin with `ArgumentNullException.ThrowIfNull(x)`. More than three levels of nesting are a reason for a new method.
+- Use an expression body for one short definition, for example `public int Count => _lines.Count;`.
+- Use `var` when the right side shows the type.
+- Use a pattern in place of a test and a cast: `if (payment is CardPayment card)`.
+- Map a closed set with a `switch` expression. For an enum, the last arm throws `UnreachableException`. A default value would hide a new member. A closed hierarchy needs no last arm, because the compiler checks it.
+- Prefer an immutable value that you change with `with` ([data-modeling.md](data-modeling.md)).
 
-### Pattern Matching And Control Flow
+### LINQ
 
-- Keep the happy path at the lowest indent with guard clauses and early returns; `ArgumentNullException.ThrowIfNull(x)` and `ArgumentOutOfRangeException.ThrowIfNegative(n)` are the standard one-line guards.
-- Prefer pattern matching over type-check-and-cast pairs: `if (payment is CardPayment card)` rather than an `is` check followed by a cast, and property patterns (`order is { Status: OrderStatus.Pending, Lines.Count: > 0 }`) over chained accessor comparisons when they read better — *when they read better*, not as a cleverness contest.
-- Prefer a `switch` expression over an `if`/`else` chain when mapping one value to another over a closed set. Make the default arm a loud failure (`_ => throw new UnreachableException($"Unhandled status {status}")`), never a silent fallback value that hides a new enum member.
-- Nesting more than two or three levels deep is a signal to extract a method or invert the condition.
-
-### Immutability And Defensive Copies
-
-Copy and mutation semantics are part of the contract, not an afterthought.
-
-- Prefer immutable value objects: `sealed record` / `readonly record struct`, validated once at construction, changed with `with` rather than mutated in place. The type-level rules live in [data-modeling.md](data-modeling.md).
-- Never expose or store a live mutable collection across a public boundary: expose `IReadOnlyList<T>`, copy caller-supplied collections on the way in ([data-modeling.md](data-modeling.md) has the canonical example).
-- Mutable structs are forbidden; a struct that needs mutation is a class. Mark structs `readonly` so the compiler proves it.
-- No mutable static state for config, caches, or services. `static readonly` is for genuinely immutable data (lookup tables, singletons without state). Everything else is constructed and wired through DI in `Program.cs` — see [configuration.md](configuration.md) and [solution-and-project-design.md](solution-and-project-design.md).
-- Shared mutable state that must exist is owned by one type, guarded internally, and never exposed as a field; the concurrency rules live in [cancellation-and-async.md](cancellation-and-async.md).
-
-### LINQ Readability Limits
-
-LINQ is for making a transformation *read as* a transformation. It stops earning its place the moment a reviewer has to simulate it.
-
-- Keep chains short — roughly three operators. Beyond that, name intermediate results with local variables or extract a well-named method.
-- No side effects inside LINQ operators. `Select`/`Where` lambdas that mutate state, log, or call I/O are loops in disguise — write the loop.
-- Materialize deliberately and once: end a query with `ToList()`/`ToArray()` when it will be enumerated more than once or leaves the method. Returning a lazy `IEnumerable<T>` built over a `DbContext` or an open resource is a deferred-execution bug waiting for its moment.
-- Method syntax is the default; query syntax only where joins make it genuinely clearer.
-- In measured hot paths, a plain loop that avoids allocation is fine — clarity of intent first, then measured performance; never dogma in either direction.
-- LINQ against EF Core's `IQueryable` is a different contract (it compiles to SQL); those rules live in [../services/database.md](../services/database.md).
+- Keep a chain to about three operators. Give the parts names after that.
+- A lambda has no side effect. For a change, a log or I/O, write a loop.
+- End a query with `ToList()` or `ToArray()` when it leaves the method or runs twice. A lazy query over a closed `DbContext` fails later.
+- Use method syntax. Query syntax is for a join that it makes clearer.
+- In a hot path that you measured, write a loop.
+- A query over EF Core becomes SQL and has its own rules ([database.md](../services/database.md)).
 
 ## Common Mistakes And Forbidden Patterns
 
-- Style nits argued in review that `.editorconfig` + `dotnet format` should settle mechanically — fix the config, not the PR thread.
-- Block-scoped namespaces, multiple public types per file, or files named unlike their type.
-- Swallowed exceptions (`catch { }` or catch-log-continue without handling) — failure handling rules live in [errors-and-logging.md](errors-and-logging.md).
-- Async methods without the `Async` suffix, or `async void` outside event handlers ([cancellation-and-async.md](cancellation-and-async.md)).
-- Public members with no XML doc contract, or `<summary>` comments that restate the name (`/// <summary>Gets the name.</summary>` on `Name`).
-- Mutable static/global state, service-locator lookups (`IServiceProvider` passed around as a dependency), or configuration read from ambient statics.
-- Mutable structs, or exposing `List<T>`/live internal collections across a public boundary.
-- A `switch` on a closed set with a silent default arm that turns a new enum member into a wrong answer instead of a loud failure.
-- Ten-operator LINQ chains, LINQ with side effects, or repeated enumeration of a lazy query.
-- Speculative abstraction: interfaces with one implementation and no seam purpose, generic type parameters before a second concrete use, "manager"/"helper" grab-bag classes.
-- Regions (`#region`) used to fold a class that should have been split.
-- Marking something obsolete in prose or a changelog without the in-band `[Obsolete]` attribute, so call sites get no warning.
+- An interface with one implementation and no test that needs it, a generic type with one use, or a class named `Helper` or `Manager`.
+- A comment such as `Gets the name.` on `Name`.
+- A `switch` with a silent default.
+- A LINQ chain that a reader must simulate.
+- A mutable struct, or a public `List<T>`.
 
 ## Review Questions
 
-| Question | What it catches |
+| Question | Finds |
 |---|---|
-| Is the project boundary still clean — did wire, persistence, or framework types leak into `Orders.Core`? | dependency-direction erosion |
-| Does the API expose only what callers need (visibility, abstraction level, no live internals)? | accidental surface, mutation leaks |
-| Are error paths, logging, and telemetry consistent with the rest of the repo? | one-off failure handling |
-| Would a new contributor find this behavior by reading the call site and the type names? | misplaced logic, misleading names |
-| Did the change add complexity a smaller refactor or simpler type could avoid? | speculative abstraction |
-| If a new enum member or derived type appears next month, does this code fail loudly or drift silently? | silent default arms, open switches |
-| Can the tests for this change fail for the right reason? | tests pinned to implementation detail |
+| Does Core still know nothing of HTTP, EF Core and the broker? | a broken boundary |
+| Is only that public which a caller needs? | accidental API |
+| Do errors, logs and metrics follow the existing way? | a special case |
+| Would a new developer find this code from its name? | logic in the wrong place |
+| Can a smaller type or a deletion do the same? | speculative code |
+| What happens when a new enum member or a new case appears? | silent wrong results |
+| Can each new test fail for the right reason? | tests of the implementation |
+
+[pr-review.md](../checklists/pr-review.md) is the complete list.
 
 ## Verification And Proof
 
-```powershell
-dotnet format --verify-no-changes   # the format/style gate on its own
-pwsh ./verify.ps1                   # restore (locked), format-check, build (warnings-as-errors), test, audit
-```
-
-The build is the style gate: with `EnforceCodeStyleInBuild=true` and warnings-as-errors, `.editorconfig` violations, naming-rule breaches, missing-doc `CS1591` (where enabled), and analyzer findings all fail `pwsh ./verify.ps1` — style is not a separate, skippable step.
-
-For public APIs, also read the XML docs as if you were a first-time caller: every public type should state a purpose, every member a contract — preconditions, exceptions, ownership. If the contract is unclear in IntelliSense, it will be unclear in code review too. Confirm `<see cref>` links compile and documented exceptions match what the code throws; a doc that lies is worse than no doc.
+- `dotnet format --verify-no-changes` finds nothing.
+- Read the XML comments of a public API like a new caller. The exceptions in them are the ones that the code throws.
+- Run `pwsh ./verify.ps1`.

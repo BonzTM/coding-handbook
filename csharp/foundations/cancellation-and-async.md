@@ -1,200 +1,115 @@
 # Cancellation and Async
 
-Cancellation propagation, async discipline, and task ownership rules for .NET code that behaves correctly under load and on shutdown.
+How to pass a cancellation token, own a task, bound parallel work and stop.
 
 ## Default Approach
 
-- Accept `CancellationToken cancellationToken` as the **last** parameter of every method that performs I/O, waits on remote work, or coordinates long-lived tasks (CA1068 enforces the position).
-- Forward the token through every async call in the chain — never substitute `CancellationToken.None` or `default` deep in the stack (CA2016 flags unforwarded tokens).
-- In minimal API handlers, declare a `CancellationToken` parameter; ASP.NET Core binds it to `HttpContext.RequestAborted`, so a disconnected client cancels the whole call tree.
-- In workers, the `stoppingToken` passed to `BackgroundService.ExecuteAsync` is the root token; every call inside the loop takes it.
-- Async end to end: an async signature means the entire path is async. Sync-over-async — `.Result`, `.Wait()`, `.GetAwaiter().GetResult()`, `Task.Run(...).Result` — is forbidden everywhere. It deadlocks under legacy contexts and starves the thread pool under load (see below).
-- `async void` is forbidden — exceptions in an `async void` method crash the process with no caller to observe them. The only sanctioned use is UI event handlers, which do not exist in this stack.
+- Take `CancellationToken cancellationToken` as the last parameter of every method that waits (CA1068). Pass it to every call (CA2016). Never replace it with `CancellationToken.None` on the way.
+- In a handler, the token is the disconnect of the client or the deadline. In a `BackgroundService`, it is `stoppingToken`.
+- Asynchronous code is asynchronous to the end. `.Result`, `.Wait()`, `.GetAwaiter().GetResult()` and `Task.Run(...).Result` are forbidden. They hold a thread while the continuation needs one.
+- `async void` is forbidden. Its exception ends the process, and nobody can await it.
 
 ### Cancellation Semantics
 
-- Cooperative cancellation: check `cancellationToken.ThrowIfCancellationRequested()` at the top of loop bodies and between expensive non-cancellable steps.
-- Give every external call a timeout budget in addition to the caller's token: link them, never replace one with the other.
-
 ```csharp
-using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-cts.CancelAfter(TimeSpan.FromSeconds(5));
-var quote = await pricingClient.GetQuoteAsync(sku, cts.Token);
+using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+timeout.CancelAfter(TimeSpan.FromSeconds(3));
+var quote = await pricing.GetQuoteAsync(sku, timeout.Token);
 ```
 
-- Always dispose a `CancellationTokenSource` you create (`using`), or its timer leaks.
-- `OperationCanceledException` is the expected outcome of cancellation, not an error. Let it propagate to the boundary; ASP.NET Core handles aborted requests, and the host tolerates it from `ExecuteAsync` during shutdown. Never log a cancellation caused by the caller's own token as `Error` — see [errors-and-logging.md](errors-and-logging.md).
-- A must-complete write (e.g. committing an outbox row after the side effect happened) may deliberately run on `CancellationToken.None` for that one statement — scope it to the statement and comment why. "The whole method ignores the token" is never acceptable.
+- Give every external call a timeout, linked to the token of the caller. Do not replace one with the other.
+- Dispose each `CancellationTokenSource`. It holds a timer.
+- Call `ThrowIfCancellationRequested()` in a loop without a wait.
+- `OperationCanceledException` is the normal result of a cancellation. Let it pass to the boundary. Do not log it as an error when the caller cancelled.
+- One statement may ignore the token when it must finish, for example the settlement of a message. Give it its own timeout and a comment. Never ignore the token in a complete method.
 
 ### ConfigureAwait Policy
 
-- In this stack's services (Api, Infrastructure, workers under ASP.NET Core / Generic Host) there is **no `SynchronizationContext`** — continuations already resume on the thread pool, so `ConfigureAwait(false)` changes nothing. Do not sprinkle it through application code; it is noise.
-- In reusable libraries — code published as a NuGet package or intended to run under UI frameworks or legacy ASP.NET — use `ConfigureAwait(false)` on every await and enforce it by enabling CA2007 as an error **in that project only** (via `.editorconfig` scoped to the library).
-- `ConfigureAwait(false)` is never the fix for a deadlock. The deadlock's cause is sync-over-async; remove the blocking call.
+- A service has no synchronization context, so `ConfigureAwait(false)` changes nothing there. It is not required in application code.
+- A library that others use needs it on every `await`. Turn CA2007 on as an error in that project.
+- It never repairs a deadlock. Remove the blocking call.
 
 ### Primitive Selection
 
-| Use this | When | Avoid when |
+| Use | When | Not for |
 |---|---|---|
-| `Channel<T>` | producer/consumer pipelines, fan-in/fan-out, handing work to a supervisor | protecting shared mutable state is the main job |
-| `lock` over a private `Lock` field | short, CPU-only critical sections on in-memory state | anything inside awaits or does I/O (`await` in a `lock` body is a compile error) |
-| `SemaphoreSlim(1, 1)` + `WaitAsync` | mutual exclusion around async work; bounding concurrent calls to a dependency | a channel models the workflow better |
-| `Interlocked` / `Volatile` | single-word counters or flags with proven contention | the state is richer than a single word |
-| `Parallel.ForEachAsync` | bounded parallel processing of a batch or stream | fire-and-forget, or per-item ordering matters |
-| `Task.WhenAll` | a small, fixed set of sibling tasks that succeed or fail together | unbounded fan-out sized by user input |
+| `Channel<T>` | handing work from producers to a consumer | protecting state |
+| `lock` on a private `Lock` field | a short section without a wait | a section with `await`, which does not compile. Never lock on `this`, a type or a string. |
+| `SemaphoreSlim` with `WaitAsync` | one at a time around asynchronous work, or a limit for calls | what a channel shows better |
+| `Interlocked`, `Volatile` | one word | state with several fields |
+| `Parallel.ForEachAsync` | a batch with a limit | work that needs an order |
+| `Task.WhenAll` | a few fixed tasks | a number that the input decides |
 
-`SemaphoreSlim` release is always in `finally`, and the wait takes the caller's token:
-
-```csharp
-await _gate.WaitAsync(cancellationToken);
-try
-{
-    await RefreshCacheAsync(cancellationToken);
-}
-finally
-{
-    _gate.Release();
-}
-```
+Release a semaphore in `finally`. Pass the token to `WaitAsync`.
 
 ### Task Ownership Rules
 
-- Every task needs an owner that awaits it: the request, a `Task.WhenAll` group, a channel consumer, or a hosted service.
-- Every long-lived loop needs a stop condition: the stopping token, a completed channel reader, or a finite bound.
-- Fire-and-forget (`_ = DoWorkAsync()`) is forbidden: exceptions vanish, cancellation never reaches it, and shutdown cannot drain it. When work must outlive the request, enqueue it to a bounded `Channel<T>` consumed by a `BackgroundService` — the supervisor. See [../recipes/add-background-worker.md](../recipes/add-background-worker.md).
-- A `BackgroundService` whose `ExecuteAsync` throws stops the host by default (`BackgroundServiceExceptionBehavior.StopHost`) — a crashed worker must be loud, not silently absent. Keep it that way.
+- Every task has an owner that awaits it: the request, a group, or a hosted service.
+- Every loop has a reason to end: the token, a finished channel or a count.
+- `_ = DoWorkAsync();` is forbidden. Its exception disappears, nothing cancels it, and the shutdown does not wait. When work outlives the request, put it into a bounded channel that a `BackgroundService` reads ([add-background-worker.md](../recipes/add-background-worker.md)). When it must survive a restart, use the outbox ([eventing-and-messaging.md](../services/eventing-and-messaging.md#outbox-and-relay)).
+- An exception that leaves `ExecuteAsync` stops the host. Keep that. A dead worker must not look healthy.
 - Since .NET 10, the host runs the complete `ExecuteAsync` on a background task ([breaking change](https://learn.microsoft.com/dotnet/core/compatibility/extensions/10.0/backgroundservice-executeasync-task)). Remove an `await Task.Yield()` at its start. Work that must finish before the host is ready belongs in `StartAsync`.
 
-### Channels For Producer/Consumer
-
-Bounded by default — an unbounded channel is an unbounded queue is an OOM. Choose `FullMode` deliberately: `Wait` applies backpressure to producers; `DropOldest`/`DropWrite` shed load for lossy telemetry-style streams.
+### Channels
 
 ```csharp
-public sealed class EmailQueue
+Channel.CreateBounded<ConfirmationEmail>(new BoundedChannelOptions(capacity: 1_000)
 {
-    private readonly Channel<ConfirmationEmail> _channel =
-        Channel.CreateBounded<ConfirmationEmail>(new BoundedChannelOptions(capacity: 1_000)
-        {
-            FullMode = BoundedChannelFullMode.Wait,
-            SingleReader = true,
-        });
-
-    public ValueTask EnqueueAsync(ConfirmationEmail email, CancellationToken cancellationToken) =>
-        _channel.Writer.WriteAsync(email, cancellationToken);
-
-    public IAsyncEnumerable<ConfirmationEmail> ReadAllAsync(CancellationToken cancellationToken) =>
-        _channel.Reader.ReadAllAsync(cancellationToken);
-}
+    FullMode = BoundedChannelFullMode.Wait,
+    SingleReader = true,
+});
 ```
 
-The supervisor consumes it, logs failures once, and keeps going:
-
-```csharp
-public sealed class EmailDispatcher(EmailQueue queue, IEmailSender sender, ILogger<EmailDispatcher> logger)
-    : BackgroundService
-{
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        await foreach (var email in queue.ReadAllAsync(stoppingToken))
-        {
-            try
-            {
-                await sender.SendAsync(email, stoppingToken);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                DispatcherLog.SendFailed(logger, email.OrderId, ex);
-            }
-        }
-    }
-}
-
-internal static partial class DispatcherLog
-{
-    [LoggerMessage(Level = LogLevel.Error, Message = "Sending confirmation for order {OrderId} failed; continuing")]
-    public static partial void SendFailed(ILogger logger, Guid orderId, Exception exception);
-}
-```
-
-In-memory channels lose their contents on crash. Work that must survive a restart goes through the outbox instead — see [../services/eventing-and-messaging.md](../services/eventing-and-messaging.md).
+- Every channel is bounded. An unbounded one grows until the memory ends.
+- `Wait` slows the producer down. `DropOldest` and `DropWrite` lose data, which suits telemetry only.
+- The reader catches the failure of one item, logs it once and continues. It lets `OperationCanceledException` pass.
 
 ### Bounded Parallelism And Streams
 
-- `Parallel.ForEachAsync` for parallel batch work: set `MaxDegreeOfParallelism` explicitly (a deliberate bound, not the incidental processor count) and pass the token through `ParallelOptions` **and** to the per-item body via its `ct` parameter.
-
 ```csharp
 var options = new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = cancellationToken };
-await Parallel.ForEachAsync(orderIds, options, async (id, ct) =>
-    await reconciler.ReconcileAsync(id, ct));
+await Parallel.ForEachAsync(orderIds, options, async (id, token) => await reconciler.ReconcileAsync(id, token));
 ```
 
-- Never `Task.WhenAll` over a collection whose size the caller controls — that is unbounded fan-out against your own dependencies.
-- Stream large result sets with `IAsyncEnumerable<T>` instead of materializing lists. Async iterators annotate the token with `[EnumeratorCancellation]`; consumers attach theirs with `WithCancellation`:
-
-```csharp
-public async IAsyncEnumerable<Order> StreamOpenOrdersAsync(
-    [EnumeratorCancellation] CancellationToken cancellationToken = default)
-{
-    await foreach (var order in _db.Orders.Where(o => o.Status == OrderStatus.Open)
-        .AsAsyncEnumerable().WithCancellation(cancellationToken))
-    {
-        yield return order;
-    }
-}
-```
+- Set the limit to what the dependency can take. The default follows the number of processors, which has nothing to do with it.
+- Use the token that the body receives.
+- Stream a large result with `IAsyncEnumerable<T>`. Mark the token of an iterator with `[EnumeratorCancellation]`, and pass one with `WithCancellation`.
 
 ### Thread-Pool Starvation
 
-The failure mode that replaces Go's "goroutine leak" headline: a blocked thread-pool thread (sync-over-async, long `lock`, blocking I/O) holds a worker that queued continuations need. Under load, every thread ends up blocked waiting for continuations that have no thread to run on. Symptoms: latency spikes with low CPU, thread count climbing by ~1–2/second as the pool injects threads, requests timing out in bursts. The fix is never "more threads"; it is removing the blocking call. Detect it live with `dotnet-counters monitor` (`threadpool-queue-length`, `threadpool-thread-count`) — see [../operations/operability.md](../operations/operability.md).
+A blocked thread waits for a continuation that has no free thread. The signs are slow responses with little CPU, a thread count that rises by one or two each second, and timeouts in groups. More threads do not help. Remove the blocking call. `dotnet-counters` shows the queue length and the thread count.
 
 ### Graceful Shutdown And Draining
 
 The [platform](../../platform/operations.md#deadlines) sets the order and the budgets. .NET runs it like this:
 
-1. `IHostedLifecycleService.StoppingAsync` runs first, while everything still works. `DrainGate` fails readiness there and waits for the drain delay.
+1. `IHostedLifecycleService.StoppingAsync` runs first, while everything still works. `DrainGate` fails readiness there and waits for the drain delay. Liveness stays green, or the platform kills the process in the drain.
 2. The hosted services stop in reverse order of registration. Kestrel stops first: it closes the listener and waits for accepted requests. Each `BackgroundService` gets its `stoppingToken`.
 3. `HostOptions.ShutdownTimeout` ends the wait. It counts from step 1, so it is the drain delay plus the in-flight budget. Kestrel then aborts what remains.
 4. The container disposes the singletons. The telemetry providers flush there.
 
+- Stop the producer of a channel before its consumer: register the consumer first. What remains in memory is lost, so work that must survive belongs in the outbox.
 - Do not register the drain on `ApplicationStopping`. The callback cannot delay the listener.
 - Do not pass `stoppingToken` to work that is already accepted. Give that work its own timeout inside the budget. The token ends only the wait for the next item.
+- Never call `Environment.Exit`, and write no signal handler. The host handles SIGTERM and Ctrl+C on every system.
 - [deployment.md](../operations/deployment.md#graceful-shutdown-and-termination) has the settings.
 
 ## Common Mistakes And Forbidden Patterns
 
-- `.Result`, `.Wait()`, `.GetAwaiter().GetResult()`, or `Task.Run(...).Result` anywhere — sync-over-async is forbidden, not discouraged.
-- `async void` methods.
-- `_ = DoWorkAsync()` fire-and-forget from a handler instead of enqueueing to a supervised channel.
-- Accepting a `CancellationToken` and not forwarding it to every awaited call (CA2016).
-- Passing `CancellationToken.None` mid-stack "because it's almost done" without a scoped, commented reason.
-- Creating a `CancellationTokenSource` without disposing it, or replacing the caller's token with a fresh one instead of linking.
-- Unbounded channels, or `Task.WhenAll` fan-out sized by user input.
-- `await` while holding a `SemaphoreSlim` without `try`/`finally` release, or long I/O inside a `lock`.
-- `lock (this)`, `lock (typeof(T))`, or locking on strings — lock only on a private `Lock`/`object` field.
-- Catching `OperationCanceledException` and logging it as an error during shutdown, or swallowing it so the loop never exits.
-- A `BackgroundService` that ignores `stoppingToken` (e.g. `Task.Delay(...)` without the token) so shutdown hangs until the timeout kills the drain budget.
-- Adding parallelism to hide slow code before measuring or simplifying the design.
+- A token that a method accepts and does not pass on.
+- A new token source in place of the token of the caller.
+- `Task.WhenAll` over a list whose size the client decides.
+- A wait inside a semaphore without `finally`.
+- A loop whose `Task.Delay` has no token. The shutdown then waits for the timeout.
+- Parallel work that hides slow code. Measure first.
 
 ## Verification And Proof
 
-```powershell
-pwsh ./verify.ps1
-```
+.NET has no race detector. The proof is the construction: immutable messages, one writer, a named lock for shared state. Tests add to it:
 
-Be honest about what the gate can and cannot prove: **.NET has no Go-style race detector.** Nothing in the toolchain proves the absence of data races, so race safety is by construction plus targeted proof:
-
-- Construction: immutable messages, ownership transfer through channels, single-writer rules, and the primitive table above. If shared mutable state exists, name its guard.
-- Analyzer hygiene (part of the gate via `AnalysisLevel=latest-all` — see [../quality/linting.md](../quality/linting.md)): CA2016 (forward tokens), CA1849 (no blocking calls in async methods), CA2012 (ValueTask misuse), CA2008 (tasks without an explicit scheduler), CA1068 (token position). These enforce async hygiene; they do **not** detect races.
-- Stress tests for suspicious state: hammer it with `Parallel.ForEachAsync` across many iterations and assert invariants afterward; run them in the CI matrix where scheduling differs across OSes.
-- Shutdown tests: cancel the stopping token and assert bounded exit; a smoke test that opens a slow in-flight request, sends SIGTERM, and asserts the request completes and the process exits within the drain budget.
-- Timeout tests for every external call path.
-- Live diagnosis: `dotnet-counters` for starvation signals; Visual Studio's Concurrency Visualizer (Windows-only) or PerfView traces for investigating suspected races and contention — investigation tools, not gates.
-
-If you cannot explain who owns a task and how it stops, the design is not done.
-
-## Where To Go Next
-
-- [errors-and-logging.md](errors-and-logging.md) — how cancellation and failures surface at the boundary.
-- [time.md](time.md) — timers, delays, and scheduling through `TimeProvider`.
-- [../recipes/add-background-worker.md](../recipes/add-background-worker.md) — the supervised worker recipe.
-- [../operations/resilience.md](../operations/resilience.md) — timeout, retry, and bulkhead budgets for outbound calls.
+- Each external call has a test for its timeout.
+- Each worker has a stop test: the item in progress finishes, no other starts, and the stop ends in its budget.
+- A SIGTERM during a slow request loses nothing.
+- State that several threads share has a stress test with `Parallel.ForEachAsync` that checks the invariant afterwards.
+- You can name the owner of each task and how it stops.
+- Run `pwsh ./verify.ps1`. CA2016, CA1849, CA2012 and CA2008 find wrong tokens and blocking calls. They find no race.
