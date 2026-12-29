@@ -25,6 +25,8 @@ ENV NODE_ENV=production \
     APP_VERSION=${VERSION} \
     HTTP_HOST=0.0.0.0 \
     HTTP_PORT=8080
+# The service never runs npm. The scan would report the defects of its packages.
+RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx
 WORKDIR /app
 COPY --from=production-dependencies /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist

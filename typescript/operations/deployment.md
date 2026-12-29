@@ -14,7 +14,7 @@ Copy [the Dockerfile](../templates/Dockerfile).
 - Run `node dist/main.js` directly. `npm start` puts npm and a shell between the platform and the application, and both must then forward SIGTERM.
 - Run the gate before the image build, not inside it. The gate contacts the advisory service, so a rebuild of an old commit could fail during a rollback.
 - Set `NODE_ENV=production` for the libraries and `HTTP_HOST=0.0.0.0` for the listener. A service that listens on loopback looks healthy in its log and answers nobody.
-- Use a Debian slim base, a numeric user and a digest. Use Alpine only when every native dependency supports musl.
+- Use a Debian slim base, a numeric user and a digest. Remove npm from the runtime stage, because the service never runs it and the scan reports its defects. A distroless base also removes the shell. Use Alpine only when every native dependency supports musl.
 - Put the version, the revision and the source address in the image labels.
 - Put no secret and no environment value in a layer or a build argument.
 - Set `--max-old-space-size` below the memory limit. Buffers and stacks use memory outside the heap.
