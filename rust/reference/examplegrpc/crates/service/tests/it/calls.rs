@@ -78,6 +78,20 @@ async fn validation_failures_carry_one_violation_per_field() {
 }
 
 #[tokio::test]
+async fn a_negative_page_size_is_rejected() {
+    let server = start_local(MemoryStore::default(), &[]).await;
+    let request = ListWidgetsRequest {
+        page_size: -1,
+        page_token: String::new(),
+    };
+    let status = server.client().await.list_widgets(request).await;
+    let status = status.unwrap_err();
+    assert_eq!(status.code(), Code::InvalidArgument);
+    let details = status.get_details_bad_request().unwrap();
+    assert_eq!(details.field_violations[0].field, "page_size");
+}
+
+#[tokio::test]
 async fn pages_continue_from_the_token() {
     let mut client = start_local(MemoryStore::default(), &[])
         .await

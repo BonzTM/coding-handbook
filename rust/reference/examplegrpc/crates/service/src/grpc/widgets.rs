@@ -76,9 +76,11 @@ impl<S: WidgetStore> WidgetServiceApi for WidgetGrpc<S> {
             .then(|| Cursor::decode(&body.page_token))
             .transpose()
             .map_err(from_cursor)?;
+        let size = PageSize::parse(body.page_size)
+            .map_err(|violation| from_validation(&ValidationError::from(violation)))?;
         let page = self
             .widgets
-            .list(caller, after.as_ref(), page_size(body.page_size))
+            .list(caller, after.as_ref(), size)
             .await
             .map_err(|error| from_widget(&error))?;
         Ok(Response::new(v1::ListWidgetsResponse {
@@ -96,14 +98,6 @@ fn caller(extensions: &Extensions) -> Result<&Principal, Status> {
 }
 
 /// Protobuf cannot tell an unset number from zero, so zero means the default.
-fn page_size(requested: i32) -> PageSize {
-    let requested = match requested {
-        0 => None,
-        size => Some(u16::try_from(size.max(1)).unwrap_or(u16::MAX)),
-    };
-    PageSize::from_request(requested)
-}
-
 fn to_wire(widget: &Widget) -> v1::Widget {
     v1::Widget {
         id: widget.id.as_str().to_owned(),

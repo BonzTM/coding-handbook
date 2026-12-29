@@ -10,7 +10,7 @@
 //! let mut records = Records::new(input.as_bytes());
 //!
 //! let first = records.next().transpose()?;
-//! assert_eq!(first.map(|widget| widget.name), Some("One".to_owned()));
+//! assert_eq!(first.as_ref().map(|widget| widget.name()), Some("One"));
 //!
 //! let second = records.next().expect("the input has two lines");
 //! assert!(matches!(second, Err(ReadError::Invalid { line: 2, .. })));
@@ -21,14 +21,32 @@ use std::io::{self, BufRead, Read};
 
 use serde::{Deserialize, Serialize};
 
-/// A valid widget record.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[non_exhaustive]
+/// A valid widget record. Only [`Records`] creates one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Widget {
-    /// Identifier. Never empty, and free of control characters.
-    pub id: String,
-    /// Display name. Never empty, and free of control characters.
-    pub name: String,
+    id: String,
+    name: String,
+}
+
+impl Widget {
+    /// Returns the identifier. Never empty, and free of control characters.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// Returns the display name. Never empty, and free of control characters.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+/// A record as it is written, before any check.
+#[derive(Debug, Deserialize)]
+struct RawWidget {
+    id: String,
+    name: String,
 }
 
 /// Failure to read a record.
@@ -96,9 +114,9 @@ impl<R: BufRead> Records<R> {
     }
 
     fn parse(&self, line: &[u8]) -> Result<Widget, ReadError> {
-        let widget: Widget =
+        let raw: RawWidget =
             serde_json::from_slice(line).map_err(|error| self.invalid(&error.to_string()))?;
-        for (field, value) in [("id", &widget.id), ("name", &widget.name)] {
+        for (field, value) in [("id", &raw.id), ("name", &raw.name)] {
             if value.is_empty() {
                 return Err(self.invalid(&format!("{field} is empty")));
             }
@@ -107,7 +125,10 @@ impl<R: BufRead> Records<R> {
                 return Err(self.invalid(&format!("{field} has a control character")));
             }
         }
-        Ok(widget)
+        Ok(Widget {
+            id: raw.id,
+            name: raw.name,
+        })
     }
 
     fn invalid(&self, reason: &str) -> ReadError {
@@ -147,7 +168,7 @@ mod tests {
         let [Ok(widget), Err(ReadError::Invalid { line, .. })] = &records[..] else {
             panic!("expected one record and one error: {records:?}");
         };
-        assert_eq!((widget.id.as_str(), *line), ("a", 4));
+        assert_eq!((widget.id(), *line), ("a", 4));
     }
 
     #[test]
@@ -192,7 +213,7 @@ mod tests {
         #[test]
         fn arbitrary_input_never_panics_or_yields_empty_fields(input in ".{0,300}") {
             for widget in read(&input).into_iter().flatten() {
-                prop_assert!(!widget.id.is_empty() && !widget.name.is_empty());
+                prop_assert!(!widget.id().is_empty() && !widget.name().is_empty());
             }
         }
     }

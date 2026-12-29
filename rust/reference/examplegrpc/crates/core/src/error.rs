@@ -10,6 +10,8 @@ pub enum ViolationCode {
     Required,
     /// The field is longer than the domain allows.
     TooLong,
+    /// The number is outside its limits.
+    OutOfRange,
     /// The field contains characters the domain does not accept.
     InvalidFormat,
 }

@@ -124,7 +124,7 @@ fn list(
         match record {
             Ok(widget) => {
                 summary.valid += 1;
-                if !still_open(writeln!(out, "{}\t{}", widget.id, widget.name))? {
+                if !still_open(writeln!(out, "{}\t{}", widget.id(), widget.name()))? {
                     break;
                 }
             }

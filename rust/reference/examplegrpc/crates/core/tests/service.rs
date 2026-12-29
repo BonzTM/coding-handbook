@@ -46,7 +46,7 @@ async fn pages_do_not_repeat_widgets() {
         let command = CreateWidget::parse(id, "n").unwrap();
         service.create(&both, command).await.unwrap();
     }
-    let size = PageSize::from_request(Some(1));
+    let size = PageSize::parse(1).unwrap();
     let (mut seen, mut after) = (Vec::new(), None);
     for _ in 0..3 {
         let page = service.list(&both, after.as_ref(), size).await.unwrap();
@@ -102,7 +102,7 @@ async fn tenants_cannot_see_each_other() {
         Err(WidgetError::NotFound)
     ));
     let page = service
-        .list(&other, None, PageSize::from_request(None))
+        .list(&other, None, PageSize::parse(0).unwrap())
         .await
         .unwrap();
     assert_eq!(page.widgets, []);

@@ -1,7 +1,7 @@
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use jiff::Timestamp;
 
-use crate::{Widget, WidgetId};
+use crate::{FieldViolation, ViolationCode, Widget, WidgetId};
 
 /// Number of widgets in one page, always between 1 and [`PageSize::MAX`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,10 +12,23 @@ impl PageSize {
     pub const MAX: u16 = 100;
     const DEFAULT: u16 = 20;
 
-    /// Uses the default when absent and clamps values outside the range.
-    #[must_use]
-    pub fn from_request(requested: Option<u16>) -> Self {
-        Self(requested.unwrap_or(Self::DEFAULT).clamp(1, Self::MAX))
+    /// Reads the size that a client asked for. Zero means the default, and a
+    /// larger size than the maximum becomes the maximum.
+    ///
+    /// # Errors
+    ///
+    /// Returns the violation when the size is negative.
+    pub fn parse(requested: i32) -> Result<Self, FieldViolation> {
+        match u16::try_from(requested) {
+            Ok(0) => Ok(Self(Self::DEFAULT)),
+            Ok(size) => Ok(Self(size.min(Self::MAX))),
+            Err(_) if requested > 0 => Ok(Self(Self::MAX)),
+            Err(_) => Err(FieldViolation {
+                field: "page_size",
+                code: ViolationCode::OutOfRange,
+                message: "must not be negative".to_owned(),
+            }),
+        }
     }
 
     /// Returns the size.
@@ -142,9 +155,13 @@ mod tests {
     }
 
     #[test]
-    fn page_size_defaults_and_clamps() {
-        for (requested, expected) in [(None, 20), (Some(0), 1), (Some(7), 7), (Some(500), 100)] {
-            assert_eq!(PageSize::from_request(requested).get(), expected);
+    fn page_size_defaults_clamps_and_rejects() {
+        for (requested, expected) in [(0, 20), (7, 7), (500, 100), (i32::MAX, 100)] {
+            assert_eq!(PageSize::parse(requested).unwrap().get(), expected);
+        }
+        for requested in [-1, i32::MIN] {
+            let violation = PageSize::parse(requested).unwrap_err();
+            assert_eq!(violation.code, ViolationCode::OutOfRange);
         }
     }
 }
