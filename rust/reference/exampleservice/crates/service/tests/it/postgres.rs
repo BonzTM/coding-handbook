@@ -3,19 +3,23 @@
 //! Each test gets its own database. Run them with
 //! `DATABASE_URL=... cargo test -- --ignored`.
 
-use std::{sync::Arc, time::Duration};
+use std::{io::Write, net::TcpStream, sync::Arc, time::Duration};
 
 use exampleservice::db::{self, DbFault, PgStore};
 use exampleservice_core::{
     Ambient, CreateOutcome, CreateWidget, IdempotencyKey, PageSize, Principal, Reply, Role,
-    TenantId, Widget, WidgetError, WidgetId, WidgetName, WidgetService, WidgetStore,
+    StoreError, TenantId, Widget, WidgetError, WidgetId, WidgetName, WidgetService, WidgetStore,
 };
 use jiff::Timestamp;
-use sqlx::{PgPool, postgres::PgPoolOptions};
+use sqlx::{
+    PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
 use uuid::Uuid;
 
 use crate::{
     meters::Meters,
+    process::Service,
     support::{Fixed, postgres_config},
 };
 
@@ -44,6 +48,27 @@ fn caller(tenant: &str) -> Principal {
         subject: "user-1".to_owned(),
         tenant: TenantId::parse(tenant).unwrap(),
         roles: vec![Role::Reader, Role::Writer],
+    }
+}
+
+/// Returns the URL of the database of a test, for a child process.
+fn url_of(pool: &PgPool) -> reqwest::Url {
+    let options = pool.connect_options();
+    let mut url: reqwest::Url = std::env::var("DATABASE_URL").unwrap().parse().unwrap();
+    url.set_path(options.get_database().unwrap());
+    url
+}
+
+/// Waits until a statement in the database waits for a lock.
+async fn wait_for_a_lock(pool: &PgPool) {
+    let blocked = "SELECT EXISTS (SELECT FROM pg_stat_activity
+                   WHERE datname = current_database() AND wait_event_type = 'Lock')";
+    while !sqlx::query_scalar::<_, bool>(blocked)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    {
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
 
@@ -235,6 +260,56 @@ async fn a_full_pool_is_still_ready(pool: PgPool) {
     answer.unwrap().unwrap();
 }
 
+/// The pool is full while the database is down, because failed attempts to
+/// connect use its places too.
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_full_pool_does_not_hide_an_outage(pool: PgPool) {
+    let small = PgPoolOptions::new().max_connections(1);
+    let options = PgConnectOptions::clone(&pool.connect_options());
+    let small = small.connect_with(options.clone()).await.unwrap();
+    let store = PgStore::new(small.clone());
+    store.ping().await.unwrap();
+    let _busy = small.acquire().await.unwrap();
+
+    let database = options.get_database().unwrap().to_owned();
+    let admin = PgPool::connect_with(options.database("postgres"))
+        .await
+        .unwrap();
+    let close = format!(r#"ALTER DATABASE "{database}" ALLOW_CONNECTIONS false"#);
+    sqlx::query(sqlx::AssertSqlSafe(close))
+        .execute(&admin)
+        .await
+        .unwrap();
+    let end = "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1";
+    sqlx::query(end)
+        .bind(&database)
+        .execute(&admin)
+        .await
+        .unwrap();
+    let answer = tokio::time::timeout(Duration::from_secs(1), store.ping()).await;
+    assert!(!matches!(answer, Ok(Ok(()))), "the outage must be visible");
+}
+
+/// A client repeats a 503, and an operator looks at the database. Neither helps
+/// against a bug.
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_bug_in_a_statement_is_not_an_outage(pool: PgPool) {
+    let service = service(pool.clone());
+    let check = "ALTER TABLE widgets ADD CHECK (name <> 'refused')";
+    sqlx::query(check).execute(&pool).await.unwrap();
+    let refused = create(&service, &caller("t1"), "refused", "k1").await;
+    let Err(WidgetError::Storage(StoreError::Fault(_))) = refused else {
+        panic!("a refused value is a fault: {refused:?}");
+    };
+    pool.close().await;
+    let closed = create(&service, &caller("t1"), "One", "k2").await;
+    let Err(WidgetError::Storage(StoreError::Unavailable(_))) = closed else {
+        panic!("a closed pool is an outage: {closed:?}");
+    };
+}
+
 /// The server quotes the value that it refuses.
 #[sqlx::test]
 #[ignore = "needs DATABASE_URL"]
@@ -331,6 +406,34 @@ async fn limits_come_from_the_connection_or_from_the_role(pool: PgPool) {
     assert_eq!(role, ("7s".to_owned(), "3s".to_owned()));
 }
 
+/// The client leaves while the service waits for the database.
+#[sqlx::test]
+#[ignore = "needs DATABASE_URL"]
+async fn a_client_that_goes_away_is_logged_with_its_code(pool: PgPool) {
+    let url = url_of(&pool);
+    let service = Service::start(&[("STORAGE", "postgres"), ("DATABASE_URL", url.as_str())]);
+    let mut blocker = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE widgets IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *blocker)
+        .await
+        .unwrap();
+    let address = service.url.trim_start_matches("http://");
+    let mut client = TcpStream::connect(address).unwrap();
+    let request = b"GET /widgets HTTP/1.1\r\nhost: test\r\n\r\n";
+    client.write_all(request).unwrap();
+    wait_for_a_lock(&pool).await;
+    drop(client);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    blocker.rollback().await.unwrap();
+
+    let exit = service.stop();
+    let [record] = exit.with_message("request completed")[..] else {
+        panic!("the request must be logged: {:?}", exit.logs);
+    };
+    assert_eq!(record["http_status"], 499);
+    assert_eq!(record["code"], "client_closed_request");
+}
+
 /// A long index build must not be cancelled by limits meant for requests.
 #[sqlx::test(migrations = false)]
 #[ignore = "needs DATABASE_URL"]
@@ -340,9 +443,7 @@ async fn migrate_command_outlasts_the_service_limits(pool: PgPool) {
         .execute(&mut *blocker)
         .await
         .unwrap();
-    let database = pool.connect_options().get_database().unwrap().to_owned();
-    let mut url: reqwest::Url = std::env::var("DATABASE_URL").unwrap().parse().unwrap();
-    url.set_path(&database);
+    let url = url_of(&pool);
     let mut migrate = std::process::Command::new(env!("CARGO_BIN_EXE_exampleservice"))
         .arg("migrate")
         .env_clear()
@@ -356,18 +457,18 @@ async fn migrate_command_outlasts_the_service_limits(pool: PgPool) {
         .spawn()
         .unwrap();
 
-    let blocked = "SELECT EXISTS (SELECT FROM pg_stat_activity
-                   WHERE datname = current_database() AND wait_event_type = 'Lock')";
-    while !sqlx::query_scalar::<_, bool>(blocked)
-        .fetch_one(&pool)
-        .await
-        .unwrap()
-    {
-        assert_eq!(migrate.try_wait().unwrap(), None, "migrate ended early");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    wait_for_a_lock(&pool).await;
     // Longer than both limits.
     tokio::time::sleep(Duration::from_millis(200)).await;
+    // A stop must not interrupt a migration. PostgreSQL could finish an index
+    // that SQLx then does not know.
+    let pid = migrate.id().to_string();
+    let sent = std::process::Command::new("kill")
+        .args(["-TERM", &pid])
+        .status();
+    assert!(sent.unwrap().success());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(migrate.try_wait().unwrap(), None, "the stop ended migrate");
     blocker.rollback().await.unwrap();
     assert!(migrate.wait().unwrap().success());
 }

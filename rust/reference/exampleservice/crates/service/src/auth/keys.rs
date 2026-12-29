@@ -4,7 +4,7 @@
 //! issuer, so an issuer that hangs cannot stall the service. A request that is
 //! dropped cannot abort a fetch.
 
-use std::{collections::HashMap, fmt, sync::Arc, time::Duration};
+use std::{collections::HashMap, error::Error, fmt, sync::Arc, time::Duration};
 
 use anyhow::{Context, ensure};
 use jsonwebtoken::{
@@ -147,7 +147,11 @@ impl KeyRefresher {
             let wait = match refreshed {
                 Ok(()) => REFRESH_EVERY,
                 Err(error) => {
-                    warn!(error = %format!("{error:#}"), "cannot refresh the signing keys");
+                    warn!(
+                        error_type = "network",
+                        error = error.as_ref() as &dyn Error,
+                        "cannot refresh the signing keys"
+                    );
                     if self.keys.borrow().usable() {
                         MIN_REFRESH_INTERVAL
                     } else {

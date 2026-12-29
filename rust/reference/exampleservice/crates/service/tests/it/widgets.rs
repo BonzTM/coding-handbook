@@ -60,6 +60,7 @@ async fn failures_map_to_their_status_and_code() {
     text.headers_mut()
         .insert(CONTENT_TYPE, "text/plain".parse().unwrap());
     let delete = Request::delete("/widgets").body(Body::empty()).unwrap();
+    let probe = Request::post("/livez").body(Body::empty()).unwrap();
 
     let cases = [
         (app.get("/widgets/absent").await, 404, "not_found"),
@@ -79,6 +80,7 @@ async fn failures_map_to_their_status_and_code() {
         (app.send(text).await, 415, "unsupported_media_type"),
         (app.get("/nowhere").await, 404, "not_found"),
         (app.send(delete).await, 405, "method_not_allowed"),
+        (app.send(probe).await, 405, "method_not_allowed"),
     ];
     for (reply, status, code) in cases {
         let problem = reply.json();
@@ -185,6 +187,7 @@ async fn list_pages_until_the_cursor_is_null() {
 async fn server_faults_stay_opaque() {
     for (store, status, code) in [
         (FaultyStore::Unavailable, 503, "dependency_unavailable"),
+        (FaultyStore::Faulty, 500, "internal_error"),
         (FaultyStore::Hangs, 504, "deadline_exceeded"),
         (FaultyStore::Panics, 500, "internal_error"),
     ] {

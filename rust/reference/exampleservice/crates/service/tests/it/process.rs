@@ -15,26 +15,26 @@ use serde_json::{Value, json};
 
 use crate::contract::{fixture, shape};
 
-struct Service {
+pub(crate) struct Service {
     child: Child,
     logs: Lines<BufReader<ChildStdout>>,
-    url: String,
+    pub(crate) url: String,
 }
 
-struct Exit {
+pub(crate) struct Exit {
     success: bool,
-    logs: Vec<Value>,
+    pub(crate) logs: Vec<Value>,
 }
 
 impl Exit {
-    fn with_message(&self, message: &str) -> Vec<&Value> {
+    pub(crate) fn with_message(&self, message: &str) -> Vec<&Value> {
         let logs = self.logs.iter();
         logs.filter(|record| record["message"] == message).collect()
     }
 }
 
 impl Service {
-    fn start(extra: &[(&str, &str)]) -> Self {
+    pub(crate) fn start(extra: &[(&str, &str)]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_exampleservice"))
             .env_clear()
             .envs([
@@ -70,7 +70,7 @@ impl Service {
     }
 
     /// Sends SIGTERM and collects everything the process wrote after startup.
-    fn stop(mut self) -> Exit {
+    pub(crate) fn stop(mut self) -> Exit {
         self.terminate();
         self.exit()
     }
@@ -171,6 +171,24 @@ fn a_write_that_is_cut_short_is_audited_as_unknown() {
     assert_eq!(record["action"], "POST /widgets");
     assert_eq!(record["source"], "198.51.100.1");
     assert_eq!(record["request_id"], "req-1");
+}
+
+/// The dashboards find a failed refresh by these fields.
+#[test]
+fn an_issuer_that_does_not_answer_is_logged() {
+    let service = Service::start(&[
+        ("AUTH_ENABLED", "true"),
+        ("AUTH_ISSUER", "http://127.0.0.1:1"),
+        ("AUTH_AUDIENCE", "widgets"),
+        // Long enough for the first refresh.
+        ("SHUTDOWN_DRAIN_DELAY", "300ms"),
+    ]);
+    let exit = service.stop();
+    let failures = exit.with_message("cannot refresh the signing keys");
+    let failure = failures.first().unwrap();
+    assert_eq!(failure["error_type"], "network");
+    assert!(failure["error_message"].is_string());
+    assert_eq!(failure.get("error"), None);
 }
 
 /// The container image has no shell, so the binary checks itself.

@@ -23,14 +23,13 @@ use axum::{
 };
 use exampleservice_core::{WidgetService, WidgetStore};
 pub use openapi::openapi;
-pub use probes::StorageCheck;
 pub use server::accept;
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use tower_http::{catch_panic::CatchPanicLayer, timeout::TimeoutLayer};
 
 use self::{error::ApiError, observe::Observer};
-use crate::{auth::Authenticator, config::HttpConfig, metrics::Metrics};
+use crate::{auth::Authenticator, cached_check::CachedCheck, config::HttpConfig, metrics::Metrics};
 
 /// Dependencies shared by every handler.
 #[derive(Debug)]
@@ -42,7 +41,7 @@ pub struct AppState<S> {
     /// Request metrics.
     pub metrics: Metrics,
     /// Last answer of storage to a readiness check.
-    pub storage: Arc<StorageCheck>,
+    pub storage: Arc<CachedCheck>,
     /// Cancelled when the process starts to drain.
     pub draining: CancellationToken,
 }
@@ -81,7 +80,7 @@ pub fn router<S: WidgetStore>(state: AppState<S>, config: &HttpConfig) -> Router
             Arc::clone(&state.authenticator),
             authenticate::require_principal,
         ))
-        .method_not_allowed_fallback(async || ApiError::from_status(StatusCode::METHOD_NOT_ALLOWED))
+        .method_not_allowed_fallback(wrong_method)
         .fallback(async || ApiError::from_status(StatusCode::NOT_FOUND))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::GATEWAY_TIMEOUT,
@@ -91,12 +90,24 @@ pub fn router<S: WidgetStore>(state: AppState<S>, config: &HttpConfig) -> Router
         .layer(from_fn_with_state(slots, protect::overload))
         .layer(CatchPanicLayer::custom(error::from_panic))
         .layer(from_fn(error::render))
+        .layer(from_fn_with_state(observer.clone(), observe::request));
+    // A probe with another method is a mistake of a client, and not a probe.
+    let mistake = Router::new()
+        .fallback(wrong_method)
+        .layer(from_fn(error::render))
         .layer(from_fn_with_state(observer, observe::request));
 
     Router::new()
-        .route("/livez", get(probes::live))
-        .route("/readyz", get(probes::ready::<S>))
+        .route(
+            "/livez",
+            get(probes::live).fallback_service(mistake.clone()),
+        )
+        .route("/readyz", get(probes::ready::<S>).fallback_service(mistake))
         .merge(api)
         .layer(from_fn(protect::headers))
         .with_state(state)
+}
+
+async fn wrong_method() -> ApiError {
+    ApiError::from_status(StatusCode::METHOD_NOT_ALLOWED)
 }

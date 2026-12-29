@@ -12,8 +12,9 @@ use axum::{
 };
 use exampleservice::{
     auth::Authenticator,
+    cached_check::CachedCheck,
     config::{AuthConfig, Cli, Config, DatabaseConfig, StorageConfig},
-    http::{AppState, StorageCheck, router},
+    http::{AppState, router},
     metrics::Metrics,
 };
 use exampleservice_core::{
@@ -95,7 +96,7 @@ impl App {
             widgets: Arc::new(WidgetService::new(store, Arc::new(Fixed::default()))),
             authenticator: Arc::new(authenticator),
             metrics: Metrics::new(&meters.meter()),
-            storage: Arc::new(StorageCheck::default()),
+            storage: Arc::new(CachedCheck::default()),
             draining: draining.clone(),
         };
         Self {
@@ -164,6 +165,8 @@ pub(crate) fn create_request(key: &str, body: &str) -> Request<Body> {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum FaultyStore {
     Unavailable,
+    /// A statement has a bug.
+    Faulty,
     Hangs,
     Panics,
 }
@@ -172,6 +175,7 @@ impl FaultyStore {
     async fn fail<T>(self) -> Result<T, StoreError> {
         match self {
             Self::Unavailable => Err(StoreError::Unavailable("password=hunter2 refused".into())),
+            Self::Faulty => Err(StoreError::Fault("password=hunter2 refused".into())),
             Self::Hangs => std::future::pending().await,
             Self::Panics => panic!("store bug"),
         }

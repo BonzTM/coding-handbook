@@ -133,7 +133,7 @@ impl From<StoreError> for WidgetError {
             StoreError::NameTaken => Self::NameTaken,
             StoreError::IdempotencyKeyReused => Self::IdempotencyKeyReused,
             StoreError::InProgress => Self::InProgress,
-            StoreError::Unavailable(_) => Self::Storage(error),
+            StoreError::Unavailable(_) | StoreError::Fault(_) => Self::Storage(error),
         }
     }
 }

@@ -52,9 +52,14 @@ pub enum StoreError {
     /// Another transaction holds the key.
     #[error("idempotency key is locked by a running request")]
     InProgress,
-    /// The storage engine failed. The text of the source must not quote data.
-    #[error("storage engine failed")]
+    /// The storage engine does not answer. Trying again later can succeed. The
+    /// text of the source must not quote data.
+    #[error("storage is unavailable")]
     Unavailable(#[source] Box<dyn Error + Send + Sync>),
+    /// Storage refused a statement, or holds a value that this version cannot
+    /// read. This is a bug, so trying again does not help.
+    #[error("storage refused the work")]
+    Fault(#[source] Box<dyn Error + Send + Sync>),
 }
 
 /// Storage the widget service needs.

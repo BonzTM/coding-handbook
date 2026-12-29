@@ -11,7 +11,7 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use exampleservice_core::{InvalidIdempotencyKey, ValidationError, WidgetError};
+use exampleservice_core::{InvalidIdempotencyKey, StoreError, ValidationError, WidgetError};
 use serde::Serialize;
 use tracing::{error, info};
 
@@ -168,7 +168,7 @@ impl From<WidgetError> for ApiError {
             WidgetError::IdempotencyKeyReused => {
                 (StatusCode::UNPROCESSABLE_ENTITY, "idempotency_key_reused")
             }
-            WidgetError::Storage(_) => {
+            WidgetError::Storage(StoreError::Unavailable(_)) => {
                 return Self::from_status(StatusCode::SERVICE_UNAVAILABLE).with_source(error);
             }
             _ => return Self::from_status(StatusCode::INTERNAL_SERVER_ERROR).with_source(error),

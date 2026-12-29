@@ -48,6 +48,25 @@ fn production_refuses_to_start_without_authentication() {
     assert!(run(&["check-config"], &LOCAL).status.success());
 }
 
+/// A new developer copies the file. It must start a program.
+#[test]
+fn the_example_settings_are_valid() {
+    let folder = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    let example = std::fs::read_to_string(format!("{folder}/../../.env.example")).unwrap();
+    let lines = example.lines().filter(|line| !line.starts_with('#'));
+    let env: Vec<_> = lines.filter_map(|line| line.split_once('=')).collect();
+    let output = run(&["check-config"], &env);
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+/// Cargo does not notice a new migration without the build script.
+#[test]
+fn every_migration_is_in_the_binary() {
+    let folder = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+    let files = std::fs::read_dir(format!("{folder}/migrations")).unwrap();
+    assert_eq!(sqlx::migrate!().iter().count(), files.count());
+}
+
 #[test]
 fn flags_override_the_environment() {
     let env = [&LOCAL[..], &[("SHUTDOWN_GRACE", "soon")]].concat();

@@ -5,7 +5,10 @@ use exampleservice_core::{
     WidgetName, WidgetStore,
 };
 use jiff_sqlx::ToSqlx;
-use sqlx::{PgConnection, PgPool};
+use sqlx::{
+    PgConnection, PgPool,
+    postgres::{PgConnectOptions, PgPoolOptions},
+};
 use uuid::Uuid;
 
 use super::fault::DbFault;
@@ -16,19 +19,19 @@ const UNIQUE_NAME: &str = "widgets_tenant_name_key";
 #[derive(Debug, Clone)]
 pub struct PgStore {
     pool: PgPool,
+    /// One connection for the question whether storage answers. The other pool
+    /// can be full while the database is down.
+    checks: PgPool,
 }
 
 impl PgStore {
     /// Wraps an open pool.
     #[must_use]
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
-    }
-
-    /// Reports whether running requests use every connection.
-    fn is_full(&self) -> bool {
-        let limit = self.pool.options().get_max_connections();
-        self.pool.num_idle() == 0 && self.pool.size() >= limit
+        let checks = PgPoolOptions::new().max_connections(1);
+        let options = PgConnectOptions::clone(&pool.connect_options());
+        let checks = checks.connect_lazy_with(options);
+        Self { pool, checks }
     }
 }
 
@@ -54,7 +57,7 @@ impl WidgetRow {
 impl WidgetStore for PgStore {
     async fn create(&self, new: NewWidget) -> Result<CreateOutcome, StoreError> {
         // Dropping the transaction on an early return rolls it back.
-        let mut tx = self.pool.begin().await.map_err(unavailable)?;
+        let mut tx = self.pool.begin().await.map_err(failed)?;
         if !lock_scope(&mut tx, &new.scope).await? {
             return Err(StoreError::InProgress);
         }
@@ -63,7 +66,7 @@ impl WidgetStore for PgStore {
         }
         insert(&mut tx, &new.widget).await?;
         store_reply(&mut tx, &new).await?;
-        tx.commit().await.map_err(unavailable)?;
+        tx.commit().await.map_err(failed)?;
         Ok(CreateOutcome::Created(new.reply))
     }
 
@@ -78,7 +81,7 @@ impl WidgetStore for PgStore {
         )
         .fetch_optional(&self.pool)
         .await
-        .map_err(unavailable)?;
+        .map_err(failed)?;
         row.map(|row| row.into_widget(tenant)).transpose()
     }
 
@@ -92,7 +95,7 @@ impl WidgetStore for PgStore {
             None => first_page(&self.pool, tenant, limit).await,
             Some(cursor) => next_page(&self.pool, tenant, cursor, limit).await,
         };
-        let rows = rows.map_err(unavailable)?.into_iter();
+        let rows = rows.map_err(failed)?.into_iter();
         rows.map(|row| row.into_widget(tenant)).collect()
     }
 
@@ -113,20 +116,15 @@ impl WidgetStore for PgStore {
         .execute(&self.pool)
         .await
         .map(|done| done.rows_affected())
-        .map_err(unavailable)
+        .map_err(failed)
     }
 
     async fn ping(&self) -> Result<(), StoreError> {
-        // A busy replica must stay ready. Otherwise its load moves to the
-        // others, and they fail next.
-        if self.is_full() {
-            return Ok(());
-        }
         sqlx::query("SELECT 1")
-            .execute(&self.pool)
+            .execute(&self.checks)
             .await
             .map(|_| ())
-            .map_err(unavailable)
+            .map_err(failed)
     }
 }
 
@@ -139,7 +137,7 @@ async fn lock_scope(tx: &mut PgConnection, scope: &Scope) -> Result<bool, StoreE
     )
     .fetch_one(tx)
     .await
-    .map_err(unavailable)
+    .map_err(failed)
 }
 
 async fn stored_reply(tx: &mut PgConnection, new: &NewWidget) -> Result<Option<Reply>, StoreError> {
@@ -156,7 +154,7 @@ async fn stored_reply(tx: &mut PgConnection, new: &NewWidget) -> Result<Option<R
     )
     .fetch_optional(tx)
     .await
-    .map_err(unavailable)?;
+    .map_err(failed)?;
     let Some(row) = row else { return Ok(None) };
     if row.fingerprint != new.fingerprint.as_bytes() {
         return Err(StoreError::IdempotencyKeyReused);
@@ -195,7 +193,7 @@ async fn store_reply(tx: &mut PgConnection, new: &NewWidget) -> Result<(), Store
     .execute(tx)
     .await
     .map(|_| ())
-    .map_err(unavailable)
+    .map_err(failed)
 }
 
 async fn insert(tx: &mut PgConnection, widget: &Widget) -> Result<(), StoreError> {
@@ -211,7 +209,7 @@ async fn insert(tx: &mut PgConnection, widget: &Widget) -> Result<(), StoreError
     .map(|_| ())
     .map_err(|error| match error.as_database_error() {
         Some(refused) if refused.constraint() == Some(UNIQUE_NAME) => StoreError::NameTaken,
-        _ => unavailable(error),
+        _ => failed(error),
     })
 }
 
@@ -255,9 +253,14 @@ async fn next_page(
 }
 
 fn corrupt(column: &str) -> StoreError {
-    StoreError::Unavailable(format!("stored {column} is invalid").into())
+    StoreError::Fault(format!("stored {column} is invalid").into())
 }
 
-fn unavailable(error: sqlx::Error) -> StoreError {
-    StoreError::Unavailable(Box::new(DbFault::from(error)))
+fn failed(error: sqlx::Error) -> StoreError {
+    let fault = DbFault::from(error);
+    if fault.is_outage() {
+        StoreError::Unavailable(Box::new(fault))
+    } else {
+        StoreError::Fault(Box::new(fault))
+    }
 }

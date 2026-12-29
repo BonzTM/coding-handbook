@@ -1,6 +1,7 @@
 //! HTTP and `PostgreSQL` adapters around [`exampleservice_core`].
 
 pub mod auth;
+pub mod cached_check;
 pub mod config;
 pub mod db;
 mod healthcheck;
@@ -24,9 +25,10 @@ use uuid::Uuid;
 
 use crate::{
     auth::Authenticator,
+    cached_check::CachedCheck,
     config::{Cli, Command, Config, MigrationConfig, StorageConfig, from_process},
     db::PgStore,
-    http::{AppState, StorageCheck},
+    http::AppState,
     metrics::Metrics,
     shutdown::Shutdown,
     tasks::Tasks,
@@ -56,13 +58,14 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
 }
 
 async fn migrate(config: MigrationConfig) -> anyhow::Result<()> {
-    let shutdown = Shutdown::on_signal(config.shutdown.drain_delay)?;
+    // A migration that has started must finish. PostgreSQL can complete a
+    // concurrent index build that SQLx then does not know. The first signal is
+    // therefore only logged, and a second one ends the process.
+    let _shutdown = Shutdown::on_signal(config.shutdown.drain_delay)?;
     let telemetry = telemetry::init(&config.telemetry, &config.environment)?;
-    let migrated = db::migrate(&config.database);
-    // Each migration runs in a transaction, so a stop leaves no half of one.
-    let migrated = shutdown.draining.run_until_cancelled(migrated).await;
+    let migrated = db::migrate(&config.database).await;
     telemetry.shutdown().await;
-    migrated.context("stopped before the migrations were complete")?
+    migrated
 }
 
 async fn serve(config: Config) -> anyhow::Result<()> {
@@ -132,7 +135,7 @@ async fn serve_with<S: WidgetStore>(
         widgets,
         authenticator: Arc::new(authenticator),
         metrics,
-        storage: Arc::new(StorageCheck::default()),
+        storage: Arc::new(CachedCheck::default()),
         draining: shutdown.draining.clone(),
     };
     let app = http::router(state, &config.http);

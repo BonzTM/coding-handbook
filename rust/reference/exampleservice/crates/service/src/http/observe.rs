@@ -81,12 +81,14 @@ impl Drop for RequestRecord {
         let elapsed = self.started.elapsed();
         self.span.record("http.response.status_code", self.status);
         if self.status >= 500 {
-            self.span.record("error.type", self.status);
+            self.span.record("error.type", self.status.to_string());
             self.span.record("otel.status_code", "ERROR");
         }
         let route = self.route.as_deref();
+        let closed = self.status == CLIENT_CLOSED_REQUEST;
         self.span.in_scope(|| {
             info!(
+                code = closed.then_some("client_closed_request"),
                 http_method = self.method,
                 http_route = route.unwrap_or("unmatched"),
                 http_status = self.status,
