@@ -40,6 +40,7 @@ Write one JSON object per line to standard output.
 ### Traces
 
 - Use OpenTelemetry with W3C propagation over HTTP, gRPC and events.
+- A span follows the log rules: no query string, body or token. Several instrumentations record `url.query`, so remove it.
 - The default sampler is `parentbased_traceidratio`. Set the ratio for each environment.
 - A collector outage must not delay a request or block shutdown past its budget.
 
@@ -76,6 +77,7 @@ HTTP uses 8080. gRPC uses 9090. A container binds to `0.0.0.0`, and the manifest
 | Budget | Default |
 |---|---|
 | inbound request | 10 s |
+| idle keep-alive connection | 120 s. It must be longer than the idle timeout of the proxy in front: 60 s for AWS ALB and nginx, 90 s for Traefik. A shorter one closes a connection that the proxy is about to use, and the client gets a 502. |
 | one outbound attempt | 3 s |
 | outbound attempts in total | 3, only for idempotent calls, inside the inbound deadline |
 | drain delay: `/readyz` returns 503 and the listener still accepts | 5 s |
@@ -103,7 +105,7 @@ Stop in this order:
 ### Data
 
 - Tables and columns use `snake_case`. Table names are plural.
-- The connection to the database uses TLS and verifies the server (`sslmode=verify-full`) outside development. Several drivers fall back to plaintext without an error, so the service refuses to start with a weaker mode.
+- The connection to the database uses TLS and verifies the server (`sslmode=verify-full`, with `sslrootcert` for a private authority) outside development. Several drivers fall back to plaintext without an error, so the service refuses to start with a weaker mode.
 - The previous application version must run against the new schema. The migration runs before the new code, and old instances still serve during the rollout.
 - Spread a breaking schema change over four releases:
 

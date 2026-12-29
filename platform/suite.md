@@ -10,7 +10,7 @@ Use one repository for a suite that one team owns and releases.
 
 ```text
 contracts/
-  http/<service>/openapi.yaml
+  http/<service>/openapi.yaml   or openapi.json when a framework generates it
   events/<type>.schema.json
   proto/<domain>/v1/*.proto
 services/<name>/        one complete project per service, in any language

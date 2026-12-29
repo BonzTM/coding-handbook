@@ -52,6 +52,7 @@ Every failure that the application produces uses [RFC 9457](https://www.rfc-edit
 | rate limit | 429 with `Retry-After` | `rate_limited` |
 | unhandled error | 500 | `internal_error` |
 | required dependency unavailable | 503 | `dependency_unavailable` |
+| too many requests in progress in this instance | 503 with `Retry-After` | `overloaded` |
 | request deadline exceeded | 504 | `deadline_exceeded` |
 
 If the client disconnects, no response can reach it. Write status 499 and `client_closed_request` to the access log.
@@ -96,7 +97,7 @@ Responses for mutable resources carry an integer `version`. An update sends `exp
 
 ### Middleware Order
 
-From outside to inside: request ID, security headers, access log and metrics, panic or exception recovery, body limit, deadline, authentication, rate limit, authorization, idempotency, handler. An error response at any layer therefore has a request ID, the security headers, a log record and a metric. Write the security headers when the response starts, because some frameworks clear headers when they handle an exception.
+From outside to inside: request ID, security headers, access log and metrics, panic or exception recovery, concurrency limit, body limit, deadline, authentication, rate limit, authorization, idempotency, handler. An error response at any layer therefore has a request ID, the security headers, a log record and a metric. Write the security headers when the response starts, because some frameworks clear headers when they handle an exception.
 
 ## Common Mistakes And Forbidden Patterns
 
