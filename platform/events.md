@@ -53,6 +53,8 @@ Separate a failure of one message from an outage.
 | message | a bug on this payload, a deadlock, a rejected call for this entity | count an attempt |
 | outage | the consumer's database or a dependency of every message is unreachable | do not count an attempt |
 
+- Count attempts in the consumer's own database, in a short transaction before the work. If that write fails, it is an outage. A process that crashes on a message then also stops after five attempts. Do not use the delivery count of the broker, because it also counts messages that were returned in an outage.
+- After a failed attempt, check the dependency once. If the check fails, it is an outage: take the count back. Do not decide by the error class alone.
 - For a message, make five attempts in total. The four waits have ceilings of 1, 4, 16 and 60 seconds, with full jitter.
 - In an outage, stop fetching and return held messages to the broker. Report not ready. Check the dependency with waits up to 60 seconds, without a limit, and resume when it answers. If an outage counted, every message that arrives in it would become a dead letter, and a later replay would break the order.
 - Alert on an outage and on the age of the oldest message.
@@ -64,7 +66,9 @@ Separate a failure of one message from an outage.
 
 ### Ordering
 
-Promise order only for one `subject`. Do not promise global order.
+- Promise order only for one `subject`. Do not promise global order.
+- Process one message of a `subject` at a time. More workers on one stream reorder it. Partition the work by `subject`.
+- A delayed retry lets later events of the same `subject` overtake. Put the entity `version` in `data` and apply only a newer one. If every event must be applied, hold the later events of that `subject` until the failed one is settled. The event schema states which rule applies.
 
 ### Broker
 
@@ -75,6 +79,7 @@ Take the broker from the specification. If the specification is silent, use NATS
 - A strict parser that rejects an added property.
 - An inbox insert in a different transaction from the change.
 - An acknowledgement after a failed dead-letter write.
+- A storage error that is retried forever because every storage error counts as an outage. One bad event then stops the consumer.
 - A per-attempt timeout that requeues without a limit.
 - A dead letter for a message that failed only because the database was down.
 - An event named after a table or a command.
@@ -86,4 +91,5 @@ Take the broker from the specification. If the specification is silent, use NATS
 - Fail the first attempt. Confirm that the second attempt applies the change.
 - Fail the dead-letter write. Confirm that the message is delivered again.
 - Stop the database for longer than the retry schedule while messages arrive. Confirm no dead letters, and that every message is processed after the restart.
+- Send one event that always causes a storage error while the database works. Confirm that it ends as `exhausted` and that later events are processed.
 - Hang one attempt. Confirm that it ends as `exhausted` after five attempts.
