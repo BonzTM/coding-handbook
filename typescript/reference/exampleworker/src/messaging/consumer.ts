@@ -158,7 +158,11 @@ export class Consumer {
     let outcome: ProcessOutcome;
     try {
       outcome = await withTimeout(ATTEMPT_TIMEOUT_MS, shutdown, (signal) =>
-        inbox.applyOnce(key, () => processor.process(event, signal)),
+        inbox.applyOnce(
+          key,
+          (projection) => processor.process(event, projection, signal),
+          signal,
+        ),
       );
     } catch (error: unknown) {
       return this.#fail(delivery, key, attempt, error, shutdown);

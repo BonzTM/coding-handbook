@@ -19,8 +19,7 @@ export class MemoryDeadLetterStore implements DeadLetterStore {
 
   add(letter: DeadLetter): Promise<void> {
     const known = this.letters.some(
-      ({ messageId, body }) =>
-        messageId === letter.messageId && body === letter.body,
+      ({ messageId }) => messageId === letter.messageId,
     );
     if (!known) this.letters.push(letter);
     return Promise.resolve();

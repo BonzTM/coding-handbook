@@ -2,20 +2,32 @@ import type { Logger } from "pino";
 import type { Config } from "./config/index.js";
 import { SystemClock, type Clock } from "./core/clock.js";
 import { WidgetProjector } from "./core/projector.js";
+import { createPool } from "./db/pool.js";
+import { PostgresDeadLetterStore } from "./db/postgres-dead-letters.js";
+import { PostgresInbox } from "./db/postgres-inbox.js";
+import { PostgresOutbox } from "./db/postgres-outbox.js";
 import { buildHealthApp } from "./health/app.js";
 import { Readiness } from "./lib/lifecycle/readiness.js";
 import { shutDown } from "./lib/lifecycle/shutdown.js";
 import { settlesWithin } from "./lib/lifecycle/timing.js";
 import { Consumer } from "./messaging/consumer.js";
-import { MemoryDeadLetterStore } from "./messaging/dead-letters.js";
-import { MemoryInbox } from "./messaging/inbox.js";
+import {
+  MemoryDeadLetterStore,
+  type DeadLetterStore,
+} from "./messaging/dead-letters.js";
+import { MemoryInbox, type Inbox } from "./messaging/inbox.js";
 import { MemoryBroker } from "./messaging/memory-broker.js";
-import { MemoryOutbox, OutboxRelay } from "./messaging/outbox.js";
+import {
+  MemoryOutbox,
+  OutboxRelay,
+  type OutboxStore,
+} from "./messaging/outbox.js";
 import { Instruments } from "./telemetry/instruments.js";
 import { errorFields } from "./telemetry/logger.js";
 import type { Telemetry } from "./telemetry/sdk.js";
 
 const TELEMETRY_FLUSH_MS = 2_000;
+const DATABASE_TIMEOUT_MS = 3_000;
 /** A part of the inbox key. Never change it. */
 const CONSUMER_NAME = "widget-projector";
 
@@ -35,10 +47,17 @@ export type ApplicationOptions = Readonly<{
 
 export function buildApplication(options: ApplicationOptions): Application {
   const { config, logger, telemetry } = options;
-  // Replace the in-memory adapters with a broker client and durable stores.
+  // Replace the in-memory broker with the client of your broker.
   const clock = new SystemClock();
   const broker = new MemoryBroker(clock);
-  const { consumer, relay } = createTasks(config, broker, clock, logger);
+  const stores = createStores(config, clock, logger);
+  const { consumer, relay } = createTasks(
+    config,
+    broker,
+    stores,
+    logger,
+    clock,
+  );
   const intake = new AbortController();
   const attempts = new AbortController();
   const readiness = new Readiness({
@@ -72,6 +91,7 @@ export function buildApplication(options: ApplicationOptions): Application {
         },
         closeResources: async () => {
           await broker.close();
+          await stores.close();
           await health.close();
           await flushTelemetry(telemetry, logger);
         },
@@ -85,15 +105,51 @@ export function buildApplication(options: ApplicationOptions): Application {
   };
 }
 
+type Stores = Readonly<{
+  inbox: Inbox;
+  outbox: OutboxStore;
+  deadLetters: DeadLetterStore;
+  close: () => Promise<void>;
+}>;
+
+function createStores(config: Config, clock: Clock, logger: Logger): Stores {
+  if (config.databaseUrl === undefined) {
+    logger.warn("the stores are in memory");
+    const deadLetters = new MemoryDeadLetterStore();
+    return {
+      inbox: new MemoryInbox(),
+      outbox: new MemoryOutbox(deadLetters, clock),
+      deadLetters,
+      close: () => Promise.resolve(),
+    };
+  }
+  const pool = createPool({
+    url: config.databaseUrl,
+    applicationName: config.serviceName,
+    // One client for each attempt, its attempt count and the relay.
+    poolSize: config.consumerConcurrency + 2,
+    timeoutMs: DATABASE_TIMEOUT_MS,
+    onIdleError: (error) => {
+      logger.warn(errorFields(error), "idle database connection closed");
+    },
+  });
+  return {
+    inbox: new PostgresInbox(pool, clock),
+    outbox: new PostgresOutbox(pool, clock),
+    deadLetters: new PostgresDeadLetterStore(pool),
+    close: () => pool.end(),
+  };
+}
+
 function createTasks(
   config: Config,
   broker: MemoryBroker,
-  clock: Clock,
+  stores: Stores,
   logger: Logger,
+  clock: Clock,
 ) {
   const instruments = new Instruments();
   instruments.observeQueue(() => broker.oldestMessageAgeMs());
-  const deadLetters = new MemoryDeadLetterStore();
   const random = Math.random;
   const shared = { broker, clock, instruments, logger, random };
   const consumer = new Consumer({
@@ -101,11 +157,14 @@ function createTasks(
     name: CONSUMER_NAME,
     concurrency: config.consumerConcurrency,
     processor: new WidgetProjector(),
-    inbox: new MemoryInbox(),
-    deadLetters,
+    inbox: stores.inbox,
+    deadLetters: stores.deadLetters,
   });
-  const store = new MemoryOutbox(deadLetters, clock);
-  const relay = new OutboxRelay({ ...shared, ...config.outbox, store });
+  const relay = new OutboxRelay({
+    ...shared,
+    ...config.outbox,
+    store: stores.outbox,
+  });
   return { consumer, relay };
 }
 

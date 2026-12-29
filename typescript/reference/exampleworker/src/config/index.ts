@@ -2,6 +2,10 @@ import { z } from "zod";
 import { ServiceError } from "../core/service-error.js";
 
 const PLATFORM_GRACE_MS = 30_000;
+const RELAXED_ENVIRONMENTS: ReadonlySet<string> = new Set([
+  "development",
+  "test",
+]);
 
 const integerString = (minimum: number, maximum: number) =>
   z
@@ -21,6 +25,8 @@ const envSchema = z
     HTTP_HOST: z.string().min(1).max(255).default("127.0.0.1"),
     HTTP_PORT: integerString(1, 65_535).prefault("8080"),
     LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
+    // Without it, the stores are in memory and a restart loses every event.
+    DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }).optional(),
     CONSUMER_CONCURRENCY: integerString(1, 32).prefault("4"),
     OUTBOX_POLL_INTERVAL_MS: integerString(10, 60_000).prefault("1000"),
     OUTBOX_BATCH_SIZE: integerString(1, 1_000).prefault("100"),
@@ -38,7 +44,26 @@ const envSchema = z
       path: ["IN_FLIGHT_TIMEOUT_MS"],
       error: "shutdown phases must total under 30000",
     },
+  )
+  .refine(
+    ({ APP_ENV, DATABASE_URL }) =>
+      RELAXED_ENVIRONMENTS.has(APP_ENV) ||
+      DATABASE_URL === undefined ||
+      verifiesServer(DATABASE_URL),
+    {
+      path: ["DATABASE_URL"],
+      error: "needs sslmode=verify-full outside development and test",
+    },
   );
+
+/** `pg` connects without TLS when the URL does not ask for it. */
+function verifiesServer(databaseUrl: string): boolean {
+  const { searchParams } = new URL(databaseUrl);
+  const modes = searchParams.getAll("sslmode");
+  return (
+    modes.length === 1 && modes[0] === "verify-full" && !searchParams.has("ssl")
+  );
+}
 
 type Environment = z.output<typeof envSchema>;
 
@@ -54,6 +79,7 @@ export type Config = Readonly<{
   serviceName: string;
   http: Readonly<{ host: string; port: number }>;
   logLevel: Environment["LOG_LEVEL"];
+  databaseUrl: string | undefined;
   consumerConcurrency: number;
   outbox: Readonly<{ pollIntervalMs: number; batchSize: number }>;
   shutdown: ShutdownBudgets;
@@ -81,6 +107,7 @@ function toConfig(value: Environment): Config {
     serviceName: value.OTEL_SERVICE_NAME,
     http: { host: value.HTTP_HOST, port: value.HTTP_PORT },
     logLevel: value.LOG_LEVEL,
+    databaseUrl: value.DATABASE_URL,
     consumerConcurrency: value.CONSUMER_CONCURRENCY,
     outbox: {
       pollIntervalMs: value.OUTBOX_POLL_INTERVAL_MS,

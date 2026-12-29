@@ -1,3 +1,4 @@
+import type { WidgetProjection } from "./widget-projection.js";
 import { ServiceError } from "./service-error.js";
 
 type WidgetFact = Readonly<{
@@ -20,5 +21,10 @@ export class PermanentError extends ServiceError {
 }
 
 export interface EventProcessor {
-  process(event: WidgetEvent, signal: AbortSignal): Promise<void>;
+  /** Writes through the projection only. It belongs to the inbox transaction. */
+  process(
+    event: WidgetEvent,
+    projection: WidgetProjection,
+    signal: AbortSignal,
+  ): Promise<void>;
 }

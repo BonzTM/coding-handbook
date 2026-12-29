@@ -1,3 +1,6 @@
+import type { WidgetProjection } from "../core/widget-projection.js";
+import { MemoryProjection } from "./memory-projection.js";
+
 /**
  * The identity of an event across deliveries, for one consumer. Without the
  * consumer, a second consumer in the same database would lose the event.
@@ -13,30 +16,32 @@ export type Attempt = number | "applied";
 
 export type InboxOutcome = "applied" | "duplicate";
 
-/**
- * The state that the consumer keeps in its own database.
- *
- * A durable store must:
- * - write the inbox row and the effect in one transaction;
- * - commit `beginAttempt` before the work, so that a crash also counts.
- */
+/** The state that the consumer keeps in its own database. */
 export interface Inbox {
   /**
-   * Counts an attempt. An event that was applied is not counted: when its
+   * Counts an attempt, and commits before the work, so that a crash also
+   * counts. An event that was applied is not counted: when its
    * acknowledgement fails again and again, it must not become a dead letter.
    */
   beginAttempt(event: EventKey): Promise<Attempt>;
   /** Takes one attempt back, because an outage or a shutdown ended it. */
   takeBackAttempt(event: EventKey): Promise<void>;
+  /**
+   * Runs the effect in the transaction that marks the event as applied. The
+   * effect writes through the projection that it gets. Another connection would
+   * commit apart from the mark.
+   */
   applyOnce(
     event: EventKey,
-    effect: () => Promise<void>,
+    effect: (projection: WidgetProjection) => Promise<void>,
+    signal: AbortSignal,
   ): Promise<InboxOutcome>;
   /** Rejects while the database is unavailable. */
   check(): Promise<void>;
 }
 
 export class MemoryInbox implements Inbox {
+  readonly projection = new MemoryProjection();
   readonly #attempts = new Map<string, number>();
   readonly #applied = new Set<string>();
   readonly #running = new Map<string, Promise<void>>();
@@ -56,16 +61,20 @@ export class MemoryInbox implements Inbox {
 
   async applyOnce(
     event: EventKey,
-    effect: () => Promise<void>,
+    effect: (projection: WidgetProjection) => Promise<void>,
+    signal: AbortSignal,
   ): Promise<InboxOutcome> {
     const key = keyOf(event);
     const earlier = this.#running.get(key);
     if (earlier !== undefined) await earlier;
     if (this.#applied.has(key)) return "duplicate";
-    const work = effect();
+    const transaction = new MemoryProjection(this.projection);
+    const work = effect(transaction);
     this.#running.set(key, work);
     try {
       await work;
+      signal.throwIfAborted();
+      transaction.commit();
       this.#applied.add(key);
       return "applied";
     } finally {

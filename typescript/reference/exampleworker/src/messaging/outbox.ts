@@ -26,8 +26,7 @@ export interface OutboxStore {
    * Runs the work in one transaction, and only while no other relay works.
    * Returns undefined when another relay holds the lock.
    *
-   * In PostgreSQL, take `pg_try_advisory_xact_lock` and sort by a sequence. Do
-   * not use `SKIP LOCKED`: a second relay could publish a later event of the
+   * Do not use `SKIP LOCKED`: a second relay could publish a later event of the
    * same subject first.
    */
   withBatch<T>(
@@ -56,10 +55,6 @@ export class MemoryOutbox implements OutboxStore {
     return this.#entries.size;
   }
 
-  /**
-   * A durable store writes this row in the transaction of the state change,
-   * after it locked the row of the entity. The order then matches the changes.
-   */
   add(message: OutgoingMessage): void {
     this.#entries.set(message.id, { message, refusals: 0 });
   }

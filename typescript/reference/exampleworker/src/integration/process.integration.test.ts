@@ -1,13 +1,24 @@
-import { afterEach, beforeEach, expect, it } from "vitest";
+import type { StartedPostgreSqlContainer } from "@testcontainers/postgresql";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
+import { startPostgres } from "../testutil/postgres.js";
 import { OtlpReceiver } from "../testutil/otlp-receiver.js";
 import { ServiceProcess } from "../testutil/service-process.js";
 
 let worker: ServiceProcess;
 let collector: OtlpReceiver;
+let container: StartedPostgreSqlContainer;
+
+beforeAll(async () => {
+  container = await startPostgres();
+});
+
+afterAll(() => container.stop());
 
 beforeEach(async () => {
   collector = await OtlpReceiver.start();
   worker = await ServiceProcess.start({
+    APP_ENV: "test",
+    DATABASE_URL: container.getConnectionUri(),
     DRAIN_DELAY_MS: "1000",
     OTEL_EXPORTER_OTLP_ENDPOINT: collector.endpoint,
     OTEL_EXPORTER_OTLP_PROTOCOL: "http/json",

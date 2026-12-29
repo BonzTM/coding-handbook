@@ -14,7 +14,9 @@ An event worker that follows the [event contract](../../../platform/events.md). 
 - Shutdown that stops intake, waits for accepted work, then returns the rest to the broker without the use of an attempt.
 - One span, a duration and an outcome for each attempt, and the age of the oldest message, exported over OTLP. The span continues the trace of the publisher.
 
-The broker, inbox, outbox and dead-letter store are **in memory**. They model the contract for tests. Replace them behind the same interfaces before you deploy. The durable inbox must share one transaction with the effect.
+**The broker is in memory.** It models the contract for tests. Replace it behind `Broker` before you deploy.
+
+With `DATABASE_URL`, the inbox, the outbox, the dead letters and the projection are in PostgreSQL. The effect and the inbox mark share one transaction. Without it, they are in memory too.
 
 ## Run It
 
@@ -30,15 +32,16 @@ curl -s localhost:8080/readyz
 
 `src/config/index.ts` is the only module that reads the environment. Shared names come from [operations.md](../../../platform/operations.md#configuration-names).
 
-| Key                                                          | Default                   | Meaning                                               |
-| ------------------------------------------------------------ | ------------------------- | ----------------------------------------------------- |
-| `APP_ENV`, `APP_VERSION`                                     | `production`, `0.0.0-dev` | identity in logs and telemetry                        |
-| `HTTP_HOST`, `HTTP_PORT`                                     | `127.0.0.1`, `8080`       | probes only                                           |
-| `LOG_LEVEL`                                                  | `info`                    |                                                       |
-| `CONSUMER_CONCURRENCY`                                       | `4`                       | attempts at the same time, 1 to 32                    |
-| `OUTBOX_POLL_INTERVAL_MS`, `OUTBOX_BATCH_SIZE`               | `1000`, `100`             | relay pace                                            |
-| `DRAIN_DELAY_MS`, `IN_FLIGHT_TIMEOUT_MS`, `CLOSE_TIMEOUT_MS` | `5000`, `15000`, `5000`   | shutdown phases; the total must stay under 30 seconds |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`                                | none                      | without it, nothing is exported                       |
+| Key                                                          | Default                   | Meaning                                                                                        |
+| ------------------------------------------------------------ | ------------------------- | ---------------------------------------------------------------------------------------------- |
+| `APP_ENV`, `APP_VERSION`                                     | `production`, `0.0.0-dev` | identity in logs and telemetry                                                                 |
+| `HTTP_HOST`, `HTTP_PORT`                                     | `127.0.0.1`, `8080`       | probes only                                                                                    |
+| `LOG_LEVEL`                                                  | `info`                    |                                                                                                |
+| `DATABASE_URL`                                               | none, secret              | needs `sslmode=verify-full` outside development and test; without it, the stores are in memory |
+| `CONSUMER_CONCURRENCY`                                       | `4`                       | attempts at the same time, 1 to 32                                                             |
+| `OUTBOX_POLL_INTERVAL_MS`, `OUTBOX_BATCH_SIZE`               | `1000`, `100`             | relay pace                                                                                     |
+| `DRAIN_DELAY_MS`, `IN_FLIGHT_TIMEOUT_MS`, `CLOSE_TIMEOUT_MS` | `5000`, `15000`, `5000`   | shutdown phases; the total must stay under 30 seconds                                          |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`                                | none                      | without it, nothing is exported                                                                |
 
 The retry limits are constants in `src/messaging/retry-policy.ts`, because the platform contract fixes them.
 
@@ -46,5 +49,5 @@ The retry limits are constants in `src/messaging/retry-policy.ts`, because the p
 
 ```bash
 npm run verify             # offline tests, except for npm audit
-npm run test:integration   # builds, then tests dist/ as a process
+npm run test:integration   # Docker; tests dist/ as a process and the PostgreSQL stores
 ```
