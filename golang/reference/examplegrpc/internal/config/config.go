@@ -1,355 +1,228 @@
-// Package config loads, defaults, and validates all process configuration in
-// one place. Precedence is flags > environment > hard-coded defaults, per
-// golang/foundations/configuration.md. Validation is fail-fast: Load returns a
-// fully validated Config or an actionable error, and main aborts before
-// opening listeners or external clients.
-//
-// There are no package-level globals and no init(): everything is wired through
-// Load and passed explicitly. Every supported key is documented in .env.example
-// and the README.
+// Package config reads and validates the process configuration. The names of
+// shared keys come from platform/operations.md. Load returns a valid Config or
+// an error that names each bad key.
 package config
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
-// Config is the closed, required-together set of process settings. It is built
-// once by Load and threaded explicitly; it is never read from ambiently.
+// Config is the complete configuration. Load builds it once.
 type Config struct {
-	// GRPC holds the gRPC listener and server-hardening settings.
-	GRPC GRPCConfig
-	// HTTP holds the sidecar listener that serves /metrics, /livez, /readyz.
-	HTTP HTTPConfig
-	// Telemetry holds logging, tracing, and metrics configuration.
-	Telemetry TelemetryConfig
-	// Auth gates the bearer-token interceptor.
-	Auth AuthConfig
-	// ShutdownGrace bounds ordered shutdown. It must exceed worst-case in-flight
-	// work and stay under the platform termination grace.
-	ShutdownGrace time.Duration
+	// Environment is the deployment name. Only "development" and "test" relax a
+	// security rule.
+	Environment string
+	LogLevel    slog.Level
+	GRPC        GRPCConfig
+	// ProbeAddr is the HTTP listener for /livez and /readyz.
+	ProbeAddr string
+	Auth      AuthConfig
+	Shutdown  ShutdownConfig
 }
 
-// GRPCConfig configures the gRPC server and its self-protection timeouts.
+// GRPCConfig configures the gRPC listener and the call limits.
 type GRPCConfig struct {
-	// Addr is the gRPC listen address, e.g. ":9090".
 	Addr string
-	// MaxRecvMsgBytes caps inbound message size to bound per-request memory.
-	MaxRecvMsgBytes int
-	// HandlerTimeout is the deadline-guard ceiling the interceptor imposes when a
-	// client sends no deadline, so a single RPC cannot run unbounded.
-	HandlerTimeout time.Duration
-	// ConnTimeout bounds how long a new connection may take to become ready
-	// (handshake + first settings), protecting against slow-loris connections.
-	ConnTimeout time.Duration
-	// TLS holds optional transport security. When unset the server listens
-	// insecure (local/dev only); production must configure it.
-	TLS TLSConfig
+	// CallTimeout is the deadline of a call whose client sends none or a longer one.
+	CallTimeout time.Duration
+	// MaxMessageBytes limits one received message.
+	MaxMessageBytes int
+	TLS             TLSConfig
+	// Reflection publishes the schema to every client. It is on only in
+	// development and test.
+	Reflection bool
 }
 
-// TLSConfig configures transport security for the gRPC listener. It is
-// config-gated: with CertFile and KeyFile set the server presents that
-// certificate and serves over TLS; additionally setting ClientCAFile turns on
-// mutual TLS (the server requires and verifies a client certificate). Leaving
-// CertFile/KeyFile empty selects the insecure local/dev listener.
-//
-// mTLS is the default posture for internal service-to-service traffic: callers
-// present a client cert signed by ClientCAFile unless a service mesh terminates
-// TLS for us. The reference defaults to insecure so it boots offline, and logs a
-// loud warning that production requires TLS.
+// TLSConfig names the PEM files of the listener.
 type TLSConfig struct {
-	// CertFile is the PEM server certificate (chain) path. Empty disables TLS.
 	CertFile string
-	// KeyFile is the PEM private key path matching CertFile. Empty disables TLS.
-	KeyFile string
-	// ClientCAFile is the PEM CA bundle used to verify client certificates. When
-	// set (alongside CertFile/KeyFile) the server enforces mutual TLS.
+	KeyFile  string
+	// ClientCAFile turns on mutual TLS.
 	ClientCAFile string
+	// PlatformTerminates states that a mesh or a load balancer owns TLS.
+	PlatformTerminates bool
 }
 
-// Enabled reports whether server-side TLS is configured (a cert and key are
-// both present). The server constructs TLS credentials only when this is true.
-func (t TLSConfig) Enabled() bool { return t.CertFile != "" && t.KeyFile != "" }
+// Enabled reports whether this process terminates TLS.
+func (c TLSConfig) Enabled() bool { return c.CertFile != "" }
 
-// MutualTLS reports whether client-certificate verification (mTLS) is enabled,
-// which requires both server TLS and a client-CA bundle.
-func (t TLSConfig) MutualTLS() bool { return t.Enabled() && t.ClientCAFile != "" }
-
-// HTTPConfig configures the metrics/probes sidecar HTTP server. gRPC has no
-// metrics endpoint, so Prometheus /metrics and the k8s probes live here.
-type HTTPConfig struct {
-	// Addr is the sidecar listen address, e.g. ":8080".
-	Addr string
-	// ReadHeaderTimeout bounds how long reading request headers may take.
-	ReadHeaderTimeout time.Duration
-}
-
-// AuthConfig gates the bearer-token interceptor. With Enabled false the service
-// runs in a local/dev mode that injects a synthetic principal so it boots
-// offline without an identity provider. With Enabled true a static shared token
-// is required (the reference uses a static token to stay dependency-free; a real
-// build swaps in a JWKS verifier behind the same interceptor seam).
+// AuthConfig configures bearer token validation.
 type AuthConfig struct {
-	// Enabled gates the auth interceptor. When false the service runs without
-	// authentication (local/dev); when true a valid bearer token is required.
-	Enabled bool
-	// Token is the expected bearer token when Enabled is true.
-	Token string
+	Enabled  bool
+	Issuer   string
+	Audience string
+	JWKSURL  string
 }
 
-// TelemetryConfig configures structured logging, tracing, and the metrics seam.
-type TelemetryConfig struct {
-	// LogLevel is the minimum slog level.
-	LogLevel slog.Level
-	// LogJSON selects JSON output (production) over text (local dev).
-	LogJSON bool
-	// OTLPEndpoint is the OTLP/HTTP trace collector endpoint (host:port, no
-	// scheme). Empty disables span export: the service installs a never-sampling
-	// provider so it runs offline.
-	OTLPEndpoint string
-	// OTLPInsecure sends spans over plaintext HTTP rather than TLS.
-	OTLPInsecure bool
-	// TraceSampleRatio is the head-based parent sampling ratio in [0,1].
-	TraceSampleRatio float64
+// ShutdownConfig holds the shutdown budgets. Their sum must stay below the
+// termination grace of the platform.
+type ShutdownConfig struct {
+	// DrainDelay is how long /readyz returns 503 while the listener still accepts.
+	DrainDelay time.Duration
+	// Grace is how long accepted calls may run after the listener closes.
+	Grace time.Duration
+	// Close is the budget to close resources and flush telemetry.
+	Close time.Duration
 }
 
-// Default values. Kept as named constants so the defaults are a single,
-// reviewable source of truth rather than scattered literals.
 const (
-	defaultGRPCAddr          = ":9090"
-	defaultMaxRecvMsgBytes   = 4 << 20 // 4 MiB (grpc-go default)
-	defaultHandlerTimeout    = 15 * time.Second
-	defaultConnTimeout       = 10 * time.Second
-	defaultHTTPAddr          = ":8080"
-	defaultReadHeaderTimeout = 5 * time.Second
-	defaultShutdownGrace     = 15 * time.Second
-	defaultTraceSampleRatio  = 1.0
+	envDevelopment = "development"
+	envTest        = "test"
+	envProduction  = "production"
 )
 
-// Load reads configuration from flags and the environment, applies defaults,
-// and validates the result. Precedence is flags > environment > defaults: each
-// flag's default is seeded from the environment (or the hard-coded default), so
-// an explicit flag wins, an unset flag falls back to the env value, and an
-// unset env falls back to the default.
-//
-// args are the process arguments excluding the program name (os.Args[1:]).
-func Load(args []string) (Config, error) {
-	fs := flag.NewFlagSet("examplegrpc", flag.ContinueOnError)
-
-	// Seed each flag default from the environment (or the hard-coded default). A
-	// malformed env value is fail-fast: env collects the parse error keyed by the
-	// offending variable and Load aborts before any flag parsing, naming the bad
-	// key — it is never silently coerced to the default.
-	env := newEnvReader()
-
-	grpcAddr := fs.String("grpc-addr", env.string("GRPC_ADDR", defaultGRPCAddr), "gRPC listen address")
-	maxRecvMsgBytes := fs.Int("grpc-max-recv-msg-bytes", env.int("GRPC_MAX_RECV_MSG_BYTES", defaultMaxRecvMsgBytes), "max inbound gRPC message size in bytes")
-	handlerTimeout := fs.Duration("grpc-handler-timeout", env.duration("GRPC_HANDLER_TIMEOUT", defaultHandlerTimeout), "deadline-guard ceiling for RPCs with no client deadline")
-	connTimeout := fs.Duration("grpc-conn-timeout", env.duration("GRPC_CONN_TIMEOUT", defaultConnTimeout), "max time for a new connection to become ready")
-
-	tlsCertFile := fs.String("grpc-tls-cert-file", env.string("GRPC_TLS_CERT_FILE", ""), "PEM server certificate path (enables TLS with key; empty = insecure local/dev)")
-	tlsKeyFile := fs.String("grpc-tls-key-file", env.string("GRPC_TLS_KEY_FILE", ""), "PEM server private key path (required with cert)")
-	tlsClientCAFile := fs.String("grpc-tls-client-ca-file", env.string("GRPC_TLS_CLIENT_CA_FILE", ""), "PEM client-CA bundle path (enables mTLS client-cert verification)")
-
-	httpAddr := fs.String("http-addr", env.string("HTTP_ADDR", defaultHTTPAddr), "metrics/probes sidecar listen address")
-	readHeaderTimeout := fs.Duration("http-read-header-timeout", env.duration("HTTP_READ_HEADER_TIMEOUT", defaultReadHeaderTimeout), "sidecar HTTP read-header timeout")
-
-	logLevel := fs.String("log-level", env.string("LOG_LEVEL", "info"), "log level (debug|info|warn|error)")
-	logJSON := fs.Bool("log-json", env.bool("LOG_JSON", true), "emit JSON logs (false for text)")
-	otlpEndpoint := fs.String("otlp-endpoint", env.string("OTLP_ENDPOINT", ""), "OTLP/HTTP trace endpoint host:port (empty disables span export)")
-	otlpInsecure := fs.Bool("otlp-insecure", env.bool("OTLP_INSECURE", false), "send spans over plaintext HTTP instead of TLS")
-	traceSampleRatio := fs.Float64("trace-sample-ratio", env.float64("TRACE_SAMPLE_RATIO", defaultTraceSampleRatio), "head-based trace sampling ratio in [0,1]")
-
-	authEnabled := fs.Bool("auth-enabled", env.bool("AUTH_ENABLED", false), "require a valid bearer token on API calls (off for local/dev)")
-	authToken := fs.String("auth-token", env.string("AUTH_TOKEN", ""), "expected bearer token when auth is enabled")
-
-	shutdownGrace := fs.Duration("shutdown-grace", env.duration("SHUTDOWN_GRACE", defaultShutdownGrace), "graceful shutdown budget")
-
-	// Abort before parsing flags if any env value was malformed.
-	if err := env.err(); err != nil {
-		return Config{}, err
+// Environment returns the deployment name. An absent or empty name means
+// production, so a forgotten setting cannot relax a rule.
+func Environment() string {
+	if name := os.Getenv("APP_ENV"); name != "" {
+		return name
 	}
+	return envProduction
+}
 
-	if err := fs.Parse(args); err != nil {
-		return Config{}, fmt.Errorf("parse flags: %w", err)
-	}
+// Port returns the HTTP port of the probes. The health check mode needs no
+// other setting.
+func Port() (int, error) {
+	env := &reader{}
+	port := env.number("HTTP_PORT", defaultHTTPPort)
+	return port, errors.Join(env.errs...)
+}
 
-	level, err := parseLevel(*logLevel)
-	if err != nil {
-		return Config{}, err
-	}
+const (
+	defaultHTTPPort = 8080
+	defaultGRPCPort = 9090
+)
 
+// Load reads the environment and validates the result.
+func Load() (Config, error) {
+	env := &reader{}
+	host := env.text("HTTP_HOST", "127.0.0.1")
 	cfg := Config{
+		Environment: Environment(),
+		LogLevel:    env.level("LOG_LEVEL", slog.LevelInfo),
+		ProbeAddr:   env.address(host, "HTTP_PORT", defaultHTTPPort),
 		GRPC: GRPCConfig{
-			Addr:            *grpcAddr,
-			MaxRecvMsgBytes: *maxRecvMsgBytes,
-			HandlerTimeout:  *handlerTimeout,
-			ConnTimeout:     *connTimeout,
+			Addr:            env.address(host, "GRPC_PORT", defaultGRPCPort),
+			CallTimeout:     env.duration("GRPC_CALL_TIMEOUT", 10*time.Second),
+			MaxMessageBytes: env.number("GRPC_MAX_MESSAGE_BYTES", 1<<20),
 			TLS: TLSConfig{
-				CertFile:     *tlsCertFile,
-				KeyFile:      *tlsKeyFile,
-				ClientCAFile: *tlsClientCAFile,
+				CertFile:           env.text("GRPC_TLS_CERT_FILE", ""),
+				KeyFile:            env.text("GRPC_TLS_KEY_FILE", ""),
+				ClientCAFile:       env.text("GRPC_TLS_CLIENT_CA_FILE", ""),
+				PlatformTerminates: env.flag("GRPC_TLS_BY_PLATFORM", false),
 			},
 		},
-		HTTP: HTTPConfig{
-			Addr:              *httpAddr,
-			ReadHeaderTimeout: *readHeaderTimeout,
-		},
-		Telemetry: TelemetryConfig{
-			LogLevel:         level,
-			LogJSON:          *logJSON,
-			OTLPEndpoint:     *otlpEndpoint,
-			OTLPInsecure:     *otlpInsecure,
-			TraceSampleRatio: *traceSampleRatio,
-		},
 		Auth: AuthConfig{
-			Enabled: *authEnabled,
-			Token:   *authToken,
+			Enabled:  env.flag("AUTH_ENABLED", true),
+			Issuer:   env.text("AUTH_ISSUER", ""),
+			Audience: env.text("AUTH_AUDIENCE", ""),
+			JWKSURL:  env.text("AUTH_JWKS_URL", ""),
 		},
-		ShutdownGrace: *shutdownGrace,
+		Shutdown: ShutdownConfig{
+			DrainDelay: env.duration("SHUTDOWN_DRAIN_DELAY", 5*time.Second),
+			Grace:      env.duration("SHUTDOWN_GRACE", 15*time.Second),
+			Close:      env.duration("SHUTDOWN_CLOSE_TIMEOUT", 5*time.Second),
+		},
 	}
-
-	if err := cfg.Validate(); err != nil {
-		return Config{}, err
+	cfg.GRPC.Reflection = cfg.relaxed()
+	if err := errors.Join(append(env.errs, cfg.validate()...)...); err != nil {
+		return Config{}, fmt.Errorf("invalid configuration: %w", err)
 	}
 	return cfg, nil
 }
 
-// Validate enforces the invariants that must hold before the process opens
-// listeners or external clients. It reports the first violation with an
-// actionable message; it never silently corrects a bad value.
-func (c Config) Validate() error {
-	if c.GRPC.Addr == "" {
-		return errors.New("config: GRPC_ADDR must not be empty")
-	}
-	if c.GRPC.MaxRecvMsgBytes <= 0 {
-		return fmt.Errorf("config: GRPC_MAX_RECV_MSG_BYTES must be positive, got %d", c.GRPC.MaxRecvMsgBytes)
-	}
-	if c.GRPC.HandlerTimeout <= 0 {
-		return fmt.Errorf("config: GRPC_HANDLER_TIMEOUT must be positive, got %s", c.GRPC.HandlerTimeout)
-	}
-	if c.GRPC.ConnTimeout <= 0 {
-		return fmt.Errorf("config: GRPC_CONN_TIMEOUT must be positive, got %s", c.GRPC.ConnTimeout)
-	}
-	// TLS cert and key are required together: a half-configured pair would either
-	// fail at handshake or silently fall back to insecure, so it is fail-fast.
-	if (c.GRPC.TLS.CertFile == "") != (c.GRPC.TLS.KeyFile == "") {
-		return errors.New("config: GRPC_TLS_CERT_FILE and GRPC_TLS_KEY_FILE must be set together")
-	}
-	// A client-CA bundle only makes sense with server TLS; requiring client certs
-	// without serving TLS is a misconfiguration.
-	if c.GRPC.TLS.ClientCAFile != "" && !c.GRPC.TLS.Enabled() {
-		return errors.New("config: GRPC_TLS_CLIENT_CA_FILE (mTLS) requires GRPC_TLS_CERT_FILE and GRPC_TLS_KEY_FILE")
-	}
-	if c.HTTP.Addr == "" {
-		return errors.New("config: HTTP_ADDR must not be empty")
-	}
-	if c.HTTP.ReadHeaderTimeout <= 0 {
-		return fmt.Errorf("config: HTTP_READ_HEADER_TIMEOUT must be positive, got %s", c.HTTP.ReadHeaderTimeout)
-	}
-	if c.ShutdownGrace <= 0 {
-		return fmt.Errorf("config: SHUTDOWN_GRACE must be positive, got %s", c.ShutdownGrace)
-	}
-	if c.Telemetry.TraceSampleRatio < 0 || c.Telemetry.TraceSampleRatio > 1 {
-		return fmt.Errorf("config: TRACE_SAMPLE_RATIO must be in [0,1], got %v", c.Telemetry.TraceSampleRatio)
-	}
-	// When auth is enabled the token is required: booting with an empty token
-	// would accept or reject calls unpredictably, so it is a fail-fast error.
-	if c.Auth.Enabled && c.Auth.Token == "" {
-		return errors.New("config: AUTH_TOKEN must be set when AUTH_ENABLED=true")
-	}
-	return nil
+func (c Config) relaxed() bool {
+	return c.Environment == envDevelopment || c.Environment == envTest
 }
 
-func parseLevel(s string) (slog.Level, error) {
-	var level slog.Level
-	// slog.Level implements encoding.TextUnmarshaler and accepts
-	// debug/info/warn/error (case-insensitive).
-	if err := level.UnmarshalText([]byte(s)); err != nil {
-		return 0, fmt.Errorf("config: invalid LOG_LEVEL %q: %w", s, err)
+func (c Config) validate() []error {
+	var errs []error
+	fail := func(bad bool, format string, args ...any) {
+		if bad {
+			errs = append(errs, fmt.Errorf(format, args...))
+		}
 	}
-	return level, nil
-}
+	// Remove this rule when you add a database. exampleservice shows one.
+	fail(!c.relaxed(), "this reference keeps its data in memory, so APP_ENV must be development or test, not %q", c.Environment)
 
-// envReader reads typed values from the environment and accumulates parse
-// errors instead of swallowing them. A malformed value is a fail-fast condition
-// per golang/foundations/configuration.md: each getter records an actionable,
-// key-named error and returns the fallback so default seeding can proceed, then
-// Load checks err() and aborts before opening listeners.
-type envReader struct {
-	errs []error
-}
+	fail(c.GRPC.CallTimeout <= 0, "GRPC_CALL_TIMEOUT must be positive")
+	fail(c.GRPC.MaxMessageBytes <= 0, "GRPC_MAX_MESSAGE_BYTES must be positive")
+	fail(c.Shutdown.DrainDelay < 0, "SHUTDOWN_DRAIN_DELAY must not be negative")
+	fail(c.Shutdown.Grace <= 0, "SHUTDOWN_GRACE must be positive")
+	fail(c.Shutdown.Close <= 0, "SHUTDOWN_CLOSE_TIMEOUT must be positive")
 
-func newEnvReader() *envReader { return &envReader{} }
+	tls := c.GRPC.TLS
+	fail((tls.CertFile == "") != (tls.KeyFile == ""), "set GRPC_TLS_CERT_FILE and GRPC_TLS_KEY_FILE together")
+	fail(tls.ClientCAFile != "" && !tls.Enabled(), "GRPC_TLS_CLIENT_CA_FILE needs GRPC_TLS_CERT_FILE")
+	fail(!tls.Enabled() && !tls.PlatformTerminates && !c.relaxed(),
+		"set GRPC_TLS_CERT_FILE, or GRPC_TLS_BY_PLATFORM=true when a mesh terminates TLS")
 
-// err returns the joined parse errors, or nil if every read succeeded.
-func (e *envReader) err() error {
-	if len(e.errs) == 0 {
-		return nil
+	fail(!c.Auth.Enabled && !c.relaxed(), "AUTH_ENABLED=false is not allowed when APP_ENV is %q", c.Environment)
+	if c.Auth.Enabled {
+		fail(c.Auth.Issuer == "", "AUTH_ISSUER is required when AUTH_ENABLED=true")
+		fail(c.Auth.Audience == "", "AUTH_AUDIENCE is required when AUTH_ENABLED=true")
+		fail(c.Auth.JWKSURL == "", "AUTH_JWKS_URL is required when AUTH_ENABLED=true")
+		fail(!c.relaxed() && !strings.HasPrefix(c.Auth.JWKSURL, "https://"), "AUTH_JWKS_URL must be an https URL")
 	}
-	return fmt.Errorf("config: invalid environment: %w", errors.Join(e.errs...))
+	return errs
 }
 
-func (e *envReader) string(key, fallback string) string {
+// reader collects parse errors, so one failed start reports every bad key. An
+// error names the key and the expected form, but not the value, because the
+// value can be a secret in the wrong place.
+type reader struct{ errs []error }
+
+func (r *reader) text(key, fallback string) string {
 	if v, ok := os.LookupEnv(key); ok {
 		return v
 	}
 	return fallback
 }
 
-func (e *envReader) int(key string, fallback int) int {
-	v, ok := os.LookupEnv(key)
-	if !ok {
-		return fallback
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil {
-		e.errs = append(e.errs, fmt.Errorf("%s must be an integer, got %q", key, v))
-		return fallback
-	}
-	return n
+func (r *reader) address(host, key string, fallback uint16) string {
+	port := parse(r, key, fallback, "a port number", func(v string) (uint16, error) {
+		n, err := strconv.ParseUint(v, 10, 16)
+		return uint16(n), err
+	})
+	return net.JoinHostPort(host, strconv.Itoa(int(port)))
 }
 
-func (e *envReader) duration(key string, fallback time.Duration) time.Duration {
-	v, ok := os.LookupEnv(key)
-	if !ok {
-		return fallback
-	}
-	d, err := time.ParseDuration(v)
-	if err != nil {
-		e.errs = append(e.errs, fmt.Errorf("%s must be a duration like 15s or 1m, got %q", key, v))
-		return fallback
-	}
-	return d
+func (r *reader) number(key string, fallback int) int {
+	return parse(r, key, fallback, "an integer", strconv.Atoi)
 }
 
-func (e *envReader) float64(key string, fallback float64) float64 {
-	v, ok := os.LookupEnv(key)
-	if !ok {
-		return fallback
-	}
-	f, err := strconv.ParseFloat(v, 64)
-	if err != nil {
-		e.errs = append(e.errs, fmt.Errorf("%s must be a number, got %q", key, v))
-		return fallback
-	}
-	return f
+func (r *reader) duration(key string, fallback time.Duration) time.Duration {
+	return parse(r, key, fallback, "a duration with a unit, for example 15s", time.ParseDuration)
 }
 
-func (e *envReader) bool(key string, fallback bool) bool {
-	v, ok := os.LookupEnv(key)
+func (r *reader) flag(key string, fallback bool) bool {
+	return parse(r, key, fallback, "true or false", strconv.ParseBool)
+}
+
+func (r *reader) level(key string, fallback slog.Level) slog.Level {
+	return parse(r, key, fallback, "debug, info, warn or error", func(v string) (slog.Level, error) {
+		var level slog.Level
+		err := level.UnmarshalText([]byte(v))
+		return level, err
+	})
+}
+
+func parse[T any](r *reader, key string, fallback T, expected string, convert func(string) (T, error)) T {
+	raw, ok := os.LookupEnv(key)
 	if !ok {
 		return fallback
 	}
-	b, err := strconv.ParseBool(v)
+	value, err := convert(raw)
 	if err != nil {
-		e.errs = append(e.errs, fmt.Errorf("%s must be a boolean (true/false/1/0), got %q", key, v))
+		r.errs = append(r.errs, fmt.Errorf("%s must be %s", key, expected))
 		return fallback
 	}
-	return b
+	return value
 }

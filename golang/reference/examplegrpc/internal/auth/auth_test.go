@@ -1,0 +1,221 @@
+package auth_test
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/json/v2"
+	"errors"
+	"log/slog"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/MicahParks/jwkset"
+	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/example/examplegrpc/internal/auth"
+	"github.com/example/examplegrpc/internal/config"
+	"github.com/example/examplegrpc/internal/core"
+	"github.com/example/examplegrpc/internal/testutil"
+)
+
+// provider is an identity provider that a test controls.
+type provider struct {
+	key     *rsa.PrivateKey
+	jwks    []byte
+	down    atomic.Bool
+	fetches atomic.Int32
+}
+
+func newProvider(t *testing.T) *provider {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jwk, err := jwkset.NewJWKFromKey(key.Public(), jwkset.JWKOptions{Metadata: jwkset.JWKMetadataOptions{KID: "key-1", ALG: jwkset.AlgRS256}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(map[string]any{"keys": []any{jwk.Marshal()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &provider{key: key, jwks: raw}
+}
+
+func (p *provider) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+	p.fetches.Add(1)
+	if p.down.Load() {
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
+	_, _ = w.Write(p.jwks) //nolint:errcheck // the test sees a failed write as a failed fetch
+}
+
+// start runs a Verifier against the provider on an in-memory network.
+func (p *provider) start(t *testing.T, claims map[string]any) *auth.Verifier {
+	t.Helper()
+	server := httptest.NewTestServer(t, p)
+	issued := time.Unix(int64(claims["iat"].(float64)), 0) //nolint:errcheck,forcetypeassert // the fixture has the claim
+	v := auth.NewVerifier(config.AuthConfig{
+		Issuer: "https://identity.example.com", Audience: "orders", JWKSURL: server.URL,
+	}, server.Client(), func() time.Time { return issued }, slog.New(slog.DiscardHandler))
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- v.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+	synctest.Wait()
+	return v
+}
+
+func fixtureClaims(t *testing.T) map[string]any {
+	t.Helper()
+	var claims map[string]any
+	if err := json.Unmarshal(testutil.Fixture(t, "access-token-claims.json"), &claims); err != nil {
+		t.Fatal(err)
+	}
+	return claims
+}
+
+type tokenOptions struct {
+	method jwt.SigningMethod
+	key    any
+	header map[string]any
+	claims map[string]any
+}
+
+func sign(t *testing.T, o tokenOptions) string {
+	t.Helper()
+	token := jwt.NewWithClaims(o.method, jwt.MapClaims(o.claims))
+	token.Header["typ"], token.Header["kid"] = "at+jwt", "key-1"
+	maps.Copy(token.Header, o.header)
+	raw, err := token.SignedString(o.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestVerifyAcceptsThePlatformToken(t *testing.T) {
+	p := newProvider(t)
+	synctest.Test(t, func(t *testing.T) {
+		claims := fixtureClaims(t)
+		v := p.start(t, claims)
+		for _, typ := range []string{"at+jwt", "application/at+jwt"} {
+			got, err := v.Verify(t.Context(), sign(t, tokenOptions{jwt.SigningMethodRS256, p.key, map[string]any{"typ": typ}, claims}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Subject != "user-1" || got.TenantID != "tenant-1" || len(got.Roles) != 2 || got.Roles[0] != "orders.reader" {
+				t.Errorf("caller = %+v", got)
+			}
+		}
+	})
+}
+
+func TestVerifyRejects(t *testing.T) {
+	p := newProvider(t)
+	stranger, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	curve, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := fixtureClaims(t)
+	issued := base["iat"].(float64) //nolint:errcheck,forcetypeassert // the fixture has the claim
+	with := func(name string, value any) map[string]any {
+		c := maps.Clone(base)
+		if value == nil {
+			delete(c, name)
+		} else {
+			c[name] = value
+		}
+		return c
+	}
+	for name, o := range map[string]tokenOptions{
+		"wrong signature":  {jwt.SigningMethodRS256, stranger, nil, base},
+		"unknown key":      {jwt.SigningMethodRS256, stranger, map[string]any{"kid": "key-2"}, base},
+		"no signature":     {jwt.SigningMethodNone, jwt.UnsafeAllowNoneSignatureType, nil, base},
+		"HMAC":             {jwt.SigningMethodHS256, []byte("public key as a secret"), nil, base},
+		"algorithm RS512":  {jwt.SigningMethodRS512, p.key, nil, base},
+		"algorithm ES384":  {jwt.SigningMethodES384, curve, nil, base},
+		"ID token":         {jwt.SigningMethodRS256, p.key, map[string]any{"typ": "JWT"}, base},
+		"no type":          {jwt.SigningMethodRS256, p.key, map[string]any{"typ": nil}, base},
+		"wrong issuer":     {jwt.SigningMethodRS256, p.key, nil, with("iss", "https://identity.example.com/")},
+		"wrong audience":   {jwt.SigningMethodRS256, p.key, nil, with("aud", []string{"billing"})},
+		"expired":          {jwt.SigningMethodRS256, p.key, nil, with("exp", issued-61)},
+		"no expiry":        {jwt.SigningMethodRS256, p.key, nil, with("exp", nil)},
+		"not valid yet":    {jwt.SigningMethodRS256, p.key, nil, with("nbf", issued+61)},
+		"no subject":       {jwt.SigningMethodRS256, p.key, nil, with("sub", nil)},
+		"no tenant":        {jwt.SigningMethodRS256, p.key, nil, with("tenant_id", nil)},
+		"tenant is empty":  {jwt.SigningMethodRS256, p.key, nil, with("tenant_id", "")},
+		"tenant is number": {jwt.SigningMethodRS256, p.key, nil, with("tenant_id", 7)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw := sign(t, o)
+			synctest.Test(t, func(t *testing.T) {
+				v := p.start(t, base)
+				if _, err := v.Verify(t.Context(), raw); !errors.Is(err, auth.ErrInvalidToken) {
+					t.Errorf("Verify() error = %v, want ErrInvalidToken", err)
+				}
+			})
+		})
+	}
+}
+
+// The service is not ready without keys, recovers when the provider does, and
+// survives a later outage with the keys that it has.
+func TestProviderOutage(t *testing.T) {
+	p := newProvider(t)
+	p.down.Store(true)
+	synctest.Test(t, func(t *testing.T) {
+		claims := fixtureClaims(t)
+		v := p.start(t, claims)
+		token := sign(t, tokenOptions{jwt.SigningMethodRS256, p.key, nil, claims})
+		if _, err := v.Verify(t.Context(), token); !errors.Is(err, core.ErrUnavailable) || v.Ready(t.Context()) == nil {
+			t.Fatalf("before the first fetch: Verify() error = %v", err)
+		}
+		p.down.Store(false)
+		time.Sleep(6 * time.Second)
+		if err := v.Ready(t.Context()); err != nil {
+			t.Fatalf("after the provider recovered: %v", err)
+		}
+		p.down.Store(true)
+		time.Sleep(48 * time.Hour)
+		if _, err := v.Verify(t.Context(), token); err != nil {
+			t.Errorf("after an outage of two days: %v", err)
+		}
+	})
+}
+
+func TestUnknownKeysDoNotFloodTheProvider(t *testing.T) {
+	p := newProvider(t)
+	synctest.Test(t, func(t *testing.T) {
+		claims := fixtureClaims(t)
+		v := p.start(t, claims)
+		forged := sign(t, tokenOptions{jwt.SigningMethodRS256, p.key, map[string]any{"kid": "key-2"}, claims})
+		for range 20 {
+			if _, err := v.Verify(t.Context(), forged); !errors.Is(err, auth.ErrInvalidToken) {
+				t.Fatal(err)
+			}
+		}
+		if got := p.fetches.Load(); got != 2 {
+			t.Errorf("the provider received %d fetches, want the first and one refresh", got)
+		}
+	})
+}

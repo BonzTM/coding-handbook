@@ -2,15 +2,24 @@ package grpc_test
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"net"
+	"strings"
 	"testing"
 	"time"
+	"uuid"
 
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/metadata"
+	reflectionpb "google.golang.org/grpc/reflection/grpc_reflection_v1"
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
@@ -18,223 +27,243 @@ import (
 	grpcapi "github.com/example/examplegrpc/internal/api/grpc"
 	"github.com/example/examplegrpc/internal/config"
 	"github.com/example/examplegrpc/internal/core"
+	"github.com/example/examplegrpc/internal/db"
 	"github.com/example/examplegrpc/internal/telemetry"
 	"github.com/example/examplegrpc/internal/testutil"
 )
 
-const bufSize = 1 << 20
+const (
+	bufferSize = 1 << 16
+	validID    = "0197a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
+)
 
-// harness wires an in-process gRPC server over a bufconn pipe with the full
-// interceptor chain, returning a connected client.
-type harness struct {
+type callers map[string]core.Principal
+
+func (c callers) Verify(_ context.Context, raw string) (core.Principal, error) {
+	if raw == "keys-not-loaded" {
+		return core.Principal{}, core.ErrUnavailable
+	}
+	if p, ok := c[raw]; ok {
+		return p, nil
+	}
+	return core.Principal{}, errors.New("forged")
+}
+
+var knownCallers = callers{
+	"writer":       {Subject: "user-1", TenantID: "tenant-1", Roles: []core.Role{core.RoleReader, core.RoleWriter}},
+	"reader":       {Subject: "user-2", TenantID: "tenant-1", Roles: []core.Role{core.RoleReader}},
+	"other-tenant": {Subject: "user-3", TenantID: "tenant-2", Roles: []core.Role{core.RoleReader, core.RoleWriter}},
+}
+
+type fixture struct {
+	conn   *grpc.ClientConn
 	client widgetv1.WidgetServiceClient
-	srv    *grpc.Server
+	logs   *testutil.Lines
 }
 
-func newHarness(t *testing.T, authn grpcapi.Authenticator) *harness {
+func start(t *testing.T, cfg config.GRPCConfig, creds credentials.TransportCredentials, change func(*grpcapi.Deps)) *fixture {
 	t.Helper()
-
-	clk := testutil.NewFakeClock(time.Date(2026, 6, 17, 0, 0, 0, 0, time.UTC))
-	svc := core.NewService(core.NewMemory(), clk)
-	logger := telemetry.NewLogger(testWriter{t}, 0, false)
-	metrics := telemetry.NewPromMetrics("test")
-
-	srv, _ := grpcapi.NewGRPCServer(config.GRPCConfig{
-		MaxRecvMsgBytes: 1 << 20,
-		HandlerTimeout:  5 * time.Second,
-		ConnTimeout:     5 * time.Second,
-	}, grpcapi.Deps{Service: svc, Logger: logger, Metrics: metrics, Authn: authn})
-
-	lis := bufconn.Listen(bufSize)
-	go func() {
-		if err := srv.Serve(lis); err != nil {
-			// Serve returns when the listener closes during teardown.
-			return
-		}
-	}()
-
-	//nolint:staticcheck // grpc.DialContext with a bufconn dialer is the documented in-process test pattern.
-	conn, err := grpc.DialContext(context.Background(), "bufnet",
-		grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return lis.Dial() }),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-	)
-	if err != nil {
-		t.Fatalf("dial bufnet: %v", err)
+	id := telemetry.Identity{Service: "examplegrpc", Version: "v1", Environment: "test"}
+	f := &fixture{logs: &testutil.Lines{}}
+	deps := grpcapi.Deps{
+		Widgets:  core.NewService(&db.Memory{}, testutil.NewClock().Now, func() string { return uuid.NewV7().String() }),
+		Verifier: knownCallers,
+		Logger:   telemetry.NewLogger(f.logs, id, slog.LevelInfo),
+		Audit:    telemetry.NewAuditLogger(f.logs, id),
+		Tracer:   sdktrace.NewTracerProvider(),
+		Meter:    sdkmetric.NewMeterProvider(),
 	}
-
+	if change != nil {
+		change(&deps)
+	}
+	cfg.CallTimeout, cfg.MaxMessageBytes = 200*time.Millisecond, 1<<20
+	server, _, err := grpcapi.New(cfg, deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener := bufconn.Listen(bufferSize)
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(listener) }()
+	f.conn, err = grpc.NewClient("passthrough:///localhost",
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return listener.DialContext(ctx) }),
+		grpc.WithTransportCredentials(creds))
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() {
-		_ = conn.Close()
-		srv.Stop()
+		closeErr := f.conn.Close()
+		server.Stop()
+		if err := errors.Join(closeErr, <-served); err != nil {
+			t.Error(err)
+		}
 	})
-
-	return &harness{client: widgetv1.NewWidgetServiceClient(conn), srv: srv}
+	f.client = widgetv1.NewWidgetServiceClient(f.conn)
+	return f
 }
 
-// testWriter routes server logs to the test log.
-type testWriter struct{ t *testing.T }
-
-func (w testWriter) Write(p []byte) (int, error) {
-	w.t.Logf("server: %s", p)
-	return len(p), nil
+func plain(t *testing.T, change func(*grpcapi.Deps)) *fixture {
+	t.Helper()
+	return start(t, config.GRPCConfig{Reflection: true}, insecure.NewCredentials(), change)
 }
 
-func writerPrincipal() core.Principal {
-	return core.Principal{Subject: "u", TenantID: "t", Roles: []core.Role{core.RoleReader, core.RoleWriter}}
+func as(t *testing.T, token string) context.Context {
+	t.Helper()
+	if token == "" {
+		return t.Context()
+	}
+	return metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer "+token)
 }
 
-func syntheticAuthn() grpcapi.Authenticator {
-	return grpcapi.NewSyntheticAuthenticator(writerPrincipal())
+type brokenService struct{ get func(context.Context) error }
+
+func (brokenService) CreateWidget(context.Context, string) (core.Widget, error) {
+	return core.Widget{}, errors.New("not used")
 }
 
-func TestCreateGetHappyPath(t *testing.T) {
-	h := newHarness(t, syntheticAuthn())
-	ctx := context.Background()
-
-	created, err := h.client.CreateWidget(ctx, &widgetv1.CreateWidgetRequest{Id: "w1", Name: "One"})
-	if err != nil {
-		t.Fatalf("CreateWidget: %v", err)
-	}
-	if created.GetWidget().GetId() != "w1" || created.GetWidget().GetName() != "One" {
-		t.Errorf("created widget = %+v", created.GetWidget())
-	}
-	if created.GetWidget().GetCreatedAt() == nil {
-		t.Error("created_at must be set on the wire")
-	}
-
-	got, err := h.client.GetWidget(ctx, &widgetv1.GetWidgetRequest{Id: "w1"})
-	if err != nil {
-		t.Fatalf("GetWidget: %v", err)
-	}
-	if got.GetWidget().GetName() != "One" {
-		t.Errorf("got widget name = %q, want One", got.GetWidget().GetName())
-	}
+func (b brokenService) GetWidget(ctx context.Context, _ string) (core.Widget, error) {
+	return core.Widget{}, b.get(ctx)
 }
 
-func TestGetNotFoundMapsToNotFound(t *testing.T) {
-	h := newHarness(t, syntheticAuthn())
-	_, err := h.client.GetWidget(context.Background(), &widgetv1.GetWidgetRequest{Id: "missing"})
-	if status.Code(err) != codes.NotFound {
-		t.Fatalf("code = %v, want NotFound (err=%v)", status.Code(err), err)
-	}
+func (brokenService) ListWidgets(context.Context, *core.Cursor, int) (core.Page, error) {
+	return core.Page{}, errors.New("not used")
 }
 
-func TestCreateDuplicateMapsToAlreadyExists(t *testing.T) {
-	h := newHarness(t, syntheticAuthn())
-	ctx := context.Background()
-	if _, err := h.client.CreateWidget(ctx, &widgetv1.CreateWidgetRequest{Id: "dup", Name: "a"}); err != nil {
-		t.Fatalf("first create: %v", err)
-	}
-	_, err := h.client.CreateWidget(ctx, &widgetv1.CreateWidgetRequest{Id: "dup", Name: "b"})
-	if status.Code(err) != codes.AlreadyExists {
-		t.Fatalf("code = %v, want AlreadyExists (err=%v)", status.Code(err), err)
-	}
-}
-
-func TestCreateInvalidMapsToInvalidArgument(t *testing.T) {
-	h := newHarness(t, syntheticAuthn())
-	_, err := h.client.CreateWidget(context.Background(), &widgetv1.CreateWidgetRequest{Id: "", Name: "x"})
-	if status.Code(err) != codes.InvalidArgument {
-		t.Fatalf("code = %v, want InvalidArgument (err=%v)", status.Code(err), err)
-	}
-}
-
-func TestCreateInvalidAttachesBadRequestDetail(t *testing.T) {
-	h := newHarness(t, syntheticAuthn())
-
-	// Empty name fails validation on the "name" field; the boundary must attach a
-	// google.rpc.BadRequest detail naming that field.
-	_, err := h.client.CreateWidget(context.Background(), &widgetv1.CreateWidgetRequest{Id: "ok", Name: ""})
-	st, ok := status.FromError(err)
-	if !ok {
-		t.Fatalf("error is not a gRPC status: %v", err)
-	}
-	if st.Code() != codes.InvalidArgument {
-		t.Fatalf("code = %v, want InvalidArgument", st.Code())
-	}
-
-	var br *errdetails.BadRequest
-	for _, d := range st.Details() {
-		if v, isBR := d.(*errdetails.BadRequest); isBR {
-			br = v
-			break
+func TestFailures(t *testing.T) {
+	create := func(name string) func(context.Context, *fixture) error {
+		return func(ctx context.Context, f *fixture) error {
+			_, err := f.client.CreateWidget(ctx, &widgetv1.CreateWidgetRequest{Name: name})
+			return err
 		}
 	}
-	if br == nil {
-		t.Fatalf("no *errdetails.BadRequest detail present; details=%v", st.Details())
+	get := func(id string) func(context.Context, *fixture) error {
+		return func(ctx context.Context, f *fixture) error {
+			_, err := f.client.GetWidget(ctx, &widgetv1.GetWidgetRequest{Id: id})
+			return err
+		}
 	}
-	if len(br.GetFieldViolations()) != 1 {
-		t.Fatalf("field violations = %d, want 1 (%v)", len(br.GetFieldViolations()), br.GetFieldViolations())
+	list := func(req *widgetv1.ListWidgetsRequest) func(context.Context, *fixture) error {
+		return func(ctx context.Context, f *fixture) error {
+			_, err := f.client.ListWidgets(ctx, req)
+			return err
+		}
 	}
-	fv := br.GetFieldViolations()[0]
-	if fv.GetField() != "name" {
-		t.Errorf("violation field = %q, want %q", fv.GetField(), "name")
-	}
-	if fv.GetDescription() == "" {
-		t.Error("violation description must not be empty")
+	for name, tc := range map[string]struct {
+		token string
+		call  func(context.Context, *fixture) error
+		get   func(context.Context) error
+		code  codes.Code
+		field string
+	}{
+		"no token":         {"", get(validID), nil, codes.Unauthenticated, ""},
+		"bad token":        {"forged", get(validID), nil, codes.Unauthenticated, ""},
+		"keys not loaded":  {"keys-not-loaded", get(validID), nil, codes.Unavailable, ""},
+		"missing role":     {"reader", create("n"), nil, codes.PermissionDenied, ""},
+		"absent widget":    {"reader", get(validID), nil, codes.NotFound, ""},
+		"ID is not a UUID": {"reader", get("1"), nil, codes.NotFound, ""},
+		"no name":          {"writer", create(""), nil, codes.InvalidArgument, "name:required"},
+		"long name":        {"writer", create(strings.Repeat("n", 129)), nil, codes.InvalidArgument, "name:too_long"},
+		"bad page size":    {"reader", list(&widgetv1.ListWidgetsRequest{PageSize: -1}), nil, codes.InvalidArgument, "page_size:out_of_range"},
+		"bad page token":   {"reader", list(&widgetv1.ListWidgetsRequest{PageToken: "x"}), nil, codes.InvalidArgument, "page_token:invalid_format"},
+		"unexpected error": {"reader", get(validID), func(context.Context) error { return errors.New("SELECT secret") }, codes.Internal, ""},
+		"panic":            {"reader", get(validID), func(context.Context) error { panic("SELECT secret") }, codes.Internal, ""},
+		"no answer":        {"reader", get(validID), func(ctx context.Context) error { <-ctx.Done(); return errors.New("driver") }, codes.DeadlineExceeded, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := plain(t, func(d *grpcapi.Deps) {
+				if tc.get != nil {
+					d.Widgets = brokenService{tc.get}
+				}
+			})
+			st := status.Convert(tc.call(as(t, tc.token), f))
+			if st.Code() != tc.code || strings.Contains(st.Message(), "SELECT") {
+				t.Errorf("status = %v, want %v", st, tc.code)
+			}
+			if tc.field != "" {
+				bad, ok := st.Details()[0].(*errdetails.BadRequest)
+				if !ok || bad.GetFieldViolations()[0].GetField()+":"+bad.GetFieldViolations()[0].GetReason() != tc.field {
+					t.Errorf("details = %v, want %s", st.Details(), tc.field)
+				}
+			}
+			records := f.logs.Find(t, "call completed")
+			if len(records) != 1 || records[0]["rpc_status"] != tc.code.String() || records[0]["request_id"] == nil {
+				t.Errorf("access records = %v", records)
+			}
+		})
 	}
 }
 
-func TestListKeysetPagination(t *testing.T) {
-	h := newHarness(t, syntheticAuthn())
-	ctx := context.Background()
-
-	for i := range 5 {
-		id := string(rune('a' + i))
-		if _, err := h.client.CreateWidget(ctx, &widgetv1.CreateWidgetRequest{Id: id, Name: id}); err != nil {
-			t.Fatalf("seed %s: %v", id, err)
+func TestWidgetLifecycle(t *testing.T) {
+	f := plain(t, nil)
+	var header metadata.MD
+	ctx := metadata.AppendToOutgoingContext(as(t, "writer"), "x-request-id", "req-1")
+	created, err := f.client.CreateWidget(ctx, &widgetv1.CreateWidgetRequest{Name: "a"}, grpc.Header(&header))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := header.Get("x-request-id"); len(got) != 1 || got[0] != "req-1" {
+		t.Errorf("x-request-id = %v", got)
+	}
+	_, err = f.client.CreateWidget(as(t, "writer"), &widgetv1.CreateWidgetRequest{Name: "a"})
+	if st := status.Convert(err); st.Code() != codes.AlreadyExists || len(st.Details()) != 1 {
+		t.Errorf("duplicate = %v", st)
+	}
+	for _, name := range []string{"b", "c"} {
+		if _, err = f.client.CreateWidget(as(t, "writer"), &widgetv1.CreateWidgetRequest{Name: name}); err != nil {
+			t.Fatal(err)
 		}
 	}
+	first, err := f.client.ListWidgets(as(t, "reader"), &widgetv1.ListWidgetsRequest{PageSize: 2})
+	if err != nil || len(first.GetWidgets()) != 2 || first.GetNextPageToken() == "" {
+		t.Fatalf("first page = %v, %v", first, err)
+	}
+	last, err := f.client.ListWidgets(as(t, "reader"), &widgetv1.ListWidgetsRequest{PageSize: 2, PageToken: first.GetNextPageToken()})
+	if err != nil || len(last.GetWidgets()) != 1 || last.GetNextPageToken() != "" {
+		t.Errorf("last page = %v, %v", last, err)
+	}
+	if _, err = f.client.GetWidget(as(t, "other-tenant"), &widgetv1.GetWidgetRequest{Id: created.GetWidget().GetId()}); status.Code(err) != codes.NotFound {
+		t.Errorf("another tenant: %v", err)
+	}
+}
 
-	var ids []string
-	token := ""
-	pages := 0
-	for {
-		resp, err := h.client.ListWidgets(ctx, &widgetv1.ListWidgetsRequest{PageSize: 2, PageToken: token})
+// The platform probes health without a token. Every other method needs one,
+// also when it is a stream.
+func TestOnlyHealthSkipsAuthentication(t *testing.T) {
+	f := plain(t, nil)
+	if _, err := healthpb.NewHealthClient(f.conn).Check(t.Context(), &healthpb.HealthCheckRequest{}); err != nil {
+		t.Errorf("health check: %v", err)
+	}
+	if records := f.logs.Records(t); len(records) != 0 {
+		t.Errorf("the health check wrote %v", records)
+	}
+	for token, want := range map[string]codes.Code{"": codes.Unauthenticated, "reader": codes.OK} {
+		s, err := reflectionpb.NewServerReflectionClient(f.conn).ServerReflectionInfo(as(t, token))
 		if err != nil {
-			t.Fatalf("ListWidgets: %v", err)
+			t.Fatal(err)
 		}
-		pages++
-		for _, w := range resp.GetWidgets() {
-			ids = append(ids, w.GetId())
+		request := &reflectionpb.ServerReflectionRequest{MessageRequest: &reflectionpb.ServerReflectionRequest_ListServices{}}
+		if err := s.Send(request); err != nil {
+			t.Fatal(err)
 		}
-		token = resp.GetNextPageToken()
-		if token == "" {
-			break
+		if _, err := s.Recv(); status.Code(err) != want {
+			t.Errorf("stream with token %q: %v, want %v", token, err, want)
 		}
-		if pages > 10 {
-			t.Fatal("pagination did not terminate")
-		}
-	}
-	if len(ids) != 5 {
-		t.Fatalf("got %d widgets across pages, want 5 (%v)", len(ids), ids)
-	}
-	if pages != 3 {
-		t.Errorf("pages = %d, want 3", pages)
 	}
 }
 
-func TestListInvalidTokenMapsToInvalidArgument(t *testing.T) {
-	h := newHarness(t, syntheticAuthn())
-	_, err := h.client.ListWidgets(context.Background(), &widgetv1.ListWidgetsRequest{PageToken: "!!!bad!!!"})
-	if status.Code(err) != codes.InvalidArgument {
-		t.Fatalf("code = %v, want InvalidArgument (err=%v)", status.Code(err), err)
+func TestAudit(t *testing.T) {
+	f := plain(t, nil)
+	_, denied := f.client.CreateWidget(as(t, "reader"), &widgetv1.CreateWidgetRequest{Name: "a"})
+	_, failed := f.client.CreateWidget(as(t, "forged"), &widgetv1.CreateWidgetRequest{Name: "a"})
+	_, succeeded := f.client.CreateWidget(as(t, "writer"), &widgetv1.CreateWidgetRequest{Name: "a"})
+	if denied == nil || failed == nil || succeeded != nil {
+		t.Fatal(denied, failed, succeeded)
 	}
-}
-
-func TestAuthInterceptorRejectsBadToken(t *testing.T) {
-	authn := grpcapi.NewStaticTokenAuthenticator("s3cret", writerPrincipal())
-	h := newHarness(t, authn)
-
-	// No token -> Unauthenticated.
-	_, err := h.client.GetWidget(context.Background(), &widgetv1.GetWidgetRequest{Id: "x"})
-	if status.Code(err) != codes.Unauthenticated {
-		t.Fatalf("missing token code = %v, want Unauthenticated", status.Code(err))
+	records := f.logs.Find(t, "audit event")
+	got := make([]string, len(records))
+	for i, r := range records {
+		got[i], _ = r["result"].(string) //nolint:errcheck // another type gives an empty result, and the comparison fails
 	}
-
-	// Valid token -> NotFound (auth passed, widget absent).
-	ctx := metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer s3cret")
-	_, err = h.client.GetWidget(ctx, &widgetv1.GetWidgetRequest{Id: "x"})
-	if status.Code(err) != codes.NotFound {
-		t.Fatalf("valid token code = %v, want NotFound (auth should pass)", status.Code(err))
+	if strings.Join(got, " ") != "denied failure success" {
+		t.Errorf("audit trail = %v", records)
 	}
 }

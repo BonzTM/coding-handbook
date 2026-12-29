@@ -39,6 +39,8 @@ type Process struct {
 	Servers   []Server
 	Tasks     []Task
 	Readiness *telemetry.Readiness
+	// OnDrain runs when the process stops being ready. It is optional.
+	OnDrain func()
 	// Closers run in order. Put the telemetry flush last.
 	Closers []Closer
 	Budget  config.ShutdownConfig
@@ -79,15 +81,22 @@ func (p *Process) Run(ctx context.Context) error {
 // drain reports "not ready" and keeps accepting work while the platform removes
 // this instance from its load balancers.
 func (p *Process) drain(ctx context.Context) {
-	p.Readiness.Drain()
+	p.notReady()
 	p.log(ctx, "drain started", slog.String("delay", p.Budget.DrainDelay.String()))
 	time.Sleep(p.Budget.DrainDelay)
+}
+
+func (p *Process) notReady() {
+	p.Readiness.Drain()
+	if p.OnDrain != nil {
+		p.OnDrain()
+	}
 }
 
 // stopServers lets the accepted work finish, and cancels what is left at the end
 // of the grace period.
 func (p *Process) stopServers(ctx context.Context, cancelWork func()) {
-	p.Readiness.Drain()
+	p.notReady()
 	ctx, cancel := context.WithTimeout(ctx, p.Budget.Grace)
 	defer cancel()
 	var stops errgroup.Group
