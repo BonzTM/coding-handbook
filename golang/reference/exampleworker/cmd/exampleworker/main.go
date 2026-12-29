@@ -166,6 +166,10 @@ func consume(ctx context.Context, stdout io.Writer, id telemetry.Identity) error
 	if err != nil {
 		return err
 	}
+	check, err := db.OpenCheck(ctx, cfg.Database)
+	if err != nil {
+		return err
+	}
 	store := db.NewPostgres(pool, cfg.Broker.Consumer, time.Now)
 	queue, err := broker.Connect(cfg.Broker, id.Service, logger)
 	if err != nil {
@@ -179,12 +183,12 @@ func consume(ctx context.Context, stdout io.Writer, id telemetry.Identity) error
 		return err
 	}
 	consumer, err := messaging.NewConsumer(messaging.ConsumerDeps{
-		Receiver: queue, Inbox: store, DeadLetters: store, Workers: cfg.Workers, Logger: logger, Tracer: signals.Tracer, Meter: signals.Meter,
+		Receiver: queue, Inbox: store, DeadLetters: store, Store: check, Workers: cfg.Workers, Logger: logger, Tracer: signals.Tracer, Meter: signals.Meter,
 	})
 	if err != nil {
 		return err
 	}
-	readiness := telemetry.NewReadiness(store.Ping, queue.Ready)
+	readiness := telemetry.NewReadiness(check.Ping, queue.Ready, consumer.Ready)
 	var sockets net.ListenConfig
 	probes, err := sockets.Listen(ctx, "tcp", cfg.ProbeAddr)
 	if err != nil {
@@ -202,7 +206,7 @@ func consume(ctx context.Context, stdout io.Writer, id telemetry.Identity) error
 		},
 		Closers: []runtime.Closer{
 			{Name: "broker", Close: queue.Close},
-			{Name: "database", Close: func(context.Context) error { return pool.Close() }},
+			{Name: "database", Close: func(context.Context) error { return errors.Join(pool.Close(), check.Close()) }},
 			{Name: "telemetry", Close: signals.Shutdown},
 		},
 	}

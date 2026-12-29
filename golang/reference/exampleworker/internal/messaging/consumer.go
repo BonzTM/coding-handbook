@@ -60,7 +60,11 @@ type Inbox interface {
 	// One method owns the transaction on purpose. With two methods, an
 	// implementation could keep the mark of a failed change and lose the event.
 	ProcessOnce(ctx context.Context, source, id string, apply func(context.Context, core.Tx) error) (duplicate bool, err error)
-	// Ping reports whether the store answers.
+}
+
+// Pinger reports whether the store answers. It must not wait for a connection of the
+// work, or a busy worker looks like an outage.
+type Pinger interface {
 	Ping(ctx context.Context) error
 }
 
@@ -80,6 +84,7 @@ type Consumer struct {
 	receiver    Receiver
 	inbox       Inbox
 	deadLetters DeadLetters
+	store       Pinger
 	workers     []chan message
 	logger      *slog.Logger
 	tracer      trace.Tracer
@@ -100,6 +105,7 @@ type ConsumerDeps struct {
 	Receiver    Receiver
 	Inbox       Inbox
 	DeadLetters DeadLetters
+	Store       Pinger
 	// Workers is the number of subjects that are processed at the same time.
 	Workers int
 	Logger  *slog.Logger
@@ -110,7 +116,7 @@ type ConsumerDeps struct {
 // NewConsumer returns a Consumer.
 func NewConsumer(d ConsumerDeps) (*Consumer, error) {
 	c := &Consumer{
-		receiver: d.Receiver, inbox: d.Inbox, deadLetters: d.DeadLetters, logger: d.Logger,
+		receiver: d.Receiver, inbox: d.Inbox, deadLetters: d.DeadLetters, store: d.Store, logger: d.Logger,
 		workers:  make([]chan message, d.Workers),
 		tracer:   d.Tracer.Tracer(instrumentation),
 		stopping: make(chan struct{}), stopped: make(chan struct{}),

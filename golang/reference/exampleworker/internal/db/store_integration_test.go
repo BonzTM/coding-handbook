@@ -207,9 +207,6 @@ func TestAttempts(t *testing.T) {
 	if _, err := store.ProcessOnce(t.Context(), "/widgets", "1", apply(change("a\x00b", 1))); err == nil {
 		t.Fatal("the database accepted a NUL")
 	}
-	if err := store.Ping(t.Context()); err != nil {
-		t.Fatal(err)
-	}
 	expect("after a refused change", 3, false)
 	// An empty message without a body must fit into the table too.
 	letter := messaging.DeadLetter{Source: "/widgets", ID: "1", Topic: "topic", Class: messaging.ClassExhausted, Reason: "bad \x00 \xff", Attempts: 5}

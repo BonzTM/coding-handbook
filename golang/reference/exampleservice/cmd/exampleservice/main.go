@@ -171,16 +171,20 @@ func (a *app) addStore(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := db.ObservePool(a.signals.Meter, pool); err != nil {
+	check, err := db.OpenCheck(ctx, a.cfg.Database)
+	if err != nil {
 		return errors.Join(err, pool.Close())
+	}
+	if err := db.ObservePool(a.signals.Meter, pool); err != nil {
+		return errors.Join(err, pool.Close(), check.Close())
 	}
 	postgres := db.NewPostgres(pool)
 	a.useStore(postgres, postgres)
-	a.checks = append(a.checks, postgres.Ping)
+	a.checks = append(a.checks, check.Ping)
 	a.process.Tasks = append(a.process.Tasks,
 		runtime.Every(purgeInterval, "purge idempotency records", postgres.PurgeExpired, a.logger))
 	a.process.Closers = append(a.process.Closers,
-		runtime.Closer{Name: "database", Close: func(context.Context) error { return pool.Close() }})
+		runtime.Closer{Name: "database", Close: func(context.Context) error { return errors.Join(pool.Close(), check.Close()) }})
 	return nil
 }
 

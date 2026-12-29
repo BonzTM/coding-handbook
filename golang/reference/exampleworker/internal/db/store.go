@@ -44,14 +44,6 @@ func NewPostgres(pool *sql.DB, consumer string, now func() time.Time) *Postgres 
 	return &Postgres{pool: pool, consumer: consumer, now: now}
 }
 
-// Ping reports whether the database answers.
-func (p *Postgres) Ping(ctx context.Context) error {
-	if err := p.pool.PingContext(ctx); err != nil {
-		return failed("ping the database", err)
-	}
-	return nil
-}
-
 // inTx commits when work returns nil, and rolls back on an error or a panic.
 func (p *Postgres) inTx(ctx context.Context, work func(*sqlcgen.Queries) error) error {
 	tx, err := p.pool.BeginTx(ctx, nil)

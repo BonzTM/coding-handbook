@@ -103,10 +103,11 @@ func (n *NATS) Subscribe(ctx context.Context) error {
 	return nil
 }
 
-// Ready returns an error while the connection is down.
-func (n *NATS) Ready(context.Context) error {
-	if status := n.conn.Status(); status != nats.CONNECTED {
-		return fmt.Errorf("broker connection is %s", status)
+// Ready returns an error while the worker cannot receive. It asks for the consumer,
+// because the client notices a silent broker only after minutes.
+func (n *NATS) Ready(ctx context.Context) error {
+	if _, err := n.consumer.Info(ctx); err != nil {
+		return fmt.Errorf("ask for the consumer: %w", err)
 	}
 	return nil
 }

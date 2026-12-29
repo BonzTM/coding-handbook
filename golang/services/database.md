@@ -15,13 +15,14 @@ Set all four limits. The default pool has no upper limit, so one busy instance c
 
 | Limit | Rule |
 |---|---|
-| `SetMaxOpenConns` | server capacity divided by the number of instances, minus a reserve for migrations and people |
+| `SetMaxOpenConns` | server capacity divided by the number of instances, minus a reserve for migrations, people and one check connection for each instance |
 | `SetMaxIdleConns` | the same value, or connections open and close under load |
 | `SetConnMaxLifetime` | shorter than the timeout of a proxy or load balancer, so connections move after a failover |
 | `SetConnMaxIdleTime` | a few minutes, so the pool shrinks |
 
 - Set `statement_timeout` to the request deadline. A query then ends even when the client does not cancel it.
-- A worker needs a connection for each parallel message, one for the relay and one for the probe.
+- A worker needs a connection for each parallel message, one for the relay, and one for the metrics and the purge.
+- `/readyz` does not use this pool. `db.OpenCheck` has [a connection of its own](../operations/observability.md#readiness).
 - Export the pool metrics. An exhausted pool shows as slow requests and timeouts, not as database errors. Look at the wait time first.
 
 ### Encryption
@@ -78,5 +79,6 @@ A backup counts after a restore. Schedule the restore test, and record its date 
 ## Verification And Proof
 
 - `make integration` runs each test in its own schema on a real server, with a migration user and a service user. It covers the queries, the constraints, a rollback and two transactions at the same time.
+- `TestReadinessWithAFullPool` holds every connection of the pool. The instance stays ready. Then it cuts or silences the database, and the instance is not ready.
 - A test applies every migration to an empty schema.
 - Before a release, apply the new migrations and run the tests of the previous version.

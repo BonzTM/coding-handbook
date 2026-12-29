@@ -2,6 +2,7 @@ package messaging
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"math/rand/v2"
 	"time"
@@ -18,6 +19,8 @@ const (
 	// maxOutageWait is the longest wait between two checks of the store.
 	maxOutageWait = time.Minute
 )
+
+var errPaused = errors.New("consumption pauses until the store answers")
 
 // pause returns the message and stops the receive loop until the store answers.
 func (c *Consumer) pause(ctx context.Context, m message, cause error) string {
@@ -44,10 +47,18 @@ func (c *Consumer) awaitStore(ctx context.Context) {
 	}
 }
 
+// Ready returns an error while the consumer does not receive.
+func (c *Consumer) Ready(context.Context) error {
+	if c.outage.Load() {
+		return errPaused
+	}
+	return nil
+}
+
 func (c *Consumer) storeAnswers(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
-	return c.inbox.Ping(ctx) == nil
+	return c.store.Ping(ctx) == nil
 }
 
 func (c *Consumer) rememberUncounted(e events.Event) {
