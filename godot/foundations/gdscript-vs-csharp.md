@@ -26,7 +26,7 @@ Before introducing C#, answer all of these in writing in the ADR:
 | Compute-heavy scripting | typed GDScript uses optimized opcodes but stays interpreted | generally faster for sustained compute-heavy code (`docs.godotengine.org/en/stable/tutorials/scripting/c_sharp/index.html`) |
 | Ecosystem reuse | Godot asset library, GDScript-native tooling | the .NET package ecosystem and static analyzers |
 | Editor integration | first-class: docs, autocomplete, debugger in-editor | external IDE (Rider/VS/VS Code) is the working environment |
-| Toolchain surface | one engine binary | .NET edition editor plus .NET 8+ SDK everywhere, including CI (`godotengine.org/article/godotsharp-packages-net8/`) |
+| Toolchain surface | one engine binary | .NET edition editor plus the .NET SDK that it requires, everywhere, including CI |
 
 For workloads that outgrow scripting entirely (native SIMD, existing C/C++ libraries), the escalation path is GDExtension, not C# — that is a separate ADR with its own build-pipeline cost, out of scope here.
 
@@ -34,8 +34,8 @@ For workloads that outgrow scripting entirely (native SIMD, existing C/C++ libra
 
 - The official docs state plainly: "projects written in C# cannot be exported to the web platform" (`docs.godotengine.org/en/stable/tutorials/scripting/c_sharp/index.html`). This is the single biggest disqualifier — a jam build, an itch.io demo, or a playable-in-browser marketing page all die with C# in the project.
 - C# on Android and iOS is experimental per the same page. Shipping mobile on C# means accepting experimental-tier platform support in the ADR, explicitly.
-- Godot's C# packages require .NET 8 as the minimum since Godot 4.4 (`godotengine.org/article/godotsharp-packages-net8/`); the `Godot.NET.Sdk` NuGet package is versioned in lockstep with the engine, so engine upgrades and SDK upgrades move together.
-- CI must run the .NET edition of the editor for import, test, and export steps; export presets and headless export mechanics are owned by [../operations/ci-and-release.md](../operations/ci-and-release.md) and [../recipes/set-up-ci-export.md](../recipes/set-up-ci-export.md).
+- Godot 4.8 changed the minimum to .NET 10 (`docs.godotengine.org/en/stable/tutorials/migrating/upgrading_to_godot_4.8.html`). A project with an older `TargetFramework` fails to restore. The `Godot.NET.Sdk` package has the version of the engine, so both move together. Set it in `global.json` under `msbuild-sdks`.
+- CI must run the .NET edition of the editor. In `tools/install_godot.sh` and `tools/pins.env`, use the `mono` archives of the same release and their checksums. Add `dotnet build` before the import stage; export presets and headless export mechanics are owned by [../operations/ci-and-release.md](../operations/ci-and-release.md) and [../recipes/set-up-ci-export.md](../recipes/set-up-ci-export.md).
 
 ## Interop Boundaries
 
