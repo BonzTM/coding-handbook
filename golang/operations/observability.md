@@ -37,6 +37,8 @@ How a Go process emits logs, metrics, traces and readiness. The field names, met
 ### Readiness
 
 - `/readyz` checks only what every request needs: usually the database and the signing keys. An optional dependency must degrade, not remove the instance.
+- `db.OpenCheck` gives the check one connection of its own. With the pool of the requests, a busy instance is not ready, and under load all instances leave the load balancer together. A check that skips a full pool hides a database that is down.
+- A worker is ready only while it can receive: the database answers, the broker has the consumer, and consumption does not pause. The state of the connection is not sufficient, because the NATS client notices a silent broker only after minutes.
 - Bound the check to one second and cache it, so probes cannot load the database.
 
 ## Common Mistakes And Forbidden Patterns

@@ -16,7 +16,7 @@ Use this when a feature adds or changes one method. Rules: [grpc-services.md](..
 3. Write the use case. Start it with `core.Authorize(ctx, role)`.
 4. Write the method: read the request, call the use case, build the response, and pass an error to `s.fail`.
 5. Map a new domain error in `errors.go`.
-6. For a stream, check `ctx.Done()` in the loop, and decide on its deadline.
+6. For a stream, check `ctx.Done()` in the loop, and decide on its deadline. A stream that stays open until the client leaves must also end before the graceful stop, like `Watch` in `health.go`.
 
 ## Invariants
 

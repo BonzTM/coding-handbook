@@ -132,11 +132,11 @@ func (c Config) validate(attemptTimeout time.Duration) []error {
 	fail(c.Database.URL == "", "DATABASE_URL is required")
 	fail(c.Database.URL != "" && !relaxed && !verifiesServer(c.Database.URL),
 		"DATABASE_URL must be a URL with sslmode=verify-full when APP_ENV is %q", c.Environment)
-	fail(c.Broker.URL == "", "NATS_URL is required")
-	fail(c.Broker.URL != "" && !relaxed && !strings.HasPrefix(c.Broker.URL, "tls://"), "NATS_URL must be a tls:// URL when APP_ENV is %q", c.Environment)
+	errs = append(errs, c.Broker.addressErrors(relaxed)...)
 	fail(c.Broker.Stream == "" || c.Broker.Consumer == "", "NATS_STREAM and NATS_CONSUMER must not be empty")
 	fail(c.Workers <= 0, "WORKER_CONCURRENCY must be positive")
-	// One connection for each worker, one for the relay and one for the probes.
+	// One connection for each worker, one for the relay, and one for the metrics and
+	// the purge. The readiness check has its own.
 	fail(c.Database.MaxOpenConns < c.Workers+2, "DATABASE_MAX_OPEN_CONNS must be at least WORKER_CONCURRENCY + 2")
 	fail(c.Database.MaxIdleConns < 0 || c.Database.MaxIdleConns > c.Database.MaxOpenConns,
 		"DATABASE_MAX_IDLE_CONNS must be from 0 to DATABASE_MAX_OPEN_CONNS")
@@ -146,6 +146,27 @@ func (c Config) validate(attemptTimeout time.Duration) []error {
 	fail(c.Shutdown.DrainDelay < 0, "SHUTDOWN_DRAIN_DELAY must not be negative")
 	fail(c.Shutdown.Grace <= attemptTimeout, "SHUTDOWN_GRACE must be longer than one attempt (%s)", attemptTimeout)
 	fail(c.Shutdown.Close <= 0, "SHUTDOWN_CLOSE_TIMEOUT must be positive")
+	return errs
+}
+
+// addressErrors checks each server of the list. An address appears in logs and in
+// errors of the client, so it must not hold a password or a token.
+func (c BrokerConfig) addressErrors(relaxed bool) []error {
+	if c.URL == "" {
+		return []error{errors.New("NATS_URL is required")}
+	}
+	var errs []error
+	for address := range strings.SplitSeq(c.URL, ",") {
+		u, err := url.Parse(strings.TrimSpace(address))
+		switch {
+		case err != nil || u.Host == "" || (u.Scheme != "tls" && u.Scheme != "nats"):
+			errs = append(errs, errors.New("NATS_URL must be a list of tls:// URLs"))
+		case u.User != nil:
+			errs = append(errs, errors.New("NATS_URL must not hold credentials; set NATS_CREDENTIALS_FILE"))
+		case u.Scheme != "tls" && !relaxed:
+			errs = append(errs, errors.New("NATS_URL must have only tls:// URLs outside development and test"))
+		}
+	}
 	return errs
 }
 

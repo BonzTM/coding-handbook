@@ -38,6 +38,38 @@ func OpenForMigration(ctx context.Context, cfg config.DatabaseConfig) (*sql.DB, 
 	return open(ctx, cfg, map[string]string{"lock_timeout": millis(migrationLockTimeout)})
 }
 
+// Check asks whether the database answers. It has a connection of its own. With the
+// pool of the requests, a busy instance would not be ready, and under load all
+// instances would fail together.
+type Check struct{ pool *sql.DB }
+
+// OpenCheck returns a Check. Its connection does not expire, because a full server
+// refuses a new one.
+func OpenCheck(ctx context.Context, cfg config.DatabaseConfig) (*Check, error) {
+	cfg.MaxOpenConns, cfg.MaxIdleConns, cfg.ConnMaxLifetime, cfg.ConnMaxIdleTime = 1, 1, 0, 0
+	pool, err := open(ctx, cfg, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &Check{pool: pool}, nil
+}
+
+// Ping returns an error while the database does not answer.
+func (c *Check) Ping(ctx context.Context) error {
+	if err := c.pool.PingContext(ctx); err != nil {
+		return failed("ping the database", err)
+	}
+	return nil
+}
+
+// Close closes the connection.
+func (c *Check) Close() error {
+	if err := c.pool.Close(); err != nil {
+		return failed("close the check connection", err)
+	}
+	return nil
+}
+
 func open(ctx context.Context, cfg config.DatabaseConfig, params map[string]string) (*sql.DB, error) {
 	conn, err := pgx.ParseConfig(cfg.URL)
 	if err != nil {

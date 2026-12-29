@@ -178,7 +178,4 @@ func TestPostgresReportsAnUnreachableServer(t *testing.T) {
 	if _, err := s.Get(t.Context(), "tenant-1", uuid.NewV7().String()); !errors.Is(err, core.ErrUnavailable) {
 		t.Errorf("Get() error = %v, want ErrUnavailable", err)
 	}
-	if err := s.Ping(t.Context()); !errors.Is(err, core.ErrUnavailable) {
-		t.Errorf("Ping() error = %v, want ErrUnavailable", err)
-	}
 }

@@ -32,7 +32,7 @@ Decide for each dependency what the user gets when it is down: an error, an old 
 
 ### 5. Load Shedding
 
-`HTTP_MAX_CONCURRENT_REQUESTS` limits the requests in progress. The service refuses the rest at once with 503, `overloaded` and `Retry-After`. A long queue makes every request late. Size the limit from a load test: below the load at which the latency starts to grow.
+`HTTP_MAX_CONCURRENT_REQUESTS` limits the requests in progress. The service refuses the rest at once with 503, `overloaded` and `Retry-After`. For gRPC, `GRPC_MAX_CONCURRENT_CALLS` does the same with [`RESOURCE_EXHAUSTED`](../services/grpc-services.md#deadlines-and-connections). A long queue makes every request late. Size the limit from a load test: below the load at which the latency starts to grow.
 
 ### 6. Circuit Breaker
 

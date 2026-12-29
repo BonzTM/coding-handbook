@@ -184,7 +184,7 @@ func (tx) Announce(context.Context, core.Fact) error           { return nil }
 func newConsumer(t *testing.T, b *broker, s *store, workers int, meters metric.MeterProvider) *messaging.Consumer {
 	t.Helper()
 	c, err := messaging.NewConsumer(messaging.ConsumerDeps{
-		Receiver: b, Inbox: s, DeadLetters: s, Workers: workers, Logger: slog.New(slog.DiscardHandler),
+		Receiver: b, Inbox: s, DeadLetters: s, Store: s, Workers: workers, Logger: slog.New(slog.DiscardHandler),
 		Tracer: nooptrace.NewTracerProvider(), Meter: meters,
 	})
 	if err != nil {
@@ -194,12 +194,12 @@ func newConsumer(t *testing.T, b *broker, s *store, workers int, meters metric.M
 }
 
 // during runs a consumer in fake time while story runs, and then stops it.
-func during(t *testing.T, b *broker, s *store, workers int, story func()) {
+func during(t *testing.T, b *broker, s *store, workers int, story func(*messaging.Consumer)) {
 	t.Helper()
 	c := newConsumer(t, b, s, workers, noopmetric.NewMeterProvider())
 	served := make(chan error, 1)
 	go func() { served <- c.Serve(t.Context()) }()
-	story()
+	story(c)
 	if err := errors.Join(c.Stop(t.Context()), <-served); err != nil {
 		t.Error(err)
 	}
@@ -207,7 +207,7 @@ func during(t *testing.T, b *broker, s *store, workers int, story func()) {
 
 func consume(t *testing.T, b *broker, s *store) {
 	t.Helper()
-	during(t, b, s, 1, func() { time.Sleep(10 * time.Minute) })
+	during(t, b, s, 1, func(*messaging.Consumer) { time.Sleep(10 * time.Minute) })
 }
 
 // failUntil fails every attempt before the given one.
@@ -239,6 +239,7 @@ func TestConsumer(t *testing.T) {
 		"an attempt that hangs":            {[][]byte{body("1")}, &store{work: failUntil(never, func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() })}, 5, 0, messaging.ClassExhausted},
 		"five crashes of the process":      {[][]byte{body("1")}, &store{attempts: map[string]int{"/widgets1": 5}, processed: map[string]bool{}}, 1, 0, messaging.ClassExhausted},
 		"not an event":                     {[][]byte{[]byte("hello")}, &store{}, 1, 0, messaging.ClassInvalid},
+		"an unknown type":                  {[][]byte{[]byte(strings.Replace(string(body("1")), topic, "widgets.widget.painted.v1", 1))}, &store{}, 1, 0, messaging.ClassInvalid},
 		"a rejected change":                {[][]byte{[]byte(strings.Replace(string(body("1")), `"a"`, `" "`, 1))}, &store{}, 1, 0, messaging.ClassPermanent},
 		"a refused dead letter":            {[][]byte{[]byte("hello")}, &store{refuse: 1}, 2, 0, messaging.ClassInvalid},
 		"a poison event before a good one": {[][]byte{[]byte("hello"), body("1")}, &store{}, 2, 1, messaging.ClassInvalid},
@@ -276,7 +277,10 @@ func TestAnOutageDoesNotCountAsAnAttempt(t *testing.T) {
 			})
 			return err
 		}
-		during(t, b, s, 4, func() {
+		during(t, b, s, 4, func(c *messaging.Consumer) {
+			if err := c.Ready(t.Context()); err != nil {
+				t.Errorf("before the outage: %v", err)
+			}
 			for i := range 20 {
 				b.publish(event(strconv.Itoa(i), "w"+strconv.Itoa(i)))
 				time.Sleep(30 * time.Second)
@@ -288,9 +292,14 @@ func TestAnOutageDoesNotCountAsAnAttempt(t *testing.T) {
 			if b.received != received || received > 6 {
 				t.Errorf("the consumer received %d messages during the outage, and then %d", received, b.received-received)
 			}
-			// The check waits at most a minute.
 			s.setDown(false)
-			time.Sleep(2 * time.Minute)
+			if c.Ready(t.Context()) == nil {
+				t.Error("ready although the consumer still waits for its next check")
+			}
+			time.Sleep(2 * time.Minute) // the check waits at most one
+			if err := c.Ready(t.Context()); err != nil {
+				t.Errorf("after the outage: %v", err)
+			}
 		})
 		if s.effects != 20 || len(s.letters) != 0 {
 			t.Errorf("%d effects and %d dead letters, want 20 and none", s.effects, len(s.letters))
@@ -311,7 +320,7 @@ func TestOneRefusedEventDoesNotStopTheOthers(t *testing.T) {
 			return nil
 		}}
 		b := newBroker(body("bad"), body("1"), event("2", "w2"))
-		during(t, b, s, 2, func() {
+		during(t, b, s, 2, func(*messaging.Consumer) {
 			time.Sleep(2 * time.Second)
 			synctest.Wait()
 			if s.effects != 2 {
@@ -355,7 +364,7 @@ func TestEventsOfOneSubjectDoNotOverlap(t *testing.T) {
 			subject := "w" + strconv.Itoa(i/5) // five events of one subject in a row
 			b.publish(event(subject+"-"+strconv.Itoa(i), subject))
 		}
-		during(t, b, s, 4, func() { time.Sleep(time.Minute) })
+		during(t, b, s, 4, func(*messaging.Consumer) { time.Sleep(time.Minute) })
 		if overlaps != 0 || parallel < 2 || s.effects != 40 {
 			t.Errorf("%d overlaps, %d in parallel, %d effects", overlaps, parallel, s.effects)
 		}
@@ -369,7 +378,7 @@ func TestEveryRecordNamesItsEvent(t *testing.T) {
 		logger := telemetry.NewLogger(logs, telemetry.Identity{}, slog.LevelDebug)
 		s := &store{work: failUntil(100, func(context.Context) error { return errors.New("no") })}
 		c, err := messaging.NewConsumer(messaging.ConsumerDeps{
-			Receiver: newBroker(event("e1", "w1")), Inbox: s, DeadLetters: s, Workers: 1, Logger: logger,
+			Receiver: newBroker(event("e1", "w1")), Inbox: s, DeadLetters: s, Store: s, Workers: 1, Logger: logger,
 			Tracer: nooptrace.NewTracerProvider(), Meter: noopmetric.NewMeterProvider(),
 		})
 		if err != nil {

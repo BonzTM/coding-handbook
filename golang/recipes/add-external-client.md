@@ -32,19 +32,46 @@ Use this when the service calls another system over HTTP or gRPC. Rules: [resili
 
    ```go
    func retry(ctx context.Context, attempt func(context.Context) error) error {
+   	ctx, cancel := context.WithTimeout(ctx, callTimeout) // an earlier deadline of the caller stays
+   	defer cancel()
    	for n := 1; ; n++ {
-   		try, cancel := context.WithTimeout(ctx, attemptTimeout)
+   		try, cancelTry := context.WithTimeout(ctx, attemptTimeout)
    		err := attempt(try)
-   		cancel()
-   		if err == nil || n == maxAttempts || !transient(err) || ctx.Err() != nil {
+   		cancelTry()
+   		failure, ok := errors.AsType[*transientError](err)
+   		if !ok || n == maxAttempts {
    			return err
+   		}
+   		wait := rand.N(100*time.Millisecond<<n) + failure.retryAfter // full jitter
+   		if end, _ := ctx.Deadline(); time.Until(end) <= wait {
+   			return err // no attempt can start in time, so the caller gets the answer now
    		}
    		select {
    		case <-ctx.Done():
    			return err
-   		case <-time.After(rand.N(100 * time.Millisecond << n)): // full jitter
+   		case <-time.After(wait):
    		}
    	}
+   }
+
+   // transientError is a failure that another attempt can cure.
+   type transientError struct {
+   	cause      error
+   	retryAfter time.Duration // the wait that the server asks for, or 0
+   }
+
+   func (e *transientError) Error() string { return e.cause.Error() }
+   func (e *transientError) Unwrap() error { return e.cause }
+
+   // parseRetryAfter reads seconds or a date. It returns 0 without a valid value.
+   func parseRetryAfter(header string, now time.Time) time.Duration {
+   	if seconds, err := strconv.ParseUint(header, 10, 31); err == nil {
+   		return time.Duration(seconds) * time.Second
+   	}
+   	if at, err := http.ParseTime(header); err == nil {
+   		return max(0, at.Sub(now))
+   	}
+   	return 0
    }
    ```
 
@@ -58,11 +85,11 @@ Use this when the service calls another system over HTTP or gRPC. Rules: [resili
    		}
    		resp, err := c.http.Do(req)
    		if err != nil {
-   			return fmt.Errorf("%w: %w", errTransient, withoutURL(err))
+   			return &transientError{cause: withoutURL(err)}
    		}
    		defer func() { _ = resp.Body.Close() }()
    		if resp.StatusCode != http.StatusOK {
-   			return statusError(resp.StatusCode)
+   			return statusError(resp)
    		}
    		if err := json.UnmarshalRead(http.MaxBytesReader(nil, resp.Body, maxResponseBytes), &order); err != nil {
    			return errors.New("the answer is not the expected JSON") // the text of the decoder can quote it
@@ -70,6 +97,17 @@ Use this when the service calls another system over HTTP or gRPC. Rules: [resili
    		return nil
    	})
    	return order, err
+   }
+
+   func statusError(resp *http.Response) error {
+   	switch resp.StatusCode {
+   	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+   		return &transientError{cause: core.ErrUnavailable, retryAfter: parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())}
+   	case http.StatusNotFound:
+   		return core.ErrNotFound
+   	default:
+   		return fmt.Errorf("the order service answered %d", resp.StatusCode)
+   	}
    }
 
    // withoutURL removes the address from an error. Its path and query can name a person.
@@ -81,7 +119,7 @@ Use this when the service calls another system over HTTP or gRPC. Rules: [resili
    }
    ```
 
-7. Treat a network error, 429, 502, 503 and 504 as transient. Obey `Retry-After` if the wait fits the deadline.
+7. Treat a network error, 429, 502, 503 and 504 as transient. Follow `Retry-After` only when the wait ends before the deadline. Otherwise return the failure at once: an earlier attempt adds load, and a longer wait helps nobody.
 8. For a write, send an `Idempotency-Key`, and use the same key for every attempt. After a timeout you do not know whether the write happened.
 9. Count the calls, the retries and the exhausted retries of this dependency, with its name and the outcome as the only attributes.
 
@@ -101,6 +139,7 @@ Use this when the service calls another system over HTTP or gRPC. Rules: [resili
 - 20 parallel callers open about 20 connections for 400 calls. Count them in `Config.ConnState` of the test server.
 - A response over the limit: an error.
 - A response with an unknown member and an unknown enum value: the call succeeds with the safe default.
+- `Retry-After: 2` with 10 seconds left: the second attempt starts after 2 seconds. `Retry-After: 60`: one attempt, and the call returns at once.
 - The caller cancels during the wait: the call returns at once.
 
 Run these in a `synctest` bubble with `httptest.NewTestServer`.
