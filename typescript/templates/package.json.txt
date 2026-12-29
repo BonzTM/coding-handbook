@@ -12,16 +12,26 @@
     "lint": "eslint . --max-warnings 0 && node check-imports.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:integration": "vitest run --config vitest.integration.config.mjs",
+    "test:integration": "npm run build && vitest run --config vitest.integration.config.mjs",
     "audit": "npm audit --audit-level=high",
     "build": "tsc --project tsconfig.build.json",
-    "start": "node dist/main.js",
-    "migrate": "node-pg-migrate",
+    "start": "node --env-file-if-exists=.env dist/main.js",
+    "migrate": "node --env-file-if-exists=.env node_modules/node-pg-migrate/bin/node-pg-migrate.js up --migration-file-language sql --check-order",
+    "migrate:create": "node-pg-migrate create --migration-file-language sql",
     "verify": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run audit && npm run build"
   },
   "dependencies": {
+    "@fastify/otel": "1.0.3",
+    "@fastify/rate-limit": "11.3.1",
+    "@fastify/swagger": "9.10.0",
+    "@opentelemetry/api": "1.10.0",
+    "@opentelemetry/instrumentation-http": "0.303.0",
+    "@opentelemetry/instrumentation-pg": "0.80.0",
+    "@opentelemetry/resources": "3.2.0",
+    "@opentelemetry/sdk-node": "0.303.0",
     "fastify": "5.12.10",
     "fastify-type-provider-zod": "7.0.0",
+    "jose": "6.3.1",
     "node-pg-migrate": "9.0.1",
     "pg": "8.23.1",
     "pino": "10.4.0",
@@ -29,23 +39,21 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@testcontainers/postgresql": "12.2.4",
+    "@testcontainers/postgresql": "12.2.3",
     "@types/node": "26.6.12",
     "@types/pg": "8.23.1",
     "@typescript/native": "npm:typescript@7.1.2",
     "eslint": "10.17.0",
     "eslint-config-prettier": "10.2.0",
-    "eslint-plugin-jsx-a11y": "6.10.2",
-    "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.15.1",
     "prettier": "3.10.3",
     "typescript": "npm:@typescript/typescript6@6.0.2",
-    "typescript-eslint": "8.79.0",
+    "typescript-eslint": "8.77.0",
     "vitest": "5.1.2"
   },
-  "overrides": {
-    "eslint-plugin-jsx-a11y": {
-      "eslint": "$eslint"
-    }
+  "allowScripts": {
+    "cpu-features": false,
+    "protobufjs": false,
+    "ssh2": false
   }
 }

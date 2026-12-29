@@ -32,9 +32,9 @@ npm start
 
 ## Configuration
 
-| Key | Required | Sensitive | Default | Meaning |
-|---|---|---|---|---|
-| `<CONFIG_KEY>` | <YES_NO> | <YES_NO> | <SAFE_DEFAULT_OR_NONE> | <MEANING_AND_UNIT> |
+| Key            | Required | Sensitive | Default                | Meaning            |
+| -------------- | -------- | --------- | ---------------------- | ------------------ |
+| `<CONFIG_KEY>` | <YES_NO> | <YES_NO>  | <SAFE_DEFAULT_OR_NONE> | <MEANING_AND_UNIT> |
 
 ## Architecture
 

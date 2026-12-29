@@ -12,9 +12,9 @@ Purpose: <USER_VISIBLE_PROMISE>.
 
 ## SLOs And Signals
 
-| SLI | Target/window | Dashboard | Alert |
-|---|---|---|---|
-| <USER_VISIBLE_INDICATOR> | <TARGET_AND_WINDOW> | <LINK> | <LINK> |
+| SLI                      | Target/window       | Dashboard | Alert  |
+| ------------------------ | ------------------- | --------- | ------ |
+| <USER_VISIBLE_INDICATOR> | <TARGET_AND_WINDOW> | <LINK>    | <LINK> |
 
 - Error-budget policy: <OWNER_AND_ACTION>
 - Logs/traces/metrics: <SAFE_SAVED_QUERIES>
@@ -43,9 +43,9 @@ Purpose: <USER_VISIBLE_PROMISE>.
 
 ## Dependencies And Failure Modes
 
-| Dependency | Timeout/bound | Failure symptom | Safe mitigation |
-|---|---|---|---|
-| <DEPENDENCY> | <TIMEOUT_AND_CAPACITY> | <SYMPTOM> | <MITIGATION> |
+| Dependency   | Timeout/bound          | Failure symptom | Safe mitigation |
+| ------------ | ---------------------- | --------------- | --------------- |
+| <DEPENDENCY> | <TIMEOUT_AND_CAPACITY> | <SYMPTOM>       | <MITIGATION>    |
 
 ## Configuration And Secrets
 

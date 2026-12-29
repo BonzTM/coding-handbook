@@ -1,19 +1,40 @@
+# The whole service for local development: docker compose up --build --wait
 services:
   app:
-    build:
-      context: .
+    build: .
     environment:
-      NODE_ENV: development
-      PORT: "3000"
-      DATABASE_URL: postgres://app:app@postgres:5432/app
+      APP_ENV: development
+      HTTP_HOST: 0.0.0.0
+      HTTP_PORT: "8080"
       LOG_LEVEL: info
-    ports:
-      - "3000:3000"
+      DATABASE_URL: postgres://app:app@postgres:5432/app
+      AUTH_ISSUER: http://identity:8080/local
+      AUTH_AUDIENCE: <APP_NAME>
+      OTEL_SERVICE_NAME: <APP_NAME>
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://collector:4318
+    ports: ["127.0.0.1:8080:8080"]
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - 'fetch("http://127.0.0.1:8080/readyz").then((r) => process.exit(r.ok ? 0 : 1))'
+      interval: 5s
+      timeout: 3s
+      retries: 12
     init: true
-    stop_grace_period: 20s
+    stop_grace_period: 30s
+
+  migrate:
+    build: .
+    entrypoint: ["node_modules/.bin/node-pg-migrate"]
+    command: ["up", "--migration-file-language", "sql", "--check-order"]
+    environment:
+      DATABASE_URL: postgres://app:app@postgres:5432/app
+    depends_on:
+      postgres: { condition: service_healthy }
 
   postgres:
     image: postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
@@ -21,15 +42,66 @@ services:
       POSTGRES_USER: app
       POSTGRES_PASSWORD: app
       POSTGRES_DB: app
-    ports:
-      - "127.0.0.1:5432:5432"
+    ports: ["127.0.0.1:5432:5432"]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U app -d app"]
-      interval: 5s
+      # Connect over TCP. The first-start server listens on the socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U app -d app"]
+      interval: 2s
       timeout: 3s
-      retries: 10
+      retries: 15
     volumes:
       - postgres-data:/var/lib/postgresql
+
+  # A local OpenID Connect provider. Its image has no shell for a healthcheck.
+  # The service retries until the signing keys load.
+  identity:
+    image: ghcr.io/navikt/mock-oauth2-server:8.1.1@sha256:36b58904552c07891e57abd710b8e8423c227b89510744107f10369dcebdaee5
+    environment:
+      JSON_CONFIG: |
+        {
+          "tokenCallbacks": [
+            {
+              "issuerId": "local",
+              "tokenExpiry": 3600,
+              "requestMappings": [
+                {
+                  "requestParam": "client_id",
+                  "match": "*",
+                  "typeHeader": "at+jwt",
+                  "claims": {
+                    "sub": "user-1",
+                    "aud": ["<APP_NAME>"],
+                    "tenant_id": "tenant-1",
+                    "roles": ["<RESOURCE>.reader", "<RESOURCE>.writer"]
+                  }
+                }
+              ]
+            }
+          ]
+        }
+    ports: ["127.0.0.1:8090:8080"]
+
+  # Prints received telemetry: docker compose logs collector
+  collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
+    configs:
+      - source: collector
+        target: /etc/otelcol-contrib/config.yaml
+
+configs:
+  collector:
+    content: |
+      receivers:
+        otlp:
+          protocols:
+            http:
+              endpoint: 0.0.0.0:4318
+      exporters:
+        debug: {}
+      service:
+        pipelines:
+          traces: { receivers: [otlp], exporters: [debug] }
+          metrics: { receivers: [otlp], exporters: [debug] }
 
 volumes:
   postgres-data:
