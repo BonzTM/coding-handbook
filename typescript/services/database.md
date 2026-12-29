@@ -38,6 +38,7 @@ Copy [transaction.ts](../reference/exampleservice/src/db/transaction.ts). A tran
 
 - Check the caller's signal before `COMMIT`, never after it. After `COMMIT` the write exists.
 - Do not check the signal after a single `UPDATE` or `DELETE`. It commits by itself.
+- Check the signal again after a read. `pg` takes no signal, so a read can end after the deadline.
 - When `ROLLBACK` fails or the connection breaks, pass the error to `release()`. The pool then discards the client. Keep the original error as the result.
 - A connection that breaks during `COMMIT`, or during a single `UPDATE` or `DELETE`, hides the result. Mark the error, and audit the write as `unknown`.
 - Choose the isolation level from the anomaly that you must prevent.

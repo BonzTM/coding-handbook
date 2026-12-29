@@ -9,7 +9,11 @@ import {
   it,
   vi,
 } from "vitest";
-import type { IdempotencyClaim } from "../core/widget-repository.js";
+import { deadlineExceeded } from "../core/errors.js";
+import type {
+  IdempotencyClaim,
+  OperationOptions,
+} from "../core/widget-repository.js";
 import { parseWidgetId } from "../core/widget-id.js";
 import type { Widget } from "../core/widget.js";
 import { createPool } from "../db/pool.js";
@@ -128,6 +132,69 @@ describe("widgets", () => {
     expect(
       await repository.list("tenant-1", undefined, 5, options),
     ).toMatchObject([{ name }]);
+  });
+});
+
+describe("a deadline that passes during a statement", () => {
+  const reason = deadlineExceeded();
+
+  /** Aborts while the statement waits for the table. Then lets it finish. */
+  async function abortWhileBlocked<T>(
+    work: (late: OperationOptions) => Promise<T>,
+  ): Promise<T> {
+    const deadline = new AbortController();
+    const blocker = await admin.connect();
+    let pending: Promise<T>;
+    try {
+      await blocker.query("BEGIN");
+      await blocker.query("LOCK TABLE widgets IN ACCESS EXCLUSIVE MODE");
+      pending = work({ signal: deadline.signal });
+      // It can reject before the wait below ends.
+      pending.catch(() => undefined);
+      await vi.waitFor(async () => {
+        const blocked = await pool.query(
+          `SELECT 1 FROM pg_stat_activity
+           WHERE wait_event_type = 'Lock' AND application_name = 'integration'`,
+        );
+        expect(blocked.rowCount).toBe(1);
+      }, 2_000);
+      deadline.abort(reason);
+    } finally {
+      await blocker.query("ROLLBACK");
+      blocker.release();
+    }
+    return pending;
+  }
+
+  it("fails a read", async () => {
+    const input = widget("Meter");
+    await repository.create("tenant-1", input, claim("a"), respond, options);
+
+    await expect(
+      abortWhileBlocked((late) => repository.get("tenant-1", input.id, late)),
+    ).rejects.toBe(reason);
+    await expect(
+      abortWhileBlocked((late) =>
+        repository.list("tenant-1", undefined, 5, late),
+      ),
+    ).rejects.toBe(reason);
+  });
+
+  it("reports a write that committed", async () => {
+    const input = widget("Meter");
+    await repository.create("tenant-1", input, claim("a"), respond, options);
+    const change = {
+      name: "Gauge",
+      description: null,
+      expectedVersion: 1,
+      updatedAt: NOW,
+    };
+
+    await expect(
+      abortWhileBlocked((late) =>
+        repository.update("tenant-1", input.id, change, late),
+      ),
+    ).resolves.toMatchObject({ version: 2 });
   });
 });
 

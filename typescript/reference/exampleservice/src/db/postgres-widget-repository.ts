@@ -57,6 +57,8 @@ export class PostgresWidgetRepository implements WidgetRepository {
     );
   }
 
+  // `pg` takes no signal. A read checks it again after the query, so a late
+  // result does not become a success.
   get(
     tenantId: string,
     id: WidgetId,
@@ -67,6 +69,7 @@ export class PostgresWidgetRepository implements WidgetRepository {
         `SELECT ${COLUMNS} FROM widgets WHERE tenant_id = $1 AND id = $2`,
         [tenantId, id],
       );
+      signal.throwIfAborted();
       const row = result.rows[0];
       return row === undefined ? undefined : parseWidgetRow(row);
     });
@@ -86,6 +89,7 @@ export class PostgresWidgetRepository implements WidgetRepository {
          ORDER BY created_at, id LIMIT $2`,
         [tenantId, limit, ...position],
       );
+      signal.throwIfAborted();
       return result.rows.map(parseWidgetRow);
     });
   }
