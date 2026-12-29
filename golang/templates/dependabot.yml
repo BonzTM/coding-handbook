@@ -13,6 +13,7 @@ updates:
       go-minor-and-patch:
         update-types: [minor, patch]
 
+  # region image
   # Update the `go` line of go.mod and tools/go.mod in the same pull request.
   - package-ecosystem: docker
     directory: /
@@ -25,6 +26,7 @@ updates:
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
     commit-message: { prefix: chore }
+  # endregion
 
   - package-ecosystem: github-actions
     directory: /
