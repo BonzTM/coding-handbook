@@ -1,0 +1,2 @@
+# Tools for checks that need more than the standard library. Renovate updates these pins.
+pyyaml==6.0.5

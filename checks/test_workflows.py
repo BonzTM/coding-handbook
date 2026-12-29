@@ -1,0 +1,69 @@
+"""Exercise both sides of the workflow rules."""
+
+import unittest
+
+from checks.workflows import check_ci_gate, check_matrix, check_workflow
+
+SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+WORKFLOW = f"""on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@{SHA} # v7.0.1
+      - uses: ./.github/actions/setup
+      - run: make verify # the gate
+"""
+
+
+class WorkflowTests(unittest.TestCase):
+    def test_actions_need_a_commit_and_a_version(self) -> None:
+        self.assertEqual(check_workflow(WORKFLOW), [])
+        pinned = f"actions/checkout@{SHA} # v7.0.1"
+        for bad in (
+            "actions/checkout@v7",
+            f"actions/checkout@{SHA}",
+            f"actions/checkout@{SHA} # v7",
+        ):
+            with self.subTest(bad=bad):
+                self.assertIn("full commit SHA", check_workflow(WORKFLOW.replace(pinned, bad))[0])
+
+    def test_jobs_need_limits_and_must_not_hide_failures(self) -> None:
+        for old, new, expected in (
+            ("    timeout-minutes: 5\n", "", "timeout-minutes"),
+            ("concurrency:\n  group: ci\n", "", "concurrency"),
+            ("permissions:\n  contents: read\n", "", "permissions"),
+            ("    steps:", "    continue-on-error: true\n    steps:", "hides a failed step"),
+        ):
+            with self.subTest(expected=expected):
+                self.assertIn(expected, check_workflow(WORKFLOW.replace(old, new))[0])
+
+    def test_composite_actions_need_only_pins(self) -> None:
+        action = "runs:\n  using: composite\n  steps:\n    - uses: actions/setup-go@v7\n"
+        self.assertEqual(len(check_workflow(action)), 1)
+
+    def test_template_runs_the_gate_on_both_events(self) -> None:
+        self.assertEqual(check_ci_gate(WORKFLOW, "make verify"), [])
+        self.assertIn("does not run", check_ci_gate(WORKFLOW, "make test")[0])
+        self.assertIn(
+            "pull_request",
+            check_ci_gate(WORKFLOW.replace("  pull_request:\n", ""), "make verify")[0],
+        )
+
+    def test_matrix_covers_every_language(self) -> None:
+        text = "jobs:\n  references:\n    matrix:\n      language: [go, python]\n      - run: ./verify\n"
+        self.assertEqual(check_matrix(text, "references", "./verify", ["go", "python"]), [])
+        self.assertIn(
+            "cover rust", check_matrix(text, "references", "./verify", ["go", "python", "rust"])[0]
+        )
+        self.assertIn(
+            "nothing to run for python", check_matrix(text, "references", "./verify", ["go"])[0]
+        )
+        self.assertIn("cover go", check_matrix(text, "integration", "./verify", ["go"])[0])

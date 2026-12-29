@@ -104,7 +104,31 @@ def check_csharp(domain: Path) -> None:
         probe(service, command, "error CS0234", source="ForbiddenEndpoint.cs")
 
 
+def check_yaml(root: Path) -> None:
+    """Parse every YAML file in the repository. The other gates have no YAML parser."""
+    checks = root / "checks"
+    command = ["uv", "run", "--no-project", "--with-requirements", str(checks / "requirements.txt")]
+    command += ["python", str(checks / "parse_yaml.py")]
+    listed = subprocess.check_output(
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "*.yml", "*.yaml"],  # noqa: S607 -- use the workstation Git installation
+        cwd=root,
+        text=True,
+        timeout=20,
+    )
+    probe(root, [*command, *listed.splitlines()])
+    with TemporaryDirectory() as scratch:
+        file = Path(scratch) / "deployment.yaml"
+        for text, failure in (
+            ("a: 1\nb: [2]\n", ""),
+            ("a: [1\n", "expected"),
+            ("a: 1\na: 2\n", "repeated"),
+        ):
+            file.write_text(text)
+            probe(root, [*command, str(file)], failure)
+
+
 def check_python(domain: Path) -> None:
+    check_yaml(domain.parent)
     service = domain / "reference/exampleservice"
     with TemporaryDirectory() as scratch:
         root = Path(scratch)

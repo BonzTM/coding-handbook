@@ -4,16 +4,24 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # Weekly. Finds new advisories, removed images and expired fixtures between changes.
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: verify-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   contracts:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: ./verify
@@ -21,31 +29,51 @@ jobs:
   references:
     needs: contracts
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         language: [golang, python, csharp, typescript]
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        if: matrix.language == 'golang'
+      - uses: ./.github/actions/setup
         with:
-          go-version: '1.26.x'
-          cache-dependency-path: golang/reference/*/go.sum
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        if: matrix.language == 'python'
-        with:
-          version-file: python/reference/exampleservice/pyproject.toml
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
-        if: matrix.language == 'csharp'
-        with:
-          dotnet-version: '10.0.x'
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        if: matrix.language == 'typescript'
-        with:
-          node-version-file: typescript/templates/.nvmrc
-          package-manager-cache: false
+          language: ${{ matrix.language }}
       - run: ./verify ${{ matrix.language }}
+
+  integration:
+    needs: contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [golang, csharp, typescript]
+    services:
+      # This image is the home of the PostgreSQL version. ./verify compares every other copy.
+      # Suites that use Testcontainers start their own database from the same image.
+      postgres:
+        image: postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app
+          POSTGRES_DB: app
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U app -d app"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      TEST_DATABASE_DSN: postgres://app:app@localhost:5432/app?sslmode=disable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          language: ${{ matrix.language }}
+      - run: ./verify ${{ matrix.language }} --integration
