@@ -20,7 +20,7 @@ The committed numeric model of <PROJECT_NAME>: each cost, reward, drop rate, tim
 - **Single source:** the workbook holds every tunable number. A value in the build without a row in the workbook is drift.
 - **In scope:** object costs and benefits, faucet and sink rates, XP and progression thresholds, drop tables, timers, difficulty scalars, floor and ceiling of dynamic difficulty (DDA). If a designer would ever retune it, it has a row here.
 - **Out of scope:** logic, content and narrative.
-- **Export path:** workbook tab -> `design/balance/<TAB>.csv` -> <GENERATOR SCRIPT> -> engine data files or <REMOTE-CONFIG NAMESPACE>. Commit the CSV and the generated files. CI runs the generator in check mode and fails on a difference. Never edit an exported or generated file by hand. Fix the workbook and export again. For Godot, see [numbers from the balance workbook](<HANDBOOK_URL>/../godot/foundations/resources-and-data.md#numbers-from-the-balance-workbook).
+- **Export path:** workbook tab -> `design/balance/<TAB>.csv` -> <GENERATOR SCRIPT> -> engine data files or <REMOTE-CONFIG NAMESPACE>. Commit the CSV and the generated files. CI runs the generator in check mode and fails on a difference. Never edit an exported or generated file by hand. Fix the workbook and export again. For Godot, export one CSV for each Resource class, with `id` and exactly its exported properties. Leave out the cost, curve and note columns, because the generator refuses other columns. See [numbers from the balance workbook](<HANDBOOK_URL>/../godot/foundations/resources-and-data.md#numbers-from-the-balance-workbook).
 
 ## Tab Layout
 
@@ -33,7 +33,7 @@ One tab for each concern. No number lives outside these tabs. No merged cells, n
 | `Curves` | the parameters of the fitted cost curves, one named fit per resource domain; exchange-rate assumptions | the deviation columns of `Objects` |
 | `DifficultyCurve` | one row per level/chapter: skill tested, target fail rate, target completion time, target quit rate, planned rest valleys, predicted and measured values | [difficulty tuning](<HANDBOOK_URL>/recipes/tune-a-difficulty-curve.md) |
 | `Simulation` | behavior profiles, session counts, pool histories, drift and target bands | [economy sign-off](<HANDBOOK_URL>/recipes/balance-an-economy.md) |
-| `Export` | flattened `key -> value` view of everything that ships | build data / remote config |
+| `Export` | everything that ships: a flattened `key -> value` view, or for Godot one table for each Resource class | build data / remote config |
 | `ChangeLog` | append-only history of every value change | review and rollback |
 
 - Add a project tab (`DropTables`, `Matchups`, <OTHERS>) only with a row in this table and with its columns specified below, in the same change.
