@@ -39,7 +39,6 @@ internal sealed class OutboxMessageConfiguration : IEntityTypeConfiguration<Outb
         builder.Property(m => m.Sequence).UseIdentityAlwaysColumn();
         builder.Property(m => m.EventId).HasMaxLength(CloudEvent.MaxAttributeLength);
         builder.Property(m => m.EventType).HasMaxLength(CloudEvent.MaxAttributeLength);
-        builder.Property(m => m.MessageId).HasMaxLength(CloudEvent.MaxAttributeLength);
         // Small, because it holds only the rows that wait.
         builder.HasIndex(m => m.Sequence).HasFilter("sent_at IS NULL");
         builder.HasIndex(m => m.SentAt); // for the retention job

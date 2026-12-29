@@ -1,6 +1,6 @@
 namespace Orders.Worker.Core.Messaging;
 
-/// <summary>The outbound side of the broker. Only the outbox relay calls it.</summary>
+/// <summary>The outbound side of the broker. Only the outbox relay and the redrive call it.</summary>
 public interface IEventPublisher
 {
     /// <summary>
@@ -16,6 +16,9 @@ public interface IEventPublisher
     /// <param name="body">The complete envelope.</param>
     /// <param name="cancellationToken">Bounds the wait for the broker.</param>
     Task PublishAsync(string messageId, string eventType, ReadOnlyMemory<byte> body, CancellationToken cancellationToken);
+
+    /// <summary>Asks the broker for an answer. False or an exception means that it gives none.</summary>
+    Task<bool> IsReachableAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>The broker works and refuses this event, for example because it is too large.</summary>

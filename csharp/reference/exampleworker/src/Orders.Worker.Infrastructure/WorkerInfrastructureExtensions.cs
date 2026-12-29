@@ -64,8 +64,8 @@ public static class WorkerInfrastructureExtensions
             .Database.MigrateAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>`--redrive invalid|permanent|exhausted`: applies stored dead letters again.</summary>
-    public static async Task<(int Applied, int Failed)> RedriveDeadLettersAsync(
+    /// <summary>`--redrive invalid|permanent|exhausted`: handles stored dead letters again.</summary>
+    public static async Task<RedriveResult> RedriveDeadLettersAsync(
         this IHost host, string deadLetterClass, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(host);

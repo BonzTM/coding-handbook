@@ -22,6 +22,7 @@ using Xunit;
 namespace Orders.Worker.IntegrationTests;
 
 /// <summary>The broker rules that a fake cannot prove: settlement, delayed redelivery and the complete path.</summary>
+[Collection(WorkerFixture.SharedStream)]
 public sealed class NatsBrokerTests(WorkerFixture fixture)
 {
     private readonly string _consumer = $"test-{Guid.NewGuid():N}";

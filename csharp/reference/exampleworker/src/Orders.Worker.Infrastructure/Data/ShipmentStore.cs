@@ -48,7 +48,6 @@ internal sealed class ShipmentStore(WorkerDbContext db, ConsumerName consumer, T
         {
             EventId = outgoing.Id,
             EventType = outgoing.Type,
-            MessageId = outgoing.Id,
             Body = outgoing.ToJson(),
             CreatedAt = outgoing.Time,
         });

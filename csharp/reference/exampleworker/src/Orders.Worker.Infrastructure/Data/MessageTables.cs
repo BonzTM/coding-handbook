@@ -33,9 +33,6 @@ public sealed class OutboxMessage
 
     public required string EventType { get; init; }
 
-    /// <summary>For the broker. A redriven row has a new one, or the broker would drop it as a duplicate.</summary>
-    public required string MessageId { get; init; }
-
     // EF Core maps bytea to byte[]. The rows never leave Infrastructure.
 #pragma warning disable CA1819 // Properties should not return arrays
     public required byte[] Body { get; init; }

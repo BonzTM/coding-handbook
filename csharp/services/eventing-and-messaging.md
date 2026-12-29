@@ -54,9 +54,10 @@ JetStream redelivers a message after its delay, and other messages can overtake 
 - Set `AckWait` above the attempt timeout plus the settlement.
 - Store the complete body, the class, the reason and the attempts.
 - Ship a redrive command. An operator starts it. Never redrive in a loop. `DeadLetterRedriver` follows the [redrive rules](../../platform/events.md#retry-and-dead-letters):
-  - The effect and the mark of one letter share a transaction, oldest first. A run that fails can start again at once.
-  - A received event is applied in this service only, because the other consumers already have it. Only the inbox row of this consumer changes.
-  - An event that the broker refused goes back into the outbox, with the same event ID and a new `MessageId`.
+  - A received event is applied in this service only, because the other consumers already have it. The effect and the mark share a transaction. Only the inbox row of this consumer changes.
+  - An event that the broker refused is published directly, with the same event ID and a new message ID. The outbox would hide a second refusal from the operator. The mark follows the answer of the broker.
+  - A letter that still fails stays, and the next one follows. The run stops only when the database or the broker does not answer.
+  - The command names each letter that stayed and returns 1, so a Job cannot hide it.
 - Write into the runbook what lands there, who gets the alert, and how the redrive works.
 
 ### Broker Connection
@@ -73,7 +74,7 @@ WARNING: `FOR UPDATE SKIP LOCKED` prevents a double claim, but it does not keep 
 - Stop the pass at the first failure. Mark the rows that were sent.
 - When the broker answers and refuses a row, count it. After five refusals, move the row to the dead letters. It would otherwise block every row behind it. `NatsBroker` throws `EventRefusedException` for that, for example for an event over the size limit. A broker that does not answer, or that has no space, counts nothing.
 - A crash after the publish sends the row again. The inbox of the consumer handles that, so the relay needs no more logic.
-- Send `MessageId` of the row as `Nats-Msg-Id`. It is the event ID at first. The broker then drops a quick duplicate.
+- Send the event ID as `Nats-Msg-Id`. The broker then drops a quick duplicate.
 - Two transactions that change the same entity must lock its row first. The outbox order is then the commit order.
 
 ### Retention
@@ -105,7 +106,8 @@ Delete sent outbox rows and old inbox rows on a schedule. Keep the inbox longer 
 - Test each result with a fake delivery and `FakeTimeProvider`: applied, duplicate, invalid, rejected, failed, timed out, and an event whose process died five times.
 - Keep the store down for longer than the retry schedule while events arrive. Confirm no dead letter, one fetched message, and every event processed afterwards.
 - On PostgreSQL: parallel duplicates, a lost commit, two consumers in one database, two relays at the same time, a row that the broker refuses, a broker that is slower than the limit of a pass, and an event that a constraint always refuses. That one ends as `exhausted`, and the next one is applied.
-- Let the second letter of a redrive fail, then run it again. Confirm each event once.
+- Let the second letter of a redrive fail, then run it again at once. Confirm that every event arrives.
+- Run the real command with three letters, of which the broker refuses the first ([RedriveCommandTests](../reference/exampleworker/tests/Orders.Worker.IntegrationTests/RedriveCommandTests.cs)). Confirm that the others arrive, the name of the first, and the exit code.
 - On the real broker: delayed redelivery before any other event, a deleted consumer that makes the worker not ready, and the complete path.
 - Stop the worker during an event. The event completes, and the next one stays in the broker.
 - Run `pwsh ./verify.ps1 -Integration`.
