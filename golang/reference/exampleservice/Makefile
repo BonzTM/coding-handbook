@@ -57,12 +57,16 @@ gen-check: ## Rebuild generated code and fail if it was stale.
 lint: ## Run golangci-lint.
 	$(TOOL) golangci-lint run
 
-boundary-check: ## Prove that the import boundary rule rejects a violation.
-	@if [ ! -d internal/core ]; then echo "no internal/core; nothing to protect"; exit 0; fi; \
-	if out="$$($(TOOL) golangci-lint run --build-tags boundaryprobe --enable-only depguard ./internal/core/... 2>&1)"; then \
-		echo "the boundary rule accepted internal/core/boundary_probe.go"; exit 1; \
-	fi; \
-	grep -q 'boundary_probe.go.*(depguard)' <<<"$$out" || { echo "$$out"; exit 1; }
+boundary-check: ## Prove that the import rules reject every import of the probes.
+	@probes="$$(find internal -path "*/boundaryprobe/*.go" 2>/dev/null || true)"; \
+	if [ -z "$$probes" ]; then echo "no boundary probe; nothing to prove"; exit 0; fi; \
+	planted="$$(cat $$probes | grep -c '^	_ "')"; \
+	out="$$($(TOOL) golangci-lint run --build-tags boundaryprobe --enable-only depguard \
+		--max-issues-per-linter 0 --max-same-issues 0 ./internal/... 2>&1)" || true; \
+	found="$$(grep '(depguard)' <<<"$$out" | grep -oE '^[^ ]*boundaryprobe/[^:]+:[0-9]+' | sort -u | wc -l)" || true; \
+	if [ "$$planted" != "$$found" ]; then \
+		echo "$$out"; echo "the import rules rejected $$found of $$planted forbidden imports"; exit 1; \
+	fi
 
 vet: ## Run go vet.
 	go vet ./...
