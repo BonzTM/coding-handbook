@@ -1,86 +1,81 @@
 export type ErrorCode =
+  | "invalid_cursor"
+  | "idempotency_key_invalid"
   | "unauthenticated"
   | "forbidden"
-  | "widget_invalid"
-  | "cursor_invalid"
-  | "widget_not_found"
-  | "widget_name_conflict"
-  | "widget_version_conflict"
-  | "idempotency_conflict"
-  | "dependency_failed";
+  | "not_found"
+  | "method_not_allowed"
+  | "widget_name_taken"
+  | "version_conflict"
+  | "idempotency_in_progress"
+  | "idempotency_key_reused"
+  | "rate_limited"
+  | "dependency_unavailable"
+  | "shutting_down"
+  | "deadline_exceeded";
+
+export type AppErrorOptions = ErrorOptions &
+  Readonly<{
+    /** The connection broke before the result of a write was known. */
+    outcomeUnknown?: boolean;
+  }>;
 
 export class AppError extends Error {
+  override readonly name = "AppError";
   readonly code: ErrorCode;
+  readonly outcomeUnknown: boolean;
 
-  constructor(code: ErrorCode, message: string, options?: ErrorOptions) {
+  constructor(code: ErrorCode, message: string, options?: AppErrorOptions) {
     super(message, options);
-    this.name = "AppError";
     this.code = code;
+    this.outcomeUnknown = options?.outcomeUnknown ?? false;
   }
 }
 
-export class UnauthenticatedError extends AppError {
-  constructor() {
-    super("unauthenticated", "authentication is required");
-    this.name = "UnauthenticatedError";
-  }
-}
+export const unauthenticated = (cause?: unknown): AppError =>
+  new AppError("unauthenticated", "A valid access token is required.", {
+    cause,
+  });
 
-export class ForbiddenError extends AppError {
-  constructor() {
-    super("forbidden", "the principal cannot perform this action");
-    this.name = "ForbiddenError";
-  }
-}
+export const forbidden = (): AppError =>
+  new AppError("forbidden", "The caller does not have the required role.");
 
-export class InvalidWidgetError extends AppError {
-  constructor(message: string) {
-    super("widget_invalid", message);
-    this.name = "InvalidWidgetError";
-  }
-}
+export const invalidCursor = (cause?: unknown): AppError =>
+  new AppError("invalid_cursor", "The cursor is not valid.", { cause });
 
-export class InvalidCursorError extends AppError {
-  constructor(cause?: unknown) {
-    super("cursor_invalid", "the pagination cursor is invalid", { cause });
-    this.name = "InvalidCursorError";
-  }
-}
+export const notFound = (): AppError =>
+  new AppError("not_found", "The resource does not exist.");
 
-export class WidgetNotFoundError extends AppError {
-  constructor() {
-    super("widget_not_found", "the widget was not found");
-    this.name = "WidgetNotFoundError";
-  }
-}
+export const widgetNameTaken = (): AppError =>
+  new AppError("widget_name_taken", "A widget with that name exists.");
 
-export class DuplicateWidgetNameError extends AppError {
-  constructor() {
-    super("widget_name_conflict", "a widget with that name already exists");
-    this.name = "DuplicateWidgetNameError";
-  }
-}
+export const versionConflict = (): AppError =>
+  new AppError("version_conflict", "The resource changed after you read it.");
 
-export class WidgetVersionConflictError extends AppError {
-  constructor() {
-    super("widget_version_conflict", "the widget version has changed");
-    this.name = "WidgetVersionConflictError";
-  }
-}
+export const idempotencyKeyReused = (): AppError =>
+  new AppError(
+    "idempotency_key_reused",
+    "The idempotency key belongs to a different request.",
+  );
 
-export class IdempotencyConflictError extends AppError {
-  constructor() {
-    super(
-      "idempotency_conflict",
-      "the idempotency key was already used for another request",
-    );
-    this.name = "IdempotencyConflictError";
-  }
-}
+export const idempotencyInProgress = (): AppError =>
+  new AppError(
+    "idempotency_in_progress",
+    "A request with this idempotency key is still running.",
+  );
 
-export class DependencyError extends AppError {
-  constructor(message: string, cause: unknown) {
-    super("dependency_failed", message, { cause });
-    this.name = "DependencyError";
-  }
-}
+export const dependencyUnavailable = (
+  cause: unknown,
+  outcomeUnknown = false,
+): AppError =>
+  new AppError(
+    "dependency_unavailable",
+    "A required dependency is unavailable.",
+    { cause, outcomeUnknown },
+  );
+
+export const deadlineExceeded = (): AppError =>
+  new AppError("deadline_exceeded", "The request did not finish in time.");
+
+export const shuttingDown = (): AppError =>
+  new AppError("shutting_down", "The service is stopping. Try again.");

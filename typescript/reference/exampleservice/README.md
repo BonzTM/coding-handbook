@@ -1,107 +1,85 @@
 # exampleservice
 
-A complete Fastify and PostgreSQL widget service that proves the TypeScript handbook's service rules compile, test, audit, and build together.
+A Fastify and PostgreSQL service that follows the [platform contract](../../../platform/AGENTS.md). Its tests prove that the handbook rules work together.
 
-## What It Is
+## What It Shows
 
-- Fastify v5 with `fastify-type-provider-zod` and Zod 4 schemas for headers, params, queries, bodies, responses, environment input, cursors, and PostgreSQL rows.
-- Widget create, get, cursor-paginated list, optimistic update, and delete operations behind `api -> core <- db` boundaries.
-- A branded `WidgetId`, tenant-scoped authorization, duplicate-name and version conflicts, and RFC 9457 problem details.
-- Atomic PostgreSQL create idempotency scoped to tenant, operation, and `Idempotency-Key`; matching retries replay the durable widget and mismatched reuse is rejected.
-- Pino JSON logs with construction-time redaction, a separate security-audit sink, bounded request bodies, validated request IDs, `/livez`, and dependency-aware `/readyz`.
-- Request and process `AbortSignal` propagation. `pg` 8 does not expose an AbortSignal query API, so the adapter checks cancellation before and after each call and bounds database work with pool, statement, query, lock, and idle-transaction timeouts.
-- An injectable telemetry lifecycle seam with an offline no-op default. A deployment can supply an approved OpenTelemetry SDK/exporter adapter without coupling core code or the default verification gate to a collector.
+- `api -> core <- db`, with adapters for authentication, HTTP and lifecycle in `src/lib/`.
+- Access tokens checked against the provider's keys. The service refuses to start without authentication outside development and test.
+- One error shape for every failure, including unknown paths, wrong methods and malformed JSON.
+- Idempotent create: an advisory lock, the write and the stored response share one transaction.
+- Shutdown that drains before it cancels.
+- Traces and metrics over OTLP. Log records and audit records in the shared format.
+- An OpenAPI 3.1 document in [api/openapi.yaml](api/openapi.yaml). A test fails when the routes and the document differ.
 
-## Requirements
+## Run It
 
-- Node.js, in the release that `.nvmrc` pins
-- npm and the committed `package-lock.json`
-- PostgreSQL for a running service
-- Docker for the explicit Testcontainers integration suite
+Start the service, PostgreSQL, a local identity provider and a collector:
 
-## Setup And Run
+```bash
+docker compose up --build --wait
+```
+
+Get a token, then create a widget. The `Host` header makes the issuer in the token match the issuer that the service expects.
+
+```bash
+TOKEN=$(curl -s -H 'Host: identity:8080' \
+  -d 'grant_type=client_credentials&client_id=dev&client_secret=dev' \
+  localhost:8090/local/token | jq -r .access_token)
+
+curl -s localhost:8080/widgets \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: create-meter-1' \
+  -d '{"name":"Meter"}'
+```
+
+To run from source, start PostgreSQL, then:
 
 ```bash
 npm ci
-cp .env.example .env
-npm run migrate
+cp .env.example .env    # fill in the placeholders
 npm run build
-node --env-file=.env dist/main.js
-```
-
-Local development defaults to a synthetic `local-dev` principal with reader and writer roles. Set `AUTH_ENABLED=true` and inject `AUTH_TOKEN` to require `Authorization: Bearer <token>` through the exemplar's deliberately limited static-token authenticator. Production identity-provider selection and protocol validation remain organization-owned decisions; this local authenticator is not presented as an internet-facing identity system.
-
-Example requests:
-
-```bash
-curl -s localhost:3000/livez
-curl -s localhost:3000/readyz
-
-curl -s -X POST localhost:3000/widgets \
-  -H 'content-type: application/json' \
-  -H 'idempotency-key: create-meter-1' \
-  -d '{"id":"550e8400-e29b-41d4-a716-446655440000","name":"Meter","description":null}'
-
-curl -s 'localhost:3000/widgets?page_size=20'
-curl -s 'localhost:3000/widgets?cursor=<next_cursor>&page_size=20'
+npm run migrate
+npm start
 ```
 
 ## Configuration
 
-| Key                   |      Required | Sensitive | Default     | Meaning                                           |
-| --------------------- | ------------: | --------: | ----------- | ------------------------------------------------- |
-| `NODE_ENV`            |           yes |        no | none        | `development`, `test`, or `production`            |
-| `HOST`                |            no |        no | `127.0.0.1` | listen address                                    |
-| `PORT`                |            no |        no | `3000`      | HTTP port, 1 through 65535                        |
-| `DATABASE_URL`        |           yes |       yes | none        | PostgreSQL connection URL                         |
-| `LOG_LEVEL`           |            no |        no | `info`      | Pino level                                        |
-| `AUTH_ENABLED`        |            no |        no | `false`     | require the static local-development bearer token |
-| `AUTH_TOKEN`          | conditionally |       yes | none        | required when authentication is enabled           |
-| `SHUTDOWN_TIMEOUT_MS` |            no |        no | `10000`     | whole-process drain deadline                      |
-| `DATABASE_TIMEOUT_MS` |            no |        no | `5000`      | connection, statement, and transaction bound      |
-| `DATABASE_POOL_SIZE`  |            no |        no | `10`        | maximum PostgreSQL connections                    |
-| `IDEMPOTENCY_TTL_MS`  |            no |        no | `86400000`  | durable create-replay retention                   |
+`src/config/index.ts` is the only module that reads the environment. It also passes `OTEL_*` to the OpenTelemetry SDK. Every name that several services share comes from [operations.md](../../../platform/operations.md#configuration-names).
 
-Only `src/config/index.ts` reads runtime environment state. Migrations run as an explicit deployment step with `npm run migrate`; application replicas never migrate on startup.
+| Key                                                          | Default                            | Meaning                                                                        |
+| ------------------------------------------------------------ | ---------------------------------- | ------------------------------------------------------------------------------ |
+| `APP_ENV`                                                    | `production`                       | only `development` and `test` relax a security rule                            |
+| `APP_VERSION`                                                | `0.0.0-dev`                        | set by the image build                                                         |
+| `HTTP_HOST`, `HTTP_PORT`                                     | `127.0.0.1`, `8080`                | the image sets the host to `0.0.0.0`                                           |
+| `TRUSTED_PROXIES`                                            | none                               | comma-separated addresses or ranges whose `X-Forwarded-For` header is believed |
+| `LOG_LEVEL`                                                  | `info`                             | does not affect audit records                                                  |
+| `DATABASE_URL`                                               | required, secret                   | needs `sslmode=verify-full` outside development and test                       |
+| `DATABASE_TIMEOUT_MS`, `DATABASE_POOL_SIZE`                  | `3000`, `10`                       | limit for one statement; connections for each replica                          |
+| `AUTH_ENABLED`                                               | `true`                             | `false` is rejected outside development and test                               |
+| `AUTH_ISSUER`, `AUTH_AUDIENCE`                               | required when authentication is on | provider and this service                                                      |
+| `AUTH_JWKS_URL`                                              | none                               | replaces discovery from the issuer                                             |
+| `REQUEST_TIMEOUT_MS`                                         | `10000`                            | request deadline                                                               |
+| `RATE_LIMIT_PER_MINUTE`                                      | `600`                              | for each caller and replica                                                    |
+| `DRAIN_DELAY_MS`, `IN_FLIGHT_TIMEOUT_MS`, `CLOSE_TIMEOUT_MS` | `5000`, `15000`, `5000`            | shutdown phases; the total must stay under 30 seconds                          |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`                                | none                               | without it, nothing is exported                                                |
 
-## Package Map
-
-| Path               | Responsibility                                                                                   |
-| ------------------ | ------------------------------------------------------------------------------------------------ |
-| `src/main.ts`      | fail-fast startup, fatal handlers, signals, and bounded shutdown                                 |
-| `src/index.ts`     | composition, listener lifetime, readiness, pool and telemetry cleanup                            |
-| `src/config/`      | strict environment selection, parsing, defaults, and conditional secret validation               |
-| `src/core/`        | widget domain, authorization, errors, cursor, clock, and repository port                         |
-| `src/api/`         | Fastify construction, auth hook, schemas, routes, cancellation, problem details, and DTO mapping |
-| `src/db/`          | bounded pool, transaction helper, parsed rows, in-memory/PostgreSQL repositories, and migrations |
-| `src/telemetry/`   | redacted operational logger, separate audit sink, readiness, and optional lifecycle seam         |
-| `src/testutil/`    | fixed clock, builders, fakes, and injectable HTTP test composition                               |
-| `src/integration/` | environment-gated PostgreSQL/Testcontainers proof                                                |
-
-## Verification
-
-Unit tests run offline. [npm audit](https://docs.npmjs.com/cli/v11/commands/npm-audit/) requires registry access. The canonical gate runs formatting, ESLint with zero warnings, strict type checking, Vitest, the high-severity npm audit policy, and the production TypeScript build:
+## Verify
 
 ```bash
-npm run verify
-# equivalent shim
-make verify
+npm run verify             # offline tests, except for npm audit
+npm run test:integration   # Docker; builds first, then tests dist/ as a process
 ```
 
-The default tests exclude real infrastructure. Run the PostgreSQL suite explicitly:
+After a deliberate API change, regenerate the document and review the diff:
 
 ```bash
-npm run test:integration
+npm test -- src/api/openapi.test.ts -u
 ```
 
-The integration suite starts a pinned PostgreSQL image, applies the same `node-pg-migrate` SQL files used by deployment, and proves timestamps, CRUD, optimistic versions, and atomic idempotent replay against PostgreSQL.
+## Known Limits
 
-## Release And Recovery
-
-Build the multi-stage image from the committed lockfile and promote one digest. Run `npm run migrate` as a single observable job before compatible application rollout. The image runs emitted ESM as numeric user `10001`; rollout configuration supplies secrets and a termination grace period longer than `SHUTDOWN_TIMEOUT_MS`. Prefer forward repair over destructive down migration when deployed data has changed.
-
-## Related Exemplars And Handbook Docs
-
-- [examplefrontend](../examplefrontend/) consumes this service's widget list, create, get, and delete wire contracts through a Zod-parsed browser client.
-- [exampleworker](../exampleworker/) demonstrates the event-processing side of the same widget domain.
-- [HTTP services](../../services/http-services.md), [database](../../services/database.md), and [testing](../../quality/testing.md) govern this package's boundaries and proof.
+- The rate limit counts in memory for each replica. A gateway owns the limit for the whole service.
+- `pg` cannot cancel a running statement. The statement timeout bounds the wait after a deadline.
+- The service publishes no events. [exampleworker](../exampleworker/) shows the outbox relay and the consumer.

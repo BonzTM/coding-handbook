@@ -1,37 +1,88 @@
 import { describe, expect, it } from "vitest";
-import { ZodError } from "zod/v4";
-import { loadConfig } from "./index.js";
+import { ConfigError, loadConfig } from "./index.js";
 
-const required = {
-  NODE_ENV: "test",
-  DATABASE_URL: "postgres://app:app@localhost:5432/app",
+const secure = {
+  DATABASE_URL: "postgres://app:app@database:5432/app?sslmode=verify-full",
+  AUTH_ISSUER: "https://identity.example.com",
+  AUTH_AUDIENCE: "widgets",
 };
 
 describe("loadConfig", () => {
-  it("parses defaults into an immutable typed value", () => {
-    const config = loadConfig(required);
+  it("defaults to production with authentication on", () => {
+    const config = loadConfig(secure);
 
-    expect(config.port).toBe(3000);
-    expect(config.authEnabled).toBe(false);
+    expect(config.environment).toBe("production");
+    expect(config.http.port).toBe(8080);
+    expect(config.auth).toEqual({
+      enabled: true,
+      issuer: "https://identity.example.com",
+      audience: "widgets",
+    });
     expect(Object.isFrozen(config)).toBe(true);
   });
 
-  it("rejects missing and malformed configuration", () => {
-    expect(() => loadConfig({ NODE_ENV: "test" })).toThrow(ZodError);
-    expect(() => loadConfig({ ...required, PORT: "12x" })).toThrow(ZodError);
-    expect(() => loadConfig({ ...required, PORT: "70000" })).toThrow(ZodError);
+  it.each([
+    ["no environment", {}],
+    ["production", { APP_ENV: "production" }],
+    ["staging", { APP_ENV: "staging" }],
+  ])("refuses to start without authentication in %s", (_name, extra) => {
+    expect(() =>
+      loadConfig({ ...secure, ...extra, AUTH_ENABLED: "false" }),
+    ).toThrow(/AUTH_ENABLED cannot be false outside development/);
   });
 
-  it("requires a secret token only when authentication is enabled", () => {
-    expect(() => loadConfig({ ...required, AUTH_ENABLED: "true" })).toThrow(
-      ZodError,
+  it("allows authentication to be off in development only by request", () => {
+    const development = {
+      APP_ENV: "development",
+      DATABASE_URL: secure.DATABASE_URL,
+    };
+
+    expect(() => loadConfig(development)).toThrow(/AUTH_ISSUER is required/);
+    expect(loadConfig({ ...development, AUTH_ENABLED: "false" }).auth).toEqual({
+      enabled: false,
+    });
+  });
+
+  it.each([
+    [{ DATABASE_URL: undefined }],
+    [{ HTTP_PORT: "12x" }],
+    [{ HTTP_PORT: "70000" }],
+    [{ AUTH_ISSUER: "http://identity.example.com" }],
+    [{ AUTH_JWKS_URL: "http://identity.example.com/keys" }],
+    [{ DRAIN_DELAY_MS: "10000", IN_FLIGHT_TIMEOUT_MS: "20000" }],
+  ])("rejects %j", (override) => {
+    expect(() => loadConfig({ ...secure, ...override })).toThrow(ConfigError);
+  });
+
+  it.each([
+    "",
+    "?sslmode=require",
+    "?sslmode=no-verify",
+    "?sslmode=verify-full&sslmode=disable",
+    "?sslmode=verify-full&ssl=false",
+  ])("refuses a database connection without verified TLS: %j", (query) => {
+    const url = `postgres://app:app@database:5432/app${query}`;
+
+    expect(() => loadConfig({ ...secure, DATABASE_URL: url })).toThrow(
+      /DATABASE_URL needs sslmode=verify-full/,
     );
     expect(
-      loadConfig({
-        ...required,
-        AUTH_ENABLED: "true",
-        AUTH_TOKEN: "sixteen-byte-token",
-      }).authEnabled,
-    ).toBe(true);
+      loadConfig({ ...secure, APP_ENV: "development", DATABASE_URL: url })
+        .database.url,
+    ).toBe(url);
+  });
+
+  it("never puts a rejected value in the message", () => {
+    const load = (): string => {
+      try {
+        loadConfig({ ...secure, DATABASE_URL: "mysql://root:hunter2@db/app" });
+        return "";
+      } catch (error: unknown) {
+        return String(error);
+      }
+    };
+
+    expect(load()).toContain("DATABASE_URL");
+    expect(load()).not.toContain("hunter2");
   });
 });

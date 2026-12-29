@@ -1,259 +1,244 @@
 import { createHash } from "node:crypto";
+import rateLimit from "@fastify/rate-limit";
+import type { FastifyRequest } from "fastify";
 import type {
-  FastifyInstance,
-  FastifyPluginAsync,
-  FastifyRequest,
-} from "fastify";
-import type { ZodTypeProvider } from "fastify-type-provider-zod";
-import type { Clock } from "../core/clock.js";
+  FastifyPluginAsyncZod,
+  FastifyPluginCallbackZod,
+} from "fastify-type-provider-zod";
+import { z } from "zod";
 import { decodeCursor, encodeCursor } from "../core/cursor.js";
+import { AppError } from "../core/errors.js";
 import type { WidgetService } from "../core/widget-service.js";
 import { parseWidgetId } from "../core/widget-id.js";
-import type { AuditSink } from "../telemetry/audit.js";
-import type { Authenticator } from "./auth.js";
-import { withRequestSignal } from "./request-signal.js";
+import type { Authenticator } from "../lib/auth/token-authenticator.js";
+import type { AuditEvent, AuditSink } from "../telemetry/audit.js";
 import {
-  createRequestHeadersSchema,
   createWidgetBodySchema,
+  createWidgetHeadersSchema,
   listWidgetsQuerySchema,
-  noContentResponseSchema,
-  requestHeadersSchema,
+  problemResponse,
   updateWidgetBodySchema,
   widgetIdParamsSchema,
   widgetPageResponseSchema,
   widgetResponseSchema,
 } from "./schemas.js";
-import { encodeWidget } from "./serialization.js";
+import {
+  createdResponse,
+  decodeStoredWidget,
+  encodeWidget,
+} from "./serialization.js";
 
 export type WidgetRoutesOptions = Readonly<{
   widgets: WidgetService;
   authenticator: Authenticator;
   audit: AuditSink;
-  clock: Clock;
-  lifetimeSignal: AbortSignal;
+  rateLimitPerMinute: number;
+  /** Aborts when the shutdown budget for running requests ends. */
+  cancelSignal: AbortSignal;
 }>;
 
-export const widgetRoutes: FastifyPluginAsync<WidgetRoutesOptions> = (
+type WidgetPlugin = FastifyPluginCallbackZod<WidgetRoutesOptions>;
+
+export const widgetRoutes: FastifyPluginAsyncZod<WidgetRoutesOptions> = async (
   app,
   options,
 ) => {
-  app.addHook("onRequest", (request) => authenticate(request, options));
-  registerCreateRoute(app, options);
-  registerGetRoute(app, options);
-  registerListRoute(app, options);
-  registerUpdateRoute(app, options);
-  registerDeleteRoute(app, options);
-  return Promise.resolve();
-};
-
-function authenticate(
-  request: FastifyRequest,
-  options: WidgetRoutesOptions,
-): Promise<void> {
-  try {
-    request.principal = options.authenticator.authenticate(
+  app.addHook("onRequest", async (request) => {
+    request.principal = await options.authenticator.authenticate(
       request.headers.authorization,
     );
-    return Promise.resolve();
-  } catch (error: unknown) {
-    options.audit.emit({
-      actor: "unknown",
-      tenantId: "unknown",
-      action: "authenticate",
-      targetId: request.routeOptions.url ?? "unknown",
-      result: "failure",
-      occurredAt: options.clock.now().toISOString(),
-      requestId: request.id,
-    });
-    const rejection =
-      error instanceof Error
-        ? error
-        : new Error("authentication failed", { cause: error });
-    return Promise.reject(rejection);
-  }
-}
+  });
+  await app.register(rateLimit, {
+    max: options.rateLimitPerMinute,
+    timeWindow: "1 minute",
+    keyGenerator: ({ principal }) =>
+      JSON.stringify([principal?.tenantId, principal?.subject]),
+    errorResponseBuilder: () =>
+      new AppError("rate_limited", "Too many requests. Try again later."),
+  });
+  await app.register(createRoute, options);
+  await app.register(readRoutes, options);
+  await app.register(changeRoutes, options);
+};
 
-function registerCreateRoute(
-  app: FastifyInstance,
-  options: WidgetRoutesOptions,
-): void {
-  app.withTypeProvider<ZodTypeProvider>().post(
+const createRoute: WidgetPlugin = (app, options, done) => {
+  app.post(
     "/widgets",
     {
       schema: {
-        headers: createRequestHeadersSchema,
+        operationId: "createWidget",
+        headers: createWidgetHeadersSchema,
         body: createWidgetBodySchema,
-        response: { 201: widgetResponseSchema },
+        response: { 201: widgetResponseSchema, default: problemResponse },
       },
     },
     async (request, reply) => {
-      const result = await withRequestSignal(
+      const command = {
+        ...request.body,
+        idempotencyKey: request.headers["idempotency-key"],
+        fingerprint: fingerprint(request.body),
+      };
+      const result = await audited(
+        options,
         request,
-        options.lifetimeSignal,
-        (signal) =>
-          options.widgets.create(
+        "widget.create",
+        async () => {
+          const value = await options.widgets.create(
             request.principal,
-            {
-              id: parseWidgetId(request.body.id),
-              name: request.body.name,
-              description: request.body.description,
-              idempotencyKey: request.headers["idempotency-key"],
-              fingerprint: fingerprint(request.body),
-            },
-            { signal },
-          ),
+            command,
+            createdResponse,
+            operation(request, options),
+          );
+          return { value, changed: value.created?.id };
+        },
       );
-      if (!result.replayed) {
-        emitMutationAudit(options, request, "widget.create", result.widget.id);
+      if (result.created === undefined) {
+        void reply.header("idempotency-replayed", "true");
       }
-      return reply.code(201).send(encodeWidget(result.widget));
+      return reply.code(201).send(decodeStoredWidget(result.response));
     },
   );
-}
+  done();
+};
 
-function registerGetRoute(
-  app: FastifyInstance,
-  options: WidgetRoutesOptions,
-): void {
-  app.withTypeProvider<ZodTypeProvider>().get(
-    "/widgets/:id",
-    {
-      schema: {
-        headers: requestHeadersSchema,
-        params: widgetIdParamsSchema,
-        response: { 200: widgetResponseSchema },
-      },
-    },
-    async (request, reply) => {
-      const widget = await withRequestSignal(
-        request,
-        options.lifetimeSignal,
-        (signal) =>
-          options.widgets.get(
-            request.principal,
-            parseWidgetId(request.params.id),
-            { signal },
-          ),
-      );
-      return reply.code(200).send(encodeWidget(widget));
-    },
-  );
-}
-
-function registerListRoute(
-  app: FastifyInstance,
-  options: WidgetRoutesOptions,
-): void {
-  app.withTypeProvider<ZodTypeProvider>().get(
+const readRoutes: WidgetPlugin = (app, options, done) => {
+  app.get(
     "/widgets",
     {
       schema: {
-        headers: requestHeadersSchema,
+        operationId: "listWidgets",
         querystring: listWidgetsQuerySchema,
-        response: { 200: widgetPageResponseSchema },
+        response: { 200: widgetPageResponseSchema, default: problemResponse },
       },
     },
-    async (request, reply) => {
-      const page = await withRequestSignal(
-        request,
-        options.lifetimeSignal,
-        (signal) =>
-          options.widgets.list(
-            request.principal,
-            decodeCursor(request.query.cursor ?? ""),
-            request.query.page_size,
-            { signal },
-          ),
+    async (request) => {
+      const { cursor, pageSize } = request.query;
+      const page = await options.widgets.list(
+        request.principal,
+        cursor === undefined ? undefined : decodeCursor(cursor),
+        pageSize,
+        operation(request, options),
       );
-      return reply.code(200).send({
+      const next = page.nextCursor;
+      return {
         items: page.items.map(encodeWidget),
-        next_cursor: encodeCursor(page.nextCursor),
-      });
+        nextCursor: next === undefined ? null : encodeCursor(next),
+      };
     },
   );
-}
-
-function registerUpdateRoute(
-  app: FastifyInstance,
-  options: WidgetRoutesOptions,
-): void {
-  app.withTypeProvider<ZodTypeProvider>().put(
+  app.get(
     "/widgets/:id",
     {
       schema: {
-        headers: requestHeadersSchema,
+        operationId: "getWidget",
+        params: widgetIdParamsSchema,
+        response: { 200: widgetResponseSchema, default: problemResponse },
+      },
+    },
+    async (request) =>
+      encodeWidget(
+        await options.widgets.get(
+          request.principal,
+          parseWidgetId(request.params.id),
+          operation(request, options),
+        ),
+      ),
+  );
+  done();
+};
+
+const changeRoutes: WidgetPlugin = (app, options, done) => {
+  app.put(
+    "/widgets/:id",
+    {
+      schema: {
+        operationId: "updateWidget",
         params: widgetIdParamsSchema,
         body: updateWidgetBodySchema,
-        response: { 200: widgetResponseSchema },
+        response: { 200: widgetResponseSchema, default: problemResponse },
       },
     },
-    async (request, reply) => {
-      const widget = await withRequestSignal(
+    async (request) => {
+      const id = parseWidgetId(request.params.id);
+      const widget = await audited(
+        options,
         request,
-        options.lifetimeSignal,
-        (signal) =>
-          options.widgets.update(
+        "widget.update",
+        async () => ({
+          value: await options.widgets.update(
             request.principal,
-            parseWidgetId(request.params.id),
-            {
-              name: request.body.name,
-              description: request.body.description,
-              expectedVersion: request.body.expected_version,
-            },
-            { signal },
+            id,
+            request.body,
+            operation(request, options),
           ),
+          changed: id,
+        }),
       );
-      emitMutationAudit(options, request, "widget.update", widget.id);
-      return reply.code(200).send(encodeWidget(widget));
+      return encodeWidget(widget);
     },
   );
-}
-
-function registerDeleteRoute(
-  app: FastifyInstance,
-  options: WidgetRoutesOptions,
-): void {
-  app.withTypeProvider<ZodTypeProvider>().delete(
+  app.delete(
     "/widgets/:id",
     {
       schema: {
-        headers: requestHeadersSchema,
+        operationId: "deleteWidget",
         params: widgetIdParamsSchema,
-        response: { 204: noContentResponseSchema },
+        response: { 204: z.undefined(), default: problemResponse },
       },
     },
     async (request, reply) => {
       const id = parseWidgetId(request.params.id);
-      await withRequestSignal(request, options.lifetimeSignal, (signal) =>
-        options.widgets.delete(request.principal, id, { signal }),
-      );
-      emitMutationAudit(options, request, "widget.delete", id);
+      await audited(options, request, "widget.delete", async () => {
+        await options.widgets.delete(
+          request.principal,
+          id,
+          operation(request, options),
+        );
+        return { value: undefined, changed: id };
+      });
       return reply.code(204).send();
     },
   );
+  done();
+};
+
+/** Ends on client disconnect, request deadline or forced shutdown. */
+function operation(request: FastifyRequest, options: WidgetRoutesOptions) {
+  return {
+    signal: AbortSignal.any([request.cancellation, options.cancelSignal]),
+  };
 }
 
-function fingerprint(value: unknown): string {
-  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+function fingerprint(body: unknown): string {
+  return createHash("sha256").update(JSON.stringify(body)).digest("hex");
 }
 
-function emitMutationAudit(
+/** Records a write as success, or as unknown when its result was lost. */
+async function audited<T>(
   options: WidgetRoutesOptions,
   request: FastifyRequest,
-  action: "widget.create" | "widget.update" | "widget.delete",
-  targetId: string,
-): void {
-  const principal = request.principal;
-  if (principal === undefined) {
-    return;
+  action: AuditEvent["action"],
+  write: () => Promise<Readonly<{ value: T; changed: string | undefined }>>,
+): Promise<T> {
+  const emit = (resource: string, result: AuditEvent["result"]): void => {
+    options.audit.emit({
+      source: request.ip,
+      actor: request.principal?.subject ?? "anonymous",
+      tenant: request.principal?.tenantId ?? "unknown",
+      action,
+      resource,
+      result,
+      requestId: request.id,
+    });
+  };
+  try {
+    const { value, changed } = await write();
+    if (changed !== undefined) emit(changed, "success");
+    return value;
+  } catch (error: unknown) {
+    if (error instanceof AppError && error.outcomeUnknown) {
+      emit(request.url.split("?")[0] ?? "unknown", "unknown");
+    }
+    throw error;
   }
-  options.audit.emit({
-    actor: principal.subject,
-    tenantId: principal.tenantId,
-    action,
-    targetId,
-    result: "success",
-    occurredAt: options.clock.now().toISOString(),
-    requestId: request.id,
-  });
 }

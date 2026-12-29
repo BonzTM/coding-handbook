@@ -1,0 +1,195 @@
+import { spawnSync } from "node:child_process";
+import type { StartedPostgreSqlContainer } from "@testcontainers/postgresql";
+import { Client } from "pg";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { IdentityProvider } from "../testutil/identity-provider.js";
+import { OtlpReceiver } from "../testutil/otlp-receiver.js";
+import { startPostgres } from "../testutil/postgres.js";
+import { ServiceProcess } from "../testutil/service-process.js";
+
+const SERVICE_NAME = "integration-service";
+
+let container: StartedPostgreSqlContainer;
+let provider: IdentityProvider;
+let collector: OtlpReceiver;
+let service: ServiceProcess;
+let headers: Readonly<Record<string, string>>;
+
+beforeAll(async () => {
+  [container, provider, collector] = await Promise.all([
+    startPostgres(),
+    IdentityProvider.start(),
+    OtlpReceiver.start(),
+  ]);
+  headers = {
+    authorization: `Bearer ${await provider.sign()}`,
+    "content-type": "application/json",
+  };
+});
+
+afterAll(async () => {
+  await Promise.all([container.stop(), provider.stop(), collector.stop()]);
+});
+
+beforeEach(async () => {
+  service = await ServiceProcess.start({
+    APP_ENV: "test",
+    OTEL_SERVICE_NAME: SERVICE_NAME,
+    DATABASE_URL: container.getConnectionUri(),
+    AUTH_ISSUER: provider.issuer,
+    AUTH_AUDIENCE: provider.audience,
+    DRAIN_DELAY_MS: "1000",
+    IN_FLIGHT_TIMEOUT_MS: "5000",
+    OTEL_EXPORTER_OTLP_ENDPOINT: collector.endpoint,
+    OTEL_EXPORTER_OTLP_PROTOCOL: "http/json",
+  });
+  await vi.waitFor(async () => {
+    expect((await fetch(`${service.url}/readyz`)).status).toBe(200);
+  }, 10_000);
+});
+
+afterEach(() => {
+  service.kill();
+});
+
+const create = (name: string, signal?: AbortSignal) =>
+  fetch(`${service.url}/widgets`, {
+    method: "POST",
+    headers: { ...headers, "idempotency-key": name },
+    body: JSON.stringify({ name }),
+    signal: signal ?? null,
+  });
+
+/** Holds a lock that blocks every insert, so a create stays in progress. */
+async function blockInserts(): Promise<() => Promise<void>> {
+  const client = new Client({ connectionString: container.getConnectionUri() });
+  await client.connect();
+  await client.query("BEGIN; LOCK TABLE widgets IN SHARE MODE");
+  return async () => {
+    await client.query("ROLLBACK");
+    await client.end();
+  };
+}
+
+const waitForBlockedInsert = async () => {
+  const client = new Client({ connectionString: container.getConnectionUri() });
+  await client.connect();
+  await vi.waitFor(async () => {
+    const { rowCount } = await client.query(
+      "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock'",
+    );
+    expect(rowCount).toBe(1);
+  }, 5_000);
+  await client.end();
+};
+
+const countWidgets = async (name: string) => {
+  const client = new Client({ connectionString: container.getConnectionUri() });
+  await client.connect();
+  const result = await client.query("SELECT 1 FROM widgets WHERE name = $1", [
+    name,
+  ]);
+  await client.end();
+  return result.rowCount;
+};
+
+describe("the built service", () => {
+  it("drains: serves new requests, finishes accepted work, then exits 0", async () => {
+    const release = await blockInserts();
+    const slow = create("drained");
+    await waitForBlockedInsert();
+    service.terminate();
+    await service.logged("shutdown started");
+    const probe = await fetch(`${service.url}/readyz`);
+    const during = await fetch(`${service.url}/widgets`, { headers });
+    await release();
+
+    expect(probe.status).toBe(503);
+    expect(during.status).toBe(200);
+    expect((await slow).status).toBe(201);
+    expect(await service.exitCode).toBe(0);
+    expect(await countWidgets("drained")).toBe(1);
+    expect(
+      service.logs.filter(({ action }) => action === "widget.create"),
+    ).toHaveLength(1);
+  });
+
+  it("rolls back when the client leaves, and accepts the retry", async () => {
+    const release = await blockInserts();
+    const client = new AbortController();
+    const abandoned = create("abandoned", client.signal);
+    await waitForBlockedInsert();
+    client.abort();
+    await expect(abandoned).rejects.toThrow();
+    await release();
+    const access = await service.logged("request completed");
+
+    expect(access).toMatchObject({
+      http_status: 499,
+      code: "client_closed_request",
+    });
+    expect(await countWidgets("abandoned")).toBe(0);
+    expect((await create("abandoned")).status).toBe(201);
+  });
+
+  it("survives the loss of every database connection", async () => {
+    await create("before");
+    const client = new Client({
+      connectionString: container.getConnectionUri(),
+    });
+    await client.connect();
+    await client.query(
+      `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+       WHERE application_name = $1`,
+      [SERVICE_NAME],
+    );
+    await client.end();
+    await service.logged("idle database connection closed");
+
+    expect((await create("after")).status).toBe(201);
+  });
+
+  it("exports traces and metrics with the route template", async () => {
+    await create("measured");
+    await fetch(`${service.url}/livez`);
+    service.terminate();
+    await service.exitCode;
+    const metrics = collector.received("/v1/metrics");
+    const traces = collector.received("/v1/traces");
+
+    expect(metrics).toContain("http.server.request.duration");
+    expect(metrics).toContain('"stringValue":"/widgets"');
+    expect(metrics).not.toContain("/livez");
+    expect(traces).toContain("db.system.name");
+    expect(traces).toContain(`"stringValue":"${SERVICE_NAME}"`);
+    const access = service.logs.find(({ http_route }) => http_route);
+    expect(traces).toContain(String(access?.trace_id));
+  });
+});
+
+describe("secure start", () => {
+  it("exits when authentication is off outside development", () => {
+    const result = spawnSync(process.execPath, ["dist/main.js"], {
+      env: {
+        PATH: process.env.PATH,
+        AUTH_ENABLED: "false",
+        DATABASE_URL: "postgres://app:secret-password@localhost/app",
+      },
+      encoding: "utf8",
+      timeout: 10_000,
+    });
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("AUTH_ENABLED cannot be false");
+    expect(result.stderr).not.toContain("secret-password");
+  });
+});

@@ -1,0 +1,108 @@
+import {
+  context,
+  trace,
+  TraceFlags,
+  type Context,
+  type ContextManager,
+} from "@opentelemetry/api";
+import { afterEach, describe, expect, it } from "vitest";
+import { buildTestApp, testIdentity, writer } from "../testutil/http-app.js";
+import { LogCapture } from "../testutil/log-capture.js";
+import { readFixture, shapeOf } from "../testutil/shape.js";
+import { LogAuditSink } from "./audit.js";
+import { createLogger } from "./logger.js";
+
+/** Reports one active span for every caller. */
+function activateSpan(): void {
+  const active: Context = trace.setSpanContext(context.active(), {
+    traceId: "4bf92f3577b34da6a3ce929d0e0e4736",
+    spanId: "00f067aa0ba902b7",
+    traceFlags: TraceFlags.SAMPLED,
+  });
+  const manager: ContextManager = {
+    active: () => active,
+    with: (_context, run, self, ...args) => run.apply(self, args),
+    bind: (_context, target) => target,
+    enable: () => manager,
+    disable: () => manager,
+  };
+  context.setGlobalContextManager(manager);
+}
+
+afterEach(() => {
+  context.disable();
+});
+
+describe("log records", () => {
+  it("writes the access record in the shared shape", async () => {
+    const logs = new LogCapture();
+    const { app } = await buildTestApp({ logs });
+    activateSpan();
+    await app.inject({ method: "GET", url: "/widgets", headers: writer });
+    await app.close();
+    const record = logs
+      .records()
+      .find(({ message }) => message === "request completed");
+
+    expect(shapeOf(record)).toEqual(
+      shapeOf(await readFixture("log-record.json")),
+    );
+    expect(record).toMatchObject({
+      level: "info",
+      service: "widgets",
+      http_method: "GET",
+      http_route: "/widgets",
+      http_status: 200,
+      timestamp: expect.stringMatching(/Z$/) as unknown,
+    });
+  });
+
+  it("keeps probes and query strings out of the access log", async () => {
+    const logs = new LogCapture();
+    const { app } = await buildTestApp({ logs });
+    await app.inject({ method: "GET", url: "/livez" });
+    await app.inject({
+      method: "GET",
+      url: "/widgets?cursor=private",
+      headers: writer,
+    });
+    await app.close();
+
+    expect(logs.records()).toHaveLength(1);
+    expect(JSON.stringify(logs.records())).not.toContain("private");
+  });
+
+  it("uses only the four shared level names", () => {
+    const logs = new LogCapture();
+    const logger = createLogger(testIdentity, "debug", logs);
+    logger.fatal("stopped");
+
+    expect(logs.records()).toMatchObject([{ level: "error" }]);
+  });
+
+  it("writes audit records whatever the application level is", () => {
+    const logs = new LogCapture();
+    const application = createLogger(testIdentity, "error", logs);
+    const audit = new LogAuditSink(testIdentity, logs);
+    application.info("not written");
+    audit.emit({
+      source: "192.0.2.1",
+      actor: "user-1",
+      tenant: "tenant-1",
+      action: "widget.delete",
+      resource: "widget-1",
+      result: "success",
+      requestId: "request-1",
+    });
+
+    expect(logs.records()).toMatchObject([
+      {
+        stream: "audit",
+        level: "info",
+        actor: "user-1",
+        result: "success",
+        request_id: "request-1",
+      },
+    ]);
+  });
+});

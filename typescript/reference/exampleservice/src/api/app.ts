@@ -1,79 +1,123 @@
-import { randomUUID } from "node:crypto";
-import Fastify, { LogController } from "fastify";
+import { randomUUIDv7 } from "node:crypto";
+import type { IncomingMessage } from "node:http";
+import swagger from "@fastify/swagger";
+import Fastify, {
+  LogController,
+  type FastifyBaseLogger,
+  type FastifyInstance,
+  type FastifyPluginCallback,
+  type FastifyReply,
+  type FastifyRequest,
+} from "fastify";
 import {
+  jsonSchemaTransform,
   serializerCompiler,
   validatorCompiler,
 } from "fastify-type-provider-zod";
-import type { Logger } from "pino";
-import type { Clock } from "../core/clock.js";
-import type { WidgetService } from "../core/widget-service.js";
-import type { AuditSink } from "../telemetry/audit.js";
-import type { Readiness } from "../telemetry/readiness.js";
-import type { Authenticator } from "./auth.js";
-import { createErrorHandler } from "./errors.js";
+import type { Readiness } from "../lib/lifecycle/readiness.js";
+import { createErrorHandler } from "./error-handler.js";
 import { healthRoutes } from "./health-routes.js";
-import { widgetRoutes } from "./widgets-routes.js";
+import { createRequestSignal } from "./request-signal.js";
+import { trackMethods } from "./unmatched.js";
+import { widgetRoutes, type WidgetRoutesOptions } from "./widgets-routes.js";
 
-const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
+const REQUEST_ID = /^[A-Za-z0-9._-]{1,64}$/;
+const BODY_LIMIT_BYTES = 1_048_576;
+/** Not a registered status. Many proxies log it for a client that left. */
+const CLIENT_CLOSED_REQUEST = 499;
 
-export type HttpAppOptions = Readonly<{
-  logger: Logger;
-  widgets: WidgetService;
-  authenticator: Authenticator;
-  audit: AuditSink;
-  clock: Clock;
-  readiness: Readiness;
-  lifetimeSignal: AbortSignal;
-  ready: (signal: AbortSignal) => Promise<boolean>;
-  readinessTimeoutMs: number;
-}>;
+export type HttpAppOptions = WidgetRoutesOptions &
+  Readonly<{
+    logger: FastifyBaseLogger;
+    readiness: Readiness;
+    requestTimeoutMs: number;
+    trustedProxies: readonly string[];
+    telemetryPlugin?: FastifyPluginCallback | undefined;
+  }>;
 
-export function buildHttpApp(options: HttpAppOptions) {
+export async function buildHttpApp(
+  options: HttpAppOptions,
+): Promise<FastifyInstance> {
+  const handleError = createErrorHandler(options.audit);
   const app = Fastify({
     loggerInstance: options.logger,
-    logController: new LogController({ disableRequestLogging: true }),
-    bodyLimit: 65_536,
+    logController: new LogController({
+      disableRequestLogging: true,
+      requestIdLogLabel: "request_id",
+    }),
+    bodyLimit: BODY_LIMIT_BYTES,
+    // Decides the client address in audit records.
+    trustProxy: [...options.trustedProxies],
     requestIdHeader: false,
-    genReqId: (request) => validatedRequestId(request.headers["x-request-id"]),
+    genReqId: requestId,
+    // Fastify runs no hooks for a URL that it cannot decode.
+    frameworkErrors: (error, request, reply) => {
+      setResponseHeaders(request, reply);
+      logAccessOnClose(request, reply);
+      void handleError(error, request, reply);
+    },
   });
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
-  app.setErrorHandler(createErrorHandler(options.audit, options.clock));
-  app.addHook("onRequest", (request, reply) => {
-    reply.header("x-request-id", request.id);
-    return Promise.resolve();
+  app.setErrorHandler(handleError);
+  app.decorateRequest("principal", undefined);
+  app.decorateRequest("cancellation");
+  app.addHook("onRequest", (request, reply, done) => {
+    const { requestTimeoutMs } = options;
+    request.cancellation = createRequestSignal(reply.raw, requestTimeoutMs);
+    logAccessOnClose(request, reply);
+    done();
   });
-  app.addHook("onResponse", (request, reply) => {
-    request.log.info(
-      {
-        event: "request_completed",
-        method: request.method,
-        route: request.routeOptions.url ?? "unmatched",
-        statusCode: reply.statusCode,
-        requestId: request.id,
-      },
-      "request completed",
-    );
-    return Promise.resolve();
+  app.addHook("onSend", (request, reply, _payload, done) => {
+    setResponseHeaders(request, reply);
+    done();
   });
-  app.register(healthRoutes, {
-    readiness: options.readiness,
-    ready: options.ready,
-    timeoutMs: options.readinessTimeoutMs,
+  if (options.telemetryPlugin !== undefined) {
+    await app.register(options.telemetryPlugin);
+  }
+  await app.register(swagger, {
+    openapi: {
+      openapi: "3.1.0",
+      info: { title: "Widgets", version: "1.0.0" },
+    },
+    transform: jsonSchemaTransform,
   });
-  app.register(widgetRoutes, {
-    widgets: options.widgets,
-    authenticator: options.authenticator,
-    audit: options.audit,
-    clock: options.clock,
-    lifetimeSignal: options.lifetimeSignal,
-  });
+  const registerWrongMethods = trackMethods(app);
+  await app.register(healthRoutes, options);
+  await app.register(widgetRoutes, options);
+  registerWrongMethods();
   return app;
 }
 
-function validatedRequestId(value: string | string[] | undefined): string {
-  if (typeof value === "string" && REQUEST_ID_PATTERN.test(value)) {
-    return value;
-  }
-  return randomUUID();
+function setResponseHeaders(request: FastifyRequest, reply: FastifyReply) {
+  void reply.headers({
+    "x-request-id": request.id,
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+    "cache-control": "no-store",
+  });
+}
+
+/** Runs for every response, including one that the client did not wait for. */
+function logAccessOnClose(request: FastifyRequest, reply: FastifyReply): void {
+  reply.raw.once("close", () => {
+    const disconnected = !reply.raw.writableFinished;
+    request.log.info(
+      {
+        http_method: request.method,
+        http_route: request.routeOptions.url ?? "unmatched",
+        http_status: disconnected ? CLIENT_CLOSED_REQUEST : reply.statusCode,
+        ...(disconnected ? { code: "client_closed_request" } : {}),
+        duration_ms: Math.round(reply.elapsedTime * 10) / 10,
+      },
+      "request completed",
+    );
+  });
+}
+
+function requestId(request: IncomingMessage): string {
+  const value = request.headers["x-request-id"];
+  return typeof value === "string" && REQUEST_ID.test(value)
+    ? value
+    : randomUUIDv7();
 }
