@@ -61,7 +61,8 @@ Validate all of these. Reject the token if one fails.
 
 - Secrets come from the platform secret store at run time.
 - Never put them in source, images, logs, URLs, error bodies or command-line arguments.
-- Every secret has an owner and a rotation procedure.
+- Every secret has an owner and a rotation procedure. Rehearse the rotation once before release.
+- Prefer short-lived credentials from the identity of the workload over stored keys.
 
 ### Audit
 

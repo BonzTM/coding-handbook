@@ -67,7 +67,7 @@ HTTP uses 8080. gRPC uses 9090. A container binds to `0.0.0.0`, and the manifest
 
 ### Probes
 
-- `/livez` shows that the process can answer. It checks no dependency.
+- `/livez` shows that the process can answer. It checks no dependency, and it stays 200 during the drain. Otherwise the platform kills the process before its work is finished.
 - `/readyz` returns 503 during startup, during drain, and while a dependency that every request needs is unavailable. Bound the check to one second and cache it briefly.
 - The status code is the contract. The body is not.
 - Probes skip authentication, rate limits, the access log and request metrics.
