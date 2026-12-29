@@ -90,7 +90,7 @@ GO = Language(
         "go test -count=1 -tags=integration ./...",
         "**/*_test.go",
         "//go:build integration",
-        "TEST_DATABASE_DSN",
+        "TEST_DATABASE_URL",
     ),
 )
 
