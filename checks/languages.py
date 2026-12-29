@@ -20,6 +20,17 @@ class Suite:
 
 
 @dataclass(frozen=True)
+class UnitTests:
+    """The unit tests alone. `./verify <language> --repeat` runs them many times."""
+
+    command: str
+    failed: str
+    """Pattern that finds the name of each failed test in the log."""
+    prepare: Commands = ()
+    """Commands that build, after `install`, what the runs share."""
+
+
+@dataclass(frozen=True)
 class Manifest:
     """A dependency manifest whose pins must match between the templates and the references."""
 
@@ -82,6 +93,7 @@ class Language:
     """Template files that match the reference service after their placeholders are filled."""
     manifest: Manifest | None = None
     suite: Suite | None = None
+    tests: UnitTests | None = None
     probe: Callable[[Path], None] | None = None
 
     def fill(self, text: str) -> str:
@@ -134,6 +146,7 @@ GO = Language(
         "//go:build integration",
         "TEST_DATABASE_URL",
     ),
+    tests=UnitTests("go test -count=1 ./...", r"^ *--- FAIL: (\S+)"),
 )
 
 PYTHON = Language(
@@ -166,6 +179,9 @@ PYTHON = Language(
         "pyproject.toml", "pyproject.toml", r'"([A-Za-z0-9_.-]+)(?:\[[^\]]*\])?==([^";]+)'
     ),
     suite=Suite("make test-integration", "tests/**/*.py", "mark.integration"),
+    tests=UnitTests(
+        "uv run --frozen pytest -q -p no:cacheprovider", r"^(?:FAILED|ERROR) (.+?)(?: - |$)"
+    ),
     probe=check_python,
 )
 
@@ -179,9 +195,19 @@ CSHARP = Language(
         "test": r"dotnet test",
         "audit": r"dotnet (?:list package|package list) .*--vulnerable",
     },
-    values={"<App>": "Orders", "<app>": "orders", "<org>": "example", "<repo>": "orders"},
-    relock=("dotnet restore --force-evaluate",),
-    compile=("dotnet build src/Orders.Api/Orders.Api.csproj -c Release",),
+    values={
+        "<HANDBOOK_URL>": "csharp",
+        "<App>": "Orders",
+        "<app>": "orders",
+        "<org>": "example",
+        "<repo>": "orders",
+    },
+    generator=Generator(
+        "templates/new-project.ps1",
+        r"(?m)^    (\w+) += @\{",
+        "pwsh {source} -Shape {shape} -Name Shop"
+        " -Repository acme/orders-{shape} -Destination {project}",
+    ),
     copies=(
         "verify.ps1",
         "ApiBoundary.targets",
@@ -190,8 +216,9 @@ CSHARP = Language(
         "global.json",
         "nuget.config",
         ".gitattributes",
+        ".dockerignore",
     ),
-    mirrors=(".editorconfig",),
+    mirrors=(".editorconfig", "Dockerfile", "docker-compose.yml"),
     manifest=Manifest(
         "Directory.Packages.props",
         "Directory.Packages.props",
@@ -201,6 +228,11 @@ CSHARP = Language(
         "pwsh ./verify.ps1 -Integration",
         "tests/*IntegrationTests/*.csproj",
         "<Project",
+    ),
+    tests=UnitTests(
+        "dotnet test --test-modules artifacts/bin/*/release/*.UnitTests.dll",
+        r"^ *failed (.+?) \(\d",
+        prepare=("pwsh ./verify.ps1 -Stage build",),
     ),
     probe=check_csharp,
 )
@@ -256,6 +288,7 @@ TYPESCRIPT = Language(
     ),
     manifest=Manifest("package.json.txt", "package.json", r'"([^"\s]+)": "([^"\s]*\d+\.\d+\.\d+)"'),
     suite=Suite("npm run test:integration", "package.json", '"test:integration"'),
+    tests=UnitTests("npm test", r"^ *FAIL +(.+)$"),
     probe=check_typescript,
 )
 
@@ -273,6 +306,7 @@ GODOT = Language(
         "export": r"--export-release",
         "boot": r"--headless --quit",
     },
+    tests=UnitTests("./verify.sh test", r"^- (test_\S+)", prepare=("./verify.sh import",)),
     probe=check_godot,
 )
 
