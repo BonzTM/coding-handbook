@@ -4,6 +4,7 @@ The reference service supplies the code that a new project writes for itself. Th
 templates replace its tool files, and then its entrypoint.
 """
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -13,7 +14,7 @@ from checks.commands import run
 from checks.languages import Language
 from checks.links import template_index
 
-SOURCE_ROOTS = ("src/", "cmd/", "crates/")
+SOURCE = re.compile(r"(?:^|/)(?:src|cmd)/")
 BUILD_OUTPUT = shutil.ignore_patterns(
     ".venv", "node_modules", "bin", "obj", "dist", "target", ".tools", "coverage*", "artifacts"
 )
@@ -29,7 +30,7 @@ def destinations(templates: Path, language: Language) -> dict[Path, str]:
 
 
 def is_source(target: str) -> bool:
-    return target.startswith(SOURCE_ROOTS)
+    return bool(SOURCE.search(target))
 
 
 def install(templates: Path, project: Path, language: Language, *, source: bool) -> list[str]:
