@@ -1,60 +1,90 @@
 <!--
-Destination: docs/runbook.md
-
-Operational runbook for <SERVICE_NAME>. Contract:
-- Every service ships this file and keeps it current; a stale runbook is a release defect.
-- A new on-call engineer must be able to resolve any alert below using ONLY this file,
-  without paging the owner. If they cannot, the runbook has a gap — fix it.
-- Update this file in the SAME change that alters deploy, rollback, alerts, SLOs, or behavior.
-- See <HANDBOOK_URL>/operations/operability.md for the SLO/alerting contract this template implements.
-- Replace every <PLACEHOLDER>. Delete sections that genuinely do not apply, and say why.
+Destination: docs/runbook.md. A new person on call must be able to resolve every
+alert with this file alone. Change it together with the deployment, the alerts
+and the behavior. Rules: <HANDBOOK_URL>/../platform/process/operability.md
+Replace every <PLACEHOLDER>. Delete a section only when it does not apply.
 -->
 
 # Runbook: <SERVICE_NAME>
 
-One-line purpose: <WHAT THIS SERVICE DOES AND FOR WHOM>.
+<What this service does, and for whom.>
 
-## Overview And Owners
+## Owners
 
-- **Shape:** <service | worker/consumer | CLI | library>
-- **Repo:** <REPO_URL>
-- **Owner (primary):** <PERSON OR ROTATION>
-- **On-call rotation:** <ROTATION NAME + LINK>
-- **Escalation:** <WHO TO PAGE WHEN STUCK, IN ORDER> — see [On-Call And Escalation](#on-call-and-escalation)
-- **Environments:** <prod / staging / ...> at <URLS OR REGIONS>
-- **Entrypoints:** `src/<APP>.Api` — <WHAT IT LISTENS ON / CONSUMES>
+| Role | Who, and how to reach them |
+|---|---|
+| owner | <PERSON OR TEAM> |
+| on call | <ROTATION AND LINK> |
+| escalation, in this order | <CONTACTS> |
+| environments | <NAMES AND ADDRESSES> |
+| dashboards, logs, traces | <LINKS> |
 
-## SLOs And Dashboards
+## Objectives
 
-SLOs follow `target over rolling window`; the gap is the error budget. Owner decides budget-exhaustion policy. See operability for the contract.
-
-| SLI | SLO (target / window) | Error budget | Owner |
+| Indicator | Objective | Budget | When the budget is empty |
 |---|---|---|---|
-| Availability (non-5xx ÷ valid requests) | <99.9% / 30d> | <~43 min/30d> | <OWNER> |
-| Latency (served under <250 ms> ÷ valid requests) | <99% / 30d> | <...> | <OWNER> |
-| <Worker freshness / lag, if applicable> | <99% within deadline / 7d> | <...> | <OWNER> |
+| valid requests without a 5xx | <99.9% in 30 days> | <43 min> | <FREEZE RISKY CHANGES> |
+| valid requests under <250 ms> | <99% in 30 days> | <...> | <...> |
+| events handled in time | <99% in 7 days> | <...> | <...> |
 
-- **Error-budget policy:** when the budget is exhausted, <FREEZE RISKY CHANGE / WHAT THE OWNER DOES>.
-- **Dashboards (as code in repo):** <PATH TO DASHBOARD DEFINITIONS> rendered at <DASHBOARD URLS>.
-- **Metrics / logs / traces:** <LINKS TO QUERIES OR SAVED VIEWS>.
+## Alerts
 
-## On-Call And Escalation
+Every page has a section here.
 
-1. **First responder:** <ON-CALL ROTATION / HOW TO REACH>.
-2. **Escalate to:** <SECONDARY / DOMAIN EXPERT> after <TIME OR CONDITION>.
-3. **Last resort:** <MANAGER / INCIDENT COMMANDER>.
-4. **Declare an incident when:** <THRESHOLD, e.g. fast-burn page + customer impact>. Process: <LINK>.
+### <ALERT NAME>
 
-## Common Alerts: Diagnosis And Remediation
+- **Fires when:** <CONDITION AND OBJECTIVE>
+- **Users see:** <IMPACT>
+- **Look at:** <DASHBOARD OR QUERY>, the last release, and the [dependencies](#dependencies).
+- **Do:** <ROLL BACK | TURN OFF THE FLAG | ADD REPLICAS | WAIT FOR THE DEPENDENCY>
+- **Escalate when:** <CONDITION AND TIME>
 
-Each alert is a SYMPTOM tied to an SLO burn rate, not a cause. Diagnose from signals, then remediate.
+<!-- region broker -->
+### Age of the oldest event
 
-### Runtime Deep-Dive Tools
+- **Fires when:** an event waits longer than <5 MINUTES>.
+- **Look at:** `orders.store.outage`, the log records "store unavailable" and "event dead-lettered", and `/readyz`.
+- **Do:** In an outage, repair the database. The worker continues alone and loses nothing. Otherwise, one event fails again and again. It becomes a dead letter after about two minutes.
 
-When dashboards do not explain the symptom, go to the process (see
-<HANDBOOK_URL>/operations/observability.md):
+### Dead letters
 
-The image has no shell. Attach a container that shares the processes of the service and runs as the same user:
+- **Fires when:** a dead letter waits.
+- **Do:** Read `class` and `reason` in the table `dead_letters`. Repair the cause. Then run the image with `--redrive <class>`.
+<!-- endregion -->
+
+## Operations
+
+| Task | Command | Remarks |
+|---|---|---|
+| deploy | <COMMAND> | Create the migration Job first, and wait until it completes. |
+| roll back | <DEPLOY THE PREVIOUS DIGEST> | Expected time: <MINUTES>. A migration does not go back: <WHAT TO DO>. |
+| scale | <COMMAND> | From <MIN> to <MAX> replicas. The pool sizes of all replicas together stay below the limit of the database. |
+| stop | the platform sends SIGTERM | `/readyz` fails, accepted work finishes, then the process ends. |
+
+### Rollout
+
+| Value | Start |
+|---|---|
+| steps | one instance, then half, then all |
+| observation of each step | 30 minutes |
+| final observation | 24 hours, and one run of each scheduled job |
+| abort | a burn rate above 14.4 for 5 minutes, or wrong data |
+
+### Incident
+
+| Value | Start |
+|---|---|
+| major incident | users cannot finish a critical journey, or data is lost or exposed |
+| acknowledge a page | 15 minutes |
+| next update in a major incident | 30 minutes |
+| observation after the recovery | 1 hour |
+| review | within 5 working days |
+
+The steps are in <HANDBOOK_URL>/../platform/process/incident-response.md.
+
+## Runtime Deep-Dive Tools
+
+Use them when the dashboards do not explain a problem. The image has no shell. Attach a container that shares the processes of the service and runs as the same user:
 
 ```bash
 kubectl debug pod/<POD> -it --profile=restricted --target=app --image=<SDK_IMAGE_FROM_DOCKERFILE> -- bash
@@ -70,101 +100,24 @@ TMPDIR=/proc/1/root/tmp /tmp/tools/dotnet-counters monitor --process-id 1
 
 Without `TMPDIR`, the tools find no process, because the socket is in the `/tmp` of the service. `dotnet-counters` comes first for latency and memory. For a leak, a deadlock or a hang, install `dotnet-dump` in the same way: `collect -p 1`, then `analyze` with `clrstack` and `dumpheap -stat`. A dump contains data of users. Treat it like the database.
 
-### Alert: <ALERT NAME — e.g. Availability fast burn>
+## Dependencies
 
-- **Fires when:** <BURN-RATE CONDITION AGAINST WHICH SLO>.
-- **User impact:** <WHAT USERS SEE>.
-- **Diagnose:**
-  1. Check <DASHBOARD/QUERY> for error-class breakdown (ProblemDetails `status`/type distribution).
-  2. Check recent deploys: <HOW TO SEE LAST DEPLOY/RELEASE TAG>.
-  3. Check dependency health: <DOWNSTREAM CHECKS> — see [Dependencies And Failure Modes](#dependencies-and-failure-modes).
-- **Remediate:**
-  - If caused by the latest release: [Rollback](#rollback).
-  - If a downstream dependency is down: <FALLBACK / DEGRADE STEP>.
-  - If load-driven: [Scale](#scale).
-- **Escalate if:** <CONDITION UNRESOLVED AFTER X>.
-
-### Alert: <ALERT NAME — e.g. Latency slow burn (ticket)>
-
-- **Fires when:** <CONDITION>.
-- **Diagnose:** <STEPS — start with `dotnet-counters` (ThreadPool starvation, GC pauses) before guessing>.
-- **Remediate:** <STEPS>.
-
-### Alert: <WORKER: Backlog/lag>
-
-- **Fires when:** <BACKLOG AGE EXCEEDS THRESHOLD>.
-- **Diagnose:** <QUEUE DEPTH, CONSUMER HEALTH, DLQ COUNT>.
-- **Remediate:** <SCALE CONSUMERS / DRAIN DLQ / FIX POISON MESSAGE>.
-
-<!-- Add one block per alert. Every page in the alerting backend MUST have a block here. -->
-
-## Key Operations
-
-### Deploy
-
-```bash
-<DEPLOY COMMAND OR PIPELINE TRIGGER>
-```
-
-- Release tagging: `v<MAJOR>.<MINOR>.<PATCH>`. Triggered by <WHO/WHAT>.
-- Pre-deploy gate: `pwsh ./verify.ps1` must pass (the release workflow re-runs it on the tag). Post-deploy: <SMOKE CHECK / READINESS CONFIRMATION>.
-- Create the migration Job first and wait for it. Do not roll out while it runs.
-
-### Rollback
-
-```bash
-<ROLLBACK COMMAND — deploy the previous digest>
-```
-
-- Previous good version: <HOW TO IDENTIFY>. Expected recovery time: <RTO>.
-- Data/migration caveats: <FORWARD-ONLY MIGRATIONS? HOW TO HANDLE>.
-
-### Scale
-
-```bash
-<SCALE COMMAND — replicas / pool size / consumer count>
-```
-
-- Safe bounds: <MIN..MAX>. Connection-pool limits: <SEE <HANDBOOK_URL>/services/database.md GUIDANCE; MAX POOL SIZE = ?>.
-
-### Drain
-
-```bash
-<DRAIN / GRACEFUL-SHUTDOWN STEP>
-```
-
-- On SIGTERM, `/readyz` returns 503 for the drain delay while the listener still accepts. Then accepted work finishes. The sum of the budgets stays below `terminationGracePeriodSeconds`.
-- For workers: <STOP CONSUMING (`stoppingToken`), FINISH IN-FLIGHT, ACK/NACK BEHAVIOR>.
-
-## Dependencies And Failure Modes
-
-| Dependency | Purpose | If it fails | Mitigation |
+| Dependency | Used for | When it is down | What to do |
 |---|---|---|---|
-| <DATABASE> | <PRIMARY STORE> | <SYMPTOM> | <RETRY/TIMEOUT/READ-REPLICA — see resilience> |
-| <DOWNSTREAM API> | <WHAT IT PROVIDES> | <SYMPTOM> | <CIRCUIT BREAKER / FALLBACK / DEGRADE> |
-| <QUEUE/BROKER> | <ASYNC WORK> | <SYMPTOM> | <DLQ / REPLAY> |
-
-- Readiness (`/readyz`) reflects critical-dependency health and goes red when <X> is unavailable.
+| <DATABASE> | <...> | <`/readyz` FAILS, 503> | <...> |
+| <IDENTITY PROVIDER> | signing keys | Known keys work for 24 hours. Then every request gets 503. | <...> |
+| <SERVICE> | <...> | <...> | <...> |
 
 ## Configuration And Secrets
 
-- **Config source:** `appsettings.json` (committed, no secrets) + environment-variable overrides; options validated fail-fast at startup (`ValidateOnStart`). Required keys: <LIST OR LINK the README config table>.
-- **Where config lives:** <DEPLOY CONFIG LOCATION>.
-- **Where secrets live:** <SECRET STORE + PATHS + SCOPE>. Access granted by <WHO>. Local dev uses `dotnet user-secrets` only.
-- **Rotation:** <PROCEDURE PER SECRET, WHO OWNS IT>. See <HANDBOOK_URL>/operations/security.md.
+The README of the project lists every key. A start that fails names the wrong key.
 
-## Recovery Procedures
+| Secret | Place | Owner | How a new value reaches the process | Last rehearsal |
+|---|---|---|---|---|
+| <NAME> | <PATH IN THE STORE> | <WHO> | <RESTART OR RELOAD> | <DATE> |
 
-- **Service won't start:** <DIAGNOSE: options validation failure (the startup exception names the bad key), missing secret, port conflict; FIX>.
-- **Data corruption / bad write:** <RESTORE-FROM-BACKUP STEPS, BACKUP LOCATION, RPO>.
-- **Stuck/poison work item:** <IDENTIFY, REMOVE/REPLAY, SKIP>.
-- **Full outage:** <COLD-START / DISASTER-RECOVERY STEPS, DEPENDENCIES TO BRING UP FIRST>.
-- **Backups:** location <...>, retention <...>, last verified restore <DATE>.
+## Recovery
 
-## Related
-
-- Operational contract this runbook implements: <HANDBOOK_URL>/operations/operability.md
-- Signals behind the SLIs: <HANDBOOK_URL>/operations/observability.md
-- Failure handling: <HANDBOOK_URL>/operations/resilience.md
-- Deploy/rollback packaging: <HANDBOOK_URL>/operations/deployment.md
-- Taking over operations: <HANDBOOK_URL>/onboarding-and-handoff.md
+- **It does not start:** Read the first error. It names a missing key, a secret or a port.
+- **Wrong or lost data:** Restore from <LOCATION>. The restore loses at most <TIME>. Last tested restore: <DATE>.
+- **Everything is down:** Start <DEPENDENCIES IN ORDER>, then this service.

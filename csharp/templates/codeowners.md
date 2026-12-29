@@ -1,46 +1,23 @@
-# CODEOWNERS template -> .github/CODEOWNERS
-#
-# Placement: this file lives at .github/CODEOWNERS (GitHub also accepts repo-root
-# or docs/ CODEOWNERS; pick ONE). It auto-requests review from the listed owners
-# when matching paths change, and pairs with the repo AGENTS.md Change Routing
-# table: routing says which doc to read, CODEOWNERS says who must approve.
-# Keep the two in sync — same project areas, same owners.
-#
-# Rules: last matching pattern wins, so order general -> specific. Owners are
-# GitHub @users or @org/teams and must have write access. Replace every <owner>
-# and every <App> with the real project names.
+# Destination: .github/CODEOWNERS
+# GitHub requests a review from the owners of each changed path. The last matching
+# line wins, so the general one comes first. An owner is a user or a team with
+# write access. With one maintainer, keep only the first line.
 
-# Fallback owner for anything not matched below.
-*                                   <@org/team-platform>
+*                                   <@org/team>
 
-# Thin host: composition root, endpoint groups, telemetry wiring — no business logic.
-/src/<App>.Api/                     <@org/team-api>
-
-# Domain types, ports, business rules.
-/src/<App>.Core/                    <@org/team-domain>
-
-# EF Core, migrations, repositories, outbound clients.
-/src/<App>.Infrastructure/          <@org/team-data>
-
-# Logging, metrics, tracing, health wiring.
-/src/<App>.Api/Telemetry/           <@org/team-observability>
-
-# Published wire contracts (.proto, OpenAPI, events). Contract changes need extra scrutiny.
+# Published contracts affect other teams.
 /api/                               <@org/team-api>
 /contracts/                         <@org/team-api>
 
-# Build, CI, release automation, and the single verification gate.
+# Permissions, tokens and audit.
+/src/<App>.Api/Auth/                <@org/team-security>
+
+# Schema changes can block or lose data.
+/src/<App>.Infrastructure/Data/     <@org/team-data>
+
+# The gate, the workflows and the versions.
 /.github/                           <@org/team-platform>
 /verify.ps1                         <@org/team-platform>
-/Makefile                           <@org/team-platform>
-
-# Toolchain and dependency pins: SDK version, build defaults, central package
-# versions, feeds. Changes here affect every project in the solution.
 /global.json                        <@org/team-platform>
-/Directory.Build.props              <@org/team-platform>
-/Directory.Packages.props           <@org/team-platform>
+/Directory.*.props                  <@org/team-platform>
 /nuget.config                       <@org/team-platform>
-
-# Keep the contributor contract owned so its invariants do not drift.
-/AGENTS.md                          <@org/team-platform>
-/README.md                          <@org/team-platform>

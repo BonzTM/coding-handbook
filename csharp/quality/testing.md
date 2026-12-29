@@ -85,6 +85,7 @@ Assert.True(await service.IsExpiredAsync("order-1", token));
 builder.ConfigureTestServices(services =>
 {
     services.Replace(ServiceDescriptor.Singleton<IOrderRepository>(Repository));
+    services.Replace(ServiceDescriptor.Singleton<IIdempotencyRunner>(new InMemoryIdempotencyRunner()));
     services.Replace(ServiceDescriptor.Singleton<TimeProvider>(Time));
 });
 ```

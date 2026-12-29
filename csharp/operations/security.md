@@ -24,7 +24,62 @@ How to protect a C# service. Tokens, roles, tenancy, browsers and audit fields b
   ```
 
   The ordinal comparison is right for Linux. For Windows, see [cross-platform.md](../foundations/cross-platform.md).
-- Give each outbound client a fixed `BaseAddress` from configuration ([add-external-client.md](../recipes/add-external-client.md)). Never build the host from input. When a URL of the user is the feature, allow named schemes and hosts, and refuse private and link-local addresses after the name is resolved.
+- Give each outbound client a fixed `BaseAddress` from configuration ([add-external-client.md](../recipes/add-external-client.md)). Never build the host from input.
+
+### URLs From A User
+
+Only when the specification asks for it, for example for a webhook. The [outbound rules](../../platform/security.md#outbound-requests) apply. Allow `https` and the expected ports, set a timeout and `MaxResponseContentBufferSize`, and use this handler. It checks the address at the moment of the connection, so a second lookup of the name cannot give another one:
+
+```csharp
+internal static class PublicHttpHandler
+{
+    private static readonly IPNetwork[] _refused =
+    [
+        .. new[]
+        {
+            "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+            "192.0.0.0/24", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/3",
+            "::/96", "64:ff9b::/96", "64:ff9b:1::/48", "2002::/16", "fc00::/7", "fe80::/10", "fec0::/10", "ff00::/8",
+        }.Select(IPNetwork.Parse),
+    ];
+
+    public static SocketsHttpHandler Create() => new()
+    {
+        AllowAutoRedirect = false, // each redirect would need the same checks
+        UseProxy = false,          // a proxy would connect to an address that nobody checked
+        ConnectCallback = static (context, token) => ConnectAsync(context.DnsEndPoint, token),
+    };
+
+    internal static bool IsPublic(IPAddress address)
+    {
+        var actual = address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+        return !Array.Exists(_refused, network => network.Contains(actual));
+    }
+
+    private static async ValueTask<Stream> ConnectAsync(DnsEndPoint target, CancellationToken cancellationToken)
+    {
+        var addresses = await Dns.GetHostAddressesAsync(target.Host, cancellationToken);
+        if (addresses.Length == 0 || !Array.TrueForAll(addresses, IsPublic))
+        {
+            throw new HttpRequestException("The address is not public.");
+        }
+
+        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            await socket.ConnectAsync(addresses, target.Port, cancellationToken); // the addresses that were checked
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+    }
+}
+```
+
+Test every class of address in both directions, `::ffff:127.0.0.1` too, and confirm that no connection opens.
 
 ### Authentication
 
