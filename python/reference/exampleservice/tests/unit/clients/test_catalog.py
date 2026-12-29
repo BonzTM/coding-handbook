@@ -159,6 +159,17 @@ async def test_retry_after_is_honored_only_inside_the_budget() -> None:
 
 
 @pytest.mark.asyncio
+async def test_retry_after_past_the_deadline_ends_the_call_at_once() -> None:
+    handler, seen = _sequence([httpx2.Response(503, headers={"Retry-After": "9"})])
+    time = FakeTime()
+
+    with pytest.raises(DependencyUnavailableError):
+        await _client(handler, time, total=9.0).price_for(Sku("sku-1"))
+
+    assert (time.sleeps, len(seen)) == ([], 1)
+
+
+@pytest.mark.asyncio
 async def test_total_budget_covers_the_wait_for_admission() -> None:
     entered, never = asyncio.Event(), asyncio.Event()
 

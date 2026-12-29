@@ -13,7 +13,7 @@ WARNING: The Python reference has no consumer, inbox or broker. Nothing here is 
 
 ## Steps
 
-1. Parse the envelope with a tolerant model. Reject with class `invalid` when it does not parse.
+1. Parse the envelope with a tolerant model. Reject with class `invalid` when it does not parse, or when its `type` is unknown.
 2. In one `transaction()`: insert the consumer name, `source` and `id` into the inbox, then apply the change. If the row exists, commit and acknowledge.
 3. Take the tenant from `tenantid`.
 4. Before the work, count the attempt in a short transaction. If this write fails, it is an outage. Give each attempt [the shared timeout](../../platform/events.md#retry-and-dead-letters).
@@ -38,4 +38,4 @@ WARNING: The Python reference has no consumer, inbox or broker. Nothing here is 
 make test-integration
 ```
 
-Stop the database for longer than the retry schedule while messages arrive. Prove that there is no dead letter and that every message is processed later. Send one event that always causes a storage error. Prove that it ends as `exhausted` and that later events are processed. Also prove a duplicate, one event for two consumers in one database, a retry, exhaustion, a failed dead-letter write, a hung attempt, a stop during work, and the shared fixture with one added field.
+Stop the database for longer than the retry schedule while messages arrive. Prove that there is no dead letter and that every message is processed later. Send one event that always causes a storage error. Prove that it ends as `exhausted` and that later events are processed. Also prove a duplicate, one event for two consumers in one database, a retry, exhaustion, a failed dead-letter write, a redrive that fails on its second message, a hung attempt, a stop during work, and the shared fixture with one added field.

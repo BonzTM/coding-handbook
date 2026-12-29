@@ -19,7 +19,7 @@ alembic.ini  alembic/env.py  alembic/versions/
 
 ### Engine
 
-- `main.py` creates one engine for the process and disposes it last.
+- `main.py` creates one engine for the requests, and `probe_engine` with one connection for `ping()`. A check through the pool of the requests makes a busy replica fail `/readyz`. Both are disposed last.
 - Install `sqlalchemy[asyncio]`. Without the extra, `greenlet` is absent and the first query fails.
 - `DATABASE_URL` has the suite-wide form `postgresql://...?sslmode=...`. `driver_options()` translates it, because SQLAlchemy needs the driver name and passes `sslmode` to a driver that rejects it.
 - [TLS that verifies the server](../../platform/operations.md#data) is mandatory outside development. `DatabaseSettings` stops the start of the service and of the migration for a weaker mode.
@@ -35,7 +35,7 @@ alembic.ini  alembic/env.py  alembic/versions/
 | one statement | `statement_timeout` on the server, and a slightly longer `command_timeout` |
 | idle open transaction | `idle_in_transaction_session_timeout` |
 
-`max_overflow` is 0, so `pool_size` is the true limit. Pool size times the maximum number of replicas must stay below the connection limit of the server, with room for migrations and operators. Prove a change of the pool with a load test.
+`max_overflow` is 0, so `pool_size` is the true limit. Each process has one more connection for [the readiness check](../../platform/operations.md#probes). The number of connections of a process times the maximum number of replicas must stay below the connection limit of the server, with room for migrations and operators. Prove a change of the pool with a load test.
 
 Watch the connections in use, the wait for a connection, query time and the age of the oldest transaction.
 
