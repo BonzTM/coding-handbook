@@ -4,7 +4,7 @@ Use this when a program gains a subcommand or a flag.
 
 ## Files To Touch
 
-- `src/main.rs` for a tool, or `crates/service/src/config.rs` for a service
+- `src/main.rs` for a tool, or `crates/service/src/config/mod.rs` for a service
 - `src/lib.rs` for the behavior
 - `tests/cli.rs`
 - the README and changelog

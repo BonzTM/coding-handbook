@@ -22,7 +22,7 @@ Use this when you add, update, or remove a crate, or raise the Rust toolchain.
    For a new major version, change `[workspace.dependencies]` first.
 3. Read the diff of `Cargo.lock`. Ask why each new crate appeared.
 4. Look for duplicates with `cargo tree --duplicates`. Two versions of `opentelemetry`, `rustls`, or `http` usually mean that related crates must move together.
-5. Run `make verify`, and `make test-db` for a storage crate.
+5. Run `make verify`, and `make test-integration` for a storage or broker crate.
 
 ## Steps For A New Crate
 

@@ -4,7 +4,7 @@ When to cache, how to bound it, and how to keep stale data from becoming a defec
 
 ## Default Approach
 
-Start without a cache. A cache adds a second copy of the truth and a new way to be wrong. Fix the query, the index, and the payload first.
+Start without a cache. Fix the query, the index, and the payload first.
 
 Add one when all of these hold:
 
@@ -88,8 +88,3 @@ Use Redis or Valkey only when several replicas must share entries, or when a col
 - A test starts many concurrent reads of one key and counts one load.
 - A test shows that two tenants with the same id get different values.
 - The service passes its tests with the cache turned off.
-
-## Where To Go Next
-
-- Timeouts and fallbacks: [../operations/resilience.md](../operations/resilience.md)
-- Choosing a crate: [../decisions/framework-selection.md](../decisions/framework-selection.md)

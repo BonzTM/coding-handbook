@@ -1,10 +1,8 @@
 # Linting
 
-The single source for static analysis policy: what runs, why, and how to change it.
+What static analysis runs, why, and how to change it.
 
 ## Default Approach
-
-Three tools run in the gate. All of them come with the pinned toolchain.
 
 | Tool | Configuration | Command |
 |---|---|---|
@@ -110,9 +108,3 @@ make doc
 ```
 
 To confirm that the gate rejects a violation, add `let _: u8 = "1".parse().unwrap();` to a non-test function and run `make lint`. It must fail.
-
-## Where To Go Next
-
-- The lint index: [Clippy Lints](https://rust-lang.github.io/rust-clippy/stable/)
-- Cargo's own lints: [The Cargo Book, Lints](https://doc.rust-lang.org/cargo/reference/lints.html)
-- Style that lints cannot check: [../foundations/style-and-review.md](../foundations/style-and-review.md)

@@ -128,7 +128,4 @@ make test-db      # behavior against a real server
 - `the_migration_user_owns_the_schema` applies the migrations and uses the tables with two different users.
 - `EXPLAIN` shows an index scan for each query on a table that grows.
 
-## Where To Go Next
-
-- Changing queries: [../recipes/add-database-feature.md](../recipes/add-database-feature.md)
-- Changing the schema: [../recipes/add-migration.md](../recipes/add-migration.md)
+Steps: [add-database-feature.md](../recipes/add-database-feature.md), [add-migration.md](../recipes/add-migration.md).

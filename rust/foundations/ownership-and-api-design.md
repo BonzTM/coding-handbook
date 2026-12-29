@@ -1,10 +1,8 @@
 # Ownership And API Design
 
-Rules for borrowing, cloning, and sharing that keep Rust signatures simple and correct.
+Borrowing, cloning, and sharing in signatures.
 
 ## Default Approach
-
-Let ownership describe responsibility. A function that takes a value by move finishes with it. A function that borrows leaves it to the caller.
 
 ### Function Signatures
 
@@ -48,13 +46,10 @@ Cloning is not a failure. A clone of a short string at a request boundary costs 
 - Keep the lock inside the type that owns the data, and expose methods. Callers never see a guard.
 - Hold a guard for as few statements as possible. Clippy reports a standard guard held across `.await`.
 - Decide what a poisoned lock means. If every critical section leaves the data consistent, recover with `PoisonError::into_inner` and say why in a comment, as [`memory.rs`](../reference/exampleservice/crates/core/src/memory.rs) does. Otherwise let the panic spread.
-- `Rc` and `RefCell` are for single-threaded structures. They do not fit in async services.
-
-Cloning an `Arc` in every constructor call is normal. Handlers in the references clone one state struct per request, which copies a few pointers.
 
 ### Resource Cleanup
 
-`Drop` runs on every exit path: return, `?`, panic, and cancelled future. Use it to make cleanup impossible to forget.
+`Drop` runs on every exit path, also after a panic and in a cancelled future. Use it to make cleanup impossible to forget.
 
 - A dropped database transaction rolls back. Commit is the only explicit step.
 - A dropped message delivery comes back from the broker. `ack` consumes the value, so it cannot run twice. See [`broker.rs`](../reference/exampleworker/crates/service/src/messaging/broker.rs).
@@ -86,8 +81,4 @@ Cloning an `Arc` in every constructor call is normal. Handlers in the references
 - Each `Arc<Mutex<_>>` in a review has a reason that a single owner would not satisfy.
 - Each type that holds a resource has a test that drops it early.
 
-## Where To Go Next
-
-- Tasks, cancellation, and dropped futures: [async-and-cancellation.md](async-and-cancellation.md)
-- Newtypes and enums: [data-modeling.md](data-modeling.md)
-- The upstream checklist: [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/checklist.html)
+More: [Rust API Guidelines checklist](https://rust-lang.github.io/api-guidelines/checklist.html).

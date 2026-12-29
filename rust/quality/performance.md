@@ -1,10 +1,10 @@
 # Performance
 
-How to measure, profile, and improve Rust programs without guessing.
+How to measure and improve a Rust program without guessing.
 
 ## Default Approach
 
-Write clear code, set a target, and measure. Rust starts fast enough for most services. Database round trips and payload sizes dominate request time long before allocation does.
+Write clear code, set a target, and measure. Database round trips and payload sizes dominate request time long before allocation does.
 
 WARNING: Never judge speed from a debug build. It can be many times slower than a release build.
 
@@ -76,10 +76,7 @@ The system allocator is the default. Microsoft's guidelines recommend [`mimalloc
 
 ### Memory
 
-A Rust service has no garbage collector to tune. Its memory use follows live data and allocator behavior.
-
 - Bound every cache, channel, and buffer. Unbounded growth is the usual "leak".
-- Set the container limit from a soak test with headroom.
 - `Arc` cycles and forgotten tasks also leak. Count open tasks in a metric if you suspect them.
 
 ## Common Mistakes And Forbidden Patterns
@@ -97,7 +94,4 @@ A Rust service has no garbage collector to tune. Its memory use follows live dat
 - The benchmark is committed when the target matters later.
 - Behavior tests still pass.
 
-## Where To Go Next
-
-- Techniques in depth: [The Rust Performance Book](https://nnethercote.github.io/perf-book/)
-- Capacity and limits: [../operations/deployment.md](../operations/deployment.md)
+More techniques: [The Rust Performance Book](https://nnethercote.github.io/perf-book/).

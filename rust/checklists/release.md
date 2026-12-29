@@ -5,13 +5,13 @@ Release checklist for Rust services, tools, and crates.
 ## Source
 
 - [ ] The version in `Cargo.toml`, the changelog heading, and the tag agree.
-- [ ] CI passed on the release commit, including the database job.
+- [ ] CI passed on the release commit, including the integration job.
 - [ ] `make deny` passed today. An advisory may be newer than the last run.
 - [ ] Changes to configuration, migrations, limits, and contracts are in the changelog.
 
 ## Artifact
 
-- [ ] CI built the artifact from the tag.
+- [ ] CI built the artifact from the tag. The digest has an SBOM and a provenance attestation, and the scan found nothing that blocks.
 - [ ] `<binary> --version` prints the version and commit.
 - [ ] The image runs as a non-root user and contains no shell.
 - [ ] For a crate, `cargo semver-checks` agrees with the version, and `make msrv` passed.

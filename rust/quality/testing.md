@@ -1,10 +1,10 @@
 # Testing
 
-Testing strategy for Rust repositories that need evidence, not only green checks.
+Which tests a Rust repository has, and what each one proves.
 
 ## Default Approach
 
-Use the built-in test harness and `cargo test`. The type system already proves that data is initialized, that enums are handled, and that safe code has no data races. Spend tests on behavior: rules, limits, failures, and concurrency.
+Use `cargo test`. The type system already excludes uninitialized data, unhandled enum cases, and data races. Spend tests on behavior: rules, limits, failures, and concurrency.
 
 ### Test Types
 
@@ -13,7 +13,8 @@ Use the built-in test harness and `cargo test`. The type system already proves t
 | unit | `#[cfg(test)] mod tests` in the same file | private logic, parsers, calculations |
 | domain | `crates/core/tests/` | use cases through the public API, with the in-memory store |
 | adapter | `crates/service/tests/it/` | routes, status mapping, limits, tokens |
-| database | `crates/service/tests/it/postgres.rs` | SQL, transactions, migrations |
+| database | `crates/service/tests/it/postgres.rs` | SQL, transactions, migrations, two database users |
+| contract | `crates/service/tests/it/contract.rs` | the platform fixtures and the published document |
 | process | `crates/service/tests/it/process.rs` | startup, logs, signals, exit status |
 | documentation | examples in `///` comments | the public API works as written |
 | property | next to the parser | behavior over a large input space |
@@ -30,8 +31,6 @@ autotests = false
 name = "it"
 path = "tests/it/main.rs"
 ```
-
-Matklad's [Delete Cargo Integration Tests](https://matklad.github.io/2021/02/27/delete-cargo-integration-tests.html) explains the cost in detail.
 
 ### HTTP Tests
 
@@ -50,21 +49,22 @@ Test SQL against the real engine. Do not use SQLite in place of PostgreSQL.
 ```rust
 #[sqlx::test]
 #[ignore = "needs DATABASE_URL"]
-async fn failed_create_does_not_consume_its_key(pool: PgPool) { ... }
+async fn a_failed_create_does_not_consume_its_key(pool: PgPool) { ... }
 ```
 
 - `#[sqlx::test]` creates an empty database for each test, applies the migrations, and drops it after success. Tests run in parallel without sharing data.
 - `#[ignore]` keeps `make verify` free of a database. The tests still compile and still pass through Clippy.
-- `make test-db` runs them. CI runs it in a job with a PostgreSQL container.
+- `make test-db` runs them, and `make test-integration` adds the check of the query metadata. CI runs it with a PostgreSQL container.
 - A skipped test is not evidence. Report whether the database tests ran.
+- A test that creates a role removes it, because a role outlives the database of the test.
 
 ### Test Doubles
 
 Write a small fake that implements the consumer's trait. `MemoryStore` and `FaultyStore` cover most needs. A fake keeps working when you refactor, because it checks results and not calls.
 
-`FaultyStore` fails in one chosen way: an error, a panic, or a wait that never ends. Three short variants prove the 503, 500, and timeout paths.
+`FaultyStore` fails in one chosen way: an error, a panic, or a wait that never ends. Three short variants prove the 503, 500, and 504 paths.
 
-Mock generators such as `mockall` need a decision record. For an outside HTTP service, start a local `axum` server on port 0, as [`auth.rs`](../reference/exampleservice/crates/service/tests/it/auth.rs) does. `wiremock` is acceptable when many tests need scripted replies.
+For an outside HTTP service, start a local `axum` server on port 0, as [`issuer.rs`](../reference/exampleservice/crates/service/tests/it/issuer.rs) does. `wiremock` is acceptable when many tests need scripted replies.
 
 ### Determinism
 
@@ -73,6 +73,9 @@ Mock generators such as `mockall` need a decision record. For an outside HTTP se
 - Bind to port 0. A fixed port fails when two runs overlap.
 - Tests in one binary run on several threads. Do not touch environment variables, the current directory, or a global subscriber.
 - Do not assume that a port you just closed stays closed. Another test can take it.
+- Read `CARGO_MANIFEST_DIR` at run time. `env!` keeps the folder of the first build, and checkouts that share a target folder then read each other's files.
+- A test that reads the output of a child process blocks its thread. Give it a second worker thread when a client must answer meanwhile.
+- Put a time limit around a wait that a defect could make endless. The test then fails and does not hang.
 - Run a new concurrency test many times before you trust it:
 
 ```bash
@@ -95,7 +98,7 @@ Use `cargo-fuzz` when a parser is complex, handles binary data, or contains `uns
 ### Concurrency Tests
 
 - Start the same request several times at once against the real database and count the effects. See `concurrent_retries_insert_one_widget` in [`postgres.rs`](../reference/exampleservice/crates/service/tests/it/postgres.rs).
-- Safe Rust rules out data races. It does not rule out race conditions between two transactions or two awaits.
+- Safe Rust does not rule out race conditions between two transactions or two awaits.
 - For hand-written lock-free code, use `loom`.
 
 ### Assertions
@@ -112,7 +115,7 @@ These paths need tests: every domain rule, every error mapping, every parser, ev
 
 ### Test Runner
 
-`cargo test` is the default because it also runs documentation tests. If a large suite is slow, add `cargo-nextest`. It runs each test in its own process and can end one that hangs. It does not run documentation tests, so keep `cargo test --doc` beside it.
+`cargo test` also runs documentation tests. If a large suite is slow, add `cargo-nextest`, and keep `cargo test --doc` beside it, because `cargo-nextest` does not run them.
 
 ## Common Mistakes And Forbidden Patterns
 
@@ -132,9 +135,4 @@ make test-db     # needs DATABASE_URL
 make cover       # report only
 ```
 
-A change is proven when a test fails without it and passes with it.
-
-## Where To Go Next
-
-- Benchmarks and profiling: [performance.md](performance.md)
-- Load tests: [../operations/resilience.md](../operations/resilience.md)
+A change is proven when a test fails without it and passes with it. To check a test of a protection, remove the protection and run it.

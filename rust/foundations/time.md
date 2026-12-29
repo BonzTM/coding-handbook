@@ -73,8 +73,3 @@ Adapters may use `Instant::now()` to measure latency. A measurement is not a bus
 - `make lint` passes, which proves that `core` reads no clock.
 - Tests for expiry advance the clock to one step before the limit and to the limit.
 - A database test compares a created value with the value read back.
-
-## Where To Go Next
-
-- Cancelling waits: [async-and-cancellation.md](async-and-cancellation.md)
-- Timeouts for outside calls: [../operations/resilience.md](../operations/resilience.md)

@@ -4,7 +4,7 @@ The default crate for each concern, and the bar a new one must clear.
 
 ## Default Approach
 
-Rust's standard library has no HTTP server, async runtime, serialization, or database client. Every service needs crates for these. Use the ones below, so that repositories look alike and upgrades are shared work. Use `std` for everything it covers.
+Use `std` for everything it covers, and the crates below for the rest. Repositories then look alike, and upgrades are shared work.
 
 ### Approval Questions
 
@@ -18,7 +18,7 @@ Answer these in the pull request before you add a crate:
 6. Does it appear in a public API? Then its major versions become yours.
 7. How would you remove it?
 
-A crate outside the table, or an escalation in it, needs a decision record. See [architecture-decision-records.md](../../platform/process/decision-records.md).
+A crate outside the table, or an escalation in it, needs a [decision record](../../platform/process/decision-records.md).
 
 ## Default Choices By Concern
 
@@ -43,6 +43,7 @@ Exact versions live in the manifests of the [references](../reference/). They co
 | in-process cache | `moka` | none | an unbounded map |
 | shared cache | none | `redis` or `fred` | a cache the service cannot run without |
 | rate limit | the gateway | `governor` | an unbounded map of keys |
+| networks and addresses | `ipnet` | none | comparing addresses as text |
 | retries | a loop with the `Backoff` type from the worker | `backon` when many clients need different policies | a retry around a whole handler |
 | circuit breaker | none | a small one of your own | adding one before a failure shows the need |
 | messaging | the `Broker` trait with `async-nats` | see [../services/eventing-and-messaging.md](../services/eventing-and-messaging.md#choosing-a-client) | a framework that hides acknowledgment |
@@ -108,7 +109,6 @@ If the requester names a framework that this table avoids, use it.
 - A crate added because it was familiar from another language.
 - `features = ["full"]` in a library.
 - Two crates for one job.
-- A dependency injection container.
 - A crate pinned with `=` and no comment.
 - A git dependency on a branch.
 - A pre-release version in production without a decision record.

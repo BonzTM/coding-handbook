@@ -93,9 +93,3 @@ What remains is what production needs early: identity, limits, clean shutdown, s
 The Makefile installs its other tools into `.tools/`. The first install compiles them and takes a few minutes on a small machine.
 
 The gate targets Linux and macOS. The services use Unix signals, so they do not build on Windows without changes. `examplecli` contains no Unix-specific library code.
-
-## Where To Go Next
-
-- A new project: [checklists/new-project.md](checklists/new-project.md)
-- A specific change: [recipes/README.md](recipes/README.md)
-- Changing this handbook: [CONTRIBUTING.md](CONTRIBUTING.md)

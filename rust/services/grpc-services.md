@@ -128,7 +128,4 @@ One HTTP/2 connection carries many calls, so a connection-level load balancer se
 grpcurl -plaintext -d '{"id":"w1","name":"One"}' localhost:9090 widget.v1.WidgetService/CreateWidget
 ```
 
-## Where To Go Next
-
-- Adding a method: [../recipes/add-grpc-method.md](../recipes/add-grpc-method.md)
-- Changing a contract: [../foundations/contracts-and-compatibility.md](../foundations/contracts-and-compatibility.md)
+Steps: [add-grpc-method.md](../recipes/add-grpc-method.md).

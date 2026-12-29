@@ -52,9 +52,4 @@ Names ending in `.txt` keep Cargo and editors from treating a template as a real
 
 ## Keeping Copies Equal
 
-`./verify` at the root of this handbook compares these templates with the references. It fails when `clippy.toml`, `rust-toolchain.toml`, the lint tables, or the order of the gate's stages differ. Change them together.
-
-## Where To Go Next
-
-- Starting a repository: [../checklists/new-project.md](../checklists/new-project.md)
-- The layout these files fit into: [../foundations/project-setup.md](../foundations/project-setup.md)
+`./verify` at the root of this handbook compares these templates with the references. It fails when the tool files, the lint tables, or the crate versions differ. Change them together.

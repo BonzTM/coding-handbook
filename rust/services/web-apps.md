@@ -1,6 +1,6 @@
 # Web Apps
 
-Defaults for server-rendered pages: templates, forms, sessions, and browser security. Everything in [http-services.md](http-services.md) still applies.
+Server-rendered pages: templates, forms, sessions, and browser security. Everything in [http-services.md](http-services.md) still applies, and the [security contract](../../platform/security.md#browsers) owns the session rules.
 
 ## Default Approach
 
@@ -71,16 +71,14 @@ let sessions = SessionManagerLayer::new(store)
 
 ### Security Headers
 
-Set these on every response with `SetResponseHeaderLayer`:
+[`protect.rs`](../reference/exampleservice/crates/service/src/http/protect.rs) sets the headers that [every response](../../platform/http-contract.md#headers-and-limits) needs. Pages add two:
 
 | Header | Value |
 |---|---|
 | `Content-Security-Policy` | `default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'` |
-| `X-Content-Type-Options` | `nosniff` |
-| `Referrer-Policy` | `strict-origin-when-cross-origin` |
 | `Strict-Transport-Security` | `max-age=31536000`, set where TLS ends |
 
-Keep scripts and styles in files, so the policy needs no `'unsafe-inline'`. Send `Cache-Control: no-store` with pages that show personal data.
+Keep scripts and styles in files, so the policy needs no `'unsafe-inline'`.
 
 ### Sign-In
 
@@ -107,8 +105,3 @@ Use semantic elements first. Give each input a label, connect each error to its 
 - A test checks every cookie attribute.
 - A test shows that the session id changes at login.
 - An automated accessibility check passes, and one person completes the main flow with the keyboard.
-
-## Where To Go Next
-
-- Routes and limits: [http-services.md](http-services.md)
-- Security rules: [../operations/security.md](../operations/security.md)

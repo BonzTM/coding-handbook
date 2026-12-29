@@ -6,8 +6,6 @@ When `unsafe` is allowed, how to contain it, and how to prove it.
 
 Application code contains no `unsafe`. Every template sets `unsafe_code = "forbid"`, which no inner attribute can override. The references hold to it.
 
-`unsafe` does not turn off the compiler's checks. It lets you do five extra things and makes you responsible for rules the compiler cannot verify. A mistake is undefined behavior, which can corrupt memory far from its cause.
-
 ### When It Is Justified
 
 | Reason | First try |
@@ -83,8 +81,4 @@ Run Miri in CI for every crate that contains `unsafe`. It needs nightly, so give
 - A reviewer who did not write the code can check each `SAFETY` comment against the documentation of the operation.
 - A dependency that uses `unsafe` heavily gets a closer look before adoption. See [../decisions/framework-selection.md](../decisions/framework-selection.md).
 
-## Where To Go Next
-
-- The reference for these rules: [The Rustonomicon](https://doc.rust-lang.org/nomicon/)
-- Security review: [../operations/security.md](../operations/security.md)
-- Performance work: [../quality/performance.md](../quality/performance.md)
+The reference for these rules is [The Rustonomicon](https://doc.rust-lang.org/nomicon/).

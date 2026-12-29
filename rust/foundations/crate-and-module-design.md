@@ -1,6 +1,6 @@
 # Crate And Module Design
 
-Boundaries, visibility, and dependency direction for Rust code that stays maintainable as it grows.
+Boundaries, visibility, and dependency direction.
 
 ## Default Approach
 
@@ -43,10 +43,8 @@ Choose the weakest tool that works:
 |---|---|
 | one implementation | the concrete type, no trait |
 | a real implementation and an in-memory one, chosen at startup | a generic parameter: `WidgetService<S: WidgetStore>` |
-| a value chosen at run time, with synchronous methods | `Arc<dyn Trait>`, as the references do for `Clock` |
+| a value chosen at run time, with synchronous methods | `Arc<dyn Trait>`, as the references do for the clock |
 | a closed set of variants | an enum, as `Authenticator` in [`auth/`](../reference/exampleservice/crates/service/src/auth/mod.rs) |
-
-This order matches the advice in Microsoft's [Pragmatic Rust Guidelines](https://microsoft.github.io/rust-guidelines/guidelines/) to prefer types over generics and generics over `dyn` traits.
 
 Write async trait methods as functions that return `impl Future + Send`:
 
@@ -55,7 +53,7 @@ pub trait WidgetStore: Send + Sync + 'static {
     fn get(
         &self,
         tenant: &TenantId,
-        id: &WidgetId,
+        id: WidgetId,
     ) -> impl Future<Output = Result<Option<Widget>, StoreError>> + Send;
 }
 ```
@@ -94,7 +92,7 @@ Implementations can still use `async fn`. The explicit `Send` lets callers spawn
 - Write the concrete function first. Add a type parameter for the second real caller.
 - Accept `&str`, `&[T]`, and `&Path` before `impl AsRef<_>`. Reserve the generic form for public library functions.
 - Put bounds on the `impl` or function that needs them, not on the struct.
-- Avoid macros. A macro hides control flow and types from readers and tools. Use one only when a function or trait cannot express the pattern.
+- Use a macro only when a function or trait cannot express the pattern. It hides control flow and types.
 
 ## Common Mistakes And Forbidden Patterns
 
@@ -112,9 +110,3 @@ Implementations can still use `async fn`. The explicit `Send` lets callers spawn
 - `cargo tree -p <app>-core --depth 1` lists only pure crates.
 - `cargo doc --open` shows a public interface that looks intentional.
 - For each trait, you can name two implementations. If you cannot, delete the trait.
-
-## Where To Go Next
-
-- Types that carry the domain rules: [data-modeling.md](data-modeling.md)
-- Ownership in function signatures: [ownership-and-api-design.md](ownership-and-api-design.md)
-- Shared building blocks: [shared-constructs.md](shared-constructs.md)

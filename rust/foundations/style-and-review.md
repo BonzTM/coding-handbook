@@ -1,6 +1,6 @@
 # Style And Review
 
-Naming, documentation, and review rules that keep Rust code plain and easy to change.
+Naming, documentation, and review questions.
 
 ## Default Approach
 
@@ -10,7 +10,7 @@ Naming, documentation, and review rules that keep Rust code plain and easy to ch
 
 Follow the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/naming.html).
 
-- Types use `UpperCamelCase`, functions and fields `snake_case`, constants `SCREAMING_SNAKE_CASE`. Treat an acronym as one word: `HttpConfig`, `JwksVerifier`.
+- Treat an acronym as one word: `HttpConfig`, not `HTTPConfig`.
 - Getters have no `get_` prefix: `name()`, not `get_name()`.
 - Conversion prefixes state the cost: `as_` is free, `to_` does work, `into_` consumes the value.
 - Do not repeat the module in the name: `config::HttpConfig` is fine, `http::HttpServerModule` is not.
@@ -40,8 +40,8 @@ Follow the [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/nami
 Explain why, not what. Good subjects are a constraint from outside, a rejected alternative, or a consequence that is easy to miss.
 
 ```rust
-// Dropping the delivery returns it to the queue.
-return;
+// The runtime waits for `spawn_blocking` when it stops.
+thread::spawn(work);
 ```
 
 Delete a comment that repeats the code. Do not leave commented-out code.
@@ -49,19 +49,10 @@ Delete a comment that repeats the code. Do not leave commented-out code.
 ### Idioms
 
 - Import types by name. Import a module and qualify its functions when the bare name is unclear: `fs::read`, `io::stdin`.
-- Use `Self` inside `impl` blocks.
-- Use inline format arguments: `format!("{id}")`.
-- Use `matches!` for a boolean test on an enum.
 - Use `LazyLock` for a value computed once from constants. Do not add `once_cell` or `lazy_static`.
 - Use `std` first. Recent releases absorbed many small crates.
 
-### Suppressing A Lint
-
-```rust
-#[expect(clippy::print_stderr, reason = "startup can fail before logging is configured")]
-```
-
-Use `#[expect]`, not `#[allow]`. It warns when the lint no longer fires, so stale exceptions disappear. Always give the reason. See [../quality/linting.md](../quality/linting.md#suppressions).
+How to suppress a lint is in [linting.md](../quality/linting.md#suppressions).
 
 ## Review Questions
 
@@ -85,14 +76,4 @@ Use `#[expect]`, not `#[allow]`. It warns when the lint no longer fires, so stal
 
 ## Verification And Proof
 
-```bash
-make fmt-check
-make lint
-make doc
-```
-
-## Where To Go Next
-
-- Ownership in signatures: [ownership-and-api-design.md](ownership-and-api-design.md)
-- The review checklist: [../checklists/pr-review.md](../checklists/pr-review.md)
-- The standard layout rules: [Rust Style Guide](https://doc.rust-lang.org/style-guide/)
+`make fmt-check`, `make lint`, and `make doc` pass. The reviewer used [pr-review.md](../checklists/pr-review.md).

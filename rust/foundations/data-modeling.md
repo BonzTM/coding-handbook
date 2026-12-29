@@ -95,9 +95,3 @@ When operations are valid only in some states, model each state as its own type 
 - Each parser of outside input has a property test that shows it never panics. See [../quality/testing.md](../quality/testing.md).
 - Each enum that is stored or sent has a round-trip test and a test for an unknown value.
 - `make lint` passes with no `as` conversion suppressed without a reason.
-
-## Where To Go Next
-
-- Wire types and their mapping: [serialization.md](serialization.md)
-- Errors these constructors return: [errors-and-logging.md](errors-and-logging.md)
-- Changing a published type safely: [contracts-and-compatibility.md](contracts-and-compatibility.md)

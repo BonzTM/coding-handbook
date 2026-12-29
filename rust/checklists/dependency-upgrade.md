@@ -14,7 +14,7 @@ The regular pass that keeps crates and the toolchain current. For a single updat
 - [ ] Every new line in `Cargo.lock` is explained.
 - [ ] Related crates moved together: `opentelemetry*`, `tonic*`, `sqlx` with `jiff-sqlx`, `axum` with `tower-http`.
 - [ ] `cargo tree --duplicates` shows no second copy of `rustls`, `http`, or `opentelemetry`.
-- [ ] `make verify` passed. For a storage crate, `make test-db` passed.
+- [ ] `make verify` passed. For a storage or broker crate, `make test-integration` passed.
 
 ## Toolchain
 

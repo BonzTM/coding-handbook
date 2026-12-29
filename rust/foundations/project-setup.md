@@ -1,6 +1,6 @@
 # Project Setup
 
-Default repository shape, toolchain policy, and bootstrap steps for new Rust projects.
+Repository shape, toolchain policy, and first steps.
 
 ## Default Approach
 
@@ -64,7 +64,7 @@ Keep every crate as a sibling under `crates/`. Never nest one crate inside anoth
 
 ## Toolchain Policy
 
-- Pin an exact version in `rust-toolchain.toml`. `rustup` installs it on first use, so local and CI builds match. Dependabot raises the pin; see [../templates/dependabot.yml](../templates/dependabot.yml).
+- Pin an exact version in `rust-toolchain.toml`. `rustup` installs it on first use, so local and CI builds match. [Dependabot](../templates/dependabot.yml) raises the pin.
 - Use the 2024 edition for all new code. Editions are per crate, so an older dependency is not a reason to stay behind.
 - Use stable features only. A nightly toolchain needs a decision record. Tools such as Miri and `cargo-fuzz` may use nightly outside the gate.
 
@@ -77,7 +77,7 @@ Keep every crate as a sibling under `crates/`. Never nest one crate inside anoth
 
 ### Cargo.lock
 
-Commit it for applications and libraries. The Cargo book says: ["When in doubt, check Cargo.lock into the version control system"](https://doc.rust-lang.org/cargo/guide/cargo-toml-vs-cargo-lock.html). Downstream users of a library ignore its lock file, so committing it does not constrain them. Pass `--locked` in every automated command so a stale file fails instead of changing.
+Commit it for applications and [libraries](https://doc.rust-lang.org/cargo/guide/cargo-toml-vs-cargo-lock.html). The users of a library ignore its lock file, so it does not constrain them. Pass `--locked` in every automated command, so that a stale file fails instead of changing.
 
 ### Dependencies In A Workspace
 
@@ -102,7 +102,7 @@ The release profile in [../templates/Cargo.toml.txt](../templates/Cargo.toml.txt
 
 Keep `panic = "unwind"`, the default. Servers depend on it to turn a panicking request into a 500 response. See [errors-and-logging.md](errors-and-logging.md#panics). Leave `opt-level` and `codegen-units` alone until a benchmark shows a gain.
 
-If debug builds are slow, set `debug = "line-tables-only"` in `[profile.dev]` first. Backtraces keep their line numbers. The Cargo book's [build performance chapter](https://doc.rust-lang.org/cargo/guide/build-performance.html) lists further options with their costs.
+If debug builds are slow, set `debug = "line-tables-only"` in `[profile.dev]` first. The Cargo book lists [more options with their costs](https://doc.rust-lang.org/cargo/guide/build-performance.html).
 
 ## License And Headers
 
@@ -129,9 +129,3 @@ cargo tree --depth 1
 ```
 
 Setup is done when `make verify` passes from a clean clone, the crate tree matches the intended boundaries, and `LICENSE` is present.
-
-## Where To Go Next
-
-- Boundaries between crates and modules: [crate-and-module-design.md](crate-and-module-design.md)
-- What the lint configuration enforces: [../quality/linting.md](../quality/linting.md)
-- Choosing dependencies: [../decisions/framework-selection.md](../decisions/framework-selection.md)

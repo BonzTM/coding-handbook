@@ -92,8 +92,3 @@ The gate denies warnings, so a `#[deprecated]` item fails the build of any works
 - `cargo semver-checks` passes for a library release, or the version is a new major.
 - A database test applies, reverts, and reapplies the migrations.
 - The changelog names every change an operator or client must know about.
-
-## Where To Go Next
-
-- Wire types: [serialization.md](serialization.md)
-- Releasing a library: [../recipes/release-library-version.md](../recipes/release-library-version.md)

@@ -87,7 +87,4 @@ Keep `CHANGELOG.md` in the [Keep a Changelog](https://keepachangelog.com/en/1.1.
 - The changelog has a heading for the tag.
 - A rollback has been practiced.
 
-## Where To Go Next
-
-- Release checklist: [../checklists/release.md](../checklists/release.md)
-- Rollout: [deployment.md](deployment.md)
+Before a release, complete [release.md](../checklists/release.md).
