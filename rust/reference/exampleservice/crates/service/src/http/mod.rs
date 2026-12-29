@@ -3,6 +3,7 @@
 mod audit;
 mod authenticate;
 mod error;
+mod head_timer;
 mod observe;
 mod probes;
 mod server;

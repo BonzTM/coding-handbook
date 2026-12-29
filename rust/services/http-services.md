@@ -60,13 +60,18 @@ In `axum`, the last `.layer(...)` call is the outermost layer. The code therefor
 
 WARNING: `axum::serve` gives hyper no timer. Hyper's 30-second limit on receiving request headers never fires without one. A client can hold a connection open for hours by sending one byte at a time.
 
-Use [`server.rs`](../reference/exampleservice/crates/service/src/http/server.rs) on any port that clients reach. It adds a header timeout, a connection limit, and HTTP/2 keep-alive. `axum::serve` is acceptable for a port that only the platform reaches, such as probes.
+Use [`server.rs`](../reference/exampleservice/crates/service/src/http/server.rs) on any port that clients reach. It adds a header timeout, an idle timeout, and a connection limit. `axum::serve` is acceptable for a port that only the platform reaches, such as probes.
+
+WARNING: hyper has one timer for a slow request head and for an idle connection. A short limit then closes connections that the proxy is about to reuse, and the client gets a 502. [`head_timer.rs`](../reference/exampleservice/crates/service/src/http/head_timer.rs) separates the two. Keep the idle timeout above the one of the proxy. [Deadlines](../../platform/operations.md#deadlines) has the values.
+
+Serve HTTP/1.1 only. An HTTP/2 client that answers pings keeps an idle connection for ever, so a few clients can use up the connection limit. The proxy speaks HTTP/2 to clients.
 
 These limits do not cover a client that stops reading its response. `hyper` has no timeout for writes, so that client keeps its connection. Put a reverse proxy or load balancer in front of a service that the internet reaches.
 
 | Limit | Setting | Protects against |
 |---|---|---|
 | header timeout | `HTTP_HEADER_TIMEOUT` | slow clients that hold connections |
+| idle timeout | `HTTP_IDLE_TIMEOUT` | connections that nobody uses |
 | request timeout | `HTTP_REQUEST_TIMEOUT` | slow handlers and slow bodies |
 | body size | `HTTP_MAX_BODY_BYTES` | memory use |
 | connections | `HTTP_MAX_CONNECTIONS` | file descriptor exhaustion |
@@ -129,7 +134,7 @@ Publish a specification when clients outside the team need one. `utoipa` derives
 ## Verification And Proof
 
 - Router tests cover success, each failure mapping, and exact response text.
-- Socket tests prove the header timeout, the connection limit, and draining.
+- Socket tests prove the header timeout, the reuse of an idle connection, the connection limit, and draining.
 - A test proves that a timeout, a panic, and a storage failure return opaque bodies with a request id.
 - A test proves that one tenant cannot read another tenant's data.
 

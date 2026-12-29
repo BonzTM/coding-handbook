@@ -15,6 +15,7 @@ anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true
 "<app>-core".workspace = true
+hyper.workspace = true
 hyper-util.workspace = true
 jiff.workspace = true
 jiff-sqlx.workspace = true

@@ -3,12 +3,10 @@
 use std::{sync::Arc, time::Duration};
 
 use axum::Router;
+use hyper::server::conn::http1;
 use hyper_util::{
-    rt::{TokioExecutor, TokioIo, TokioTimer},
-    server::{
-        conn::auto::Builder,
-        graceful::{GracefulShutdown, Watcher},
-    },
+    rt::TokioIo,
+    server::graceful::{GracefulShutdown, Watcher},
     service::TowerToHyperService,
 };
 use tokio::{
@@ -18,21 +16,24 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error};
 
+use super::head_timer::HeadTimer;
 use crate::config::HttpConfig;
 
 // Accept fails when the process runs out of file descriptors. Wait for
 // connections to close instead of spinning.
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
-const HTTP2_KEEP_ALIVE: Duration = Duration::from_secs(20);
 
-/// Accepts connections until `stop` is cancelled.
+/// Accepts HTTP/1.1 connections until `stop` is cancelled.
 ///
 /// Returns the open connections. Await `shutdown` on them to let in-flight
 /// requests finish.
 ///
 /// `axum::serve` gives hyper no timer, so hyper's header timeout never fires
 /// and a client can hold a connection open by sending its request head slowly.
-/// This loop sets the timer and caps the number of connections.
+/// This loop sets the timer and caps the number of connections. It does not
+/// speak HTTP/2, because an HTTP/2 client that answers pings can keep an idle
+/// connection, and with it a slot, for ever. The proxy in front speaks HTTP/2
+/// to clients.
 ///
 /// A client that stops reading its response still holds a connection. A
 /// reverse proxy in front of the service absorbs such clients.
@@ -42,7 +43,6 @@ pub async fn accept(
     config: &HttpConfig,
     stop: &CancellationToken,
 ) -> GracefulShutdown {
-    let builder = Arc::new(connection_builder(config.header_timeout));
     let slots = Arc::new(Semaphore::new(config.max_connections.get()));
     let connections = GracefulShutdown::new();
     while let Some(next) = stop
@@ -50,31 +50,13 @@ pub async fn accept(
         .await
     {
         let Some((stream, slot)) = next else { continue };
-        let connection = serve(
-            Arc::clone(&builder),
-            stream,
-            app.clone(),
-            connections.watcher(),
-        );
+        let connection = serve(stream, app.clone(), config.clone(), connections.watcher());
         tokio::spawn(async move {
             connection.await;
             drop(slot);
         });
     }
     connections
-}
-
-fn connection_builder(header_timeout: Duration) -> Builder<TokioExecutor> {
-    let mut builder = Builder::new(TokioExecutor::new());
-    builder
-        .http1()
-        .timer(TokioTimer::new())
-        .header_read_timeout(header_timeout);
-    builder
-        .http2()
-        .timer(TokioTimer::new())
-        .keep_alive_interval(HTTP2_KEEP_ALIVE);
-    builder
 }
 
 /// Waits for a free slot before it accepts, so excess clients queue in the
@@ -86,7 +68,7 @@ async fn accept_one(
     let slot = Arc::clone(slots).acquire_owned().await.ok()?;
     match listener.accept().await {
         Ok((stream, _)) => {
-            // Small HTTP/2 frames must not wait for earlier acknowledgements.
+            // A small response must not wait for an earlier acknowledgement.
             if let Err(error) = stream.set_nodelay(true) {
                 debug!(%error, "cannot set TCP_NODELAY");
             }
@@ -100,15 +82,15 @@ async fn accept_one(
     }
 }
 
-async fn serve(
-    builder: Arc<Builder<TokioExecutor>>,
-    stream: TcpStream,
-    app: Router,
-    watcher: Watcher,
-) {
-    let connection = builder.serve_connection(TokioIo::new(stream), TowerToHyperService::new(app));
+async fn serve(stream: TcpStream, app: Router, config: HttpConfig, watcher: Watcher) {
+    let timer = HeadTimer::new(config.header_timeout);
+    let io = TokioIo::new(timer.watch(stream));
+    let connection = http1::Builder::new()
+        .timer(timer)
+        .header_read_timeout(config.idle_timeout)
+        .serve_connection(io, TowerToHyperService::new(app));
     if let Err(error) = watcher.watch(connection).await {
         // Clients disconnect at any time, so this is not a service fault.
-        debug!(error, "connection ended early");
+        debug!(%error, "connection ended early");
     }
 }

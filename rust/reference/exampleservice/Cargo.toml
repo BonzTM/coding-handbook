@@ -14,11 +14,12 @@ publish = false
 exampleservice-core = { path = "crates/core" }
 
 anyhow = "1.0.105"
-axum = { version = "0.8.9", default-features = false, features = ["http1", "http2", "json", "macros", "matched-path", "query", "tokio"] }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "macros", "matched-path", "query", "tokio"] }
 base64 = "0.23.1"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 http-body-util = "0.1.5"
-hyper-util = { version = "0.1.22", features = ["http1", "http2", "server-auto", "server-graceful", "service", "tokio"] }
+hyper = { version = "1.13.1", features = ["http1", "server"] }
+hyper-util = { version = "0.1.22", features = ["http1", "server-graceful", "service", "tokio"] }
 jiff = { version = "1.1.1", features = ["serde"] }
 jiff-sqlx = { version = "1.0.0", features = ["postgres"] }
 jsonwebtoken = { version = "12.0.0", features = ["aws_lc_rs"] }
@@ -37,7 +38,7 @@ sha2 = "0.11.3"
 sqlx = { version = "0.9.1", default-features = false, features = ["macros", "migrate", "postgres", "runtime-tokio", "tls-rustls-aws-lc-rs"] }
 thiserror = "2.0.21"
 tokio = { version = "1.55.0", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
-tokio-util = { version = "0.7.20", features = ["rt"] }
+tokio-util = { version = "0.7.20", features = ["io-util", "rt"] }
 tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["catch-panic", "timeout"] }
 tracing = "0.1.45"

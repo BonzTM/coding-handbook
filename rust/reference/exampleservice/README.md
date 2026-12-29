@@ -59,7 +59,7 @@ make test-db             # needs DATABASE_URL
 - **The idempotency key commits with the widget.** A crash cannot separate them. A concurrent retry waits on the row lock. See [recipes/add-idempotent-write.md](../../recipes/add-idempotent-write.md).
 - **One layer renders and logs every failure**, including timeouts, panics, and unknown routes.
 - **Requests are recorded when they are dropped.** A client that disconnects still appears, with status 499.
-- **The accept loop is our own.** `axum::serve` sets no timer, so a client could hold a connection open by sending its request slowly. A client that reads slowly still can. A reverse proxy handles that.
+- **The accept loop is our own.** `axum::serve` sets no timer, so a client could hold a connection open by sending its request slowly. The loop also keeps idle connections longer than the proxy does, and speaks HTTP/1.1 only. A client that reads slowly still holds a connection. A reverse proxy handles that.
 - **`check-config` runs the same validation as startup.** It finds a missing issuer, a malformed database URL, and a typo in `RUST_LOG`. It opens no connection.
 - **`migrate` is a separate command.** It needs no identity settings and can use a database role with more rights.
 

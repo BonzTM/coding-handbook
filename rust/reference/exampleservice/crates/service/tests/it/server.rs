@@ -49,13 +49,70 @@ async fn read_all(stream: &mut TcpStream) -> String {
 
 #[tokio::test]
 async fn slow_request_heads_are_disconnected() {
-    let app = Router::new().route("/", get(async || "ok"));
-    let server = start(app, &["--http-header-timeout=100ms"]).await;
+    let server = start(ok(), &["--http-header-timeout=100ms"]).await;
 
     let mut slow = TcpStream::connect(server.addr).await.unwrap();
     slow.write_all(b"GET / HTTP/1.1\r\nhost:").await.unwrap();
     // The server closes the connection. No response body arrives.
     assert!(!read_all(&mut slow).await.contains("200 OK"));
+}
+
+fn ok() -> Router {
+    Router::new().route("/", get(async || "ok"))
+}
+
+/// Sends a request that keeps the connection open, and reads the response.
+async fn request(stream: &mut TcpStream) {
+    let head = b"GET / HTTP/1.1\r\nhost: test\r\n\r\n";
+    stream.write_all(head).await.unwrap();
+    let mut response = [0; 256];
+    let read = timeout(PATIENCE, stream.read(&mut response)).await.unwrap();
+    let read = read.unwrap();
+    assert!(response[..read].starts_with(b"HTTP/1.1 200"));
+}
+
+#[tokio::test]
+async fn silent_connections_are_closed_like_slow_heads() {
+    let server = start(ok(), &["--http-header-timeout=100ms"]).await;
+    let mut silent = TcpStream::connect(server.addr).await.unwrap();
+    read_all(&mut silent).await;
+}
+
+#[tokio::test]
+async fn an_idle_connection_outlives_the_header_timeout() {
+    let server = start(ok(), &["--http-header-timeout=50ms"]).await;
+    let mut client = TcpStream::connect(server.addr).await.unwrap();
+    request(&mut client).await;
+    // A proxy reuses the connection after more than the header timeout.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    request(&mut client).await;
+
+    // The next head has the header timeout again.
+    client.write_all(b"GET / HTTP/1.1\r\nhost:").await.unwrap();
+    read_all(&mut client).await;
+}
+
+#[tokio::test]
+async fn an_idle_connection_is_closed_after_the_idle_timeout() {
+    let server = start(ok(), &["--http-idle-timeout=100ms"]).await;
+    let mut client = TcpStream::connect(server.addr).await.unwrap();
+    request(&mut client).await;
+    read_all(&mut client).await;
+}
+
+#[tokio::test]
+async fn http2_clients_do_not_hold_a_connection() {
+    let server = start(ok(), &[]).await;
+    let mut client = TcpStream::connect(server.addr).await.unwrap();
+    client
+        .write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+        .await
+        .unwrap();
+    let mut rest = Vec::new();
+    timeout(PATIENCE, client.read_to_end(&mut rest))
+        .await
+        .unwrap()
+        .ok();
 }
 
 #[tokio::test]
@@ -85,8 +142,7 @@ async fn drain_finishes_running_requests() {
 
 #[tokio::test]
 async fn connections_over_the_limit_wait_for_a_slot() {
-    let app = Router::new().route("/", get(async || "ok"));
-    let server = start(app, &["--http-max-connections=1"]).await;
+    let server = start(ok(), &["--http-max-connections=1"]).await;
     let holder = TcpStream::connect(server.addr).await.unwrap();
     // Let the server accept the first connection before the second arrives.
     tokio::time::sleep(Duration::from_millis(50)).await;

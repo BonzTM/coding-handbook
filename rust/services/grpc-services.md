@@ -88,6 +88,8 @@ An `Interceptor` is synchronous and sees only metadata. Use it for authenticatio
 
 ### Connections And Load Balancing
 
+`tonic` has no limit on the number of connections. [`admission.rs`](../reference/examplegrpc/crates/service/src/grpc/admission.rs) takes a permit for each accepted connection and gives it back when the connection closes. Set `GRPC_MAX_CONNECTIONS` below the file descriptor limit.
+
 One HTTP/2 connection carries many calls, so a connection-level load balancer sends one client to one replica. Set `max_connection_age` so that clients reconnect and spread out. For even balance, use a balancer that understands HTTP/2.
 
 ### Streaming

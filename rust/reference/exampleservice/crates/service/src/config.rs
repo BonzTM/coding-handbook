@@ -130,6 +130,10 @@ pub struct HttpConfig {
     /// Time allowed to receive the request head.
     #[arg(long = "http-header-timeout", env = "HTTP_HEADER_TIMEOUT", default_value = "5s", value_parser = duration)]
     pub header_timeout: Duration,
+    /// Time an open connection may wait for its next request. Keep it above the
+    /// idle timeout of the proxy in front.
+    #[arg(long = "http-idle-timeout", env = "HTTP_IDLE_TIMEOUT", default_value = "120s", value_parser = duration)]
+    pub idle_timeout: Duration,
     /// Time allowed to produce a response.
     #[arg(long = "http-request-timeout", env = "HTTP_REQUEST_TIMEOUT", default_value = "10s", value_parser = duration)]
     pub request_timeout: Duration,
