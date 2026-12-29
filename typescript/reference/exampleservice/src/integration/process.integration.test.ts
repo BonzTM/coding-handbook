@@ -10,6 +10,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { DatabaseProxy } from "../testutil/database-proxy.js";
 import { IdentityProvider } from "../testutil/identity-provider.js";
 import { OtlpReceiver } from "../testutil/otlp-receiver.js";
 import { startPostgres, type TestDatabase } from "../testutil/postgres.js";
@@ -214,6 +215,65 @@ describe("the built service", () => {
     const access = service.logs.find(({ http_route }) => http_route);
     expect(traces).toContain(String(access?.trace_id));
   });
+});
+
+describe("readiness under load", () => {
+  let proxy: DatabaseProxy;
+  let busy: ServiceProcess;
+
+  const ready = async () => (await fetch(`${busy.url}/readyz`)).status;
+
+  beforeEach(async () => {
+    proxy = await DatabaseProxy.start(database.applicationUrl);
+    busy = await ServiceProcess.start({
+      APP_ENV: "test",
+      DATABASE_URL: proxy.url,
+      DATABASE_POOL_SIZE: "1",
+      AUTH_ISSUER: provider.issuer,
+      AUTH_AUDIENCE: provider.audience,
+    });
+    await vi.waitFor(async () => {
+      expect(await ready()).toBe(200);
+    }, 10_000);
+  });
+
+  afterEach(() => {
+    busy.kill();
+    proxy.stop();
+  });
+
+  it.each(["refuse", "silence"] as const)(
+    "stays 200 with a full pool, and turns 503 when the database stops: %s",
+    async (failure) => {
+      const release = await blockInserts();
+      // Each create waits for the lock, and the others wait for the connection.
+      const load = Array.from({ length: 12 }, (_, index) =>
+        fetch(`${busy.url}/widgets`, {
+          method: "POST",
+          headers: { ...headers, "idempotency-key": `load-${String(index)}` },
+          body: JSON.stringify({ name: `load-${String(index)}` }),
+        }).then(({ status }) => status),
+      );
+      await waitForBlockedInsert();
+      const underLoad: number[] = [];
+      const end = performance.now() + 2_200;
+      while (performance.now() < end) {
+        underLoad.push(await ready());
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      proxy[failure]();
+      await vi.waitFor(async () => {
+        expect(await ready()).toBe(503);
+      }, 4_000);
+      const live = await fetch(`${busy.url}/livez`);
+      await release();
+
+      expect(new Set(underLoad)).toEqual(new Set([200]));
+      expect(live.status).toBe(200);
+      expect(new Set(await Promise.all(load))).toEqual(new Set([503]));
+    },
+    20_000,
+  );
 });
 
 describe("secure start", () => {

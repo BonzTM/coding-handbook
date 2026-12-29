@@ -69,7 +69,7 @@ export async function buildTestApp(
   const requests = new AbortController();
   const readiness = new Readiness({
     clock,
-    check: () => repository.ping().then(() => true),
+    check: () => Promise.resolve(true),
   });
   const app = await buildHttpApp({
     logger:
