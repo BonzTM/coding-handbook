@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { WidgetEvent } from "../core/events.js";
+import { ServiceError } from "../core/service-error.js";
 
 export const MAX_MESSAGE_BYTES = 256 * 1_024;
 
@@ -29,7 +30,7 @@ export type CloudEvent = z.output<typeof envelopeSchema>;
 
 export function parseCloudEvent(body: string): CloudEvent {
   if (Buffer.byteLength(body, "utf8") > MAX_MESSAGE_BYTES) {
-    throw new RangeError("the message is too large");
+    throw new ServiceError("the message is too large");
   }
   return envelopeSchema.parse(JSON.parse(body));
 }
@@ -43,6 +44,6 @@ export function toWidgetEvent(event: CloudEvent): WidgetEvent {
     case "widgets.widget.deleted.v1":
       return { ...fact, kind: "deleted", ...deletedSchema.parse(event.data) };
     default:
-      throw new TypeError(`unsupported event type ${event.type}`);
+      throw new ServiceError("the event type is not supported");
   }
 }

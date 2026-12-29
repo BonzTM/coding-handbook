@@ -1,5 +1,15 @@
-/** The identity of an event across deliveries. */
-export type EventKey = Readonly<{ source: string; id: string }>;
+/**
+ * The identity of an event across deliveries, for one consumer. Without the
+ * consumer, a second consumer in the same database would lose the event.
+ */
+export type EventKey = Readonly<{
+  consumer: string;
+  source: string;
+  id: string;
+}>;
+
+/** The number of attempts, starting at 1, or proof of an earlier success. */
+export type Attempt = number | "applied";
 
 export type InboxOutcome = "applied" | "duplicate";
 
@@ -11,8 +21,11 @@ export type InboxOutcome = "applied" | "duplicate";
  * - commit `beginAttempt` before the work, so that a crash also counts.
  */
 export interface Inbox {
-  /** Counts an attempt and returns the total, starting at 1. */
-  beginAttempt(event: EventKey): Promise<number>;
+  /**
+   * Counts an attempt. An event that was applied is not counted: when its
+   * acknowledgement fails again and again, it must not become a dead letter.
+   */
+  beginAttempt(event: EventKey): Promise<Attempt>;
   /** Takes one attempt back, because an outage or a shutdown ended it. */
   takeBackAttempt(event: EventKey): Promise<void>;
   applyOnce(
@@ -25,9 +38,11 @@ export interface Inbox {
 
 export class MemoryInbox implements Inbox {
   readonly #attempts = new Map<string, number>();
-  readonly #applied = new Map<string, Promise<void>>();
+  readonly #applied = new Set<string>();
+  readonly #running = new Map<string, Promise<void>>();
 
-  beginAttempt(event: EventKey): Promise<number> {
+  beginAttempt(event: EventKey): Promise<Attempt> {
+    if (this.#applied.has(keyOf(event))) return Promise.resolve("applied");
     const count = (this.#attempts.get(keyOf(event)) ?? 0) + 1;
     this.#attempts.set(keyOf(event), count);
     return Promise.resolve(count);
@@ -44,19 +59,17 @@ export class MemoryInbox implements Inbox {
     effect: () => Promise<void>,
   ): Promise<InboxOutcome> {
     const key = keyOf(event);
-    const earlier = this.#applied.get(key);
-    if (earlier !== undefined) {
-      await earlier;
-      return "duplicate";
-    }
+    const earlier = this.#running.get(key);
+    if (earlier !== undefined) await earlier;
+    if (this.#applied.has(key)) return "duplicate";
     const work = effect();
-    this.#applied.set(key, work);
+    this.#running.set(key, work);
     try {
       await work;
+      this.#applied.add(key);
       return "applied";
-    } catch (error: unknown) {
-      this.#applied.delete(key);
-      throw error;
+    } finally {
+      this.#running.delete(key);
     }
   }
 
@@ -65,6 +78,6 @@ export class MemoryInbox implements Inbox {
   }
 }
 
-function keyOf({ source, id }: EventKey): string {
-  return JSON.stringify([source, id]);
+function keyOf({ consumer, source, id }: EventKey): string {
+  return JSON.stringify([consumer, source, id]);
 }

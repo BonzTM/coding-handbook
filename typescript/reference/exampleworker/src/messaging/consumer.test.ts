@@ -25,7 +25,8 @@ import { FakeClock } from "../testutil/fake-clock.js";
 import { LogCapture } from "../testutil/log-capture.js";
 import { Consumer } from "./consumer.js";
 import { MemoryDeadLetterStore } from "./dead-letters.js";
-import { MemoryInbox, type EventKey } from "./inbox.js";
+import type { Delivery } from "./broker.js";
+import { MemoryInbox, type Attempt, type EventKey } from "./inbox.js";
 import { MemoryBroker } from "./memory-broker.js";
 
 const identity = { service: "test", version: "1", environment: "test" };
@@ -44,7 +45,7 @@ type Process = EventProcessor["process"];
 class SwitchableInbox extends MemoryInbox {
   available = true;
 
-  override async beginAttempt(event: EventKey): Promise<number> {
+  override async beginAttempt(event: EventKey): Promise<Attempt> {
     await this.check();
     return super.beginAttempt(event);
   }
@@ -61,15 +62,39 @@ class SwitchableInbox extends MemoryInbox {
   }
 }
 
-function setUp(process: Process, concurrency = 4) {
+/** Loses the first acknowledgements, then delivers the message again. */
+class LossyBroker extends MemoryBroker {
+  acksToLose = 0;
+
+  override async *subscribe(signal: AbortSignal): AsyncIterable<Delivery> {
+    for await (const delivery of super.subscribe(signal)) {
+      yield {
+        ...delivery,
+        ack: async () => {
+          if (this.acksToLose === 0) return delivery.ack();
+          this.acksToLose -= 1;
+          await delivery.release();
+          throw new Error("connection reset");
+        },
+      };
+    }
+  }
+}
+
+const CONSUMER = "widget-projector";
+
+function setUp(
+  process: Process,
+  { concurrency = 4, name = CONSUMER, inbox = new SwitchableInbox() } = {},
+) {
   const clock = new FakeClock(new Date("2026-08-08T12:00:00Z"));
-  const broker = new MemoryBroker(clock);
-  const inbox = new SwitchableInbox();
+  const broker = new LossyBroker(clock);
   const deadLetters = new MemoryDeadLetterStore();
   const intake = new AbortController();
   const attempts = new AbortController();
   const spy = vi.fn(process);
   const consumer = new Consumer({
+    name,
     concurrency,
     broker,
     inbox,
@@ -125,6 +150,32 @@ describe("one message", () => {
     await stop();
   });
 
+  it("is applied by each consumer that shares the database", async () => {
+    const inbox = new SwitchableInbox();
+    const first = setUp(succeed, { inbox });
+    const second = setUp(succeed, { inbox, name: "widget-search" });
+    const event = buildEvent();
+    await first.publish(event);
+    await second.publish(event);
+    await advance(0);
+
+    expect(first.spy).toHaveBeenCalledTimes(1);
+    expect(second.spy).toHaveBeenCalledTimes(1);
+    await Promise.all([first.stop(), second.stop()]);
+  });
+
+  it("stays applied when its acknowledgement is lost many times", async () => {
+    const { broker, publish, spy, deadLetters, stop } = setUp(succeed);
+    broker.acksToLose = 8;
+    await publish(buildEvent());
+    await advance(120_000);
+
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(deadLetters.letters).toEqual([]);
+    expect(broker.depth).toBe(0);
+    await stop();
+  });
+
   it("is applied by the second attempt", async () => {
     const { publish, spy, broker, deadLetters, stop } = setUp(
       vi
@@ -147,7 +198,9 @@ describe("one message", () => {
     const poison = "0197a1b2-0000-7000-8000-00000000dead";
     const { publish, spy, deadLetters, broker, stop } = setUp((event) =>
       event.widgetId === poison
-        ? Promise.reject(new Error("invalid byte sequence"))
+        ? Promise.reject(
+            Object.assign(new Error(`refused "Meter"`), { code: "22021" }),
+          )
         : Promise.resolve(),
     );
     const data = { widgetId: poison, name: "Meter", version: 1 };
@@ -159,7 +212,7 @@ describe("one message", () => {
 
     expect(spy).toHaveBeenCalledTimes(6);
     expect(deadLetters.letters).toMatchObject([
-      { class: "exhausted", attempts: 5, reason: "invalid byte sequence" },
+      { class: "exhausted", attempts: 5, reason: "Error 22021" },
     ]);
     await stop();
   });
@@ -180,7 +233,7 @@ describe("one message", () => {
     const { publish, spy, inbox, deadLetters, stop } = setUp(succeed);
     const event = buildEvent();
     for (let crash = 0; crash < 5; crash += 1) {
-      await inbox.beginAttempt(event);
+      await inbox.beginAttempt({ consumer: CONSUMER, ...event });
     }
     await publish(event);
     await advance(0);
@@ -281,12 +334,15 @@ describe("parallel work", () => {
     let active = 0;
     let highest = 0;
     const gate = Promise.withResolvers<undefined>();
-    const { publish, stop } = setUp(async () => {
-      active += 1;
-      highest = Math.max(highest, active);
-      await gate.promise;
-      active -= 1;
-    }, 2);
+    const { publish, stop } = setUp(
+      async () => {
+        active += 1;
+        highest = Math.max(highest, active);
+        await gate.promise;
+        active -= 1;
+      },
+      { concurrency: 2 },
+    );
     for (let index = 0; index < 6; index += 1) {
       await publish(buildEvent({ subject: `widget-${String(index)}` }));
     }
@@ -328,7 +384,7 @@ describe("parallel work", () => {
     await stopped;
 
     expect(broker.depth).toBe(1);
-    expect(await inbox.beginAttempt(event)).toBe(1);
+    expect(await inbox.beginAttempt({ consumer: CONSUMER, ...event })).toBe(1);
     expect(deadLetters.letters).toEqual([]);
   });
 });
@@ -382,7 +438,8 @@ describe("telemetry", () => {
     metrics.setGlobalMeterProvider(meters);
     propagation.setGlobalPropagator(propagator);
 
-    const { publish, stop } = setUp(succeed);
+    const { broker, publish, stop } = setUp(succeed);
+    broker.acksToLose = 1;
     await publish(buildEvent());
     await vi.advanceTimersByTimeAsync(0);
     await stop();
@@ -394,12 +451,15 @@ describe("telemetry", () => {
       {
         name: "process widgets.widget.created.v1",
         parentSpanContext: { spanId: "00f067aa0ba902b7" },
-        attributes: { outcome: "applied" },
+        attributes: { outcome: "ack_failed" },
       },
+      { attributes: { outcome: "duplicate" } },
     ]);
     const exported = JSON.stringify(points.getMetrics());
     expect(exported).toContain("messaging.process.duration");
     expect(exported).toContain("widgets.events.processed");
+    expect(exported).toContain('"outcome":"ack_failed"');
+    expect(exported).toContain('"outcome":"duplicate"');
     expect(exported).not.toContain("tenant-1");
   });
 });

@@ -1,5 +1,6 @@
 import type { Clock } from "../core/clock.js";
 import type { Broker, Delivery, OutgoingMessage } from "./broker.js";
+import { ServiceError } from "../core/service-error.js";
 
 /** Models at-least-once delivery with delayed redelivery. Not durable. */
 export class MemoryBroker implements Broker {
@@ -30,8 +31,7 @@ export class MemoryBroker implements Broker {
   publish(message: OutgoingMessage, signal: AbortSignal): Promise<void> {
     return Promise.try(() => {
       signal.throwIfAborted();
-      if (this.#closed) throw new Error("the broker is closed");
-      if (this.depth >= this.#capacity) throw new Error("the queue is full");
+      this.#requireSpace();
       const queued = { ...message };
       this.#pending.set(queued, this.#clock.now().getTime());
       this.#enqueue(queued);
@@ -57,6 +57,18 @@ export class MemoryBroker implements Broker {
 
   isHealthy(): boolean {
     return !this.#closed;
+  }
+
+  check(): Promise<void> {
+    return Promise.try(() => {
+      this.#requireSpace();
+    });
+  }
+
+  #requireSpace(): void {
+    if (this.#closed) throw new ServiceError("the broker is closed");
+    if (this.depth >= this.#capacity)
+      throw new ServiceError("the queue is full");
   }
 
   close(): Promise<void> {

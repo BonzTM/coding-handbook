@@ -3,6 +3,8 @@ import { Instruments } from "../telemetry/instruments.js";
 import { createLogger } from "../telemetry/logger.js";
 import { FakeClock } from "../testutil/fake-clock.js";
 import { LogCapture } from "../testutil/log-capture.js";
+import type { OutgoingMessage } from "./broker.js";
+import { MemoryDeadLetterStore } from "./dead-letters.js";
 import { MemoryBroker } from "./memory-broker.js";
 import { MemoryOutbox, OutboxRelay } from "./outbox.js";
 
@@ -11,51 +13,112 @@ const { signal } = new AbortController();
 function setUp() {
   const clock = new FakeClock(new Date("2026-08-08T12:00:00Z"));
   const broker = new MemoryBroker(clock);
-  const store = new MemoryOutbox();
+  const deadLetters = new MemoryDeadLetterStore();
+  const store = new MemoryOutbox(deadLetters, clock);
   const identity = { service: "test", version: "1", environment: "test" };
-  const relay = new OutboxRelay({
-    pollIntervalMs: 1_000,
-    batchSize: 2,
-    store,
+  const createRelay = () =>
+    new OutboxRelay({
+      pollIntervalMs: 1_000,
+      batchSize: 2,
+      store,
+      broker,
+      clock,
+      random: () => 0.5,
+      instruments: new Instruments(),
+      logger: createLogger(identity, "error", new LogCapture()),
+    });
+  for (const id of ["one", "two", "three"]) store.add({ id, body: id });
+  const publish = vi.spyOn(broker, "publish");
+  const published = () => publish.mock.calls.map(([{ id }]) => id);
+  return {
     broker,
     clock,
-    instruments: new Instruments(),
-    logger: createLogger(identity, "error", new LogCapture()),
-  });
-  for (const id of ["one", "two", "three"]) store.add({ id, body: id });
-  return { broker, store, clock, relay };
+    createRelay,
+    deadLetters,
+    publish,
+    published,
+    relay: createRelay(),
+    store,
+  };
 }
 
+/** Refuses one message for ever. The broker answers everything else. */
+const refuse =
+  (refused: string) =>
+  ({ id }: OutgoingMessage): Promise<void> =>
+    id === refused
+      ? Promise.reject(new Error("message too large"))
+      : Promise.resolve();
+
 describe("OutboxRelay", () => {
-  it("publishes in batches and removes what it sent", async () => {
-    const { broker, relay, store } = setUp();
+  it("publishes in order and continues at once after a full batch", async () => {
+    const { published, relay, store } = setUp();
 
-    expect(await relay.publishBatch(signal)).toBe(2);
-    expect(await relay.publishBatch(signal)).toBe(1);
     expect(await relay.publishBatch(signal)).toBe(0);
-    expect([broker.depth, store.size]).toEqual([3, 0]);
+    expect(await relay.publishBatch(signal)).toBe(1_000);
+    expect(published()).toEqual(["one", "two", "three"]);
+    expect(store.size).toBe(0);
   });
 
-  it("keeps a failed message and tries it again after the lease", async () => {
-    const { broker, relay, store, clock } = setUp();
-    vi.spyOn(broker, "publish").mockRejectedValueOnce(new Error("offline"));
+  it("dead-letters a refused message and publishes the later ones", async () => {
+    const { deadLetters, publish, published, relay, store } = setUp();
+    publish.mockImplementation(refuse("one"));
+    const waits: number[] = [];
+    for (let batch = 0; batch < 4; batch += 1) {
+      waits.push(await relay.publishBatch(signal));
+    }
 
-    await expect(relay.publishBatch(signal)).rejects.toThrow("offline");
-    expect(store.size).toBe(3);
-    expect(await relay.publishBatch(signal)).toBe(1);
-    clock.advance(30_000);
-    expect(await relay.publishBatch(signal)).toBe(2);
+    expect(waits).toEqual([500, 2_000, 8_000, 30_000]);
+    expect(published()).toEqual(["one", "one", "one", "one"]);
+    await relay.publishBatch(signal);
+    await relay.publishBatch(signal);
+    expect(published().slice(4)).toEqual(["one", "two", "three"]);
+    expect(deadLetters.letters).toMatchObject([
+      { messageId: "one", class: "exhausted", attempts: 5 },
+    ]);
+    expect(store.size).toBe(0);
   });
 
-  it("does not claim a message that another relay holds", async () => {
-    const { store, clock } = setUp();
-    const claim = () =>
-      store.claim(2, clock.now(), new Date(clock.now().getTime() + 1_000));
+  it("counts nothing while the broker is unavailable", async () => {
+    const { broker, deadLetters, publish, relay, store } = setUp();
+    publish.mockRejectedValue(new Error("connection refused"));
+    const check = vi
+      .spyOn(broker, "check")
+      .mockRejectedValue(new Error("connection refused"));
+    for (let batch = 0; batch < 20; batch += 1) {
+      expect(await relay.publishBatch(signal)).toBe(1_000);
+    }
+    check.mockRestore();
+    publish.mockRestore();
+    await relay.publishBatch(signal);
+    await relay.publishBatch(signal);
 
-    const first = await claim();
-    const second = await claim();
-    expect(first.map(({ id }) => id)).toEqual(["one", "two"]);
-    expect(second.map(({ id }) => id)).toEqual(["three"]);
+    expect(store.size).toBe(0);
+    expect(deadLetters.letters).toEqual([]);
+  });
+
+  it("lets one relay work at a time", async () => {
+    const { createRelay, publish, published, relay } = setUp();
+    const gate = Promise.withResolvers<undefined>();
+    publish.mockImplementationOnce(() => gate.promise);
+    const first = relay.publishBatch(signal);
+
+    expect(await createRelay().publishBatch(signal)).toBe(1_000);
+    expect(published()).toEqual(["one"]);
+    gate.resolve(undefined);
+    await first;
+    expect(published()).toEqual(["one", "two"]);
+  });
+
+  it("ends a batch at its time limit", async () => {
+    const { clock, publish, published, relay } = setUp();
+    publish.mockImplementation(() => {
+      clock.advance(10_000);
+      return Promise.resolve();
+    });
+
+    expect(await relay.publishBatch(signal)).toBe(0);
+    expect(published()).toEqual(["one"]);
   });
 
   it("stops when the signal aborts", async () => {

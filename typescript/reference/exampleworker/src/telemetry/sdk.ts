@@ -1,3 +1,4 @@
+import { RuntimeNodeInstrumentation } from "@opentelemetry/instrumentation-runtime-node";
 import { resourceFromAttributes } from "@opentelemetry/resources";
 import { NodeSDK } from "@opentelemetry/sdk-node";
 import type { LogIdentity } from "./logger.js";
@@ -21,6 +22,7 @@ export function startTelemetry(
       "service.version": identity.version,
       "deployment.environment.name": identity.environment,
     }),
+    instrumentations: [new RuntimeNodeInstrumentation()],
   });
   sdk.start();
   return { shutdown: () => sdk.shutdown() };

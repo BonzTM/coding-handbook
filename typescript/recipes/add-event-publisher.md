@@ -13,11 +13,12 @@ Use this when other services must learn a fact reliably. Rules: the [event contr
 
 1. Name the type as the [event contract](../../platform/events.md#envelope) says. Put the entity `version` in `data`. Commit the payload schema.
 2. Build the event through the schema. Set a maximum size.
-3. Write the change and the outbox row in one transaction. If you publish directly, document the loss that you accept.
-4. Claim rows in batches with `FOR UPDATE SKIP LOCKED` and a lease.
+3. In one transaction, lock the row of the entity, write the change and insert the outbox row. If you publish directly, document the loss that you accept.
+4. Implement `OutboxStore` for PostgreSQL: an advisory lock for one relay, rows in the order of a sequence, and the count of refusals in the row.
 5. Publish with the stored event ID. Then mark the row.
-6. Bound the concurrency, the timeout, the retries and the drain of the relay.
-7. Measure the backlog, the oldest age, the attempts, the result and the publish time.
+6. Bound the time of a publish and of a batch. Stop the relay with the intake signal.
+7. Alert on a row that the broker refused five times.
+8. Measure the backlog, the oldest age, the attempts, the result and the publish time.
 
 ```bash
 npm test -- src/messaging
@@ -34,7 +35,7 @@ npm run verify
 ## Proof
 
 - Fixtures prove the current and each supported version.
-- Integration tests cover commit, rollback, a crash before the mark, a duplicate publish and an expired lease.
+- Integration tests cover commit, rollback, a crash before the mark, a duplicate publish, a refused row and two relays.
 - A test with the real broker proves acknowledgement and redelivery.
 - The relay clears a backlog and stops inside its budget.
 - `npm run verify` is green.

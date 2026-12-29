@@ -6,7 +6,7 @@ Use this when a process handles a new event type. The [event contract](../../pla
 
 - the type and payload schema in `src/messaging/cloud-event.ts`
 - the domain event in `src/core/events.ts`, and its handler
-- the migration of the inbox and attempt tables, if the consumer has none
+- the migration of the inbox and attempt tables, with the consumer name in both keys, if the database has none
 - tests, alert and runbook
 
 ## Steps
@@ -26,14 +26,14 @@ npm run verify
 
 ## Invariants To Preserve
 
-- Two deliveries of one event cause one effect.
+- Two deliveries of one event cause one effect. Two consumers in one database both get it.
 - The acknowledgement comes after the commit or the stored dead letter.
 - Shutdown returns unfinished work without the use of an attempt.
 - A replay keeps the event ID. Trace context never authorizes anything.
 
 ## Proof
 
-- Tests cover a duplicate, a late event, an unknown property, a retry that succeeds, exhaustion, a hung attempt, a failed dead-letter write and an outage longer than the retry schedule.
+- Tests cover a duplicate, a lost acknowledgement, a late event, an unknown property, a retry that succeeds, exhaustion, a hung attempt, a failed dead-letter write and an outage longer than the retry schedule.
 - The integration suite covers the real broker and database.
 - A replay of a small batch has no second effect.
 - `npm run verify` is green.

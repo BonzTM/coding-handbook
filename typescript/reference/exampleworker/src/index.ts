@@ -16,6 +16,8 @@ import { errorFields } from "./telemetry/logger.js";
 import type { Telemetry } from "./telemetry/sdk.js";
 
 const TELEMETRY_FLUSH_MS = 2_000;
+/** A part of the inbox key. Never change it. */
+const CONSUMER_NAME = "widget-projector";
 
 export type Application = Readonly<{
   start(): Promise<void>;
@@ -91,16 +93,18 @@ function createTasks(
 ) {
   const instruments = new Instruments();
   instruments.observeQueue(() => broker.oldestMessageAgeMs());
-  const shared = { broker, clock, instruments, logger };
+  const deadLetters = new MemoryDeadLetterStore();
+  const random = Math.random;
+  const shared = { broker, clock, instruments, logger, random };
   const consumer = new Consumer({
     ...shared,
+    name: CONSUMER_NAME,
     concurrency: config.consumerConcurrency,
     processor: new WidgetProjector(),
     inbox: new MemoryInbox(),
-    deadLetters: new MemoryDeadLetterStore(),
-    random: Math.random,
+    deadLetters,
   });
-  const store = new MemoryOutbox();
+  const store = new MemoryOutbox(deadLetters, clock);
   const relay = new OutboxRelay({ ...shared, ...config.outbox, store });
   return { consumer, relay };
 }

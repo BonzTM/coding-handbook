@@ -5,12 +5,12 @@ An event worker that follows the [event contract](../../../platform/events.md). 
 ## What It Shows
 
 - A tolerant CloudEvents parser. An unknown attribute or property never rejects a message.
-- An inbox that removes duplicates by `source` and `id`.
+- An inbox that removes duplicates by consumer name, `source` and `id`. A lost acknowledgement costs no attempt.
 - Five counted attempts with delayed redelivery, a time limit for each attempt, and three dead-letter classes.
 - An outage of the database pauses the consumer. It never uses an attempt and never creates a dead letter.
 - An acknowledgement only after the effect or the dead letter is stored.
 - Events of one subject in order, and a projection that ignores an older `version`.
-- An outbox relay that claims rows with a lease.
+- An outbox relay that works alone under a lock, publishes in order, and dead-letters a row that the broker refuses five times.
 - Shutdown that stops intake, waits for accepted work, then returns the rest to the broker without the use of an attempt.
 - One span, a duration and an outcome for each attempt, and the age of the oldest message, exported over OTLP. The span continues the trace of the publisher.
 

@@ -7,7 +7,7 @@ import {
 } from "../core/events.js";
 import type { Instruments, ProcessOutcome } from "../telemetry/instruments.js";
 import { errorFields } from "../telemetry/logger.js";
-import { withTimeout } from "../lib/lifecycle/timing.js";
+import { withTimeout } from "../lib/lifecycle/with-timeout.js";
 import type { Broker, Delivery } from "./broker.js";
 import {
   parseCloudEvent,
@@ -15,7 +15,7 @@ import {
   type CloudEvent,
 } from "./cloud-event.js";
 import type { DeadLetterClass, DeadLetterStore } from "./dead-letters.js";
-import type { Inbox } from "./inbox.js";
+import type { Attempt, EventKey, Inbox } from "./inbox.js";
 import { Lanes } from "./lanes.js";
 import { OutageGate } from "./outage.js";
 import {
@@ -23,11 +23,14 @@ import {
   MAX_ATTEMPTS,
   retryDelayMs,
 } from "./retry-policy.js";
+import { ServiceError } from "../core/service-error.js";
 
 /** Redelivery delay when the dead-letter store does not accept a message. */
 const DEAD_LETTER_RETRY_MS = 1_000;
 
 export type ConsumerOptions = Readonly<{
+  /** A part of the inbox key. A new name applies every old event again. */
+  name: string;
   concurrency: number;
   broker: Broker;
   processor: EventProcessor;
@@ -46,7 +49,11 @@ export type ConsumerSignals = Readonly<{
   attempts: AbortSignal;
 }>;
 
-type Parsed = Readonly<{ envelope: CloudEvent; event: WidgetEvent }>;
+type Parsed = Readonly<{
+  envelope: CloudEvent;
+  event: WidgetEvent;
+  key: EventKey;
+}>;
 
 export class Consumer {
   readonly #options: ConsumerOptions;
@@ -71,7 +78,7 @@ export class Consumer {
       await this.#consume(signals);
       await Promise.all(this.#inFlight);
       if (!isActive()) return;
-      if (this.isAvailable()) throw new Error("the subscription ended");
+      if (this.isAvailable()) throw new ServiceError("the subscription ended");
       await this.#outage.waitForRecovery(signals.intake);
     }
   }
@@ -93,7 +100,7 @@ export class Consumer {
 
   async #handle(delivery: Delivery, shutdown: AbortSignal): Promise<void> {
     const { instruments } = this.#options;
-    const parsed = parseDelivery(delivery);
+    const parsed = parseDelivery(delivery, this.#options.name);
     if (parsed instanceof Error) {
       await instruments.process("unknown", undefined, () =>
         this.#settle(delivery, () =>
@@ -110,7 +117,10 @@ export class Consumer {
     );
   }
 
-  /** The broker delivers a message again when its settlement fails. */
+  /**
+   * The broker delivers a message again when its settlement fails. That is not
+   * an attempt, because the work of this delivery already has a result.
+   */
   async #settle(
     delivery: Delivery,
     work: () => Promise<ProcessOutcome>,
@@ -120,62 +130,55 @@ export class Consumer {
     } catch (error: unknown) {
       const fields = { ...errorFields(error), message_id: delivery.messageId };
       this.#options.logger.error(fields, "message settlement failed");
-      return "retry";
+      return "ack_failed";
     }
   }
 
   async #attempt(
     delivery: Delivery,
-    { envelope, event }: Parsed,
+    { event, key }: Parsed,
     shutdown: AbortSignal,
   ): Promise<ProcessOutcome> {
     const { inbox, processor } = this.#options;
     if (this.#outage.isPaused()) return this.#returnInOutage(delivery);
-    let count: number;
+    let attempt: Attempt;
     try {
-      count = await inbox.beginAttempt(envelope);
+      attempt = await inbox.beginAttempt(key);
     } catch (error: unknown) {
       this.#outage.begin(error);
       return this.#returnInOutage(delivery);
     }
-    if (count > MAX_ATTEMPTS) {
-      const crashed = new Error("the process stopped during the last attempt");
+    if (attempt === "applied") return acknowledge(delivery, "duplicate");
+    if (attempt > MAX_ATTEMPTS) {
+      const crashed = new ServiceError(
+        "the process stopped during the last attempt",
+      );
       return this.#deadLetter(delivery, "exhausted", crashed, MAX_ATTEMPTS);
     }
+    let outcome: ProcessOutcome;
     try {
-      const outcome = await withTimeout(
-        ATTEMPT_TIMEOUT_MS,
-        shutdown,
-        (signal) =>
-          inbox.applyOnce(envelope, () => processor.process(event, signal)),
+      outcome = await withTimeout(ATTEMPT_TIMEOUT_MS, shutdown, (signal) =>
+        inbox.applyOnce(key, () => processor.process(event, signal)),
       );
-      await delivery.ack();
-      return outcome;
     } catch (error: unknown) {
-      return this.#fail(delivery, envelope, count, error, shutdown);
+      return this.#fail(delivery, key, attempt, error, shutdown);
     }
+    return acknowledge(delivery, outcome);
   }
 
   async #fail(
     delivery: Delivery,
-    envelope: CloudEvent,
+    key: EventKey,
     count: number,
     error: unknown,
     shutdown: AbortSignal,
   ): Promise<ProcessOutcome> {
-    if (shutdown.aborted) {
-      try {
-        await this.#options.inbox.takeBackAttempt(envelope);
-      } finally {
-        await delivery.release();
-      }
-      return "released";
-    }
+    if (shutdown.aborted) return this.#returnAtShutdown(delivery, key);
     if (error instanceof PermanentError) {
       return this.#deadLetter(delivery, "permanent", error, count);
     }
     if (await this.#outage.confirm(error)) {
-      this.#outage.takeBackLater(envelope);
+      this.#outage.takeBackLater(key);
       return this.#returnInOutage(delivery);
     }
     const delayMs = retryDelayMs(count, this.#options.random);
@@ -193,6 +196,19 @@ export class Consumer {
     );
     await delivery.retryAfter(delayMs);
     return "retry";
+  }
+
+  async #returnAtShutdown(
+    delivery: Delivery,
+    key: EventKey,
+  ): Promise<ProcessOutcome> {
+    try {
+      await this.#options.inbox.takeBackAttempt(key);
+    } catch (error: unknown) {
+      this.#options.logger.warn(errorFields(error), "attempt not taken back");
+    }
+    await delivery.release();
+    return "released";
   }
 
   async #returnInOutage(delivery: Delivery): Promise<ProcessOutcome> {
@@ -229,11 +245,20 @@ export class Consumer {
   }
 }
 
-function parseDelivery(delivery: Delivery): Parsed | Error {
+async function acknowledge(
+  delivery: Delivery,
+  outcome: ProcessOutcome,
+): Promise<ProcessOutcome> {
+  await delivery.ack();
+  return outcome;
+}
+
+function parseDelivery(delivery: Delivery, consumer: string): Parsed | Error {
   try {
     const envelope = parseCloudEvent(delivery.body);
-    return { envelope, event: toWidgetEvent(envelope) };
+    const key = { consumer, source: envelope.source, id: envelope.id };
+    return { envelope, event: toWidgetEvent(envelope), key };
   } catch (error: unknown) {
-    return error instanceof Error ? error : new Error("invalid message");
+    return error instanceof Error ? error : new ServiceError("invalid message");
   }
 }

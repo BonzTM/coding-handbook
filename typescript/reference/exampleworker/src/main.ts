@@ -48,8 +48,6 @@ async function run(): Promise<void> {
 
 run().catch((error: unknown) => {
   // The logger may not exist yet. The message never contains a config value.
-  process.stderr.write(
-    `startup failed: ${error instanceof Error ? error.message : "unknown error"}\n`,
-  );
+  process.stderr.write(`startup failed: ${errorFields(error).error_message}\n`);
   process.exit(1);
 });

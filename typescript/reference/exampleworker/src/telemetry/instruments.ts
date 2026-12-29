@@ -23,12 +23,15 @@ const DURATION_BOUNDARIES_S = [
 export type ProcessOutcome =
   | "applied"
   | "duplicate"
+  | "ack_failed"
   | "retry"
   | "released"
   | "outage"
   | "invalid"
   | "permanent"
   | "exhausted";
+
+export type PublishOutcome = "published" | "refused" | "dead_lettered";
 
 export class Instruments {
   readonly #tracer = trace.getTracer(SCOPE);
@@ -49,7 +52,7 @@ export class Instruments {
     .getMeter(SCOPE)
     .createCounter("widgets.events.published", {
       unit: "{event}",
-      description: "Events that the outbox relay published.",
+      description: "Publish attempts of the outbox relay by outcome.",
     });
 
   /** Reports the age at each export. Alert when it grows. */
@@ -85,6 +88,7 @@ export class Instruments {
           const result = await work();
           span.setAttribute("outcome", result);
           if (result !== "applied" && result !== "duplicate") {
+            span.setAttribute("error.type", result);
             span.setStatus({ code: SpanStatusCode.ERROR });
           }
           return result;
@@ -98,8 +102,8 @@ export class Instruments {
     this.#processed.add(1, labels);
   }
 
-  published(count: number): void {
-    if (count > 0) this.#published.add(count);
+  published(outcome: PublishOutcome): void {
+    this.#published.add(1, { outcome });
   }
 }
 

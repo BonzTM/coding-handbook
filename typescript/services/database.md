@@ -33,7 +33,7 @@ A row is untrusted. `QueryResult<T>` proves nothing. Keep the SQL, the row schem
 
 ### Transactions
 
-Copy [transaction.ts](../reference/exampleservice/src/db/transaction.ts). A transaction has one client and one business change. Keep it short, make no remote call inside it, and pass a repository that belongs to it.
+Copy [transaction.ts](../reference/exampleservice/src/db/transaction.ts). A transaction has one client and one business change. Keep it short and pass a repository that belongs to it. Make no remote call inside it. The [outbox relay](eventing-and-messaging.md#publish) is the only exception.
 
 - Check the caller's signal before `COMMIT`, never after it. After `COMMIT` the write exists.
 - Do not check the signal after a single `UPDATE` or `DELETE`. It commits by itself.
@@ -52,7 +52,7 @@ Copy [transaction.ts](../reference/exampleservice/src/db/transaction.ts). A tran
 ### Locks
 
 - For "only one at a time", use `pg_try_advisory_xact_lock`. It returns at once, and it ends with the transaction. See [idempotency.ts](../reference/exampleservice/src/db/idempotency.ts).
-- For a work queue, use `FOR UPDATE SKIP LOCKED`.
+- For a work queue whose order does not matter, use `FOR UPDATE SKIP LOCKED`. For the outbox, use the advisory lock.
 - Take the time from the injected clock in every query. A mix of `CURRENT_TIMESTAMP` and application time makes expiry tests fail on a later date.
 
 ### Query Builders

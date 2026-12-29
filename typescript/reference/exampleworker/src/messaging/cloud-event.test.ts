@@ -55,6 +55,8 @@ describe("toWidgetEvent", () => {
     const type = "widgets.widget.created.v2";
     const event = parseCloudEvent(JSON.stringify(buildEvent({ type })));
 
-    expect(() => toWidgetEvent(event)).toThrow("unsupported");
+    expect(() => toWidgetEvent(event)).toThrow(
+      "the event type is not supported",
+    );
   });
 });

@@ -19,5 +19,7 @@ export interface Broker {
   /** Age of the oldest message that waits or is in progress, or zero. */
   oldestMessageAgeMs(): number;
   isHealthy(): boolean;
+  /** Rejects while the broker is unreachable or accepts no message at all. */
+  check(): Promise<void>;
   close(): Promise<void>;
 }

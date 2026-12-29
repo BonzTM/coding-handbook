@@ -1,3 +1,5 @@
+import { ServiceError } from "./service-error.js";
+
 type WidgetFact = Readonly<{
   widgetId: string;
   tenantId: string;
@@ -9,8 +11,11 @@ export type WidgetEvent =
   | (WidgetFact & Readonly<{ kind: "created"; name: string }>)
   | (WidgetFact & Readonly<{ kind: "deleted" }>);
 
-/** A domain rule rejects the event. Another attempt cannot succeed. */
-export class PermanentError extends Error {
+/**
+ * A domain rule rejects the event. Another attempt cannot succeed. The text
+ * goes to the log and to the dead letter, so it must name no value.
+ */
+export class PermanentError extends ServiceError {
   override readonly name = "PermanentError";
 }
 

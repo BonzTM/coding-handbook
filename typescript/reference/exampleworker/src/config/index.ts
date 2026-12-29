@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ServiceError } from "../core/service-error.js";
 
 const PLATFORM_GRACE_MS = 30_000;
 
@@ -68,7 +69,7 @@ export function loadConfig(env: NodeJS.ProcessEnv): Config {
     const issues = parsed.error.issues.map(
       (issue) => `${issue.path.join(".")} ${issue.message}`,
     );
-    throw new Error(`invalid configuration: ${issues.join("; ")}`);
+    throw new ServiceError(`invalid configuration: ${issues.join("; ")}`);
   }
   return toConfig(parsed.data);
 }
