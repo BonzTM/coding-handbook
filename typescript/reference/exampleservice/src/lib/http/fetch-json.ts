@@ -9,6 +9,20 @@ export type FetchJsonOptions = Readonly<{
   body?: string;
 }>;
 
+/** An answer with an error status. */
+export class HttpStatusError extends ServiceError {
+  override readonly name = "HttpStatusError";
+  readonly status: number;
+  /** The raw `Retry-After` header. */
+  readonly retryAfter: string | undefined;
+
+  constructor(message: string, status: number, retryAfter?: string) {
+    super(message);
+    this.status = status;
+    this.retryAfter = retryAfter;
+  }
+}
+
 const JSON_TYPE = /^application\/(?:[\w.-]+\+)?json$/i;
 
 /** Reads one bounded JSON document. The caller must parse the result. */
@@ -28,7 +42,11 @@ export async function fetchJson(
   });
   if (!response.ok || response.body === null) {
     await response.body?.cancel();
-    throw new ServiceError(`${url.host} returned ${String(response.status)}`);
+    throw new HttpStatusError(
+      `${url.host} returned ${String(response.status)}`,
+      response.status,
+      response.headers.get("retry-after") ?? undefined,
+    );
   }
   const type = response.headers.get("content-type")?.split(";", 1)[0]?.trim();
   if (!JSON_TYPE.test(type ?? "")) {
