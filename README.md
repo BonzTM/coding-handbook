@@ -12,6 +12,7 @@ This repository is a centralized engineering handbook for language- and stack-sp
 ## Current Handbooks
 
 - `platform/` - shared contracts that every language follows: errors, JSON, events, tokens, logs, metrics, deadlines, and how several services form one suite. [Point a project at this handbook](platform/README.md#point-a-project-at-this-handbook) from there
+- `platform/process/` - one shared copy of the project processes: specification, data handling, Git, decisions, operability, rollout, incidents and handoff
 - `golang/` - production-oriented guidance for new Go services, workers, CLIs, and libraries
 - `csharp/` - production-oriented guidance for new C#/.NET services, workers, CLIs, and libraries, developed and verified across Windows, Linux, and macOS
 - `python/` - production-oriented guidance for Python services, workers, CLIs, and libraries
@@ -31,8 +32,10 @@ Run `./verify` from a Linux checkout with Git, GNU Make, Bash and Python. The ol
 - workflow actions pinned to a commit, with permissions, timeouts and concurrency groups
 - template copies, shared dependency pins and platform fixture copies
 - [one home for each version](platform/decisions/0002-current-stable-versions.md)
+- the size of the pages that one routing row names, with the limit from [CONTRIBUTING.md](CONTRIBUTING.md)
+- code that the references repeat
 
-It does not fetch external links or judge design intent.
+It does not fetch external links or judge design intent. It lists every finding. `./verify <language>` still runs the stages of that language when the findings are only in other handbooks.
 
 Run `./verify all` for the full reference suite, or select one row below. These commands install dependencies and contact package and advisory services. Use a disposable checkout if the reference packages already contain local builds. The TypeScript gate recreates each package's `node_modules`. The Go generation check regenerates tracked stubs and fails on a diff.
 
@@ -44,7 +47,7 @@ Run `./verify all` for the full reference suite, or select one row below. These 
 | `./verify typescript` | Node.js from [.nvmrc](typescript/templates/.nvmrc) and npm | A valid inward import passes. Nested, aliased, dynamic, cyclic and ambient process examples must fail |
 | `./verify godot` | Godot from [pins.env](godot/reference/examplegame/tools/pins.env) in `GODOT` or on `PATH`, its export templates, Git LFS and [gdtoolkit](godot/reference/examplegame/requirements-dev.txt) | Ten broken copies of the example must fail, and a missing Godot must stop the gate. A new project must pass and build its release files |
 
-Each language command, except `godot`, then copies `exampleservice` to a temporary folder and installs the templates over it. The result must pass the language gate, and the source templates must compile.
+Each command then proves the templates. `golang` creates a project of each shape with [its generator](golang/templates/new-project.go) and runs the gate of each one. `godot` creates one project. The other commands install the templates over a copy of `exampleservice`, run the gate and compile the source templates.
 
 Run `./verify <language> --integration` for the database suites only. They need Docker. The Go suite also needs `TEST_DATABASE_URL`. [CI](.github/workflows/verify.yml) shows a working database.
 
