@@ -11,7 +11,6 @@ internal sealed partial class OutboxRelayService(
     IServiceScopeFactory scopes, RetryPolicy retries, TimeProvider time, ILogger<OutboxRelayService> logger) : BackgroundService
 {
     private static readonly TimeSpan _pollInterval = TimeSpan.FromSeconds(1);
-    private static readonly TimeSpan _passTimeout = TimeSpan.FromSeconds(10);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -31,15 +30,17 @@ internal sealed partial class OutboxRelayService(
         await RunPassAsync().ConfigureAwait(false); // the events of the last message
     }
 
-    /// <summary>The timeout bounds the pass. The shutdown does not cancel it, so no row is sent twice for that reason.</summary>
+    /// <summary>
+    /// The relay limits its publishes, and the command timeout limits the database.
+    /// Nothing else may cancel a pass: a lost commit sends its events again.
+    /// </summary>
     private async Task<RelayResult> RunPassAsync()
     {
         try
         {
-            using var timeout = new CancellationTokenSource(_passTimeout, time);
             await using var scope = scopes.CreateAsyncScope();
             var relay = scope.ServiceProvider.GetRequiredService<OutboxRelay>();
-            var result = await relay.PublishPendingAsync(timeout.Token).ConfigureAwait(false);
+            var result = await relay.PublishPendingAsync(CancellationToken.None).ConfigureAwait(false);
             if (result.IsRowMoved)
             {
                 LogRowMoved(result.Failure);

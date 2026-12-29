@@ -1,7 +1,8 @@
 # Publishes a version tag. An image goes through these steps: gate, build once,
 # scan, push, attest. Contract: <HANDBOOK_URL>/operations/ci-and-release.md
 # For another registry, change the login step and REGISTRY. In a suite, change
-# the tag filter to "<service>/v*".
+# the tag filter to "<service>/v*", set defaults.run.working-directory to
+# services/<service>, and use that folder in global-json-file.
 # When you copy this file by hand, delete the region that the project does not
 # need, and the region comments.
 name: release
@@ -37,7 +38,9 @@ jobs:
       # The tag is the version. An assembly or a package has no "v".
       - name: Read the version
         id: version
-        run: echo "version=${GITHUB_REF_NAME##*v}" >> "$GITHUB_OUTPUT"
+        run: |
+          tag="${GITHUB_REF_NAME##*/}" # an image tag cannot contain the slash of a suite tag
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json

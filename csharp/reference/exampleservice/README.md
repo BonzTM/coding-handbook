@@ -33,6 +33,13 @@ curl -s -XPUT localhost:8080/orders/<id> \
   -d '{"quantity":5,"status":"confirmed","expectedVersion":<version>}'
 ```
 
+To test with real tokens, start the [local identity provider](../../../platform/local-identity/README.md) and this service with its issuer:
+
+```bash
+Auth__Enabled=true Auth__Authority=http://localhost:8090/realms/suite Auth__Audience=orders \
+  dotnet run --project src/Orders.Api
+```
+
 Every other environment needs `ConnectionStrings__Default`, `Auth__Authority` and `Auth__Audience`. The service does not start without them. [appsettings.json](src/Orders.Api/appsettings.json) documents every key.
 
 ## Verify It
@@ -51,17 +58,17 @@ After an intended contract change, run the unit tests with `UPDATE_GOLDEN=1`. Re
 | `src/Orders.Core/` | Aggregate, money, typed IDs, ports. `OrderService` checks the role and the tenant. | [data-modeling.md](../../foundations/data-modeling.md), [security contract](../../../platform/security.md) |
 | `src/Orders.Infrastructure/Data/` | Mapping, snake_case names, migrations, keyset pagination, `xmin` as the version | [database.md](../../services/database.md) |
 | `src/Orders.Infrastructure/Data/Idempotency/` | Claim, write and response in one transaction; deletion of expired records | [add-idempotent-write.md](../../recipes/add-idempotent-write.md) |
-| `src/Orders.Api/Program.cs` | Composition root and middleware order | [http-services.md](../../services/http-services.md) |
+| `src/Orders.Api/Program.cs`, `Middleware/`, `TrustedProxies.cs` | Composition root, middleware order, concurrency limit, proxy trust | [http-services.md](../../services/http-services.md) |
 | `src/Orders.Api/Errors/` | One error format for domain, validation and framework failures | [HTTP contract](../../../platform/http-contract.md#errors) |
 | `src/Orders.Api/Contracts/`, `Json/`, `OpenApi/`, `api/` | Wire types, their formats and the committed OpenAPI document | [serialization.md](../../foundations/serialization.md) |
-| `src/Orders.Api/Auth/` | Token validation, fallback policy, secure start, first signing-key fetch | [security.md](../../operations/security.md) |
+| `src/Orders.Api/Auth/` | Token validation, signing-key cache, fallback policy, secure start | [security.md](../../operations/security.md) |
 | `src/Orders.Api/Lifecycle/` | Probes, drain and shutdown budgets | [deployment.md](../../operations/deployment.md) |
-| `src/Orders.Api/Telemetry/` | JSON logs, audit records, metrics, traces | [observability.md](../../operations/observability.md) |
+| `src/Orders.Api/Telemetry/` | JSON logs, audit records, metrics, traces, and the filters that keep data out of them | [observability.md](../../operations/observability.md) |
 | `ApiBoundary.targets` | Compiles the API without Infrastructure, so an endpoint can use Core ports only | [project-setup.md](../../foundations/project-setup.md) |
 | `tests/Orders.UnitTests/` | The real host with fakes behind the ports, and the [platform fixtures](../../../platform/fixtures/README.md) | [testing.md](../../quality/testing.md) |
 | `tests/Orders.IntegrationTests/` | Lost commits, parallel duplicates, a real deadlock, readiness | [testing.md](../../quality/testing.md) |
 
 ## Limits
 
-- One service instance limits each caller. Several replicas multiply the limit.
+- One service instance limits each caller and its own requests in progress. Several replicas multiply the limits.
 - The service has no outbox. The [worker reference](../exampleworker/README.md) shows events.

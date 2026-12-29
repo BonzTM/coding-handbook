@@ -10,7 +10,7 @@ internal sealed class DatabaseReadinessCheck(WorkerDbContext db) : IHealthCheck
 {
     public async Task<HealthCheckResult> CheckHealthAsync(
         HealthCheckContext context, CancellationToken cancellationToken = default)
-        => await db.Database.CanConnectAsync(cancellationToken).ConfigureAwait(false)
+        => await db.Database.AnswersAsync(cancellationToken).ConfigureAwait(false)
             ? HealthCheckResult.Healthy()
             : HealthCheckResult.Unhealthy("PostgreSQL does not answer.");
 }

@@ -29,7 +29,7 @@ How a C# service consumes and publishes events. The envelope, the retry schedule
 
 - Give each delivery its own DI scope and an attempt timeout.
 - Give the handler no shutdown token. Its timeouts bound it, so a stopping worker finishes the event that it holds.
-- Take one message at a time from the broker. A worker that buffers messages holds them when it stops.
+- Take only as many messages from the broker as the worker handles at once. `NatsBroker` takes one. A message that waits in the process loses its acknowledgement time, and a stopping worker still holds it.
 - Restart the read loop after a broker error. A loop that ended looks healthy from outside.
 
 ### Ordering And Concurrency
@@ -56,7 +56,7 @@ JetStream redelivers a message after its delay, and other messages can overtake 
 ### Outbox And Relay
 
 - Write the outbox row in the transaction of the change. Never publish from a request handler: the commit or the publish can fail alone.
-- Let one relay run at a time. `OutboxRelay` holds an advisory lock for each pass and publishes inside that transaction. This is the only allowed network call in a transaction: no request waits for its lock, and a pass ends after 10 seconds.
+- Let one relay run at a time. `OutboxRelay` holds an advisory lock for each pass and publishes inside that transaction. This is the only allowed network call in a transaction: no request waits for its lock, and the pass has a limit. After 5 seconds, no other publish starts. The limit must not cancel the commit, or a slow broker gets the same events again in every pass. The relay raises `idle_in_transaction_session_timeout` for this transaction. A shorter limit would end the session during a publish, and PostgreSQL would undo the marks.
 
 WARNING: `FOR UPDATE SKIP LOCKED` prevents a double claim, but it does not keep the order. Two relays can publish two events of one entity in the wrong order.
 
@@ -94,7 +94,7 @@ Delete sent outbox rows and old inbox rows on a schedule. Keep the inbox longer 
 - Parse the [event fixture](../../platform/fixtures/README.md), also with an unknown member.
 - Test each result with a fake delivery and `FakeTimeProvider`: applied, duplicate, invalid, rejected, failed, timed out, and an event whose process died five times.
 - Keep the store down for longer than the retry schedule while events arrive. Confirm no dead letter, one fetched message, and every event processed afterwards.
-- On PostgreSQL: parallel duplicates, a lost commit, two consumers in one database, two relays at the same time, a row that the broker refuses, and an event that a constraint always refuses. That one ends as `exhausted`, and the next one is applied.
+- On PostgreSQL: parallel duplicates, a lost commit, two consumers in one database, two relays at the same time, a row that the broker refuses, a broker that is slower than the limit of a pass, and an event that a constraint always refuses. That one ends as `exhausted`, and the next one is applied.
 - On the real broker: delayed redelivery before any other event, and the complete path.
 - Stop the worker during an event. The event completes, and the next one stays in the broker.
 - Run `pwsh ./verify.ps1 -Integration`.

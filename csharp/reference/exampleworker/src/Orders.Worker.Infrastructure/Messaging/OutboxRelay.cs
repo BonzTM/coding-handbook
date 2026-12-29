@@ -16,12 +16,20 @@ internal sealed record RelayResult(int Sent, Exception? Failure, bool IsRowMoved
 /// transaction holds an advisory lock for the pass, so only one relay runs at a
 /// time. SELECT ... FOR UPDATE SKIP LOCKED would also prevent a double claim, but
 /// two relays could then publish two events of one entity in the wrong order. No
-/// request waits for the lock, and the caller bounds the pass, so the publish may
-/// happen inside the transaction.
+/// request waits for the lock, and the limits below bound the pass, so the publish
+/// may happen inside the transaction.
 /// </summary>
 internal sealed class OutboxRelay(WorkerDbContext db, IEventPublisher publisher, TimeProvider time)
 {
     public const int BatchSize = 100;
+
+    /// <summary>
+    /// After this time, no other publish starts. It never cancels the commit. A slow
+    /// broker would otherwise get the same events again in every pass.
+    /// </summary>
+    public static readonly TimeSpan BatchLimit = TimeSpan.FromSeconds(5);
+
+    public static readonly TimeSpan PublishTimeout = TimeSpan.FromSeconds(5);
 
     /// <summary>
     /// A crash after a publish and before the commit publishes the row again. The
@@ -42,13 +50,18 @@ internal sealed class OutboxRelay(WorkerDbContext db, IEventPublisher publisher,
             return new RelayResult(0, null);
         }
 
+        // No SQL runs while the batch is published. A shorter limit of the server or
+        // the pool would end the session, and PostgreSQL would undo every mark. The
+        // value is above BatchLimit and PublishTimeout together.
+        await db.Database.ExecuteSqlAsync(
+            $"SET LOCAL idle_in_transaction_session_timeout = '15s'", cancellationToken).ConfigureAwait(false);
         var pending = await db.OutboxMessages
             .Where(m => m.SentAt == null)
             .OrderBy(m => m.Sequence)
             .Take(BatchSize)
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
-        var (sent, failure) = await PublishInOrderAsync(pending, cancellationToken).ConfigureAwait(false);
+        var (sent, failure) = await PublishInOrderAsync(pending).ConfigureAwait(false);
         bool isMoved = failure is EventRefusedException
             && await CountRefusalAsync(pending[sent.Count], failure, cancellationToken).ConfigureAwait(false);
         var now = time.GetUtcNow();
@@ -85,18 +98,20 @@ internal sealed class OutboxRelay(WorkerDbContext db, IEventPublisher publisher,
 
     /// <summary>Stops at the first failure, because a later event must not overtake.</summary>
     private async Task<(List<long> Sent, Exception? Failure)> PublishInOrderAsync(
-        List<OutboxMessage> pending, CancellationToken cancellationToken)
+        List<OutboxMessage> pending)
     {
         var sent = new List<long>(pending.Count);
-        foreach (var message in pending)
+        long start = time.GetTimestamp();
+        foreach (var message in pending.TakeWhile(_ => time.GetElapsedTime(start) < BatchLimit))
         {
             try
             {
-                await publisher.PublishAsync(message.EventId, message.EventType, message.Body, cancellationToken)
+                using var timeout = new CancellationTokenSource(PublishTimeout, time);
+                await publisher.PublishAsync(message.EventId, message.EventType, message.Body, timeout.Token)
                     .ConfigureAwait(false);
             }
 #pragma warning disable CA1031 // The caller reports it, after the rows that were sent are marked.
-            catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+            catch (Exception exception)
 #pragma warning restore CA1031
             {
                 return (sent, exception);

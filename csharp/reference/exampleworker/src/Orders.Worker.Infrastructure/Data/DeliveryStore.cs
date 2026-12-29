@@ -9,7 +9,7 @@ namespace Orders.Worker.Infrastructure.Data;
 internal sealed class DeliveryStore(WorkerDbContext db, ConsumerName consumer, TimeProvider time) : IDeliveryStore
 {
     public Task<bool> IsAvailableAsync(CancellationToken cancellationToken)
-        => db.Database.CanConnectAsync(cancellationToken);
+        => db.Database.AnswersAsync(cancellationToken);
 
     public Task<int> BeginAttemptAsync(CloudEvent received, CancellationToken cancellationToken)
     {

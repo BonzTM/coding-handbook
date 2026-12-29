@@ -141,6 +141,70 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
         Assert.Equal(refused, _publisher.EventIds[^1]);
     }
 
+    /// <summary>A server can end sessions that are idle in a transaction. The relay needs more time than that.</summary>
+    [Fact]
+    public async Task SlowPublish_OutlivesTheIdleLimitOfTheServer()
+    {
+        await HandleAsync(Events.Placed());
+        _publisher.During = token => Task.Delay(TimeSpan.FromMilliseconds(600), token);
+        await using var db = WorkerFixture.CreateContext(
+            _database + ";Options=-c idle_in_transaction_session_timeout=200");
+
+        var result = await new OutboxRelay(db, _publisher, _time).PublishPendingAsync(Token);
+
+        Assert.Equal((1, null), (result.Sent, result.Failure));
+        Assert.Equal(0, (await RelayAsync()).Sent); // The mark is committed.
+    }
+
+    /// <summary>The limit of the batch ends the pass and not the commit, so no event is sent twice.</summary>
+    [Fact]
+    public async Task SlowBroker_GetsEachEventOnce()
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            await HandleAsync(Events.Placed());
+        }
+
+        _publisher.During = _ =>
+        {
+            _time.Advance(OutboxRelay.BatchLimit / 2);
+            return Task.CompletedTask;
+        };
+
+        var first = await RelayAsync();
+        var second = await RelayAsync();
+        var third = await RelayAsync();
+
+        Assert.Equal((2, 2, 0), (first.Sent, second.Sent, third.Sent));
+        Assert.Equal(4, _publisher.EventIds.Count);
+        Assert.Equal(4, _publisher.EventIds.Distinct().Count());
+    }
+
+    [Fact]
+    public async Task HangingPublish_KeepsTheMarksOfTheEarlierOnes()
+    {
+        await HandleAsync(Events.Placed());
+        await HandleAsync(Events.Placed());
+        _publisher.During = async token =>
+        {
+            if (_publisher.EventIds.Count == 1)
+            {
+                _time.Advance(OutboxRelay.PublishTimeout);
+                await Task.Delay(Timeout.Infinite, token);
+            }
+        };
+
+        var broken = await RelayAsync();
+        _publisher.During = _ => Task.CompletedTask;
+        var repaired = await RelayAsync();
+
+        Assert.Equal(1, broken.Sent);
+        Assert.IsAssignableFrom<OperationCanceledException>(broken.Failure);
+        Assert.Equal(1, repaired.Sent);
+        Assert.Equal(2, _publisher.EventIds.Distinct().Count());
+        Assert.Equal(2, _publisher.EventIds.Count);
+    }
+
     [Fact]
     public async Task UnreachableBroker_CountsNoRefusal()
     {
@@ -179,9 +243,9 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
         await HandleAsync(Events.Placed());
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _publisher.During = () =>
+        _publisher.During = _ =>
         {
-            _publisher.During = () => Task.CompletedTask; // Only the first relay waits.
+            _publisher.During = _ => Task.CompletedTask; // Only the first relay waits.
             entered.SetResult();
             return release.Task;
         };
@@ -338,12 +402,12 @@ public sealed partial class InboxOutboxTests(WorkerFixture fixture) : IAsyncLife
         /// <summary>The ID that a working broker does not take.</summary>
         public string? Refused { get; set; }
 
-        public Func<Task> During { get; set; } = () => Task.CompletedTask;
+        public Func<CancellationToken, Task> During { get; set; } = _ => Task.CompletedTask;
 
         public async Task PublishAsync(
             string eventId, string eventType, ReadOnlyMemory<byte> body, CancellationToken cancellationToken)
         {
-            await During();
+            await During(cancellationToken);
             if (eventId == Refused)
             {
                 throw new EventRefusedException("too large");

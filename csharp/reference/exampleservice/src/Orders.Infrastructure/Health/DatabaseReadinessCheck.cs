@@ -22,7 +22,7 @@ internal sealed class DatabaseReadinessCheck(IServiceScopeFactory scopes, TimePr
         var latest = Volatile.Read(ref _latest);
         if (latest is null || time.GetElapsedTime(latest.TakenAt) > _cacheLifetime)
         {
-            latest = new Snapshot(time.GetTimestamp(), await CanConnectAsync(cancellationToken).ConfigureAwait(false));
+            latest = new Snapshot(time.GetTimestamp(), await AnswersAsync(cancellationToken).ConfigureAwait(false));
             Volatile.Write(ref _latest, latest);
         }
 
@@ -31,11 +31,11 @@ internal sealed class DatabaseReadinessCheck(IServiceScopeFactory scopes, TimePr
             : HealthCheckResult.Unhealthy("PostgreSQL does not answer.");
     }
 
-    private async Task<bool> CanConnectAsync(CancellationToken cancellationToken)
+    private async Task<bool> AnswersAsync(CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<OrdersDbContext>();
-        return await db.Database.CanConnectAsync(cancellationToken).ConfigureAwait(false);
+        return await db.Database.AnswersAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private sealed record Snapshot(long TakenAt, bool IsReachable);
