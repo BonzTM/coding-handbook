@@ -5,7 +5,7 @@ How a process reads its settings and refuses bad ones.
 ## Default Approach
 
 - Read every setting from environment variables, once, in `internal/config`. The shared names are in the [operations contract](../../platform/operations.md#configuration-names).
-- Command-line flags select a mode of a service. They do not carry settings. In a CLI, flags carry the input of the user.
+- Command-line flags select a mode of a service. They do not carry settings. One source needs no order of precedence, a manifest sets variables anyway, and other users of the machine can read a flag in the process list. See [ADR 0005](../decisions/0005-service-settings-from-the-environment.md). In a CLI, flags carry the input of the user.
 - Return a typed `Config` that is valid, or an error that names every bad key. One failed start then shows all problems.
 - Validate before you open a listener or a connection.
 - An error names the key and the expected form. It never prints the value, because the value can be a secret in the wrong place.

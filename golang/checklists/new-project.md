@@ -32,7 +32,7 @@ From an empty directory to a service that builds, tests and runs.
 - [ ] `README.md`, `AGENTS.md`, `CONTRIBUTING.md`, `docs/runbook.md`, `.github/SECURITY.md` and `.github/CODEOWNERS` describe this project.
 - [ ] `k8s/` names the real identity provider, collector and network peers.
 - [ ] `LICENSE` exists.
-- [ ] `decisions/0001-*.md` records the choices of the intake that differ from a default.
+- [ ] `decisions/0001-*.md` records the choices of the intake that differ from a default, and the revision of the handbook.
 
 ## Repository Settings
 

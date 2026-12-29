@@ -30,6 +30,7 @@ Write `api/openapi.yaml` first and commit it. The HTTP tests validate each respo
 ### Lists
 
 - Sort by the cursor column and then by the identifier, as [queries.sql](../reference/exampleservice/internal/db/queries.sql) does. Two rows with the same time otherwise make a page skip or repeat a row.
+- Do not use offsets, also not for a small list. An insert moves every later page, so a client sees a row twice or misses one, and the database reads all skipped rows.
 - Do not return a total count of a large table. The count reads every row for each page.
 
 ### Server Limits

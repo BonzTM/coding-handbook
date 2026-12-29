@@ -24,7 +24,7 @@ Use the standard `testing` package. Test behavior through the smallest stable in
 - Put cases in a table when they share all steps. Write separate tests when each case needs its own setup.
 - Use the external package `foo_test`. It sees what a caller sees.
 - Compare errors with `errors.Is` and `errors.AsType`. Do not compare text.
-- Compare simple values with `==` and slices with `slices.Equal`. Add `go-cmp` when you compare large values. Do not add an assertion library.
+- Compare simple values with `==` and slices with `slices.Equal`. Add `go-cmp` when you compare large values, or `testify/require` when a test has many preconditions that must stop it. Both need the record that [framework-selection.md](../decisions/framework-selection.md) asks for. Use one style in a package.
 - Every input is finite. A test for a size limit sends a body a little over the limit. An endless body takes the machine down on the day when the limit breaks.
 
 ### Doubles
@@ -55,7 +55,7 @@ synctest.Test(t, func(t *testing.T) {
 
 ### Parallel Tests
 
-Use `t.Parallel()` for a slow test that shares nothing. Do not use it with `t.Setenv` or a shared fixture. `make race` runs all tests with the race detector.
+Use `t.Parallel()` for a slow test that shares nothing. Go already runs packages in parallel, and a `synctest` test or a test with `t.Setenv` cannot be parallel. Parallel tests find only races in shared package variables, and this handbook forbids those. A race inside the code needs a test that calls the code from several goroutines. `make race` runs all tests with the race detector.
 
 ### Integration
 

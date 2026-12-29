@@ -36,7 +36,7 @@ The linter enforces each row, and a [probe](../quality/linting.md#import-boundar
 - Pass a clock and an ID source to code that needs them.
 - `main` wires by hand. Do not use a container.
 - A type whose zero value is not valid has a constructor and no exported fields.
-- Use functional options only in a public library whose options will grow. In an application, use a struct.
+- Use functional options only in a public library whose options will grow. There, a new option does not break a caller. In an application you change all callers together, and a struct shows every setting in one place.
 
 ### Generics
 

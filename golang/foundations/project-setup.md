@@ -32,7 +32,7 @@ tools/              module of the development tools
 ### Module
 
 - Use one application module. Its path is the repository path.
-- The `go` line names the current patch release of the current Go release. Do not add a `toolchain` line. Update the `go` line, `tools/go.mod` and the Dockerfile in one change.
+- The `go` line names the current patch release of the current Go release. Do not add a `toolchain` line. The `go` line already names an exact release, so everyone builds with that release or a newer one. A second line can only disagree. Update the `go` line, `tools/go.mod` and the Dockerfile in one change.
 - Go supports the two newest major releases. Move to a new major release before the old one leaves support.
 - A library names the oldest Go release that it supports, because its users inherit the value.
 - Do not commit a `replace` directive.

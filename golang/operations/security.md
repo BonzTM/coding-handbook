@@ -20,7 +20,7 @@ How to keep a Go service hard to attack. Tokens and permissions are in [identity
 - Give a secret its own type with a `LogValue` method that hides it when it travels through several packages.
 - An error names the key, never the value.
 - Prefer a credential that expires by itself. Rotate each other secret once before the first release, and confirm that the service works with the new value. An untested rotation fails on the day of a leak.
-- Restart the process to load a rotated secret.
+- Restart the process to load a rotated secret. The start validates every setting in the same way, and a rolling restart costs nothing. A reload on a signal is a second path that nobody tests. For a credential that lives only minutes, read its mounted file each time that you open a connection.
 
 ### Cryptography
 

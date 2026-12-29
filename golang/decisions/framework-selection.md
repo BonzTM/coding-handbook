@@ -12,7 +12,7 @@ Start with the standard library. Before you add a dependency, answer these in th
 4. How do you remove it later?
 5. Does it use global state, reflection or its own context type? Such a library reaches into code that does not call it.
 
-An escalation in the table needs one sentence of reason. Something that is not in the table needs an [ADR](architecture-decision-records.md).
+Everything that is not the default needs an [ADR](architecture-decision-records.md). For an escalation of the table, one paragraph is enough: which condition is true, and which code may use the library.
 
 ## Defaults
 
@@ -44,7 +44,7 @@ An escalation in the table needs one sentence of reason. Something that is not i
 | rate limit | the gateway | `golang.org/x/time/rate` | |
 | schedule | `runtime.Every`, or a Kubernetes CronJob, see [add-scheduled-job.md](../recipes/add-scheduled-job.md) | | a cron library in each instance |
 | cache | none | `golang-lru/v2/expirable`, `singleflight` | a map without a limit |
-| tests | `testing`, `testing/synctest` | `go-cmp` | assertion libraries, mock generators |
+| tests | `testing`, `testing/synctest` | `go-cmp`, `testify/require` | an assertion language, mock generators |
 | benchmarks | `testing.B`, `benchstat` | | one run |
 | linkage | without cgo | | cgo without an ADR |
 
