@@ -13,7 +13,9 @@ COPY . .
 # APP is necessary only when cmd/ holds more than one command.
 ARG APP=
 ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
+ARG COMMIT=unknown
+RUN CGO_ENABLED=0 go build -trimpath \
+      -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT}" \
       -o /out/app "./cmd/${APP:-$(ls cmd)}"
 
 # Static binary, CA certificates and time zones. No shell and no package manager.

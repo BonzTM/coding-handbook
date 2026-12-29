@@ -38,8 +38,11 @@ const (
 	usageError         = 2
 )
 
-// version is set by the release build: -ldflags "-X main.version=v1.2.3".
-var version = "dev"
+// The release build sets both: -ldflags "-X main.version=v1.2.3 -X main.commit=...".
+var (
+	version = "dev"
+	commit  = "unknown"
+)
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -154,6 +157,7 @@ func consume(ctx context.Context, stdout io.Writer, id telemetry.Identity) error
 		return err
 	}
 	logger := telemetry.NewLogger(stdout, id, cfg.LogLevel)
+	logger.LogAttrs(ctx, slog.LevelInfo, "process starts", slog.String("commit", commit))
 	signals, err := telemetry.Start(ctx, id, logger)
 	if err != nil {
 		return err

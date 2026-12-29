@@ -153,3 +153,19 @@ func TestMigrateIsSafeToRunTwiceAtTheSameTime(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A Down that never ran does not work when someone needs it.
+func TestMigrationsGoDownAndUpAgain(t *testing.T) {
+	cfg := newDatabase(t)
+	migrate(t, cfg)
+	provider, err := db.NewProvider(openPool(t, cfg))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.DownTo(t.Context(), 0); err != nil {
+		t.Fatalf("down: %v", err)
+	}
+	if _, err := provider.Up(t.Context()); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+}

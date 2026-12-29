@@ -320,3 +320,18 @@ func TestPurgeKeepsRecentEvents(t *testing.T) {
 		t.Errorf("left = %q, %v", left, err)
 	}
 }
+
+// A Down that never ran does not work when someone needs it.
+func TestMigrationsGoDownAndUpAgain(t *testing.T) {
+	_, pool := open(t)
+	provider, err := db.NewProvider(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.DownTo(t.Context(), 0); err != nil {
+		t.Fatalf("down: %v", err)
+	}
+	if _, err := provider.Up(t.Context()); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+}
