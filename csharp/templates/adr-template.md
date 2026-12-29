@@ -2,12 +2,12 @@
 ADR template (MADR-style). Copy to the PROJECT repo as decisions/NNNN-kebab-title.md.
 NNNN is the next zero-padded, monotonically increasing number. Never reuse or renumber.
 Once Accepted, do not edit this record — supersede it with a new ADR.
-Process: ../decisions/architecture-decision-records.md
+Process: <HANDBOOK_URL>/decisions/architecture-decision-records.md
 -->
 
 # NNNN. Short Imperative Title
 
-- **Status:** Proposed | Accepted | Superseded by NNNN | Deprecated
+- **Status:** Proposed | Accepted | Rejected | Superseded by NNNN | Deprecated
 - **Date:** YYYY-MM-DD
 
 ## Context
@@ -44,6 +44,4 @@ What becomes true once this is in effect.
 - **Supersedes:** NNNN (and flip that ADR's status to `Superseded by` this one), or "None".
 - **Superseded by:** NNNN, or leave absent until replaced.
 - Related ADRs, issues, PRs, or specs.
-- Handbook references: framework default this deviates from in
-  [framework-selection.md](../decisions/framework-selection.md) (the de-facto first record);
-  handoff context in [onboarding-and-handoff.md](../onboarding-and-handoff.md).
+- When the record replaces a default of the handbook: [framework-selection.md](<HANDBOOK_URL>/decisions/framework-selection.md).

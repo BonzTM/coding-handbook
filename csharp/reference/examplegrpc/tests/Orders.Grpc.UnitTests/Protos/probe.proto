@@ -1,0 +1,20 @@
+// A test-only service with one method for each gRPC call type.
+syntax = "proto3";
+
+package probe.v1;
+
+option csharp_namespace = "Orders.Grpc.UnitTests.Probe.V1";
+
+service ProbeService {
+  rpc Unary(ProbeRequest) returns (ProbeReply);
+  rpc ClientStream(stream ProbeRequest) returns (ProbeReply);
+  rpc ServerStream(ProbeRequest) returns (stream ProbeReply);
+  rpc Duplex(stream ProbeRequest) returns (stream ProbeReply);
+}
+
+message ProbeRequest {
+  bool fail = 1;
+}
+
+message ProbeReply {
+}

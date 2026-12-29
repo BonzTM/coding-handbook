@@ -8,7 +8,7 @@ namespace Orders.Grpc.Core.Identity;
 /// .editorconfig).
 /// </summary>
 public sealed class PermissionDeniedException(string subject, string requiredRole)
-    : Exception($"Principal '{subject}' requires role '{requiredRole}'.")
+    : Exception("The caller does not have the required role.")
 {
     public string Subject { get; } = subject;
 

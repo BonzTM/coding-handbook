@@ -1,0 +1,31 @@
+{
+  "type": [
+    "object",
+    "null"
+  ],
+  "properties": {
+    "orderId": {
+      "type": "string"
+    },
+    "total": {
+      "type": "object",
+      "properties": {
+        "amountMinor": {
+          "type": "integer"
+        },
+        "currency": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "amountMinor",
+        "currency"
+      ]
+    }
+  },
+  "required": [
+    "orderId",
+    "total"
+  ],
+  "description": "Published once, when an order is accepted. Order: a consumer holds the later events of the same subject until this one is settled."
+}

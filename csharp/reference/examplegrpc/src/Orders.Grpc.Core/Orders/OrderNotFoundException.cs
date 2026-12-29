@@ -6,7 +6,7 @@ namespace Orders.Grpc.Core.Orders;
 /// (csharp/operations/security.md). Transport maps it to NOT_FOUND.
 /// </summary>
 public sealed class OrderNotFoundException(OrderId orderId)
-    : Exception($"Order {orderId} was not found.")
+    : Exception("The order was not found.")
 {
     public OrderId OrderId { get; } = orderId;
 }

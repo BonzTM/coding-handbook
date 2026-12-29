@@ -6,7 +6,7 @@ namespace Orders.Grpc.Core.Orders;
 /// maps it to ALREADY_EXISTS.
 /// </summary>
 public sealed class DuplicateOrderException(string externalReference)
-    : Exception($"An order with external reference '{externalReference}' already exists.")
+    : Exception("An order with this external reference already exists.")
 {
     public string ExternalReference { get; } = externalReference;
 }

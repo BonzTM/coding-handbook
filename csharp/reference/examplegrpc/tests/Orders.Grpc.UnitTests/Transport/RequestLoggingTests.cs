@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Logging;
+using Grpc.Core;
 
 using Orders.Grpc.Api.V1;
 
@@ -6,48 +6,61 @@ using Xunit;
 
 namespace Orders.Grpc.UnitTests.Transport;
 
-/// <summary>
-/// The access-log contract (outermost interceptor): one line per RPC carrying
-/// the full method, the FINAL status the client saw, and the request id - a
-/// well-formed inbound x-request-id is adopted, a malformed one is replaced,
-/// never propagated raw.
-/// </summary>
-public sealed class RequestLoggingTests
+/// <summary>The access record and the request ID of an RPC (platform/operations.md, Logs).</summary>
+public sealed class RequestLoggingTests : IDisposable
 {
+    private readonly OrdersGrpcFactory _factory = new();
+
     [Fact]
-    public async Task SuccessfulRpc_LogsOneLineWithMethodStatusAndAdoptedRequestId()
+    public async Task Call_HasOneAccessRecordAndOneAuditRecord()
     {
-        using var factory = new OrdersGrpcFactory();
-        using var channel = factory.CreateGrpcChannel();
-        var client = new OrdersService.OrdersServiceClient(channel);
+        await CreateAsync("caller-42");
 
-        _ = await client.CreateOrderAsync(
-            new CreateOrderRequest { ExternalReference = "ord-1", CustomerId = "cust-1", Quantity = 1 },
-            new global::Grpc.Core.Metadata { { "x-request-id", "caller-correlation-42" } },
-            cancellationToken: TestContext.Current.CancellationToken);
+        var access = Assert.Single(_factory.Logs.AccessRecords());
+        Assert.Equal("/orders.v1.OrdersService/CreateOrder", access.Field("http_route"));
+        Assert.Equal("200", access.Field("http_status"));
+        Assert.Equal("OK", access.Field("grpc_status"));
+        var audit = Assert.Single(_factory.Logs.AuditRecords());
+        Assert.Equal(("orders.create", "success"), (audit.Field("action"), audit.Field("result")));
+    }
 
-        var line = Assert.Single(factory.Logs.Snapshot(), record =>
-            record.Message.StartsWith("rpc /orders.v1.OrdersService/CreateOrder", StringComparison.Ordinal));
-        Assert.Equal(LogLevel.Information, line.Level);
-        Assert.Contains(" OK ", line.Message, StringComparison.Ordinal);
-        Assert.Contains("request_id=caller-correlation-42", line.Message, StringComparison.Ordinal);
+    [Theory]
+    [InlineData("caller-42", true)]
+    [InlineData("bad id with spaces", false)]
+    public async Task RequestId_IsReturned_OrReplaced(string sent, bool kept)
+    {
+        var headers = await CreateAsync(sent);
+
+        string returned = headers.GetValue("x-request-id")!;
+        Assert.Equal(kept, returned == sent);
+        Assert.True(kept || Guid.TryParse(returned, out _), returned);
     }
 
     [Fact]
-    public async Task MalformedInboundRequestId_IsReplaced_NeverLoggedRaw()
+    public async Task Probes_HaveNoAccessRecord()
     {
-        using var factory = new OrdersGrpcFactory();
-        using var channel = factory.CreateGrpcChannel();
-        var client = new OrdersService.OrdersServiceClient(channel);
+        using var client = _factory.CreateClient();
+        using var channel = _factory.CreateGrpcChannel();
+        var health = new global::Grpc.Health.V1.Health.HealthClient(channel);
 
-        _ = await client.CreateOrderAsync(
+        using var live = await client.GetAsync(
+            new Uri("/livez", UriKind.Relative), TestContext.Current.CancellationToken);
+        await health.CheckAsync(
+            new global::Grpc.Health.V1.HealthCheckRequest(), cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Empty(_factory.Logs.AccessRecords());
+    }
+
+    public void Dispose() => _factory.Dispose();
+
+    private async Task<Metadata> CreateAsync(string requestId)
+    {
+        using var channel = _factory.CreateGrpcChannel();
+        using var call = new OrdersService.OrdersServiceClient(channel).CreateOrderAsync(
             new CreateOrderRequest { ExternalReference = "ord-1", CustomerId = "cust-1", Quantity = 1 },
-            new global::Grpc.Core.Metadata { { "x-request-id", "bad id with spaces!" } },
+            new Metadata { { "x-request-id", requestId } },
             cancellationToken: TestContext.Current.CancellationToken);
-
-        var line = Assert.Single(factory.Logs.Snapshot(), record =>
-            record.Message.StartsWith("rpc /orders.v1.OrdersService/CreateOrder", StringComparison.Ordinal));
-        Assert.DoesNotContain("bad id with spaces!", line.Message, StringComparison.Ordinal);
-        Assert.Contains("request_id=", line.Message, StringComparison.Ordinal);
+        await call;
+        return await call.ResponseHeadersAsync;
     }
 }

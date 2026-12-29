@@ -1,57 +1,44 @@
+using System.Text.RegularExpressions;
+
+using Orders.Api.Telemetry;
+
 namespace Orders.Api.Middleware;
 
 /// <summary>
-/// Outermost middleware: adopts a well-formed inbound X-Request-Id (so a
-/// caller's correlation id survives the hop) or keeps the framework-generated
-/// TraceIdentifier, and echoes the id on the response. It runs BEFORE the
-/// exception handler so even an unhandled-exception 500 carries requestId in
-/// its ProblemDetails body (csharp/services/http-services.md).
+/// Outermost. It accepts a well-formed X-Request-Id or creates one, returns it on
+/// every response and adds it to every log record of the request
+/// (platform/http-contract.md, Headers And Limits).
 /// </summary>
-internal sealed class RequestIdMiddleware(RequestDelegate next)
+internal sealed partial class RequestIdMiddleware(RequestDelegate next, ILogger<RequestIdMiddleware> logger)
 {
     public const string HeaderName = "X-Request-Id";
 
-    private const int MaxLength = 64;
-
-    public Task InvokeAsync(HttpContext context)
+    public async Task InvokeAsync(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-
         string inbound = context.Request.Headers[HeaderName].ToString();
-        if (IsWellFormed(inbound))
-        {
-            context.TraceIdentifier = inbound;
-        }
+        context.TraceIdentifier = IsWellFormed(inbound) ? inbound : Guid.CreateVersion7().ToString();
 
-        // OnStarting, not an eager header write: the exception handler CLEARS
-        // the response (headers included) before rewriting it as a 500, and the
-        // request id must survive that path too.
+        // OnStarting, because the exception handler clears earlier headers.
         context.Response.OnStarting(static state =>
         {
-            var httpContext = (HttpContext)state;
-            httpContext.Response.Headers[HeaderName] = httpContext.TraceIdentifier;
+            var http = (HttpContext)state;
+            http.Response.Headers[HeaderName] = http.TraceIdentifier;
             return Task.CompletedTask;
         }, context);
-        return next(context);
+
+        var scope = new KeyValuePair<string, object?>[]
+        {
+            new(PlatformLogFormatter.RequestIdKey, context.TraceIdentifier),
+        };
+        using (logger.BeginScope(scope))
+        {
+            await next(context).ConfigureAwait(false);
+        }
     }
 
-    /// <summary>Bounded length and charset - an untrusted header never lands in logs raw.</summary>
-    internal static bool IsWellFormed(string candidate)
-    {
-        if (candidate.Length is 0 or > MaxLength)
-        {
-            return false;
-        }
+    internal static bool IsWellFormed(string candidate) => WellFormed().IsMatch(candidate);
 
-        foreach (char c in candidate)
-        {
-            bool ok = char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.' or ':' or '+' or '/';
-            if (!ok)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
+    [GeneratedRegex(@"^[A-Za-z0-9._-]{1,64}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex WellFormed();
 }

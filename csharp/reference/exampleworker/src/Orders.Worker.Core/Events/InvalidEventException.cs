@@ -1,12 +1,5 @@
 namespace Orders.Worker.Core.Events;
 
-/// <summary>
-/// A NON-RETRYABLE validation or schema failure: the payload can never be
-/// processed successfully, no matter how often it is redelivered. The consumer
-/// dead-letters the message immediately with failure class
-/// <see cref="Messaging.DeadLetterFailureClass.Invalid"/> instead of retrying
-/// (csharp/services/eventing-and-messaging.md, Retries And Dead-Letter
-/// Behavior). Any other exception from processing is treated as transient and
-/// retried with bounded backoff.
-/// </summary>
-public sealed class InvalidEventException(string reason) : Exception(reason);
+/// <summary>The message cannot be parsed or validated. A retry cannot help (dead-letter class <c>invalid</c>).</summary>
+public sealed class InvalidEventException(string message, Exception? innerException = null)
+    : Exception(message, innerException);

@@ -1,198 +1,112 @@
 # gRPC Services
 
-gRPC defaults for repos that need strong contracts, typed APIs, and predictable transport boundaries.
+How to build a gRPC service. [examplegrpc](../reference/examplegrpc/README.md) is the compiled version of this page. Tokens, deadlines, ports and logs follow the [platform](../../platform/README.md).
 
 ## Default Approach
 
-- Use gRPC when the repo benefits from strong schemas, streaming, or polyglot clients. The stack is `Grpc.AspNetCore` on Kestrel — same host, same DI, same telemetry wiring as HTTP endpoints ([http-services.md](http-services.md)).
-- Put wire contracts under `api/<service>/v1/`. The repo owns its protos; they are source, reviewed like source.
-- Keep the service implementation thin: decode, call `Orders.Core`, map errors. Domain logic never lives in generated types or service methods.
+- Use gRPC for calls between services that need a strict schema or streams. Use HTTP for browsers and public clients.
+- The service translates and calls Core. No rule lives in a service method or in a generated type.
+- The host is ASP.NET Core, with the same authentication, telemetry and shutdown as an HTTP service.
 
 ### Protocol Layout
 
 ```text
-api/orders/v1/
-  orders.proto
-src/Orders.Api/Grpc/
-  OrdersGrpcService.cs
-  Interceptors/
-    RequestLoggingInterceptor.cs
-    AuthInterceptor.cs
-    ExceptionMappingInterceptor.cs
+api/orders/v1/orders.proto            the contract
+src/Orders.Grpc.Api/
+  Grpc/OrdersGrpcService.cs
+  Grpc/Interceptors/ExceptionMappingInterceptor.cs
+  Middleware/RpcAccessLogMiddleware.cs
 ```
 
-- Always version the proto package and directory, even at `v1`:
+- The package and the folder have a version from the first day: `package orders.v1;`. It names the wire format. The release version says what shipped. A break needs `orders.v2`.
+- Set `csharp_namespace` to the namespace of the host plus `V1`.
+- Fields are `snake_case`, messages are `PascalCase`. An enum begins with `..._UNSPECIFIED = 0`.
+- Never change or reuse a field number. Reserve the number and the name of a removed field.
+- Write a message for the caller, not a copy of a table.
 
-```protobuf
-syntax = "proto3";
-
-package orders.v1;
-
-option csharp_namespace = "Orders.Api.Grpc.V1";
-```
-
-- `csharp_namespace` is `<host root namespace>.Grpc.V1` — collapse any doubled segment (a host already named `Orders.Grpc.Api` uses `Orders.Grpc.Api.V1`, not `Orders.Grpc.Api.Grpc.V1`) and note the choice in the proto file.
-- Keep messages and services small and explicit. Proto files are transport contracts, not database tables.
-- Proto package versioning is separate from release versioning. `orders.v1` states wire compatibility; the NuGet/container release version states what shipped. Breaking a wire contract means a new proto package (`orders.v2`), not a new release number. See [../foundations/contracts-and-compatibility.md](../foundations/contracts-and-compatibility.md).
-
-### Generated Code Policy
-
-Generation happens at build, never by hand, never committed.
-
-- Reference `Grpc.AspNetCore` (it carries `Grpc.Tools` and `Google.Protobuf`) and declare protos as `Protobuf` items in the csproj:
+### Generated Code
 
 ```xml
-<ItemGroup>
-  <Protobuf Include="../../api/orders/v1/*.proto"
-            ProtoRoot="../../api"
-            GrpcServices="Server" />
-</ItemGroup>
+<Protobuf Include="../../api/orders/v1/*.proto" ProtoRoot="../../api" GrpcServices="Server" />
 ```
 
-- `Grpc.Tools` ships a pinned `protoc`, so generation is deterministic and `dotnet build` is the only tool contributors need. Generated code lands in `obj/` — never commit it, never edit it.
-- One `ProtoRoot` per repo (`api/`). Imports resolve relative to it; no ad-hoc include paths.
-- Buf-style hygiene still applies even without buf: one package per directory, versioned directories, lint-clean field naming (`snake_case` fields, `PascalCase` messages), and a backward-compatibility review before any change to a shipped proto. If the org already runs `buf`, add `buf lint` and `buf breaking` to CI — but generation stays with `Grpc.Tools`.
+- `Grpc.Tools` generates at build time with its own `protoc`. The code stays in `obj/`. Do not commit or edit it.
+- One `ProtoRoot` for the repository.
+- CI runs `buf lint` and `buf breaking` against the base branch. They check. They do not generate.
 
-### Server Rules
-
-- Service methods decode transport data, call Core with the call's `CancellationToken`, and map errors to `StatusCode.*`. Nothing else.
+### Pipeline
 
 ```csharp
-public sealed class OrdersGrpcService(IOrderService orders) : OrdersService.OrdersServiceBase
-{
-    public override async Task<GetOrderResponse> GetOrder(
-        GetOrderRequest request, ServerCallContext context)
-    {
-        var order = await orders.GetAsync(
-            OrderId.Parse(request.OrderId), context.CancellationToken);
-        return order.ToResponse();
-    }
-}
-```
+builder.Services.AddGrpc(options => options.Interceptors.Add<ExceptionMappingInterceptor>());
 
-- Interceptors own cross-cutting behavior. Registration order is execution order — the first registered interceptor is the outermost. Pin the order and keep it stable:
-
-```csharp
-builder.Services.AddGrpc(options =>
-{
-    // Registration order = execution order. Outermost first.
-    options.Interceptors.Add<RequestLoggingInterceptor>();   // observes the final mapped status
-    options.Interceptors.Add<AuthInterceptor>();             // rejects before any handler work
-    options.Interceptors.Add<ExceptionMappingInterceptor>(); // innermost: nothing unmapped escapes
-});
-```
-
-  Logging sits outermost so it records the status the client actually saw; exception mapping sits innermost so every interceptor above it observes a proper `RpcException`, not a raw domain exception. Tracing is not an interceptor — OpenTelemetry's ASP.NET Core instrumentation already covers gRPC calls ([../operations/observability.md](../operations/observability.md)).
-  A global `AuthInterceptor` also intercepts the health and reflection services — which must serve without credentials (the kubelet and `grpcurl` do not authenticate). Exempt exactly those service prefixes (`/grpc.health.v1.Health/`, `/grpc.reflection.`) inside the interceptor, fail-closed for everything else; see the reference implementation in [../reference/examplegrpc/](../reference/examplegrpc/).
-- Deadlines: clients set them, servers respect them. `context.CancellationToken` fires on client cancellation *and* deadline expiry — pass it through every Core and I/O call ([../foundations/cancellation-and-async.md](../foundations/cancellation-and-async.md)). For service-to-service fan-out, register clients through the gRPC client factory with `EnableCallContextPropagation()` so the inbound deadline and cancellation flow to outbound calls automatically. Servers still protect themselves from unbounded work; a missing client deadline is not permission to run forever.
-- Expose the gRPC health service for deployability, and reflection so `grpcurl` works without local protos:
-
-```csharp
-builder.Services.AddGrpcHealthChecks();
-builder.Services.AddGrpcReflection();
-
+app.UseMiddleware<RequestIdMiddleware>();
+app.UseMiddleware<RpcAccessLogMiddleware>();
+app.UseAuthentication();
+app.UseAuthorization();
 app.MapGrpcService<OrdersGrpcService>();
-app.MapGrpcHealthChecksService();
-app.MapGrpcReflectionService(); // internal services; config-gate off at public edges
+app.MapGrpcHealthChecksService().AllowAnonymous();
 ```
 
-  `AddGrpcHealthChecks` reuses the same `Microsoft.Extensions.Diagnostics.HealthChecks` registrations as `/livez` and `/readyz` — one set of checks, two transports. Register at least one check (a trivial `"self"` check for a dependency-free service): with zero registrations the HTTP endpoints return `200` but the gRPC health service answers `UNKNOWN`, not `SERVING`.
+- Authenticate with ASP.NET Core and its fallback policy ([security.md](../operations/security.md#authentication)). It covers all four call types, and every service that you map later.
+- Write the access log in middleware outside authentication. A rejected call then has a record.
+- Use an interceptor only to map exceptions. Tracing comes from the ASP.NET Core instrumentation.
+- gRPC answers HTTP 200 for almost every failure, so `http.server.request.duration` shows no gRPC error. The .NET packages emit no gRPC metric. `RpcAccessLogMiddleware` therefore records [`rpc.server.call.duration`](../../platform/operations.md#metrics) with the method and the gRPC status. Build the objective for errors on it.
+
+WARNING: The base `Interceptor` passes a call through when you do not override its call type. An interceptor for unary calls does nothing for the three stream types.
+
+Override all four server handlers. [InterceptorCoverageTests](../reference/examplegrpc/tests/Orders.Grpc.UnitTests/Grpc/InterceptorCoverageTests.cs) lists them by reflection and fails when one is missing.
+
+### Deadlines
+
+- The client sets the deadline, and the framework enforces it. A client can also send none, so add the [server limit](../../platform/operations.md#deadlines) to every call. `RpcDeadlineGuard` in the reference combines both.
+- Pass its token to Core and to every I/O call.
+- Register a client for another service with `AddGrpcClient` and `EnableCallContextPropagation()`. The deadline then continues.
+
+### Health And Reflection
+
+- `AddGrpcHealthChecks` uses the checks of `/readyz`, also the drain gate. Without a registered check, it answers `UNKNOWN`.
+- Health and reflection are anonymous, because the kubelet and `grpcurl` send no token.
+- Map reflection only in Development. It publishes the complete schema.
 
 ### Error Details
 
-A bare `new RpcException(new Status(StatusCode.InvalidArgument, msg))` tells a client *that* the request failed but not *what* to fix. For validation failures, attach a machine-readable detail so clients map errors back to fields instead of scraping a message string.
+A status with a text does not tell a client which field is wrong. Send a `google.rpc.BadRequest` with one `FieldViolation` for each field. `GrpcErrorMapping` in the reference builds it.
 
-- Use the richer error model from `Grpc.StatusProto`: build a `Google.Rpc.Status` carrying a `BadRequest` detail with one `FieldViolation` per failed field, then `ToRpcException()`:
-
-```csharp
-private static RpcException ToRpcException(OrderValidationException ex)
-{
-    var badRequest = new BadRequest();
-    foreach (var violation in ex.Violations)
-    {
-        badRequest.FieldViolations.Add(new BadRequest.Types.FieldViolation
-        {
-            Field = violation.Field,
-            Description = violation.Message,
-        });
-    }
-
-    return new Google.Rpc.Status
-    {
-        Code = (int)Google.Rpc.Code.InvalidArgument,
-        Message = "order validation failed",
-        Details = { Any.Pack(badRequest) },
-    }.ToRpcException();
-}
-```
-
-- Carry the violations *structurally* out of Core (a typed `FieldViolation` list on the validation exception), and build the proto detail once, in the exception-mapping interceptor. Core must not reference `Google.Rpc` — the proto detail type is a transport concern, exactly as `ProblemDetails` is for HTTP ([../foundations/errors-and-logging.md](../foundations/errors-and-logging.md)).
-- Use the standard `google.rpc.*` detail types (`BadRequest`, `ErrorInfo`, `RetryInfo`, `QuotaFailure`) so any gRPC client can decode them (`GetRpcStatus()` / `GetDetail<BadRequest>()`), rather than inventing a bespoke detail message.
-- Never return raw internal errors. An unmapped exception surfaces as `Unknown` with an opaque message — that is the signal the mapping interceptor has a gap.
+- Core throws a typed exception with the list of violations. The interceptor builds the detail. Core knows no `Google.Rpc` type.
+- Use the standard types (`BadRequest`, `ErrorInfo`, `RetryInfo`), so that every client can read them with `GetRpcStatus()`. Do not invent one.
+- An unknown exception becomes `INTERNAL` with a fixed text. The interceptor logs it once.
+- A failure before the gRPC layer has an HTTP status. Clients read 401 as `UNAUTHENTICATED` and 503 as `UNAVAILABLE`.
 
 ### Transport Security
 
-gRPC over HTTP/2 must run on TLS in production; plaintext (h2c) is for local development only.
-
-- **TLS by default in production.** Configure the Kestrel endpoint from config so the same binary serves both modes:
-
-```json
-{
-  "Kestrel": {
-    "Endpoints": {
-      "Grpc": {
-        "Url": "https://0.0.0.0:5001",
-        "Protocols": "Http2",
-        "Certificate": { "Path": "/certs/tls.crt", "KeyPath": "/certs/tls.key" }
-      }
-    }
-  }
-}
-```
-
-  Kestrel refuses to start when a configured certificate fails to load — that fail-fast is the contract. Never catch it and fall back to plaintext. Enforce a TLS minimum via `HttpsConnectionAdapterOptions.SslProtocols` (TLS 1.2 or later) — and note CA5398 flags any hardcoded `SslProtocols` value, so this floor needs a narrow justified `#pragma warning disable CA5398` per the suppression policy in [../quality/linting.md](../quality/linting.md).
-- **mTLS for internal service-to-service traffic** unless a service mesh terminates TLS for you. When a client-CA bundle is configured, require and verify the client certificate:
-
-```csharp
-builder.WebHost.ConfigureKestrel(kestrel =>
-    kestrel.ConfigureHttpsDefaults(https =>
-    {
-        https.ClientCertificateMode = ClientCertificateMode.RequireCertificate;
-        https.ClientCertificateValidation =
-            (cert, _, _) => clientCa.Validates(cert);
-    }));
-```
-
-  Validate the trio together at startup: a client-CA path without a server cert/key is a config error, not a warning. If a mesh (Istio/Linkerd) already provides mutual TLS at the sidecar, do not double-terminate — run the listener as plaintext HTTP/2 *inside* the pod (`Protocols: Http2` on an `http://` URL) and let the mesh own the edge.
-- Keep it config-gated: no certificate configured selects the insecure local/dev listener so the service boots offline — the same gating pattern as auth and tracing. Options validation with `ValidateOnStart` enforces the invariants ([../foundations/configuration.md](../foundations/configuration.md)).
+- gRPC listens on 9090 and the probes on 8080. HTTP/1.1 and HTTP/2 cannot share a port without TLS.
+- Without a certificate, the listener is plaintext. The start fails outside Development and Test, unless `Tls:AllowPlaintext` says that a mesh encrypts the traffic.
+- Configure the listener in code, from paths in the configuration. A pair that does not load stops the start. Never fall back to plaintext.
+- Set TLS 1.2 as the minimum. CA5398 needs a suppression with a reason on that line.
+- Services inside the cluster identify each other with mTLS, from the mesh or from the service. In the service, set `Tls:ClientCaPath`. The listener then requires a client certificate of that authority. A client CA without a server certificate stops the start.
+- With mTLS from a mesh, do not terminate TLS again in the service.
 
 ## Common Mistakes And Forbidden Patterns
 
-- domain logic living in proto-generated types or service methods
-- missing versioned proto packages, or protos scattered outside `api/`
-- committing or hand-editing code generated into `obj/`, or generating with an ad-hoc local `protoc` instead of the `Protobuf` build items
-- returning raw internal errors to clients, or letting unmapped exceptions surface as `Unknown`
-- ignoring `context.CancellationToken` — Core calls that outlive the client's deadline
-- interceptor order left to whoever registered last, instead of the pinned logging → auth → exception-mapping contract
-- proto files that mirror database tables instead of transport contracts
-- flattening a field-validation failure into a bare `InvalidArgument` message with no `google.rpc.BadRequest` detail, so clients cannot map errors to fields
-- building `Google.Rpc` detail types inside Core instead of at the transport boundary, coupling domain logic to the wire format
-- serving plaintext gRPC in production, or silently downgrading to plaintext when a configured key pair fails to load instead of failing fast
-- double-terminating TLS when a mesh already provides mTLS, or skipping client-cert verification on internal links a mesh does not cover
+- Authentication, authorization or access logs in an interceptor.
+- An interceptor that covers one call type.
+- A generated type in Core.
+- A validation error as a plain text.
+- A call that ignores the deadline.
+- A generated file in Git.
 
 ## Verification And Proof
 
-- `dotnet build` regenerates stubs from `api/` protos — a stale or hand-edited contract cannot survive the gate; run `pwsh ./verify.ps1` (restore (locked), format-check, build (warnings-as-errors), test, audit)
-- service tests for status mapping and interceptor behavior, in-proc via `WebApplicationFactory` with a `GrpcChannel` ([../quality/testing.md](../quality/testing.md))
-- a test that asserts a validation failure returns `InvalidArgument` *and* a `google.rpc.BadRequest` detail with the expected `{field, description}` violations — decode the detail with `GetRpcStatus()`/`GetDetail<BadRequest>()`, do not match the message string
-- a TLS/mTLS test: the server rejects a missing/invalid client cert when a client CA is configured, and startup fails when a configured key pair cannot load
-- `grpcurl` smoke test against a local server:
+- A call without a token fails for **each** call type, on a service without its own policy ([CallTypeSecurityTests](../reference/examplegrpc/tests/Orders.Grpc.UnitTests/Transport/CallTypeSecurityTests.cs)).
+- Each mapped exception has a test for its status. A validation test decodes `BadRequest` and does not compare text.
+- A call without a deadline ends at the server limit.
+- A method that throws gives a measurement with the status `INTERNAL`.
+- The start fails with a broken key pair, and with plaintext in Production. A client without a valid certificate is refused.
+- With the running service:
 
-```bash
-grpcurl -plaintext localhost:5001 list
-grpcurl -plaintext localhost:5001 grpc.health.v1.Health/Check
-grpcurl -plaintext -d '{"order_id":"0197b7e2-..."}' \
-  localhost:5001 orders.v1.OrdersService/GetOrder
-```
+  ```bash
+  grpcurl -plaintext localhost:9090 grpc.health.v1.Health/Check
+  grpcurl -plaintext -d '{"page_size": 10}' localhost:9090 orders.v1.OrdersService/ListOrders
+  ```
 
-- backward-compatibility review before breaking a public proto contract ([../checklists/pr-review.md](../checklists/pr-review.md))
+- Run `pwsh ./verify.ps1`.

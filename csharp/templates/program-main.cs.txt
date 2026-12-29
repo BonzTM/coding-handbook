@@ -1,128 +1,93 @@
-// Program.cs - the service entrypoint and composition root.
-// Destination: src/<App>.Api/Program.cs (shown here for an app named Orders;
-// replace Orders with your app name).
-//
-// Contract: Program.cs does nothing but wire the process. It is the ONLY file
-// in <App>.Api allowed to reference <App>.Infrastructure directly - endpoints
-// and everything else in Api depend on <App>.Core interfaces, and this file
-// binds those interfaces to Infrastructure implementations. All behavior
-// lives behind the extension methods called below so it can be tested without
-// a real process. Startup fails fast (bad config aborts before listeners
-// open); shutdown is bounded and drains in-flight requests.
-//
-// Top-level statements on purpose: no Program class ceremony, no Startup.cs
-// (that pattern is legacy). WebApplicationFactory<Program> in
-// <App>.IntegrationTests hosts this exact file in-proc.
+// The composition root, and the only file in the API that touches
+// Infrastructure (csharp/foundations/project-setup.md). It wires the process.
+// It holds no business rules.
 
-using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.Http.Timeouts;
 
-using Orders.Api.Endpoints;
-using Orders.Api.Telemetry;
-using Orders.Infrastructure;
-using Orders.Infrastructure.Data;
+using <App>.Api;
+using <App>.Api.Auth;
+using <App>.Api.Contracts;
+using <App>.Api.Endpoints;
+using <App>.Api.Errors;
+using <App>.Api.Lifecycle;
+using <App>.Api.Middleware;
+using <App>.Api.OpenApi;
+using <App>.Api.RateLimiting;
+using <App>.Api.Telemetry;
+using <App>.Infrastructure;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// ---------------------------------------------------------------------------
-// Configuration. CreateBuilder already layered the sources in the handbook's
-// required order - LAST WINS:
-//   appsettings.json (committed, never contains secrets)
-//   appsettings.{Environment}.json
-//   user secrets (Development only, stored outside the repo)
-//   environment variables  <- how real deployments configure the service
-//   command-line args
-// Section names map to env vars with double underscores:
-//   Database:ConnectionString  ->  Database__ConnectionString
-// Nothing to add here; see csharp/foundations/configuration.md.
-// ---------------------------------------------------------------------------
+builder.Services.AddSingleton(TimeProvider.System);
+builder.AddServiceTelemetry();
+builder.AddTrustedProxies();
+builder.Add<App>Security();
+builder.Add<App>RateLimiting();
+builder.Services.Add<App>Infrastructure(builder.Configuration);
 
-// Options pattern with fail-fast validation. ValidateOnStart runs the
-// DataAnnotations checks while the host starts, so a missing connection
-// string kills the process at deploy time - not on the first request at 3am.
-// One AddOptions block per section; the options types live next to the code
-// that consumes them.
-builder.Services.AddOptions<DatabaseOptions>()
-    .BindConfiguration(DatabaseOptions.SectionName)
+// Request limits and shutdown budgets. Invalid settings stop the start.
+builder.Services.AddOptions<HttpServerOptions>()
+    .BindConfiguration(HttpServerOptions.SectionName)
     .ValidateDataAnnotations()
     .ValidateOnStart();
+var server = builder.Configuration.GetSection(HttpServerOptions.SectionName).Get<HttpServerOptions>()
+    ?? new HttpServerOptions();
+builder.WebHost.ConfigureKestrel(kestrel =>
+{
+    kestrel.AddServerHeader = false;
+    kestrel.Limits.MaxRequestBodySize = server.MaxRequestBodyBytes;
+    kestrel.Limits.KeepAliveTimeout = server.KeepAliveTimeout;
+});
+builder.Services.AddRequestTimeouts(options =>
+    options.DefaultPolicy = new RequestTimeoutPolicy { Timeout = server.RequestTimeout });
+builder.AddLifecycle(server);
 
-// Telemetry is one extension, owned by Api/Telemetry/. It wires structured
-// logging, OpenTelemetry (traces + metrics, OTLP exporter), and the health
-// check registrations that /livez and /readyz map below. Program.cs never
-// configures individual exporters inline.
-builder.AddServiceTelemetry();
+// One error format for every failure. ThrowOnBadRequest sends binding failures to
+// the exception handler, because the framework's own answer names CLR types.
+builder.Services.AddSingleton<IProblemDetailsWriter, ProblemWriter>();
+builder.Services.AddProblemDetails();
+builder.Services.AddExceptionHandler<ProblemExceptionHandler>();
+builder.Services.Configure<RouteHandlerOptions>(options => options.ThrowOnBadRequest = true);
 
-// RFC 9457 ProblemDetails is the ONLY error shape this service puts on the
-// wire (application/problem+json). requestId is added to every problem so a
-// support ticket can be joined to traces. Validation failures use the
-// standard `errors` extension (field -> messages).
-builder.Services.AddProblemDetails(options =>
-    options.CustomizeProblemDetails = context =>
-        context.ProblemDetails.Extensions["requestId"] = context.HttpContext.TraceIdentifier);
-
-// .NET 10 built-in minimal-API validation: DataAnnotations on request DTOs
-// are enforced before the handler runs and fail as 400 ProblemDetails.
 builder.Services.AddValidation();
-
-// Infrastructure composition: DbContext (Npgsql), repositories, outbound
-// typed clients with resilience handlers. This one call is the Api ->
-// Infrastructure boundary crossing; everything registered maps to a
-// <App>.Core interface.
-builder.Services.AddOrdersInfrastructure(builder.Configuration);
-
-// Bounded shutdown. On SIGTERM the host stops accepting connections, flips
-// readiness, and Kestrel drains in-flight requests; anything still running
-// after this budget is abandoned. Keep it below the orchestrator's grace
-// period (k8s terminationGracePeriodSeconds default 30s) so the drain wins
-// the race against SIGKILL.
-builder.Services.Configure<HostOptions>(options =>
-    options.ShutdownTimeout = TimeSpan.FromSeconds(15));
+builder.Services.ConfigureHttpJsonOptions(options => <App>JsonContext.Apply(options.SerializerOptions));
+builder.Services.Add<App>OpenApi();
 
 var app = builder.Build();
 
-// Unhandled exceptions become 500 ProblemDetails (never a stack trace on the
-// wire); bare non-success status codes get a problem body too.
+// The order is a contract (platform/http-contract.md, Middleware Order). Kestrel
+// applies the body limit when a component reads the body.
+app.UseTrustedProxies();
+app.UseMiddleware<RequestIdMiddleware>();
+app.UseMiddleware<SecurityHeadersMiddleware>();
+app.UseMiddleware<AccessLogMiddleware>();
 app.UseExceptionHandler();
 app.UseStatusCodePages();
+app.UseRouting();
+app.UseMiddleware<ConcurrencyLimitMiddleware>();
+app.UseRequestTimeouts();
+app.UseAuthentication();
+app.UseRateLimiter();
+app.UseAuthorization();
 
-// ---------------------------------------------------------------------------
-// Health endpoints (csharp/operations/operability.md):
-//   /livez  - liveness: process is up. Predicate excludes every registered
-//             check so it stays cheap and NEVER fails because a dependency is
-//             down (a restart would not fix a dead database).
-//   /readyz - readiness: dependencies reachable. Runs only checks tagged
-//             "ready" (registered inside AddServiceTelemetry). Failing
-//             readiness sheds traffic; it does not restart the pod.
-// ---------------------------------------------------------------------------
-app.MapHealthChecks("/livez", new HealthCheckOptions { Predicate = _ => false });
-app.MapHealthChecks("/readyz", new HealthCheckOptions
-{
-    Predicate = registration => registration.Tags.Contains("ready"),
-});
-
-// Endpoint groups - one Map*Endpoints extension per resource, defined in
-// Api/Endpoints/. Program.cs only lists them; routes, filters, and handlers
-// live with the group (csharp/services/http-services.md).
+app.MapProbes();
 app.MapOrderEndpoints();
-// app.MapPaymentEndpoints();  // <- add one line per new endpoint group
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi().AllowAnonymous();
+}
 
-// ---------------------------------------------------------------------------
-// Explicit migration step. Migrations NEVER run on normal startup - replicas
-// racing to alter the schema is an outage generator. Deployments run this as
-// an init step (or one-off job), then start the service without the flag:
-//   dotnet Orders.Api.dll --migrate
-// ---------------------------------------------------------------------------
+// `--migrate` applies the migrations and exits. A normal start never changes the
+// schema (csharp/services/database.md).
 if (args.Contains("--migrate", StringComparer.Ordinal))
 {
-    await app.MigrateOrdersDatabaseAsync();
+    await app.Migrate<App>DatabaseAsync();
     return;
 }
 
-app.Run();
+await app.RunAsync();
 
-// Expose the entry point class to WebApplicationFactory<Program> in
-// integration tests (top-level statements generate an internal Program).
-// The pragma is required: `dotnet format` applies suggestion-level codefixes,
-// and CA1515's make-internal fix would silently break WebApplicationFactory.
+// WebApplicationFactory<Program> in the public test classes needs a public type.
 #pragma warning disable CA1515 // Consider making public types internal
 public partial class Program;
+#pragma warning restore CA1515

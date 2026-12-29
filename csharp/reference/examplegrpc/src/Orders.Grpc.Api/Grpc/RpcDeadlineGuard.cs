@@ -3,59 +3,36 @@ using Grpc.Core;
 namespace Orders.Grpc.Api.Grpc;
 
 /// <summary>
-/// Server-side self-protection against unbounded work
-/// (csharp/services/grpc-services.md): when the client set a deadline, the
-/// framework already enforces it through <c>context.CancellationToken</c> and
-/// this guard is a pass-through. When the client set NONE, the guard imposes
-/// the configured ceiling so a single RPC cannot run forever - the C# twin of
-/// the Go reference's deadline-guard interceptor. Always dispose (it owns the
-/// timer); always pass <see cref="Token"/> into Core and I/O calls.
+/// The server-side limit for one RPC (platform/operations.md, Deadlines). The
+/// framework enforces the deadline of the client, but the client can send none or
+/// a very long one. Pass <see cref="Token"/> to every call that waits.
 /// </summary>
 internal sealed class RpcDeadlineGuard : IDisposable
 {
-    private readonly CancellationTokenSource? _ceiling;
-    private readonly CancellationTokenSource? _linked;
+    private readonly CancellationTokenSource _ceiling;
+    private readonly CancellationTokenSource _linked;
 
-    private RpcDeadlineGuard(CancellationTokenSource? ceiling, CancellationTokenSource? linked, CancellationToken token)
+    private RpcDeadlineGuard(CancellationTokenSource ceiling, CancellationToken callToken)
     {
-        Token = token;
         _ceiling = ceiling;
-        _linked = linked;
+        _linked = CancellationTokenSource.CreateLinkedTokenSource(callToken, ceiling.Token);
     }
 
-    /// <summary>The token to pass into Core: client cancellation, client deadline, or the server ceiling - whichever fires first.</summary>
-    public CancellationToken Token { get; }
+    /// <summary>Ends with the client, with its deadline or with the server limit, whichever is first.</summary>
+    public CancellationToken Token => _linked.Token;
 
     public static RpcDeadlineGuard Bind(ServerCallContext context, TimeSpan maxRpcDuration, TimeProvider time)
     {
         ArgumentNullException.ThrowIfNull(context);
-        // ServerCallContext.Deadline is UTC; MaxValue means "no client deadline".
-        bool clientSetDeadline = context.Deadline != DateTime.MaxValue;
-        return Bind(clientSetDeadline, maxRpcDuration, time, context.CancellationToken);
+        return Bind(maxRpcDuration, time, context.CancellationToken);
     }
 
-    /// <summary>Transport-free core so tests can drive it with a FakeTimeProvider.</summary>
-    internal static RpcDeadlineGuard Bind(
-        bool clientSetDeadline,
-        TimeSpan maxRpcDuration,
-        TimeProvider time,
-        CancellationToken callToken)
-    {
-        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(maxRpcDuration, TimeSpan.Zero);
-        ArgumentNullException.ThrowIfNull(time);
-        if (clientSetDeadline)
-        {
-            return new RpcDeadlineGuard(ceiling: null, linked: null, callToken);
-        }
-
-        var ceiling = new CancellationTokenSource(maxRpcDuration, time);
-        var linked = CancellationTokenSource.CreateLinkedTokenSource(callToken, ceiling.Token);
-        return new RpcDeadlineGuard(ceiling, linked, linked.Token);
-    }
+    internal static RpcDeadlineGuard Bind(TimeSpan maxRpcDuration, TimeProvider time, CancellationToken callToken)
+        => new(new CancellationTokenSource(maxRpcDuration, time), callToken);
 
     public void Dispose()
     {
-        _linked?.Dispose();
-        _ceiling?.Dispose();
+        _linked.Dispose();
+        _ceiling.Dispose();
     }
 }

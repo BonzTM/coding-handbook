@@ -1,91 +1,127 @@
-using System.Text;
+using Microsoft.EntityFrameworkCore;
 
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
-
-using Orders.Worker.Core.Events;
 using Orders.Worker.Core.Messaging;
-using Orders.Worker.Infrastructure.Telemetry;
+using Orders.Worker.Infrastructure.Data;
 
 namespace Orders.Worker.Infrastructure.Messaging;
 
 /// <summary>
-/// The transactional-outbox relay's drainable unit: publish one batch of
-/// pending records through the <see cref="IEventPublisher"/> port and mark
-/// each sent only AFTER a successful publish - reliable publish without a dual
-/// write (csharp/services/eventing-and-messaging.md, Outbox And Inbox
-/// Patterns). A publish failure stops the batch (preserving order) and leaves
-/// the rest pending for the next scan; that deliberate leave-and-retry is why
-/// the failure is logged here rather than thrown - this relay IS the caller
-/// that can act on it. A crash between publish and mark-sent produces one
-/// duplicate, which the consumer's inbox absorbs.
-///
-/// Separated from the BackgroundService loop so tests drive one deterministic
-/// flush at a time.
+/// The result of one pass. The failure stopped the pass after <see cref="Sent"/>
+/// messages. <see cref="IsRowMoved"/> is true when the refused row is out of the way.
 /// </summary>
-internal sealed partial class OutboxRelay(
-    IOutboxStore outbox,
-    IEventPublisher publisher,
-    TimeProvider time,
-    IOptions<OutboxOptions> options,
-    WorkerMetrics metrics,
-    ILogger<OutboxRelay> logger)
-{
-    /// <summary>Publishes up to one batch of pending records, returning how
-    /// many were published and marked sent.</summary>
-    public async Task<int> FlushAsync(CancellationToken cancellationToken)
-    {
-        var pending = await outbox
-            .GetPendingAsync(options.Value.BatchSize, cancellationToken).ConfigureAwait(false);
-        int published = 0;
-        foreach (var record in pending)
-        {
-            if (!await PublishOneAsync(record, cancellationToken).ConfigureAwait(false))
-            {
-                break;
-            }
+internal sealed record RelayResult(
+    int Sent, Exception? Failure, bool IsRowMoved = false, string? EventId = null, string? EventType = null);
 
-            published++;
+/// <summary>
+/// Publishes the waiting outbox rows in order (platform/events.md, Publish). One
+/// transaction holds an advisory lock for the pass, so only one relay runs at a
+/// time. SELECT ... FOR UPDATE SKIP LOCKED would also prevent a double claim, but
+/// two relays could then publish two events of one entity in the wrong order. No
+/// request waits for the lock, and the limits below bound the pass, so the publish
+/// may happen inside the transaction.
+/// </summary>
+internal sealed class OutboxRelay(WorkerDbContext db, IEventPublisher publisher, TimeProvider time)
+{
+    public const int BatchSize = 100;
+
+    /// <summary>
+    /// After this time, no other publish starts. It never cancels the commit. A slow
+    /// broker would otherwise get the same events again in every pass.
+    /// </summary>
+    public static readonly TimeSpan BatchLimit = TimeSpan.FromSeconds(5);
+
+    public static readonly TimeSpan PublishTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// A crash after a publish and before the commit publishes the row again. The
+    /// inbox of the consumer handles that.
+    /// </summary>
+    public Task<RelayResult> PublishPendingAsync(CancellationToken cancellationToken)
+        => db.Database.CreateExecutionStrategy().ExecuteAsync(PublishBatchAsync, cancellationToken);
+
+    private async Task<RelayResult> PublishBatchAsync(CancellationToken cancellationToken)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        bool isLeader = await db.Database
+            .SqlQuery<bool>($"""SELECT pg_try_advisory_xact_lock(hashtextextended('outbox-relay', 0)) AS "Value" """)
+            .SingleAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (!isLeader)
+        {
+            return new RelayResult(0, null);
         }
 
-        return published;
+        // No SQL runs while the batch is published. A shorter limit of the server or
+        // the pool would end the session, and PostgreSQL would undo every mark. The
+        // value is above BatchLimit and PublishTimeout together.
+        await db.Database.ExecuteSqlAsync(
+            $"SET LOCAL idle_in_transaction_session_timeout = '15s'", cancellationToken).ConfigureAwait(false);
+        var pending = await db.OutboxMessages
+            .Where(m => m.SentAt == null)
+            .OrderBy(m => m.Sequence)
+            .Take(BatchSize)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        var (sent, failure) = await PublishInOrderAsync(pending).ConfigureAwait(false);
+        bool isMoved = failure is EventRefusedException
+            && await CountRefusalAsync(pending[sent.Count], failure, cancellationToken).ConfigureAwait(false);
+        var now = time.GetUtcNow();
+        await db.OutboxMessages
+            .Where(m => sent.Contains(m.Sequence))
+            .ExecuteUpdateAsync(row => row.SetProperty(m => m.SentAt, now), cancellationToken)
+            .ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        var stopped = failure is null ? null : pending[sent.Count];
+        return new RelayResult(sent.Count, failure, isMoved, stopped?.EventId, stopped?.EventType);
     }
 
-    private async Task<bool> PublishOneAsync(OutboxRecord record, CancellationToken cancellationToken)
+    /// <summary>
+    /// A row that the broker refuses five times would block every row behind it. It
+    /// becomes a dead letter. A broker that does not answer counts nothing.
+    /// </summary>
+    private async Task<bool> CountRefusalAsync(
+        OutboxMessage message, Exception refusal, CancellationToken cancellationToken)
     {
-        var envelope = new EventEnvelope(
-            Id: record.Id,
-            Type: record.Type,
-            Source: WorkerTelemetry.ServiceName,
-            Time: record.OccurredAt,
-            Subject: record.Subject,
-            DataContentType: "application/json",
-            Data: Encoding.UTF8.GetBytes(record.Payload));
-        try
+        int refusals = message.Refusals + 1;
+        var row = db.OutboxMessages.Where(m => m.Sequence == message.Sequence);
+        if (refusals < RetryPolicy.MaxAttempts)
         {
-            await publisher.PublishAsync(envelope, cancellationToken).ConfigureAwait(false);
-            await outbox.MarkSentAsync(record.Id, time.GetUtcNow(), cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw; // Shutdown bounds the final flush; the record stays pending.
-        }
-#pragma warning disable CA1031 // The relay is the boundary that converts a publish failure into retry-next-scan.
-        catch (Exception ex)
-#pragma warning restore CA1031
-        {
-            Log.PublishFailed(logger, record.Id, record.Type, ex);
+            await row.ExecuteUpdateAsync(set => set.SetProperty(m => m.Refusals, refusals), cancellationToken)
+                .ConfigureAwait(false);
             return false;
         }
 
-        metrics.Published(record.Type);
+        var letter = new DeadLetter(DeadLetterClass.Exhausted, refusal.Message, refusals, message.Body);
+        await db.AddDeadLetterAsync(DeadLetterRecord.Outbox, letter, time.GetUtcNow(), cancellationToken)
+            .ConfigureAwait(false);
+        await row.ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
         return true;
     }
 
-    private static partial class Log
+    /// <summary>Stops at the first failure, because a later event must not overtake.</summary>
+    private async Task<(List<long> Sent, Exception? Failure)> PublishInOrderAsync(
+        List<OutboxMessage> pending)
     {
-        [LoggerMessage(Level = LogLevel.Warning,
-            Message = "Outbox publish failed for record {RecordId} ({EventType}); left pending for the next scan")]
-        public static partial void PublishFailed(ILogger logger, Guid recordId, string eventType, Exception exception);
+        var sent = new List<long>(pending.Count);
+        long start = time.GetTimestamp();
+        foreach (var message in pending.TakeWhile(_ => time.GetElapsedTime(start) < BatchLimit))
+        {
+            try
+            {
+                using var timeout = new CancellationTokenSource(PublishTimeout, time);
+                await publisher.PublishAsync(message.EventId, message.EventType, message.Body, timeout.Token)
+                    .ConfigureAwait(false);
+            }
+#pragma warning disable CA1031 // The caller reports it, after the rows that were sent are marked.
+            catch (Exception exception)
+#pragma warning restore CA1031
+            {
+                return (sent, exception);
+            }
+
+            sent.Add(message.Sequence);
+        }
+
+        return (sent, null);
     }
 }

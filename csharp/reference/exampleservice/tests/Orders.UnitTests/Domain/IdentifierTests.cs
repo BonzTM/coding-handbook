@@ -1,4 +1,5 @@
 using Orders.Core.Idempotency;
+using Orders.Core.Identity;
 using Orders.Core.Orders;
 
 using Xunit;
@@ -40,13 +41,13 @@ public sealed class IdentifierTests
     }
 
     [Fact]
-    public void IdempotencyScope_ValidatesRouteAndKeyBounds()
+    public void IdempotencyScope_BoundsOperationAndKey()
     {
-        var tenant = new TenantId("tenant-a");
+        var caller = new CallerPrincipal("user-1", new TenantId("tenant-a"), []);
 
-        Assert.ThrowsAny<ArgumentException>(() => new IdempotencyScope(tenant, "", "key"));
-        Assert.ThrowsAny<ArgumentException>(() => new IdempotencyScope(tenant, "POST /orders", ""));
+        Assert.ThrowsAny<ArgumentException>(() => new IdempotencyScope(caller, "", "key"));
+        Assert.ThrowsAny<ArgumentException>(() => new IdempotencyScope(caller, "orders.create", ""));
         Assert.Throws<ArgumentOutOfRangeException>(() =>
-            new IdempotencyScope(tenant, "POST /orders", new string('k', IdempotencyScope.MaxKeyLength + 1)));
+            new IdempotencyScope(caller, "orders.create", new string('k', IdempotencyScope.MaxKeyLength + 1)));
     }
 }

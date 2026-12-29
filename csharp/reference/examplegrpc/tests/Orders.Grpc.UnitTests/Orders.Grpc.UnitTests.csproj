@@ -13,7 +13,6 @@
          executable and `dotnet test` drives the MTP runner. -->
     <OutputType>Exe</OutputType>
     <UseMicrosoftTestingPlatformRunner>true</UseMicrosoftTestingPlatformRunner>
-    <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
@@ -23,7 +22,15 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- One method for each call type (Transport/CallTypeSecurityTests.cs). -->
+    <Protobuf Include="Protos/probe.proto" GrpcServices="Both" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="xunit.v3" />
+    <!-- Code coverage on demand (csharp/quality/testing.md). -->
+    <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
+    <PackageReference Include="Grpc.AspNetCore" />
     <!-- In-proc host via WebApplicationFactory<Program>. -->
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <!-- The gRPC client channel the transport tests dial through TestServer. -->
@@ -35,6 +42,7 @@
     <!-- Generated reflection client. -->
     <PackageReference Include="Grpc.Reflection" />
     <!-- Deterministic time (csharp/foundations/time.md). -->
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.Testing" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
   </ItemGroup>
 

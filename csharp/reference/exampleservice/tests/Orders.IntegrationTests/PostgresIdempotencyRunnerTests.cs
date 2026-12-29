@@ -1,206 +1,176 @@
 using System.Text;
 
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 
 using Orders.Core.Idempotency;
-using Orders.Core.Orders;
+using Orders.Core.Identity;
 using Orders.Infrastructure.Data;
+using Orders.Infrastructure.Data.Idempotency;
 
 using Xunit;
 
 namespace Orders.IntegrationTests;
 
 /// <summary>
-/// The PostgreSQL idempotency runner against the real database
-/// (csharp/recipes/add-idempotent-write.md): claim via unique constraint,
-/// byte-identical replay, fingerprint mismatch, in-flight duplicates, released
-/// claims on error outcomes, and TTL takeover under a FakeTimeProvider.
+/// The single transaction of an idempotent write (platform/http-contract.md,
+/// Idempotent Writes), including the failures that only a real database shows.
 /// </summary>
-public sealed class PostgresIdempotencyRunnerTests
+public sealed class PostgresIdempotencyRunnerTests(PostgresFixture postgres)
 {
     private static readonly TimeSpan _ttl = TimeSpan.FromHours(24);
 
-    private readonly PostgresFixture _postgres;
-    private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 7, 1, 12, 0, 0, TimeSpan.Zero));
+    private readonly CallerPrincipal _caller = new("user-1", PostgresFixture.NewTenant(), []);
+    private readonly FakeTimeProvider _time = new(DateTimeOffset.UtcNow);
 
-    public PostgresIdempotencyRunnerTests(PostgresFixture postgres)
-    {
-        _postgres = postgres;
-    }
+    private IdempotencyScope Scope => new(_caller, "orders.create", "key-1");
 
-    private PostgresIdempotencyRunner CreateRunner(OrdersDbContext db)
-        => new(db, _time, Options.Create(new IdempotencyOptions { Ttl = _ttl }));
-
-    private static IdempotencyScope FreshScope()
-        => new(new TenantId($"i-{Guid.NewGuid():N}"[..20]), "POST /orders", $"key-{Guid.NewGuid():N}");
-
-    private static StoredResponse Response(string body)
-        => new(201, "application/json; charset=utf-8", Encoding.UTF8.GetBytes(body), "/orders/1");
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task FirstUse_ExecutesAndRecordsResponse()
+    public async Task Retry_ReplaysTheStoredResponse()
     {
-        IdempotencyScope scope = FreshScope();
-        await using OrdersDbContext db = _postgres.CreateContext();
-        int executions = 0;
+        var first = Assert.IsType<IdempotencyResult.Executed>(await RunAsync());
+        var retry = Assert.IsType<IdempotencyResult.Replayed>(await RunAsync());
 
-        IdempotencyResult result = await CreateRunner(db).RunAsync(
-            scope, "fp-1",
-            _ =>
-            {
-                executions++;
-                return Task.FromResult<StoredResponse?>(Response("""{"orderId":"1"}"""));
-            },
-            TestContext.Current.CancellationToken);
-
-        Assert.Equal(1, executions);
-        var executed = Assert.IsType<IdempotencyResult.Executed>(result);
-        Assert.NotNull(executed.Response);
+        Assert.Equal(first.Response.Body.ToArray(), retry.Response.Body.ToArray());
+        Assert.Equal(first.Response.Location, retry.Response.Location);
+        Assert.Equal(1, await CountOrdersAsync());
     }
 
     [Fact]
-    public async Task Duplicate_SameFingerprint_ReplaysWithoutReExecuting()
+    public async Task AnotherBody_IsAReusedKey()
     {
-        IdempotencyScope scope = FreshScope();
-        int executions = 0;
+        await RunAsync();
 
-        await using (OrdersDbContext db = _postgres.CreateContext())
+        Assert.IsType<IdempotencyResult.KeyReused>(await RunAsync(fingerprint: "other"));
+    }
+
+    [Fact]
+    public async Task Duplicate_DuringTheFirstRequest_IsInProgress_AndHasNoEffect()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = RunAsync(during: () =>
         {
-            await CreateRunner(db).RunAsync(
-                scope, "fp-1",
-                _ =>
-                {
-                    executions++;
-                    return Task.FromResult<StoredResponse?>(Response("""{"orderId":"first"}"""));
-                },
-                TestContext.Current.CancellationToken);
-        }
+            entered.SetResult();
+            return release.Task;
+        });
+        await entered.Task.WaitAsync(Token);
 
-        await using OrdersDbContext retryDb = _postgres.CreateContext();
-        IdempotencyResult result = await CreateRunner(retryDb).RunAsync(
-            scope, "fp-1",
-            _ =>
-            {
-                executions++;
-                return Task.FromResult<StoredResponse?>(Response("""{"orderId":"second"}"""));
-            },
-            TestContext.Current.CancellationToken);
+        var duplicate = await RunAsync();
+        release.SetResult();
 
-        Assert.Equal(1, executions); // the operation never ran again
-        var replayed = Assert.IsType<IdempotencyResult.Replayed>(result);
-        Assert.Equal(201, replayed.Response.StatusCode);
+        Assert.IsType<IdempotencyResult.InProgress>(duplicate);
+        Assert.IsType<IdempotencyResult.Executed>(await first);
+        Assert.Equal(1, await CountOrdersAsync());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LostConnectionAtTheCommit_HasOneEffect(bool afterCommit)
+    {
+        var result = await RunAsync(new CommitFailure(afterCommit).Arm());
+
+        Assert.IsType<IdempotencyResult.Executed>(result);
+        Assert.Equal(1, await CountOrdersAsync());
+        Assert.IsType<IdempotencyResult.Replayed>(await RunAsync());
+    }
+
+    [Fact]
+    public async Task CancelledRequest_LeavesTheKeyFree()
+    {
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => RunAsync(
+            during: () => cancellation.CancelAsync(), cancellationToken: cancellation.Token));
+
+        Assert.Equal(0, await CountOrdersAsync());
+        Assert.IsType<IdempotencyResult.Executed>(await RunAsync());
+    }
+
+    [Fact]
+    public async Task FailedOperation_LeavesTheKeyFree()
+    {
+        await Assert.ThrowsAsync<InvalidOperationException>(() => RunAsync(
+            during: () => throw new InvalidOperationException("domain rule")));
+
+        Assert.Equal(0, await CountOrdersAsync());
+        Assert.IsType<IdempotencyResult.Executed>(await RunAsync());
+    }
+
+    [Fact]
+    public async Task ExpiredRecord_CountsAsAbsent()
+    {
+        await RunAsync();
+        _time.Advance(_ttl);
+
+        Assert.IsType<IdempotencyResult.Executed>(await RunAsync());
+    }
+
+    [Fact]
+    public async Task Cleanup_DeletesOnlyExpiredRecords()
+    {
+        await RunAsync();
+        _time.Advance(_ttl);
+        await RunAsync(key: "key-2");
+        await using var services = new ServiceCollection()
+            .AddScoped(_ => postgres.CreateContext())
+            .BuildServiceProvider();
+        using var cleanup = new IdempotencyCleanupService(
+            services.GetRequiredService<IServiceScopeFactory>(),
+            _time,
+            Settings,
+            NullLogger<IdempotencyCleanupService>.Instance);
+
+        await cleanup.DeleteExpiredAsync(Token);
+
+        await using var db = postgres.CreateContext();
         Assert.Equal(
-            """{"orderId":"first"}""",
-            Encoding.UTF8.GetString(replayed.Response.Body.Span)); // byte-identical
-        Assert.Equal("/orders/1", replayed.Response.Location);
+            ["key-2"],
+            await db.IdempotencyRecords
+                .Where(record => record.TenantId == _caller.Tenant.Value)
+                .Select(record => record.Key)
+                .ToArrayAsync(Token));
     }
 
-    [Fact]
-    public async Task Duplicate_DifferentFingerprint_ReportsMismatch()
+    private static IOptions<IdempotencyOptions> Settings => Options.Create(new IdempotencyOptions { Ttl = _ttl });
+
+    /// <summary>Stores one order, as the create endpoint does. <paramref name="during"/> runs before the commit.</summary>
+    private async Task<IdempotencyResult> RunAsync(
+        IInterceptor? interceptor = null,
+        string fingerprint = "body",
+        string key = "key-1",
+        Func<Task>? during = null,
+        CancellationToken? cancellationToken = null)
     {
-        IdempotencyScope scope = FreshScope();
-        await using (OrdersDbContext db = _postgres.CreateContext())
-        {
-            await CreateRunner(db).RunAsync(
-                scope, "fp-1",
-                _ => Task.FromResult<StoredResponse?>(Response("{}")),
-                TestContext.Current.CancellationToken);
-        }
-
-        await using OrdersDbContext retryDb = _postgres.CreateContext();
-        IdempotencyResult result = await CreateRunner(retryDb).RunAsync(
-            scope, "fp-DIFFERENT",
-            _ => Task.FromResult<StoredResponse?>(Response("{}")),
-            TestContext.Current.CancellationToken);
-
-        Assert.IsType<IdempotencyResult.FingerprintMismatch>(result);
+        await using var db = postgres.CreateContext(interceptor is null ? [] : [interceptor]);
+        var runner = new PostgresIdempotencyRunner(db, _time, Settings);
+        return await runner.RunAsync(
+            new IdempotencyScope(_caller, "orders.create", key),
+            fingerprint,
+            token => StoreOrderAsync(db, during, token),
+            cancellationToken ?? Token);
     }
 
-    [Fact]
-    public async Task Duplicate_WhileFirstStillInFlight_Reports409Case()
+    private async Task<StoredResponse> StoreOrderAsync(
+        OrdersDbContext db, Func<Task>? during, CancellationToken token)
     {
-        IdempotencyScope scope = FreshScope();
-
-        // Simulate a crashed/still-running first request: a committed InFlight claim.
-        await using (OrdersDbContext db = _postgres.CreateContext())
-        {
-            db.IdempotencyRecords.Add(new IdempotencyRecord
-            {
-                Id = Guid.CreateVersion7(),
-                TenantId = scope.TenantId.Value,
-                Route = scope.Route,
-                Key = scope.Key,
-                Fingerprint = "fp-1",
-                State = IdempotencyState.InFlight,
-                CreatedAt = _time.GetUtcNow(),
-            });
-            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
-        }
-
-        await using OrdersDbContext duplicateDb = _postgres.CreateContext();
-        IdempotencyResult result = await CreateRunner(duplicateDb).RunAsync(
-            scope, "fp-1",
-            _ => Task.FromResult<StoredResponse?>(Response("{}")),
-            TestContext.Current.CancellationToken);
-
-        Assert.IsType<IdempotencyResult.InFlight>(result);
+        var order = PostgresFixture.NewOrder(_caller.Tenant, $"ref-{Guid.NewGuid():N}");
+        db.Orders.Add(order);
+        await db.SaveChangesAsync(token);
+        await (during?.Invoke() ?? Task.CompletedTask);
+        return new StoredResponse(201, "application/json", Encoding.UTF8.GetBytes(order.Id.ToString()), $"/orders/{order.Id}");
     }
 
-    [Fact]
-    public async Task ErrorOutcome_ReleasesClaimSoRetryReExecutes()
+    private async Task<int> CountOrdersAsync()
     {
-        IdempotencyScope scope = FreshScope();
-
-        await using (OrdersDbContext db = _postgres.CreateContext())
-        {
-            IdempotencyResult errorOutcome = await CreateRunner(db).RunAsync(
-                scope, "fp-1",
-                _ => Task.FromResult<StoredResponse?>(null), // domain error: do not record
-                TestContext.Current.CancellationToken);
-            var executed = Assert.IsType<IdempotencyResult.Executed>(errorOutcome);
-            Assert.Null(executed.Response);
-        }
-
-        await using OrdersDbContext retryDb = _postgres.CreateContext();
-        IdempotencyResult retry = await CreateRunner(retryDb).RunAsync(
-            scope, "fp-1",
-            _ => Task.FromResult<StoredResponse?>(Response("{}")),
-            TestContext.Current.CancellationToken);
-
-        var retried = Assert.IsType<IdempotencyResult.Executed>(retry);
-        Assert.NotNull(retried.Response); // re-executed, not replayed and not 409
-    }
-
-    [Fact]
-    public async Task ExpiredRecord_IsTreatedAsNeverSeen()
-    {
-        IdempotencyScope scope = FreshScope();
-        await using (OrdersDbContext db = _postgres.CreateContext())
-        {
-            await CreateRunner(db).RunAsync(
-                scope, "fp-1",
-                _ => Task.FromResult<StoredResponse?>(Response("""{"orderId":"old"}""")),
-                TestContext.Current.CancellationToken);
-        }
-
-        _time.Advance(_ttl + TimeSpan.FromMinutes(1)); // past the dedupe window
-
-        int executions = 0;
-        await using OrdersDbContext lateDb = _postgres.CreateContext();
-        IdempotencyResult result = await CreateRunner(lateDb).RunAsync(
-            scope, "fp-2", // even a different request is fine now
-            _ =>
-            {
-                executions++;
-                return Task.FromResult<StoredResponse?>(Response("""{"orderId":"new"}"""));
-            },
-            TestContext.Current.CancellationToken);
-
-        Assert.Equal(1, executions);
-        var executed = Assert.IsType<IdempotencyResult.Executed>(result);
-        Assert.Equal(
-            """{"orderId":"new"}""",
-            Encoding.UTF8.GetString(executed.Response!.Body.Span));
+        await using var db = postgres.CreateContext();
+        return await db.Orders.CountAsync(order => order.TenantId == _caller.Tenant, Token);
     }
 }

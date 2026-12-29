@@ -1,27 +1,28 @@
 # Configuration
 
-Configuration loading and validation rules for repos that should fail early instead of drifting into bad runtime state.
+How settings reach the code, and how a bad one stops the start.
 
 ## Default Approach
 
-- Compose configuration in one place: `Program.cs` via `WebApplication.CreateBuilder(args)`. Nothing outside the composition root touches `IConfiguration`; everything else consumes typed options.
-- Use the default provider stack and its precedence deliberately: `appsettings.json` → `appsettings.{Environment}.json` → user secrets (Development only) → environment variables → command-line args, last one wins. Env vars overriding committed JSON is the deployment contract.
-- `appsettings.json` is committed and secret-free. It documents every supported key with a safe default; secrets arrive only through env vars or mounted files at runtime (see [../operations/security.md](../operations/security.md)).
-- Bind every section to a sealed options class with `ValidateDataAnnotations()` plus `ValidateOnStart()`, so a missing or malformed value kills the process at startup — before listeners open — with an error naming the section and field.
-- Env-var mapping uses double underscores: `Payments__BaseAddress` overrides `Payments:BaseAddress`. This is the `.env`-file counterpart: local, CI, and production all override through the same mechanism, so there is no separate loader and no environment-specific code path.
-- Adding a key follows [../recipes/add-config-key.md](../recipes/add-config-key.md).
+- Only `Program.cs` and the registration methods touch `IConfiguration`. All other code takes a typed options class.
+- The last source wins: `appsettings.json`, `appsettings.<Environment>.json`, user secrets (Development only), environment variables, command line.
+- An environment variable replaces a key with two underscores: `Payments__BaseAddress` for `Payments:BaseAddress`. A workstation, CI and production all use this way.
 
-### Config Shape
+### Files
 
-- one options class per section, named `<Section>Options`, with a `SectionName` constant
-- group related settings into one section rather than scattering flat keys
-- use `TimeSpan` for timeouts and intervals — the binder parses `"00:00:30"`; never raw integer seconds
-- keep property names aligned with the concepts they control, not the source format alone
-- separate secret values from tuning knobs in both code and docs
+| File | Holds |
+|---|---|
+| `appsettings.json` | every key, with a value that is safe in production, because every environment loads it. A required value stays empty, so that the start fails until the deployment sets it. No secret. |
+| `appsettings.Development.json` | workstation values only: the local connection string and the authentication opt-out |
+| user secrets | secrets of one developer. `UserSecretsId` in the project file may be committed. |
+
+- Do not commit a file for staging or production. The deployment sets those values.
+- Without `ASPNETCORE_ENVIRONMENT`, a process has the rules of production. `dotnet run` takes `Development` from `Properties/launchSettings.json`. The published service does not have that file.
+- The README has a table of all keys with the form of the environment variable.
+
+### Options Classes
 
 ```csharp
-namespace Orders.Api;
-
 public sealed class PaymentsOptions
 {
     public const string SectionName = "Payments";
@@ -29,88 +30,73 @@ public sealed class PaymentsOptions
     [Required, Url]
     public string BaseAddress { get; init; } = string.Empty;
 
-    [Range(1, 10)]
-    public int MaxRetries { get; init; } = 3;
-
-    public TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(30);
+    [Range(typeof(TimeSpan), "00:00:01", "00:01:00")]
+    public TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(3);
 }
-```
 
-```csharp
-builder.Services
-    .AddOptions<PaymentsOptions>()
+builder.Services.AddOptions<PaymentsOptions>()
     .BindConfiguration(PaymentsOptions.SectionName)
     .ValidateDataAnnotations()
     .ValidateOnStart();
 ```
 
+- Write one class for each section, named `<Section>Options`. Group related keys.
+- `ValidateOnStart` stops the process before the listener opens, and the message names the key. Without it, the first request fails.
+- A duration is a `TimeSpan`, never a number.
+- Mark secrets in the table, and keep them apart from tuning values.
+- A setting that weakens security needs a validator that takes `IHostEnvironment` and refuses it outside Development and Test. Copy `AuthOptionsValidator` or `DatabaseOptionsValidator` from [exampleservice](../reference/exampleservice/README.md). The [secure start rules](../../platform/security.md#secure-start) say why.
+- Follow [add-config-key.md](../recipes/add-config-key.md).
+
 ### Options Lifetimes
 
-- `IOptions<T>` is the default: a singleton snapshot fixed at startup. Config that changes requires a redeploy, which is the correct default posture.
-- `IOptionsMonitor<T>` is for the rare value that genuinely must change at runtime (see Feature Flags below). It is a singleton and safe to inject anywhere, but every consumer inherits reload semantics — do not spread it by reflex.
-- `IOptionsSnapshot<T>` (scoped, recomputed per request) is almost never justified and crashes as a captive dependency inside singletons. Reach for it only when a per-request recompute is a stated requirement.
+| Type | Use |
+|---|---|
+| `IOptions<T>` | the default. The value is fixed at startup, and a change needs a restart. |
+| `IOptionsMonitor<T>` | a value that must change at run time, such as a flag |
+| `IOptionsSnapshot<T>` | almost never. It is scoped, so a singleton cannot take it. |
 
 ### Feature Flags
 
-The default is **static, validated config — a typed property**, not a flag system. A boolean or enum bound at startup, validated with the rest of the config, and read through the typed options class covers the overwhelming majority of "toggle" needs without new machinery. A flag is debt; do not introduce a flag system to avoid a restart that you could simply perform.
+A property of an options class is the default flag. A restart changes it.
 
-When a flag genuinely needs to change without a redeploy (a gradual rollout, a kill switch for a risky path), keep it behind a **typed accessor backed by a snapshot** swapped on reload:
+When a flag must change without a restart, for a gradual rollout or a kill switch, put it behind a typed accessor:
 
 ```csharp
-public sealed class FeatureFlags
+monitor.OnChange(next =>
 {
-    private readonly ILogger<FeatureFlags> _logger;
-    private FlagsOptions _current;   // whole snapshot swapped atomically on reload
-
-    public FeatureFlags(IOptionsMonitor<FlagsOptions> monitor, ILogger<FeatureFlags> logger)
+    if (IsValid(next))
     {
-        _logger = logger;
-        _current = monitor.CurrentValue;
-        monitor.OnChange(next =>
-        {
-            if (!TryValidate(next, out var error))
-            {
-                _logger.LogError("Rejected flags reload: {Error}", error);
-                return; // keep the last good snapshot
-            }
-            Volatile.Write(ref _current, next);
-        });
+        Volatile.Write(ref _current, next); // the complete snapshot at once
     }
+    else
+    {
+        LogRejected();                      // keep the last good one
+    }
+});
 
-    public bool NewCheckoutFlow => Volatile.Read(ref _current).NewCheckoutFlow;
-}
+public bool NewCheckoutFlow => Volatile.Read(ref _current).NewCheckoutFlow;
 ```
 
-- Swap the **whole snapshot** (`Volatile.Write` of the new instance), never mutate properties of the live instance — readers must always see a consistent set, with no torn reads and no locks on the hot path.
-- The accessor owns reload validation, because an `IOptionsMonitor` change callback must never throw: a malformed reload keeps the last good snapshot and is logged once (see [errors-and-logging.md](errors-and-logging.md)).
-- Only file providers hot-reload; env-var overrides do not. A reloadable flag therefore lives in the JSON config the deployment can rewrite — if your platform can only change env vars, the flag is static and the answer is a restart.
-- Callers read through the typed accessor (`flags.NewCheckoutFlow`), never `IConfiguration["Features:NewCheckoutFlow"]`. The flag's name, type, and default live in exactly one place.
-- **Flags are short-lived.** A flag exists to de-risk a rollout, then dies. The work is not done when the rollout completes — it is done when the flag *and the dead branch it guarded* are deleted. Track each flag's removal like any other follow-up; a flag that outlives its rollout is permanent branching debt and a source of dead, untested code paths.
-- A **dynamic flag service** (LaunchDarkly, Azure App Configuration, a config server) is an external dependency with its own SLO and failure modes — adopt one only when you need targeting, percentage rollouts, or runtime changes a config reload cannot give you, and route the pick through [../decisions/framework-selection.md](../decisions/framework-selection.md). Even then, the typed accessor is the seam; the service is its backing source, with a static fallback when it is unreachable.
-
-### Documentation Expectations
-
-- The committed `appsettings.json` plays the `.env.example` role: every supported key present, with values safe and realistic enough to exercise the startup path.
-- `dotnet user-secrets` is for local development only. The `UserSecretsId` in the `.csproj` is safe to commit; the secrets themselves never are, and user secrets are never a production mechanism.
-- Document every supported key — and its env-var override form — in the repo README or operator docs.
-- Never commit real secrets, `appsettings.Production.json` with credentials, or environment-specific override files.
+- Replace the snapshot, and never change a live one. A reader would see half of a change.
+- The accessor validates. The callback must never throw.
+- Only files reload. An environment variable needs a restart, so such a flag is static.
+- Callers use the accessor, not the key. The name, the type and the default then exist once.
+- Plan the removal when you add the flag. The work ends when the flag and the dead branch are deleted. A forgotten flag is an untested path.
+- A flag service is a dependency with its own outages. Use one only for targeting or percentages, with an ADR and a static fallback ([framework-selection.md](../decisions/framework-selection.md)).
 
 ## Common Mistakes And Forbidden Patterns
 
-- `IConfiguration` injected into endpoints, repositories, or workers for lazy lookups.
-- Silent fallback when a required value is missing or malformed — options bound without `ValidateOnStart()`.
-- Committed secrets: connection strings or API keys in any `appsettings*.json`.
-- Hidden defaults that differ between local dev, CI, and production, usually via a sprawling `appsettings.Development.json`.
-- Raw `Environment.GetEnvironmentVariable` calls scattered through handlers and workers instead of one bound options class.
-- `IOptionsSnapshot<T>` injected into a singleton (captive-dependency crash), or `IOptionsMonitor<T>` used everywhere "just in case".
-- A flag system (or external flag service) introduced to dodge a restart that a static config value plus a deploy would handle.
-- Feature flags that outlive their rollout: the flag and its dead branch left in place after the decision is permanent, accreting untested code paths.
-- Mutating a live options instance in place under concurrent reads instead of swapping a validated snapshot.
+- `IConfiguration` or `Environment.GetEnvironmentVariable` in an endpoint, a repository or a worker.
+- A default for a required value that is missing. The start must fail.
+- A secret in an `appsettings` file.
+- A development opt-out in `appsettings.json`. The image ships that file, so the opt-out becomes the production default.
+- `IOptionsMonitor<T>` everywhere, in case it helps later.
 
 ## Verification And Proof
 
-- Unit tests for successful binding, missing required values, malformed values, and precedence rules — build an in-memory `IConfiguration` (`AddInMemoryCollection` layered under env-var-shaped overrides) and assert on the bound options.
-- Startup smoke test with a required variable removed: the process must die at startup with an `OptionsValidationException` naming the section and field, not at first use.
-- Review `appsettings.json` and deployment docs whenever new keys are added.
-- For dynamic flags: a test that a malformed reload is rejected and the last good snapshot is retained, and a stress test that reads through the accessor while reloads swap the snapshot.
-- Each flag has a tracked removal item; a periodic review confirms no flag has outlived its rollout.
+- Start the host with a required value removed. It throws an `OptionsValidationException` that names the key.
+- Start it with `UseEnvironment("Production")` and the committed files, once with authentication off and once without an issuer. Both fail.
+- Test each range and format of an options class, and that an environment variable wins over the file.
+- For a dynamic flag: a bad reload keeps the last snapshot, and parallel readers never see a mixture.
+- The table in the README and `appsettings.json` list the same keys.
+- Run `pwsh ./verify.ps1`.

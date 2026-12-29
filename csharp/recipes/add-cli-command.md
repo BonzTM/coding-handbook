@@ -1,43 +1,39 @@
 # Recipe: Add CLI Command
 
-Use this when a repo-owned binary gains a new subcommand or user-visible option set.
+Use this for a new command or option of a command-line tool. A new tool starts from the `library` shape, with `System.CommandLine` and a second project for the executable.
 
 ## Files To Touch
 
-- `src/Orders.Cli/Commands/<Name>Command.cs` and the root-command wiring in `src/Orders.Cli/Program.cs`
-- config/options classes if the command introduces new config or env integration (follow [add-config-key.md](add-config-key.md))
-- the owning `Orders.Core` class if the command triggers domain behavior
-- CLI tests and README/help text when user-visible behavior changes
+- `src/Orders.Cli/Commands/<Name>Command.cs` and `src/Orders.Cli/Program.cs`
+- `src/Orders.Core/` — the behavior
+- `tests/`, and the README when the usage changes
 
 ## Steps
 
-1. Build the command with System.CommandLine's GA API: `Command`, `Option<T>`, `Argument<T>`, and `SetAction` — never the pre-GA `SetHandler`. Keep the command class thin: declare symbols, parse, delegate.
+1. Write the command. It declares its options, calls Core and returns an exit code:
 
    ```csharp
-   var idOption = new Option<Guid>("--order-id") { Description = "Order to cancel.", Required = true };
-   var cancel = new Command("cancel", "Cancel an order.") { idOption };
-   cancel.SetAction(async (parseResult, cancellationToken) =>
-   {
-       var id = parseResult.GetValue(idOption);
-       return await canceller.CancelAsync(id, cancellationToken) ? 0 : 1;
-   });
+   var orderId = new Option<Guid>("--order-id") { Description = "Order to cancel.", Required = true };
+   var cancel = new Command("cancel", "Cancel an order.") { orderId };
+   cancel.SetAction(async (result, cancellationToken) =>
+       await canceller.CancelAsync(result.GetValue(orderId), cancellationToken) ? 0 : 1);
    ```
 
-2. Read values with `parseResult.GetValue(symbol)` and pass validated, typed values into `Orders.Core` — no parsing or domain decisions inside the action.
-3. Return a non-zero exit code from the action on failure and write the reason to stderr; do not hide failures behind logs only. Async actions return `Task<int>` and honor the injected `CancellationToken` (Ctrl+C).
-4. Wire the command onto the root in `Program.cs` (`rootCommand.Subcommands.Add(cancel)`; entry point stays `return rootCommand.Parse(args).Invoke();` or `InvokeAsync`).
-5. Update descriptions and usage examples if the command is user-facing — `--help` output is part of the contract.
+2. Add it to the root: `root.Subcommands.Add(cancel);`. `Program.cs` ends with `return await root.Parse(args).InvokeAsync();`.
+3. Write the result to standard output and every message to standard error. Another program can then read the result.
+4. Return 0 for success, 1 for a failure, and 2 or more for cases that a script must distinguish. The library returns 1 for wrong arguments.
+5. Read a secret from an environment variable, a file or standard input, never from an option. Options appear in the process list and in the shell history.
+6. Ask before a command deletes data, and offer `--yes` for scripts.
 
 ## Invariants To Preserve
 
-- business logic stays out of `Orders.Cli` — the action parses, delegates to Core, and maps the result to an exit code
-- option and env precedence remain documented and predictable
-- `--version` and `--help` output still work from the built artifact
-- every action honors cancellation; no `SetHandler`, no blocking `.Result`/`.Wait()`
+- No rule in the command class.
+- The names of options and the exit codes are a contract.
+- Every action uses its `CancellationToken`, so Ctrl+C works.
+- `--help` and `--version` work.
 
 ## Proof
 
-- parsing tests: `command.Parse("cancel --order-id …")` asserting `GetValue` results, and a negative case asserting `parseResult.Errors` is non-empty for missing/malformed input
-- `dotnet build src/Orders.Cli` (clean under warnings-as-errors), then run `pwsh ./verify.ps1`
-- local `--help` smoke test against the built artifact: `dotnet run --project src/Orders.Cli -- cancel --help`
-- one success and one failure-path execution against the built binary, asserting exit codes `0` and non-zero
+- A test parses the arguments, and `Errors` is not empty for a missing or wrong option.
+- One successful and one failing run of the built program, with the exit code and both output streams.
+- `pwsh ./verify.ps1`

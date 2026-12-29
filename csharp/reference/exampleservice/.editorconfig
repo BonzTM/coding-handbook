@@ -244,6 +244,11 @@ dotnet_diagnostic.CA2007.severity = none
 # extension calls on hot paths fail the build.
 dotnet_diagnostic.CA1848.severity = warning
 
+# SYSLIB1015 (argument is not in the message template): OFF. The message is
+# fixed text and each value is its own field (platform/operations.md, Logs), so
+# most arguments are deliberately absent from the template.
+dotnet_diagnostic.SYSLIB1015.severity = none
+
 # CA2016 (forward CancellationToken) and CA1849 (never block on sync-over-
 # async inside async): both are correctness rules for the cancellation
 # contract (../foundations/cancellation-and-async.md).
@@ -304,6 +309,9 @@ charset = utf-8-bom
 
 # ---- Test projects: relax rules that fight test ergonomics ----
 [tests/**.cs]
+# A library turns both on for its own code. xunit has no synchronization context.
+dotnet_diagnostic.CA2007.severity = none
+dotnet_diagnostic.CS1591.severity = none
 # Tests name methods Method_Scenario_Expectation; underscores are the point.
 dotnet_diagnostic.CA1707.severity = none
 # xUnit requires PUBLIC test classes (xUnit1000), and public fixtures follow;

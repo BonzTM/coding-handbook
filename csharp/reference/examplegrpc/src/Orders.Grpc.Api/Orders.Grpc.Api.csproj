@@ -28,6 +28,8 @@
     <PackageReference Include="Grpc.AspNetCore.HealthChecks" />
     <!-- Server reflection so grpcurl works without local protos. -->
     <PackageReference Include="Grpc.AspNetCore.Server.Reflection" />
+    <!-- JWT bearer authentication against the issuer's JWKS. -->
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
     <!-- google.rpc.Status/BadRequest error details + ToRpcException(). -->
     <PackageReference Include="Grpc.StatusProto" />
     <!-- OpenTelemetry: one AddServiceTelemetry() extension wires all three

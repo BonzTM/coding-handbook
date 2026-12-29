@@ -1,173 +1,134 @@
 using System.Net;
-using System.Text;
-using System.Text.Json;
+
+using Orders.UnitTests.Fakes;
 
 using Xunit;
 
 namespace Orders.UnitTests.Transport;
 
-/// <summary>
-/// AuthN/AuthZ contract against the real JWT/JWKS pipeline
-/// (csharp/operations/security.md): deny-by-default 401s, role-based 403s,
-/// tenant scoping from claims (cross-tenant reads are 404, never data), and
-/// audit events for failures and denials.
-/// </summary>
-public sealed class AuthorizationTests : IClassFixture<JwksApiFactory>
+/// <summary>The token, role and tenant rules of platform/security.md against the real JwtBearer handler.</summary>
+public sealed class AuthorizationTests : IDisposable
 {
-    private static readonly string[] _readerWriter = ["orders.reader", "orders.writer"];
-    private static readonly string[] _readerOnly = ["orders.reader"];
-    private static readonly string[] _noRoles = [];
+    private readonly JwtApiFactory _factory = new();
+    private readonly HttpClient _client;
 
-    private readonly JwksApiFactory _factory;
-
-    public AuthorizationTests(JwksApiFactory factory)
+    public AuthorizationTests()
     {
-        _factory = factory;
+        _client = _factory.CreateClient();
     }
 
-    private static StringContent OrderPayload(string reference)
-        => new(
-            $$"""{"externalReference":"{{reference}}","customerId":"cust-1","quantity":1}""",
-            Encoding.UTF8,
-            "application/json");
-
-    private static async Task<string> CreateOrderAs(
-        HttpClient client, string token, string reference)
+    public static TheoryData<string, TokenSpec> RejectedTokens() => new()
     {
-        using HttpRequestMessage request = new(HttpMethod.Post, "/orders");
-        request.Headers.Authorization = JwksApiFactory.Bearer(token);
-        request.Headers.Add("Idempotency-Key", $"key-{Guid.NewGuid():N}");
-        request.Content = OrderPayload(reference);
-        HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
-        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        using var body = JsonDocument.Parse(
-            await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
-        return body.RootElement.GetProperty("orderId").GetString()!;
-    }
+        { "wrong issuer", new TokenSpec { Issuer = "https://other.test" } },
+        { "wrong audience", new TokenSpec { Audience = "billing" } },
+        { "ID token type", new TokenSpec { Type = "JWT" } },
+        { "no signature", new TokenSpec { Algorithm = "none" } },
+        { "algorithm confusion", new TokenSpec { Algorithm = "HS256" } },
+        { "algorithm outside the allowlist", new TokenSpec { Algorithm = "RS512" } },
+        { "expired", new TokenSpec { Lifetime = TimeSpan.FromMinutes(-5) } },
+        { "no tenant", new TokenSpec { Tenant = null } },
+        { "empty tenant", new TokenSpec { Tenant = "" } },
+        { "no subject", new TokenSpec { Subject = null } },
+    };
 
-    [Fact]
-    public async Task Request_WithoutToken_Is401AndAudited()
+    [Theory]
+    [MemberData(nameof(RejectedTokens))]
+    public async Task InvalidToken_Is401WithoutAReason(string reason, TokenSpec spec)
     {
-        using HttpClient client = _factory.CreateClient();
+        using var response = await _client.SendAsync(
+            HttpMethod.Get, "/orders", token: _factory.Issuer.CreateToken(spec));
 
-        HttpResponseMessage response = await client.GetAsync(
-            new Uri("/orders", UriKind.Relative), TestContext.Current.CancellationToken);
-
-        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
-        Assert.Contains(
-            _factory.Logs.AuditRecords(),
-            r => r.Message.Contains("result=failure", StringComparison.Ordinal));
+        Assert.True(response.StatusCode == HttpStatusCode.Unauthorized, $"{reason}: {response.StatusCode}");
+        Assert.Equal("Bearer", response.Headers.WwwAuthenticate.ToString());
+        Assert.Equal("unauthenticated", (await response.ReadJsonAsync()).GetProperty("code").GetString());
     }
 
     [Fact]
-    public async Task Request_WithUnsignedToken_Is401()
+    public async Task TokenFromAnotherKey_Is401()
     {
-        using HttpClient client = _factory.CreateClient();
-        using HttpRequestMessage request = new(HttpMethod.Get, "/orders");
-        request.Headers.Authorization = JwksApiFactory.Bearer(
-            _factory.CreateToken("alice", "tenant-a", _readerWriter, sign: false));
+        using var impostor = new TestIssuer();
 
-        HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+        using var response = await _client.SendAsync(HttpMethod.Get, "/orders", token: impostor.CreateToken());
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     [Fact]
-    public async Task Request_WithWrongAudience_Is401()
+    public async Task MissingToken_Is401WithOneAuditAndOneAccessRecord()
     {
-        using HttpClient client = _factory.CreateClient();
-        using HttpRequestMessage request = new(HttpMethod.Get, "/orders");
-        request.Headers.Authorization = JwksApiFactory.Bearer(
-            _factory.CreateToken("alice", "tenant-a", _readerWriter, audience: "some-other-api"));
-
-        HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+        using var response = await _client.SendAsync(HttpMethod.Get, "/orders");
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal("failure", Assert.Single(_factory.Logs.AuditRecords()).Field("result"));
+        var access = Assert.Single(_factory.Logs.AccessRecords());
+        Assert.Equal("401", access.Field("http_status"));
+        Assert.Equal("/orders", access.Field("http_route"));
     }
 
     [Fact]
-    public async Task ValidToken_WithReaderRole_CanList()
+    public async Task ReaderThatCreates_Is403WithOneAuditRecord()
     {
-        using HttpClient client = _factory.CreateClient();
-        using HttpRequestMessage request = new(HttpMethod.Get, "/orders");
-        request.Headers.Authorization = JwksApiFactory.Bearer(
-            _factory.CreateToken("alice", "tenant-a", _readerOnly));
+        string token = _factory.Issuer.CreateToken(new TokenSpec { Roles = ["orders.reader"] });
 
-        HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-    }
-
-    [Fact]
-    public async Task ReaderWithoutWriterRole_CannotCreate_403Audited()
-    {
-        using HttpClient client = _factory.CreateClient();
-        using HttpRequestMessage request = new(HttpMethod.Post, "/orders");
-        request.Headers.Authorization = JwksApiFactory.Bearer(
-            _factory.CreateToken("mallory", "tenant-a", _readerOnly));
-        request.Headers.Add("Idempotency-Key", $"key-{Guid.NewGuid():N}");
-        request.Content = OrderPayload("ref-denied");
-
-        HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+        using var response = await _client.PostOrderAsync(OrdersClient.OrderBody(), token: token);
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-        Assert.Contains(
-            _factory.Logs.AuditRecords(),
-            r => r.Message.Contains("mallory", StringComparison.Ordinal)
-                && r.Message.Contains("result=denied", StringComparison.Ordinal));
+        Assert.Equal("forbidden", (await response.ReadJsonAsync()).GetProperty("code").GetString());
+        var audit = Assert.Single(_factory.Logs.AuditRecords());
+        Assert.Equal(("denied", "user-1", "tenant-1"), (audit.Field("result"), audit.Field("actor"), audit.Field("tenant")));
     }
 
     [Fact]
-    public async Task TokenWithoutRoles_CannotRead_403()
+    public async Task TokenWithoutRoles_CannotRead()
     {
-        using HttpClient client = _factory.CreateClient();
-        using HttpRequestMessage request = new(HttpMethod.Get, "/orders");
-        request.Headers.Authorization = JwksApiFactory.Bearer(
-            _factory.CreateToken("nobody", "tenant-a", _noRoles));
+        string token = _factory.Issuer.CreateToken(new TokenSpec { Roles = [] });
 
-        HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+        using var response = await _client.SendAsync(HttpMethod.Get, "/orders", token: token);
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
 
     [Fact]
-    public async Task TokenWithoutTenantClaim_Is403TenantMissing()
+    public async Task OrderOfAnotherTenant_Is404()
     {
-        using HttpClient client = _factory.CreateClient();
-        using HttpRequestMessage request = new(HttpMethod.Get, "/orders");
-        request.Headers.Authorization = JwksApiFactory.Bearer(
-            _factory.CreateToken("alice", tenant: "", _readerWriter));
+        using var created = await _client.PostOrderAsync(
+            OrdersClient.OrderBody(), token: _factory.Issuer.CreateToken());
+        string path = created.Headers.Location!.ToString();
+        string stranger = _factory.Issuer.CreateToken(new TokenSpec { Tenant = "tenant-2" });
 
-        HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
-
-        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
-        using var body = JsonDocument.Parse(
-            await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
-        Assert.Equal(
-            "https://orders.example/problems/tenant-missing",
-            body.RootElement.GetProperty("type").GetString());
-    }
-
-    [Fact]
-    public async Task CrossTenantRead_IsIndistinguishableFrom404()
-    {
-        using HttpClient client = _factory.CreateClient();
-        string orderId = await CreateOrderAs(
-            client, _factory.CreateToken("alice", "tenant-a", _readerWriter), "ref-cross-tenant");
-
-        using HttpRequestMessage request = new(HttpMethod.Get, $"/orders/{orderId}");
-        request.Headers.Authorization = JwksApiFactory.Bearer(
-            _factory.CreateToken("eve", "tenant-b", _readerWriter));
-        HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+        using var response = await _client.SendAsync(HttpMethod.Get, path, token: stranger);
+        using var owner = await _client.SendAsync(HttpMethod.Get, path, token: _factory.Issuer.CreateToken());
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, owner.StatusCode);
+    }
 
-        // The owner still sees it.
-        using HttpRequestMessage ownerRequest = new(HttpMethod.Get, $"/orders/{orderId}");
-        ownerRequest.Headers.Authorization = JwksApiFactory.Bearer(
-            _factory.CreateToken("alice", "tenant-a", _readerWriter));
-        HttpResponseMessage ownerResponse = await client.SendAsync(
-            ownerRequest, TestContext.Current.CancellationToken);
-        Assert.Equal(HttpStatusCode.OK, ownerResponse.StatusCode);
+    [Fact]
+    public async Task IssuerOutage_DoesNotStopCachedKeys()
+    {
+        using var before = await _client.SendAsync(HttpMethod.Get, "/orders", token: _factory.Issuer.CreateToken());
+        _factory.Issuer.IsAvailable = false;
+
+        using var during = await _client.SendAsync(HttpMethod.Get, "/orders", token: _factory.Issuer.CreateToken());
+
+        Assert.Equal(HttpStatusCode.OK, before.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, during.StatusCode);
+    }
+
+    [Fact]
+    public void TestTokens_MatchThePlatformClaims()
+    {
+        string payload = _factory.Issuer.CreateToken().Split('.')[1];
+
+        var claims = System.Text.Json.JsonElement.Parse(
+            Microsoft.IdentityModel.Tokens.Base64UrlEncoder.Decode(payload));
+
+        FixtureShape.AssertSame(FixtureShape.Load("access-token-claims.json"), claims, "nbf");
+    }
+
+    public void Dispose()
+    {
+        _client.Dispose();
+        _factory.Dispose();
     }
 }
