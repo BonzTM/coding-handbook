@@ -58,7 +58,8 @@ lint: ## Run golangci-lint.
 	$(TOOL) golangci-lint run
 
 boundary-check: ## Prove that the import boundary rule rejects a violation.
-	@if out="$$($(TOOL) golangci-lint run --build-tags boundaryprobe --enable-only depguard ./internal/core/... 2>&1)"; then \
+	@if [ ! -d internal/core ]; then echo "no internal/core; nothing to protect"; exit 0; fi; \
+	if out="$$($(TOOL) golangci-lint run --build-tags boundaryprobe --enable-only depguard ./internal/core/... 2>&1)"; then \
 		echo "the boundary rule accepted internal/core/boundary_probe.go"; exit 1; \
 	fi; \
 	grep -q 'boundary_probe.go.*(depguard)' <<<"$$out" || { echo "$$out"; exit 1; }

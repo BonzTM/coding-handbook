@@ -149,7 +149,7 @@ func (c Config) validate() []error {
 			errs = append(errs, fmt.Errorf(format, args...))
 		}
 	}
-	// Remove this rule when you add a database. exampleservice shows one.
+	// Remove this rule when you add a database. The HTTP reference shows one.
 	fail(!c.relaxed(), "this reference keeps its data in memory, so APP_ENV must be development or test, not %q", c.Environment)
 
 	fail(c.GRPC.CallTimeout <= 0, "GRPC_CALL_TIMEOUT must be positive")

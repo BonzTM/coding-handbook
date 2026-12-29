@@ -1,6 +1,6 @@
 // Package db holds the storage. This reference has only a memory store, so its
 // config refuses every environment except development and test. For PostgreSQL,
-// copy internal/db of exampleservice.
+// copy internal/db of the HTTP reference.
 package db
 
 import (

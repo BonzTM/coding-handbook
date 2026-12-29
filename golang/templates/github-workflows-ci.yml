@@ -1,78 +1,93 @@
-# CI gate. The single source of truth is the committed Makefile: this workflow
-# is a thin caller that runs the SAME `make verify` you run locally.
-# Contract and target details: ../operations/ci-and-release.md
-#
-# NOT on GitHub? Replicate the one meaningful step (`make verify`) in your CI of
-# choice (GitLab CI, Buildkite, etc.). The Makefile is the portable contract;
-# everything below is just GitHub-specific plumbing around it.
-#
-# Destination: .github/workflows/ci.yml
-
+# CI gate. Contract: <HANDBOOK_URL>/operations/ci-and-release.md
+# Another CI system needs the same three steps: `make verify`, `make integration`
+# with TEST_DATABASE_URL, and `make api-breaking` with BASE.
+# When you copy this file by hand, delete the regions that the project does not
+# need, and the region comments.
 name: ci
 
 on:
   push:
-    branches: [main] # default branch only; PR builds cover the rest
+    branches: [main]
   pull_request:
 
-# Least privilege. Read source; grant nothing else. Add scopes per-job only when
-# a job genuinely needs them (e.g. release publishing).
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod # single source of truth for the Go version
-          cache: true # build + module cache, keyed off go.sum
-      - run: make verify # the entire gate: tidy/fmt-check/lint/vet/test/race/vuln/build
+          go-version-file: go.mod
+          cache-dependency-path: "**/go.sum"
+      - run: make verify
+  # region contract
 
-  # Second gate: prove the real SQL path, not just the offline in-memory store.
-  # 'verify' above uses no database but may need network access and stays the
-  # required check. This job spins up a real Postgres service container and runs
-  # the //go:build integration tests against it, so the database path the
-  # service ships is exercised in CI instead of only at deploy time.
-  #
-  # NOT on GitHub? The portable contract is "run `go test -tags=integration ./...`
-  # with TEST_DATABASE_DSN pointing at a throwaway Postgres". Replicate that in
-  # your CI of choice; everything else below is GitHub-specific plumbing.
-  #
-  # This job is for database-backed services only. DELETE it for shapes with no
-  # database (CLI, library, queue-only worker). Replace <app> with the database
-  # name you pick — any throwaway name works; it only has to match the health
-  # check and the DSN below.
+  contract:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the comparison needs the base branch
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: "**/go.sum"
+      - run: make api-breaking BASE="origin/$BASE_BRANCH"
+        env:
+          BASE_BRANCH: ${{ github.base_ref }}
+  # endregion
+  # region database
+
   integration:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
         env:
           POSTGRES_USER: app
           POSTGRES_PASSWORD: app
-          POSTGRES_DB: <app>
+          POSTGRES_DB: app
         ports:
           - 5432:5432
-        # Hold the job's steps until Postgres answers, so tests never race a
-        # database that is still initializing.
         options: >-
-          --health-cmd "pg_isready -U app -d <app>"
-          --health-interval 5s
+          --health-cmd "pg_isready -U app -d app"
+          --health-interval 2s
           --health-timeout 3s
-          --health-retries 10
+          --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache: true
-      # The integration suite reads TEST_DATABASE_DSN and skips when it is unset
-      # (the reference wires this in internal/db/postgres_integration_test.go);
-      # here it is always set, so the SQL path is proven. The embedded goose
-      # migrations create the schema.
-      - run: go test -tags=integration ./...
+          cache-dependency-path: "**/go.sum"
+      - run: make integration
         env:
-          TEST_DATABASE_DSN: "postgres://app:app@localhost:5432/<app>?sslmode=disable"
+          TEST_DATABASE_URL: postgres://app:app@localhost:5432/app?sslmode=disable
+  # endregion
+  # region image
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build --tag candidate .
+  # endregion

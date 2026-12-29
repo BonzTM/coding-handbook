@@ -1,190 +1,167 @@
-# Kubernetes manifests for a handbook HTTP+Postgres service. Contract:
-# ../operations/deployment.md — this file is the concrete rollout the
-# "Container Runtime Limits", "Health Probes", and "Graceful Shutdown And
-# Termination" sections describe. Where the prose and this file disagree, the
-# prose wins; keep them in sync.
-#
-# Destination: k8s/ (one file per logical object is also fine; kept together
-# here so the deploy unit reads top to bottom).
-#
-# Replace: ghcr.io/org/repo image + tag, the namespace, the DB_DSN Secret name,
-# and the resource numbers (sized from your load tests, not copied blindly).
----
-# Pre-rollout database migration Job. This implements the "CI-apply (default
-# for prod)" rule from ../services/database.md: the deploy pipeline runs this
-# Job to completion BEFORE rolling the Deployment below, so the schema is
-# current when the first new pod takes traffic. Same image as the app; the
-# binary applies its embedded goose migrations and exits when run with
-# `-migrate` — the reference service implements exactly this flag (a run-and-exit
-# path over the same embedded goose runner as internal/db.Migrate; the
-# DB_MIGRATE_ON_STARTUP env stays dev/single-writer only). DELETE this Job for
-# shapes without a database.
-apiVersion: batch/v1
-kind: Job
-metadata:
-  name: exampleservice-migrate
-  labels:
-    app.kubernetes.io/name: exampleservice
-spec:
-  # Fail fast: a migration that errors twice needs a human, not more retries.
-  backoffLimit: 2
-  template:
-    metadata:
-      labels:
-        app.kubernetes.io/name: exampleservice
-    spec:
-      # Never restart in place; a failed attempt surfaces as a failed Job the
-      # pipeline stops on, instead of a silent crash loop.
-      restartPolicy: Never
-      containers:
-        - name: migrate
-          # SAME image + tag as the Deployment below; bump both together so the
-          # schema this Job applies is the one the rolled-out code expects.
-          image: ghcr.io/org/repo:v1.2.3
-          args: ["-migrate"]
-          env:
-            # Same runtime secret injection as the app container: the DSN comes
-            # from the platform secret store, never the image.
-            - name: DB_DSN
-              valueFrom:
-                secretKeyRef:
-                  name: exampleservice-db
-                  key: dsn
----
+# Rollout. Run migrate-job.yaml first when the project has a database.
+# Contract: <HANDBOOK_URL>/operations/deployment.md
+# When you copy this file by hand, delete the regions that the project does not
+# need, and the region comments.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: exampleservice
-  labels:
-    app.kubernetes.io/name: exampleservice
+  name: <app>
+  labels: { app.kubernetes.io/name: <app> }
 spec:
-  replicas: 3
+  # region service
+  # No `replicas`: the HorizontalPodAutoscaler owns the count.
+  # endregion
+  # region worker
+  replicas: 2
+  # endregion
   selector:
-    matchLabels:
-      app.kubernetes.io/name: exampleservice
+    matchLabels: { app.kubernetes.io/name: <app>, app.kubernetes.io/component: app }
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
   template:
     metadata:
-      labels:
-        app.kubernetes.io/name: exampleservice
+      labels: { app.kubernetes.io/name: <app>, app.kubernetes.io/component: app }
     spec:
-      # Application shutdown grace (SHUTDOWN_GRACE, default 15s) must stay UNDER
-      # this platform grace, or the kubelet sends SIGKILL mid-drain. Budget:
-      # readiness flips not-ready, the LB stops routing, in-flight finishes,
-      # THEN the process exits — all inside these 30s. See deployment.md
-      # (Graceful Shutdown And Termination).
+      automountServiceAccountToken: false
+      # Longer than SHUTDOWN_DRAIN_DELAY + SHUTDOWN_GRACE + SHUTDOWN_CLOSE_TIMEOUT.
       terminationGracePeriodSeconds: 30
       securityContext:
-        # Pod-level nonroot stance. The image already ships USER nonroot (65532);
-        # these make the platform enforce it regardless of the image.
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
-        fsGroup: 65532
-        seccompProfile:
-          type: RuntimeDefault
+        seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app.kubernetes.io/name: <app>, app.kubernetes.io/component: app }
       containers:
-        - name: exampleservice
-          # Pin to an immutable tag (release tag + SHA), never :latest, so a
-          # rollback is reproducible (deployment.md, Image Identity).
-          image: ghcr.io/org/repo:v1.2.3
-          imagePullPolicy: IfNotPresent
+        - name: app
+          image: ghcr.io/<org>/<repo>@sha256:<digest>
           ports:
-            - name: http
-              containerPort: 8080
+            - { name: http, containerPort: 8080 }
+            # region grpc
+            - { name: grpc, containerPort: 9090 }
+            # endregion
+          env:
+            - { name: APP_ENV, value: production }
+            - { name: HTTP_HOST, value: 0.0.0.0 }
+            # About 90% of the memory limit. Change both together.
+            - { name: GOMEMLIMIT, value: 460MiB }
+            # region database
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: { name: <app>, key: database-url }
+            # endregion
+            # region broker
+            - { name: NATS_URL, value: "tls://nats.messaging:4222" }
+            # endregion
+            # region grpc
+            # A mesh encrypts the traffic. Without one, set GRPC_TLS_CERT_FILE.
+            - { name: GRPC_TLS_BY_PLATFORM, value: "true" }
+            # endregion
+            # region auth
+            - { name: AUTH_ISSUER, value: "https://identity.example.com/" }
+            - { name: AUTH_AUDIENCE, value: <app> }
+            - { name: AUTH_JWKS_URL, value: "https://identity.example.com/jwks" }
+            # endregion
+            - { name: OTEL_SERVICE_NAME, value: <app> }
+            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector.observability:4318" }
+            - { name: OTEL_TRACES_SAMPLER, value: parentbased_traceidratio }
+            - { name: OTEL_TRACES_SAMPLER_ARG, value: "0.1" }
+          resources:
+            # Size these from a load test. A CPU limit throttles, so there is none.
+            requests: { cpu: 250m, memory: 256Mi }
+            limits: { memory: 512Mi }
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
-          # Right-size the Go runtime to the cgroup limits below. Both are
-          # REQUIRED by deployment.md (Container Runtime Limits), not optional.
-          env:
-            # GOMEMLIMIT: soft ceiling BELOW the memory limit (~90% of 512Mi ≈
-            # 460MiB) so the GC works harder before the kernel OOM-kills. Set as
-            # a literal that tracks the limit below; bump both together. (The
-            # downward API cannot express "90% of the limit", so this is the
-            # one value kept in sync by hand.)
-            - name: GOMEMLIMIT
-              value: "460MiB"
-            # GOMAXPROCS: match the integer CPU LIMIT via the downward API so a
-            # 1-core quota on a big node does not default to the host core count
-            # and throttle. (Alternatively import an automaxprocs-style library;
-            # the requirement — GOMAXPROCS == quota — is the same either way.)
-            - name: GOMAXPROCS
-              valueFrom:
-                resourceFieldRef:
-                  resource: limits.cpu
-                  divisor: "1"
-            # DB_DSN is injected from the platform secret store at RUNTIME, never
-            # baked into the image (deployment.md, Secrets And Config Injection).
-            - name: DB_DSN
-              valueFrom:
-                secretKeyRef:
-                  name: exampleservice-db
-                  key: dsn
-            - name: LOG_JSON
-              value: "true"
-          resources:
-            # Requests = steady-state; limits = ceiling. GOMEMLIMIT/GOMAXPROCS
-            # above are derived from these limits.
-            requests:
-              cpu: "500m"
-              memory: "256Mi"
-            limits:
-              cpu: "1"
-              memory: "512Mi"
-          # Liveness: process-up ONLY. Must not check downstreams, or a database
-          # blip becomes a restart loop (deployment.md, Health Probes).
+            capabilities: { drop: ["ALL"] }
+          startupProbe:
+            httpGet: { path: /livez, port: http }
+            periodSeconds: 2
+            failureThreshold: 30
+          # Without dependencies, or a database outage restarts every pod.
           livenessProbe:
-            httpGet:
-              path: /livez
-              port: http
-            initialDelaySeconds: 5
+            httpGet: { path: /livez, port: http }
             periodSeconds: 10
             timeoutSeconds: 2
-            failureThreshold: 3
-          # Readiness: dependency-aware. A pod whose database is unreachable is
-          # pulled from rotation instead of serving errors.
           readinessProbe:
-            httpGet:
-              path: /readyz
-              port: http
-            initialDelaySeconds: 5
+            httpGet: { path: /readyz, port: http }
             periodSeconds: 5
             timeoutSeconds: 2
-            failureThreshold: 3
+# region service
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: exampleservice
-  labels:
-    app.kubernetes.io/name: exampleservice
+  name: <app>
+  labels: { app.kubernetes.io/name: <app> }
 spec:
-  selector:
-    app.kubernetes.io/name: exampleservice
+  selector: { app.kubernetes.io/name: <app>, app.kubernetes.io/component: app }
   ports:
-    - name: http
-      port: 80
-      targetPort: http
+    - { name: http, port: 80, targetPort: http }
+    # region grpc
+    - { name: grpc, port: 9090, targetPort: grpc }
+    # endregion
 ---
-# Horizontal scaling on CPU. Tune the target and bounds from load/soak numbers
-# (quality/testing.md, Load And Soak Testing), not by reflex.
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
-  name: exampleservice
+  name: <app>
 spec:
-  scaleTargetRef:
-    apiVersion: apps/v1
-    kind: Deployment
-    name: exampleservice
-  minReplicas: 3
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: <app> }
+  minReplicas: 2
   maxReplicas: 10
   metrics:
     - type: Resource
       resource:
         name: cpu
-        target:
-          type: Utilization
-          averageUtilization: 70
+        target: { type: Utilization, averageUtilization: 70 }
+# endregion
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: <app>
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: <app>, app.kubernetes.io/component: app }
+---
+# Denies all other traffic. Change the peers to the ones of your cluster.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: <app>
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: <app> }
+  policyTypes: [Ingress, Egress]
+  # region service
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: ingress }
+      ports:
+        - { port: http }
+        # region grpc
+        - { port: grpc }
+        # endregion
+  # endregion
+  egress:
+    - ports: # DNS
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    - ports:
+        - { port: 4318 } # collector
+        # region auth
+        - { port: 443 } # identity provider
+        # endregion
+        # region database
+        - { port: 5432 }
+        # endregion
+        # region broker
+        - { port: 4222 }
+        # endregion
