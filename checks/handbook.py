@@ -9,6 +9,7 @@ from pathlib import Path
 
 from checks.budget import SHOWN, check_budget, measure
 from checks.gates import check_copies, check_gate, check_mirrors, check_pins, check_repeats
+from checks.identity import check_identity
 from checks.languages import LANGUAGES, Language
 from checks.links import check_links, prose
 from checks.versions import check_versions
@@ -16,6 +17,7 @@ from checks.workflows import (
     check_ci_gate,
     check_database_probes,
     check_matrix,
+    check_required_job,
     check_workflow,
     workflows,
 )
@@ -175,6 +177,7 @@ def check_workflows(root: Path, files: set[Path]) -> list[str]:
     problems = [
         *check_matrix(text, "references", gate, list(LANGUAGES)),
         *check_matrix(text, "integration", f"{gate} --integration", suites),
+        *check_required_job(text),
     ]
     return [*errors, *(f"verify.yml {problem}" for problem in problems)]
 
@@ -202,6 +205,7 @@ def find_problems(root: Path) -> list[str]:
     problems = [
         *check_links(root, files),
         *check_fixtures(root, files),
+        *check_identity(root, files),
         *check_domains(root, files),
         *check_budgets(root),
         *check_workflows(root, files),

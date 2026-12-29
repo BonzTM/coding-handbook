@@ -1,5 +1,4 @@
-import type { StartedPostgreSqlContainer } from "@testcontainers/postgresql";
-import type { Pool } from "pg";
+import { Pool } from "pg";
 import {
   afterAll,
   afterEach,
@@ -25,7 +24,7 @@ import { Instruments } from "../telemetry/instruments.js";
 import { createLogger } from "../telemetry/logger.js";
 import { WIDGET_ID } from "../testutil/events.js";
 import { LogCapture } from "../testutil/log-capture.js";
-import { startPostgres } from "../testutil/postgres.js";
+import { startPostgres, type TestDatabase } from "../testutil/postgres.js";
 
 const clock = new SystemClock();
 const { signal } = new AbortController();
@@ -39,12 +38,13 @@ const created = {
   version: 1,
 } as const;
 
-let container: StartedPostgreSqlContainer;
+let database: TestDatabase;
 let pool: Pool;
+let admin: Pool;
 
 const connect = (timeoutMs: number): Pool =>
   createPool({
-    url: container.getConnectionUri(),
+    url: database.applicationUrl,
     applicationName: "integration",
     poolSize: 4,
     timeoutMs,
@@ -52,17 +52,18 @@ const connect = (timeoutMs: number): Pool =>
   });
 
 beforeAll(async () => {
-  container = await startPostgres();
+  database = await startPostgres();
   pool = connect(3_000);
+  admin = new Pool({ connectionString: database.adminUrl, max: 1 });
 });
 
 afterAll(async () => {
-  await pool.end();
-  await container.stop();
+  await Promise.all([pool.end(), admin.end()]);
+  await database.stop();
 });
 
 afterEach(async () => {
-  await pool.query(
+  await admin.query(
     "TRUNCATE inbox_events, outbox_events, dead_letters, widget_projections",
   );
 });
@@ -178,7 +179,10 @@ describe("PostgresInbox", () => {
 describe("PostgresOutbox", () => {
   const add = (...ids: readonly string[]) =>
     inTransaction(pool, signal, async (client) => {
-      for (const id of ids) await addToOutbox(client, { id, body: id });
+      for (const id of ids) {
+        const message = { id, type: "test", subject: "widget-1", body: id };
+        await addToOutbox(client, message);
+      }
     });
 
   function createRelay(

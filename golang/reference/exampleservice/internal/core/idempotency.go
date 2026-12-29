@@ -31,7 +31,7 @@ type Change func(ctx context.Context, tx Writer) (StoredResponse, error)
 // IdempotentWrites runs a change and stores its response in one transaction.
 type IdempotentWrites interface {
 	// Execute returns replayed=true and the stored response when the scope
-	// already completed with the same body hash. It returns
+	// already completed with the same request hash. It returns
 	// ErrIdempotencyInProgress or ErrIdempotencyKeyReused for a conflict.
-	Execute(ctx context.Context, scope IdempotencyScope, bodyHash []byte, change Change) (resp StoredResponse, replayed bool, err error)
+	Execute(ctx context.Context, scope IdempotencyScope, requestHash []byte, change Change) (resp StoredResponse, replayed bool, err error)
 }

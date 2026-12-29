@@ -26,7 +26,7 @@ Use this when the service calls another system over HTTP or gRPC. Rules: [resili
 
    With the default of 2, a busy HTTP/1.1 client opens a new connection for almost every call. The clone keeps the proxy settings and HTTP/2.
 3. Limit each attempt to 3 seconds and each response to a size.
-4. Decode with `encoding/json/v2`. Ignore unknown members.
+4. Decode with `encoding/json/v2`. Ignore unknown members. Map an unknown enum value to a [safe default](../foundations/data-modeling.md#enums), because the other service can add a value at any time. A Protobuf enum keeps the unknown number, so its `switch` needs a `default`.
 5. Map a status to a domain error. Only the client package knows the statuses.
 6. Retry a transient failure of an idempotent call, at most three attempts in total:
 
@@ -100,6 +100,7 @@ Use this when the service calls another system over HTTP or gRPC. Rules: [resili
 - One 503 and then a 200: two attempts. A 400, a 401 and a body that is not valid JSON: one attempt and a domain error each.
 - 20 parallel callers open about 20 connections for 400 calls. Count them in `Config.ConnState` of the test server.
 - A response over the limit: an error.
+- A response with an unknown member and an unknown enum value: the call succeeds with the safe default.
 - The caller cancels during the wait: the call returns at once.
 
 Run these in a `synctest` bubble with `httptest.NewTestServer`.

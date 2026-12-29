@@ -73,7 +73,7 @@ func (p *Postgres) List(ctx context.Context, tenantID string, after *core.Cursor
 
 // Execute implements core.IdempotentWrites with one transaction: lock the
 // scope, look for a stored response, apply the change, store the response.
-func (p *Postgres) Execute(ctx context.Context, scope core.IdempotencyScope, bodyHash []byte, change core.Change) (core.StoredResponse, bool, error) {
+func (p *Postgres) Execute(ctx context.Context, scope core.IdempotencyScope, requestHash []byte, change core.Change) (core.StoredResponse, bool, error) {
 	none := core.StoredResponse{}
 	tx, err := p.pool.BeginTx(ctx, nil)
 	if err != nil {
@@ -91,7 +91,7 @@ func (p *Postgres) Execute(ctx context.Context, scope core.IdempotencyScope, bod
 	if !locked {
 		return none, false, core.ErrIdempotencyInProgress
 	}
-	stored, found, err := findResponse(ctx, queries, scope, bodyHash)
+	stored, found, err := findResponse(ctx, queries, scope, requestHash)
 	if err != nil || found {
 		return stored, found, err
 	}
@@ -100,7 +100,7 @@ func (p *Postgres) Execute(ctx context.Context, scope core.IdempotencyScope, bod
 	if err != nil {
 		return none, false, err
 	}
-	if err := storeResponse(ctx, queries, scope, bodyHash, resp); err != nil {
+	if err := storeResponse(ctx, queries, scope, requestHash, resp); err != nil {
 		return none, false, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -109,7 +109,7 @@ func (p *Postgres) Execute(ctx context.Context, scope core.IdempotencyScope, bod
 	return resp, false, nil
 }
 
-func findResponse(ctx context.Context, queries *sqlcgen.Queries, scope core.IdempotencyScope, bodyHash []byte) (core.StoredResponse, bool, error) {
+func findResponse(ctx context.Context, queries *sqlcgen.Queries, scope core.IdempotencyScope, requestHash []byte) (core.StoredResponse, bool, error) {
 	row, err := queries.GetIdempotencyRecord(ctx, sqlcgen.GetIdempotencyRecordParams{
 		TenantID:       scope.TenantID,
 		Subject:        scope.Subject,
@@ -121,20 +121,20 @@ func findResponse(ctx context.Context, queries *sqlcgen.Queries, scope core.Idem
 		return core.StoredResponse{}, false, nil
 	case err != nil:
 		return core.StoredResponse{}, false, mapError(err)
-	case string(row.RequestHash) != string(bodyHash):
+	case string(row.RequestHash) != string(requestHash):
 		return core.StoredResponse{}, false, core.ErrIdempotencyKeyReused
 	default:
 		return core.StoredResponse{Status: int(row.ResponseStatus), Body: row.ResponseBody}, true, nil
 	}
 }
 
-func storeResponse(ctx context.Context, queries *sqlcgen.Queries, scope core.IdempotencyScope, bodyHash []byte, resp core.StoredResponse) error {
+func storeResponse(ctx context.Context, queries *sqlcgen.Queries, scope core.IdempotencyScope, requestHash []byte, resp core.StoredResponse) error {
 	return mapError(queries.PutIdempotencyRecord(ctx, sqlcgen.PutIdempotencyRecordParams{
 		TenantID:         scope.TenantID,
 		Subject:          scope.Subject,
 		Operation:        scope.Operation,
 		IdempotencyKey:   scope.Key,
-		RequestHash:      bodyHash,
+		RequestHash:      requestHash,
 		ResponseStatus:   int32(resp.Status), //nolint:gosec // an HTTP status fits
 		ResponseBody:     resp.Body,
 		RetentionSeconds: int32(core.IdempotencyRetention.Seconds()),

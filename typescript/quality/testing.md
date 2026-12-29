@@ -77,7 +77,7 @@ Test a backend HTTP client against a local HTTP server, so that the URL, headers
 
 Copy [postgres.ts](../reference/exampleservice/src/testutil/postgres.ts). A mock cannot prove SQL, types, constraints, locks or a migration.
 
-- Pin the image. Apply the migrations with the command of the deployment.
+- Pin the image. Apply the migrations with the command and the user of the deployment. Run the code under test as the application user, or a missing privilege appears only in production.
 - Start one container for each suite or worker. Give each test clean data.
 - Bound the start, the queries and the number of workers. Stop the container and close the pool on every path.
 - Cover an empty database, the previous schema, constraints, row parsing, rollback and conflicts. Record `EXPLAIN` output apart from the tests.

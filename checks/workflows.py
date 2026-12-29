@@ -83,3 +83,23 @@ def check_database_probes(root: Path, files: set[Path]) -> list[str]:
         for number, line in enumerate(file.read_text(encoding="utf-8").splitlines(), start=1)
         if "pg_isready" in line and " -h " not in line
     ]
+
+
+def check_required_job(text: str) -> list[str]:
+    """One job must need every other job and compare each result with success."""
+    jobs = dict(
+        re.findall(
+            r"^  ([\w-]+):\n((?:    .*\n|\n)+)", text.partition("\njobs:\n")[2], re.MULTILINE
+        )
+    )
+    body = jobs.pop("required", "")
+    needs = re.search(r"^    needs: \[([^\]]*)\]", body, re.MULTILINE)
+    listed = re.findall(r"[\w-]+", needs[1]) if needs else []
+    errors = [f"job required does not need {name}" for name in jobs if name not in listed]
+    if not re.search(r"^    if: always\(\)$", body, re.MULTILINE):
+        errors.append("job required is skipped, and so passes, when another job fails")
+    expected = " ".join(["success"] * len(listed))
+    joined = "RESULTS: ${{ join(needs.*.result, ' ') }}" in body
+    if not joined or f'run: test "$RESULTS" = "{expected}"' not in body:
+        errors.append("job required does not compare every result with success")
+    return errors

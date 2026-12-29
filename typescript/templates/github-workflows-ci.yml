@@ -9,8 +9,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    working-directory: . # suite
 
 jobs:
   verify:
@@ -26,8 +30,9 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version-file: .nvmrc
+          node-version-file: ./.nvmrc # suite
           cache: npm
+          cache-dependency-path: ./package-lock.json # suite
       - run: npm ci
       - run: npm run verify
 
@@ -41,8 +46,9 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version-file: .nvmrc
+          node-version-file: ./.nvmrc # suite
           cache: npm
+          cache-dependency-path: ./package-lock.json # suite
       - run: npm ci
       - run: npm run test:integration
 
@@ -75,7 +81,7 @@ jobs:
           fetch-depth: 0 # the comparison needs the base commit
       - name: Fail on a breaking API change
         run: |
-          if ! git show "${BASE}:api/openapi.yaml" > base.yaml; then
+          if ! git show "${BASE}:./api/openapi.yaml" > base.yaml; then
             echo "The base branch has no contract yet."
             exit 0
           fi

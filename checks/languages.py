@@ -34,8 +34,10 @@ class Repeats:
     """Code that several references repeat. It must differ only in the name of the project."""
 
     globs: tuple[str, ...]
-    own_name: str
+    own_name: str = ""
     """The name, in which `{reference}` stands for the folder of the reference."""
+    references: tuple[str, ...] = ()
+    """The references that repeat the code. Without a list, every reference is compared."""
 
 
 @dataclass(frozen=True)
@@ -47,6 +49,8 @@ class Generator:
     """Pattern that finds the shapes in the source."""
     command: str
     """The call. It names `{source}`, `{shape}` and the new folder `{project}`."""
+    install: Mapping[str, str] = field(default_factory=dict)
+    """The command between creation and gate for a shape. `*` is every other shape."""
 
 
 @dataclass(frozen=True)
@@ -215,14 +219,13 @@ TYPESCRIPT = Language(
         "format:check": r"prettier --check",
         "lint": r"eslint \. .*--max-warnings 0.* && node check-imports\.mjs",
         "typecheck": r"tsc\b",
-        "test": r"vitest run|jest",
+        "test": r"vitest run",
         "audit": r"npm audit",
         "build": r"tsc\b|vite build",
     },
     values={
         "<PACKAGE_NAME>": "exampleservice",
         "<APP_NAME>": "exampleservice",
-        "<SHUTDOWN_TIMEOUT_MS>": "15000",
         "<ORG>": "example",
         "<REPOSITORY>": "exampleservice",
         "<SOURCE_URL>": "https://github.com/example/exampleservice",
@@ -231,7 +234,34 @@ TYPESCRIPT = Language(
     install=("npm ci --ignore-scripts --no-audit --no-fund",),
     relock=("npm install --ignore-scripts --no-audit --no-fund",),
     compile=("npm run typecheck",),
-    copies=("check-imports.mjs", ".nvmrc", "Makefile"),
+    copies=("check-imports.mjs", ".nvmrc", "Makefile", "release-version.mjs"),
+    repeats=Repeats(
+        (
+            "src/core/clock.ts",
+            "src/core/service-error.ts",
+            "src/db/pool.ts",
+            "src/db/transaction.ts",
+            "src/lib/lifecycle/readiness*.ts",
+            "src/lib/lifecycle/shutdown*.ts",
+            "src/lib/lifecycle/timing*.ts",
+            "src/telemetry/logger.ts",
+            "src/testutil/fake-clock*.ts",
+            "src/testutil/log-capture*.ts",
+            "src/testutil/otlp-receiver*.ts",
+            "src/testutil/postgres*.ts",
+            "src/testutil/shape*.ts",
+        ),
+        references=("exampleservice", "exampleworker"),
+    ),
+    generator=Generator(
+        "templates/new-project.mjs",
+        r"(?m)^  (\w+): \{(?: source: |\n    source: )",
+        "node {source} {shape} orders-{shape} {project}",
+        install={
+            "package": "npm install --ignore-scripts --no-audit --no-fund",
+            "*": "npm ci --ignore-scripts --no-audit --no-fund",
+        },
+    ),
     manifest=Manifest("package.json.txt", "package.json", r'"([^"\s]+)": "([^"\s]*\d+\.\d+\.\d+)"'),
     suite=Suite("npm run test:integration", "package.json", '"test:integration"'),
     probe=check_typescript,

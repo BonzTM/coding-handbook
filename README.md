@@ -34,7 +34,7 @@ Run `./verify` from a Linux checkout with Git, GNU Make, Bash and Python. The ol
 - template copies, shared dependency pins and platform fixture copies
 - [one home for each version](platform/decisions/0002-current-stable-versions.md)
 - the size of the pages that one routing row names, with the limit from [CONTRIBUTING.md](CONTRIBUTING.md)
-- code that the references repeat
+- code that the references repeat, and copies of the [local identity provider](platform/local-identity/README.md)
 
 It does not fetch external links or judge design intent. It lists every finding. `./verify <language>` still runs the stages of that language when the findings are only in other handbooks.
 
@@ -49,11 +49,13 @@ Run `./verify all` for the full reference suite, or select one row below. These 
 | `./verify rust` | Rust from [rust-toolchain.toml](rust/templates/rust-toolchain.toml), which rustup installs, and a C compiler | Undeclared adapter imports, clock reads in the core crate, unused dependencies and a declared adapter dependency must each fail |
 | `./verify godot` | Godot from [pins.env](godot/reference/examplegame/tools/pins.env) in `GODOT` or on `PATH`, its export templates, Git LFS and [gdtoolkit](godot/reference/examplegame/requirements-dev.txt) | Ten broken copies of the example must fail, and a missing Godot must stop the gate. A new project must pass and build its release files |
 
-Each command then proves the templates. `golang` creates a project of each shape with [its generator](golang/templates/new-project.go) and runs the gate of each one. `godot` creates one project. The other commands install the templates over a copy of `exampleservice`, run the gate and compile the source templates.
+Each command then proves the templates. `golang` and `typescript` create a project of each shape with their generator ([new-project.go](golang/templates/new-project.go), [new-project.mjs](typescript/templates/new-project.mjs)) and run the gate of each one. `godot` creates one project. The other commands install the templates over a copy of `exampleservice`, run the gate and compile the source templates.
 
 Run `./verify <language> --integration` for the database suites only. They need Docker. The Go suite also needs `TEST_DATABASE_URL`, and the Rust suite needs `DATABASE_URL` and `NATS_URL`. [CI](.github/workflows/verify.yml) shows a working database.
 
-CI runs the fast gate, each language and each integration suite. It also runs every week to find new advisories. Platform exports, playtests and manual reviews retain their separate evidence requirements.
+Packages, probes and new projects run at the same time, at most three together. Each log appears when its part ends. A failed package stops only the later parts of its own language.
+
+CI runs the fast gate, each language and each integration suite. The job `required` passes only when all of them passed, so it is the one status to require. It also runs every week to find new advisories. Platform exports, playtests and manual reviews retain their separate evidence requirements.
 
 When changing a rule, identify its owner and add a passing case and a failing case to the relevant suite. Keep [verification checks](checks/) and scaffolds synchronized. For changes that require judgment, identify the reviewer and evidence in the owning handbook. Follow the applicable contribution guide for changes to invariants.
 

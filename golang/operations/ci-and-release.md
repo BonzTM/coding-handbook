@@ -36,6 +36,8 @@ Verify an image before a deployment:
 gh attestation verify oci://ghcr.io/<org>/<repo>@sha256:<digest> --repo <org>/<repo>
 ```
 
+For a service of a suite, the image is `ghcr.io/<org>/<repo>/<service>`.
+
 ### Release A Library Or A CLI
 
 - A library release is a tag. See [release-library-version.md](../recipes/release-library-version.md).

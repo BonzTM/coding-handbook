@@ -40,6 +40,8 @@ The last mode exists because the image has no `curl`. Compose uses it. Kubernete
 
 ### Release Order
 
+Before the first release, create the two [database users](../services/database.md#database-users) with `ALTER DEFAULT PRIVILEGES`. The Job reads the URL of the migration user from the Secret `<app>-migrate`. The Deployment reads the URL of the service user from `<app>`.
+
 1. Create the migration Job with the new digest.
 2. Wait until the Job completes.
 3. Apply the Deployment with the same digest.

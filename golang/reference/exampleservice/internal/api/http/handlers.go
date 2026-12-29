@@ -132,10 +132,10 @@ func (s *Server) idempotent(operation string, create func(context.Context, core.
 		}
 		caller, _ := core.PrincipalFrom(r.Context())
 		scope := core.IdempotencyScope{TenantID: caller.TenantID, Subject: caller.Subject, Operation: operation, Key: key}
-		hash := sha256.Sum256(body)
+		hash := requestHash(r, body)
 
 		var result created
-		resp, replayed, err := s.writes.Execute(r.Context(), scope, hash[:], func(ctx context.Context, tx core.Writer) (core.StoredResponse, error) {
+		resp, replayed, err := s.writes.Execute(r.Context(), scope, hash, func(ctx context.Context, tx core.Writer) (core.StoredResponse, error) {
 			var changeErr error
 			if result, changeErr = create(ctx, tx, body); changeErr != nil {
 				return core.StoredResponse{}, changeErr
@@ -157,6 +157,17 @@ func (s *Server) idempotent(operation string, create func(context.Context, core.
 		}
 		s.write(w, r, resp.Status, "application/json", resp.Body)
 	}
+}
+
+// requestHash covers every value that decides what the request does. With the body
+// alone, a key from /orders/1/copies would replay its answer on /orders/2/copies.
+func requestHash(r *http.Request, body []byte) []byte {
+	h := sha256.New()
+	for _, part := range []string{r.URL.EscapedPath(), r.URL.Query().Encode()} {
+		_, _ = h.Write([]byte(part + "\x00")) // neither part can hold a NUL
+	}
+	_, _ = h.Write(body)
+	return h.Sum(nil)
 }
 
 func (s *Server) respond(w http.ResponseWriter, r *http.Request, status int, body any) {

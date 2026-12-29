@@ -112,15 +112,17 @@ def check_mirrors(templates: Path, service: Path, language: Language) -> list[st
     ]
 
 
-def check_repeats(folders: list[Path], repeats: Repeats) -> list[str]:
+def check_repeats(references: list[Path], repeats: Repeats) -> list[str]:
     """Compare each repeated file with the first reference that holds it."""
+    folders = [f for f in references if not repeats.references or f.name in repeats.references]
     first: dict[str, tuple[Path, str]] = {}
     errors: list[str] = []
     for folder in folders:
         own_name = repeats.own_name.replace("{reference}", folder.name)
         for file in sorted(file for glob in repeats.globs for file in folder.glob(glob)):
             name = file.relative_to(folder).as_posix()
-            text = file.read_text(encoding="utf-8").replace(own_name, "{name}")
+            text = file.read_text(encoding="utf-8")
+            text = text.replace(own_name, "{name}") if own_name else text
             owner, expected = first.setdefault(name, (folder, text))
             if text != expected:
                 errors.append(f"{file} differs from the copy in {owner.name}")
@@ -129,4 +131,4 @@ def check_repeats(folders: list[Path], repeats: Repeats) -> list[str]:
         for glob in repeats.globs
         if not any(True for folder in folders for _ in folder.glob(glob))
     ]
-    return [*errors, *(f"{folders[0].parent} has no file for {glob}" for glob in unused)]
+    return [*errors, *(f"{references[0].parent} has no file for {glob}" for glob in unused)]

@@ -12,7 +12,7 @@ Use this for a `POST` that creates something or starts work. The [HTTP contract]
 ## Steps
 
 1. Validate the `Idempotency-Key` header with a schema.
-2. Hash the parsed body. Two requests with the same key and different hashes are a conflict.
+2. Hash the path, the query and the body with [fingerprint.ts](../reference/exampleservice/src/api/fingerprint.ts). With the body alone, the same key on `/orders/2/copies` returns the answer of `/orders/1/copies`. Two requests with the same key and different hashes are a conflict.
 3. Begin a transaction. Take the advisory lock on tenant, subject, operation and key.
 4. If the lock is taken, answer 409 with `Retry-After`.
 5. Read the stored record. If it exists and is not expired, send its status and its text as they are, with `Idempotency-Replayed: true`. Do not parse the text with the current schema. A new required property would break the replay of an older record.
@@ -39,5 +39,6 @@ npm run verify
 ## Proof
 
 - PostgreSQL tests cover the first request, a replay, a concurrent duplicate, a reused key, a failed write, a cancelled request and an expired record.
+- A test proves that the hash changes with the path, the query and the body.
 - An HTTP test replays after an update and after a delete, and replays a record that the current schema would refuse.
 - `npm run verify` is green.

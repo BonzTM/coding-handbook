@@ -8,6 +8,7 @@ from checks.workflows import (
     check_ci_gate,
     check_database_probes,
     check_matrix,
+    check_required_job,
     check_workflow,
 )
 
@@ -82,3 +83,29 @@ class WorkflowTests(unittest.TestCase):
             "nothing to run for python", check_matrix(text, "references", "./verify", ["go"])[0]
         )
         self.assertIn("cover go", check_matrix(text, "integration", "./verify", ["go"])[0])
+
+    def test_one_job_must_judge_all_others(self) -> None:
+        text = """on:
+jobs:
+  contracts:
+    runs-on: x
+  references:
+    runs-on: x
+
+  required:
+    needs: [contracts, references]
+    if: always()
+    steps:
+      - run: test "$RESULTS" = "success success"
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+"""
+        self.assertEqual(check_required_job(text), [])
+        for old, new, expected in (
+            ("[contracts, references]", "[contracts]", "does not need references"),
+            ("    if: always()\n", "", "is skipped"),
+            ('"success success"', '"success"', "does not compare"),
+            ("join(needs.*.result, ' ')", "needs.contracts.result", "does not compare"),
+        ):
+            with self.subTest(expected=expected, new=new):
+                self.assertIn(expected, "\n".join(check_required_job(text.replace(old, new))))

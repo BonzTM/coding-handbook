@@ -22,6 +22,8 @@ CREATE TABLE inbox_events (
 CREATE TABLE outbox_events (
   sequence bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   event_id text NOT NULL UNIQUE,
+  event_type text NOT NULL,
+  event_subject text NOT NULL,
   body text NOT NULL,
   refusals integer NOT NULL DEFAULT 0
 );

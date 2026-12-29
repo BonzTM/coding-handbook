@@ -27,7 +27,6 @@ jobs:
       - run: ./verify
 
   references:
-    needs: contracts
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -44,7 +43,6 @@ jobs:
       - run: ./verify ${{ matrix.language }}
 
   integration:
-    needs: contracts
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -85,3 +83,14 @@ jobs:
             nats:2.15.4-alpine@sha256:fa092d225d8f01cf6a2e8dd0cb51f2dc9457a4cabc47996c18eb1c0bd79aa523 -js
           echo "NATS_URL=nats://localhost:4222" >> "$GITHUB_ENV"
       - run: ./verify ${{ matrix.language }} --integration
+
+  # The one required status. A failed, cancelled or skipped job fails it.
+  required:
+    needs: [contracts, references, integration]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULTS" = "success success success"
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}

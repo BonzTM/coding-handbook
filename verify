@@ -7,40 +7,70 @@ import os
 import subprocess
 import sys
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 
 from checks.bootstrap import check_templates
 from checks.commands import run
 from checks.handbook import blocks, find_problems, projects, suite_packages
 from checks.languages import LANGUAGES
-from checks.new_projects import check_new_projects
+from checks.new_projects import check_new_project, shapes
+from checks.parts import Part, run_languages, run_part
 
 
-def references(domain: Path) -> None:
+def run_fixtures(domain: Path, probe: Callable[[Path], None], part: str) -> None:
+    if part == "fixtures":
+        logging.info("[%s] architecture fixtures", domain.name)
+        probe(domain)
+        if domain.name == "python":
+            check_own_code(domain)
+
+
+def references(domain: Path, part: str) -> None:
+    """Run one part: package/<name>, fixtures, templates or shape/<name>."""
     language = LANGUAGES[domain.name]
     defaults = language.environment(domain)
     for package in projects(domain):
+        if part != f"package/{package.name}":
+            continue
         for command in (*language.install, language.gate):
             run(package, command, defaults=defaults)
     if language.probe:
-        logging.info("[%s] architecture fixtures", domain.name)
-        language.probe(domain)
-    if domain.name == "python":
-        check_own_code(domain)
-    if language.compile:
+        run_fixtures(domain, language.probe, part)
+    if part == "templates":
         check_templates(domain, language)
-    check_new_projects(domain, language)
+    if part.startswith("shape/"):
+        check_new_project(domain, language, part.removeprefix("shape/"))
+
+
+def followers(domain: Path) -> list[Part]:
+    """List the parts that need the installed packages of a language."""
+    language = LANGUAGES[domain.name]
+    names = ["fixtures"] if language.probe else []
+    names += ["templates"] if language.compile else []
+    names += [f"shape/{shape}" for shape in shapes(domain, language)]
+    return [Part(domain.name, name) for name in names]
+
+
+def packages(domain: Path) -> list[Part]:
+    return [Part(domain.name, f"package/{folder.name}") for folder in projects(domain)]
+
+
+def run_selected_part(domain: Path, part: str) -> None:
+    if Part(domain.name, part) not in [*packages(domain), *followers(domain)]:
+        raise ValueError(f"{domain.name} has no part {part}")
+    references(domain, part)
 
 
 def integration(domain: Path) -> None:
     language = LANGUAGES[domain.name]
     suite = language.suite
-    packages = suite_packages(domain, language)
-    if suite is None or not packages:
+    folders = suite_packages(domain, language)
+    if suite is None or not folders:
         raise ValueError(f"{domain.name} has no integration suite")
     if suite.variable and not os.environ.get(suite.variable):
         raise ValueError(f"set {suite.variable}, or the {domain.name} suite skips its tests")
-    for package in packages:
+    for package in folders:
         for command in (*language.install, suite.command):
             run(package, command, defaults=language.environment(domain))
 
@@ -65,13 +95,19 @@ def verify(root: Path, selected: list[str]) -> None:
     problems = find_problems(root)
     for problem in problems:
         logging.error("%s", problem)
+    clean = []
     for name in selected:
         if blocking := sum(blocks(problem, name) for problem in problems):
             logging.error("[%s] stages skipped: %d findings in its scope", name, blocking)
         else:
-            references(root / name)
+            clean.append(root / name)
+    first = [part for domain in clean for part in packages(domain)]
+    after = [part for domain in clean for part in followers(domain)]
+    failures = run_languages(first, after, lambda part: run_part(root, part))
     if problems:
-        raise ValueError(f"{len(problems)} findings, listed above")
+        failures.append(f"{len(problems)} findings, listed above")
+    if failures:
+        raise ValueError("\n".join(failures))
 
 
 def main() -> None:
@@ -81,6 +117,7 @@ def main() -> None:
     parser.add_argument(
         "--integration", action="store_true", help="run only the database suites of the scope"
     )
+    parser.add_argument("--part", help=argparse.SUPPRESS)
     options = parser.parse_args()
     root = Path(__file__).resolve().parent
     selected = [name for name in LANGUAGES if options.scope in (name, "all")]
@@ -89,9 +126,11 @@ def main() -> None:
             parser.error("--integration needs a language")
         for name in selected:
             integration(root / name)
+    elif options.part:
+        run_selected_part(root / options.scope, options.part)
     else:
         verify(root, selected)
-    logging.info("Handbook verification passed (%s)", options.scope)
+        logging.info("Handbook verification passed (%s)", options.scope)
 
 
 if __name__ == "__main__":

@@ -28,6 +28,14 @@ npm start
 curl -s localhost:8080/readyz
 ```
 
+To use PostgreSQL, set `DATABASE_URL` in `.env` to the user `app`, and migrate with the user that owns the schema:
+
+```bash
+DATABASE_URL=postgres://migrator:migrator@localhost:5432/app npm run migrate
+```
+
+[local-users.sql](database/local-users.sql) creates both users.
+
 ## Configuration
 
 `src/config/index.ts` is the only module that reads the environment. Shared names come from [operations.md](../../../platform/operations.md#configuration-names).
