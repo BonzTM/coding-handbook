@@ -1,0 +1,194 @@
+"""One entry for each language handbook. Every check reads this registry."""
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from checks.probes import check_csharp, check_python, check_typescript
+
+Commands = tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Suite:
+    """Integration tests. A package has them when a file matches `glob` and contains `text`."""
+
+    command: str
+    glob: str
+    text: str
+    variable: str = ""
+
+
+@dataclass(frozen=True)
+class Manifest:
+    """A dependency manifest whose pins must match between the templates and the references."""
+
+    template: str
+    reference: str
+    pin: str
+
+
+@dataclass(frozen=True)
+class Language:
+    """The parts of a language handbook that the checks need."""
+
+    gate: str
+    stages: Mapping[str, str]
+    """Required gate stages in order. Each value is a pattern that the stage must run."""
+    values: Mapping[str, str] = field(default_factory=dict)
+    """Example values that turn the templates into a project named like the reference."""
+    install: Commands = ()
+    """Commands that a reference package needs before its gate."""
+    relock: Commands = ()
+    """Commands that refresh lock files after the templates replace a manifest."""
+    compile: Commands = ()
+    """Commands that compile the installed source templates, which replace `{sources}`."""
+    ci_gate: str = ""
+    """The gate as the CI template writes it, when it differs from `gate`."""
+    copies: tuple[str, ...] = ()
+    """Template files that every reference holding them must keep identical."""
+    mirrors: tuple[str, ...] = ()
+    """Template files that match the reference service after their placeholders are filled."""
+    manifest: Manifest | None = None
+    suite: Suite | None = None
+    probe: Callable[[Path], None] | None = None
+
+    def fill(self, text: str) -> str:
+        """Replace the template placeholders with the example values."""
+        for placeholder, value in self.values.items():
+            text = text.replace(placeholder, value)
+        return text
+
+
+GO = Language(
+    gate="make verify",
+    stages={
+        "tidy-check": r"go mod tidy -diff",
+        "fmt-check": r"golangci-lint fmt --diff",
+        "lint": r"golangci-lint run",
+        "vet": r"go vet \./\.\.\.",
+        "test": r"go test \./\.\.\.",
+        "race": r"go test -race \./\.\.\.",
+        "vuln": r"govulncheck",
+        "build": r"go build \./\.\.\.",
+    },
+    values={
+        "github.com/org/repo": "github.com/example/exampleservice",
+        "<app>": "exampleservice",
+        "<org>": "example",
+        "<repo>": "exampleservice",
+    },
+    relock=("go mod tidy",),
+    compile=("go build ./...",),
+    mirrors=(".golangci.yml", ".dockerignore"),
+    suite=Suite(
+        "go test -count=1 -tags=integration ./...",
+        "**/*_test.go",
+        "//go:build integration",
+        "TEST_DATABASE_DSN",
+    ),
+)
+
+PYTHON = Language(
+    gate="make verify",
+    stages={
+        "lock-check": r"uv lock --check",
+        "sync": r"uv sync --(?:frozen|locked)",
+        "format-check": r"ruff format --check",
+        "lint": r"ruff check",
+        "imports": r"lint-imports",
+        "types": r"mypy",
+        "test": r"pytest",
+        "audit": r"pip-audit|uv audit",
+    },
+    values={
+        "<app>": "exampleservice",
+        "<distribution-name>": "exampleservice",
+        "<one-line project purpose>": "Example service",
+        "<SPDX-license-expression>": "MIT",
+        "<team-or-author>": "Example",
+        "<package>": "exampleservice",
+        "<org>": "example",
+        "<repo>": "exampleservice",
+        "    <required_field>: <type>\n": "",
+        "<REQUIRED_NON_SECRET_KEY>=<safe-example>\n": "",
+    },
+    relock=("uv lock",),
+    compile=("uv sync --frozen", "uv run mypy --follow-imports=silent {sources}"),
+    manifest=Manifest(
+        "pyproject.toml", "pyproject.toml", r'"([A-Za-z0-9_.-]+)(?:\[[^\]]*\])?==([^";]+)'
+    ),
+    suite=Suite("make test-integration", "tests/**/*.py", "mark.integration"),
+    probe=check_python,
+)
+
+CSHARP = Language(
+    gate="pwsh ./verify.ps1",
+    ci_gate="./verify.ps1",
+    stages={
+        "restore": r"dotnet restore --locked-mode",
+        "format": r"dotnet format --verify-no-changes",
+        "build": r"dotnet build .*-warnaserror",
+        "test": r"dotnet test",
+        "audit": r"dotnet (?:list package|package list) .*--vulnerable",
+    },
+    values={"<App>": "Orders", "<app>": "orders", "<org>": "example", "<repo>": "orders"},
+    relock=("dotnet restore --force-evaluate",),
+    compile=("dotnet build src/Orders.Api/Orders.Api.csproj -c Release",),
+    copies=(
+        "verify.ps1",
+        "ApiBoundary.targets",
+        "Directory.Build.props",
+        "Makefile",
+        "global.json",
+        "nuget.config",
+        ".gitattributes",
+    ),
+    mirrors=(".editorconfig",),
+    manifest=Manifest(
+        "Directory.Packages.props",
+        "Directory.Packages.props",
+        r'PackageVersion Include="([^"]+)" Version="([^"]+)"',
+    ),
+    suite=Suite(
+        "pwsh ./verify.ps1 -Integration",
+        "tests/*IntegrationTests/*.csproj",
+        "<Project",
+    ),
+    probe=check_csharp,
+)
+
+TYPESCRIPT = Language(
+    gate="npm run verify",
+    stages={
+        "format:check": r"prettier --check",
+        "lint": r"eslint \. .*--max-warnings 0.* && node check-imports\.mjs",
+        "typecheck": r"tsc\b",
+        "test": r"vitest run|jest",
+        "audit": r"npm audit",
+        "build": r"tsc\b|vite build",
+    },
+    values={
+        "<PACKAGE_NAME>": "exampleservice",
+        "<APP_NAME>": "exampleservice",
+        "<SHUTDOWN_TIMEOUT_MS>": "15000",
+        "<ORG>": "example",
+        "<REPOSITORY>": "exampleservice",
+        "<SOURCE_URL>": "https://github.com/example/exampleservice",
+        "<IMAGE_BY_DIGEST>": "ghcr.io/example/exampleservice",
+    },
+    install=("npm ci --ignore-scripts --no-audit --no-fund",),
+    relock=("npm install --ignore-scripts --no-audit --no-fund",),
+    compile=("npm run typecheck",),
+    copies=("check-imports.mjs", ".nvmrc", "Makefile"),
+    manifest=Manifest("package.json.txt", "package.json", r'"([^"\s]+)": "([^"\s]*\d+\.\d+\.\d+)"'),
+    suite=Suite("npm run test:integration", "package.json", '"test:integration"'),
+    probe=check_typescript,
+)
+
+LANGUAGES: Mapping[str, Language] = {
+    "golang": GO,
+    "python": PYTHON,
+    "csharp": CSHARP,
+    "typescript": TYPESCRIPT,
+}
