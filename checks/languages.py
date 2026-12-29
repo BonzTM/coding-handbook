@@ -258,6 +258,23 @@ RUST = Language(
     relock=("cargo update --workspace",),
     compile=("cargo clippy --locked --workspace --all-targets",),
     copies=("clippy.toml", "rust-toolchain.toml", ".editorconfig"),
+    repeats=Repeats(
+        (
+            "crates/service/src/auth/*.rs",
+            "crates/service/src/config/[!m]*.rs",
+            "crates/service/src/db/fault.rs",
+            "crates/service/src/db/pool_metrics.rs",
+            "crates/service/src/main.rs",
+            "crates/service/src/probes.rs",
+            "crates/service/src/shutdown.rs",
+            "crates/service/src/source.rs",
+            "crates/service/src/tasks.rs",
+            "crates/service/src/telemetry/*.rs",
+            "crates/service/tests/it/issuer.rs",
+            "crates/service/tests/it/meters.rs",
+        ),
+        "{reference}",
+    ),
     mirrors=("Dockerfile", "Makefile", "deny.toml", ".dockerignore"),
     compare=compare_policy,
     # One tool folder and one build folder serve every package.
