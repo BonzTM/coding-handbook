@@ -130,11 +130,7 @@ func (n *NATS) Close(context.Context) error {
 // Publish implements messaging.Publisher.
 func (n *NATS) Publish(ctx context.Context, m messaging.Message) error {
 	msg := &nats.Msg{Subject: m.Topic, Data: m.Body, Header: nats.Header{"Content-Type": {events.ContentType}}}
-	var options []jetstream.PublishOpt
-	if m.ID != "" {
-		options = append(options, jetstream.WithMsgID(m.ID))
-	}
-	if _, err := n.js.PublishMsg(ctx, msg, options...); err != nil {
+	if _, err := n.js.PublishMsg(ctx, msg, jetstream.WithMsgID(m.ID)); err != nil {
 		return fmt.Errorf("publish to %s: %w", m.Topic, err)
 	}
 	return nil
