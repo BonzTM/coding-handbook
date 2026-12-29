@@ -21,6 +21,7 @@ Write one JSON object per line to standard output.
 | `trace_id`, `span_id` | when a span is active. The [OpenTelemetry specification](https://opentelemetry.io/docs/specs/otel/compatibility/logging_trace_context/) defines these names. |
 
 - Field names use `snake_case`.
+- Carry `request_id` and the trace with the request, in a context or a child logger. Never keep them in a global or module variable, because two requests at once exchange them.
 - The web server and framework use the same format. Plain-text lines are a defect.
 - The access log records method, route template, status, duration and request ID. It never records a query string, body or token.
 - Log an error once, at the boundary that handles it.

@@ -57,6 +57,13 @@ Validate all of these. Reject the token if one fails.
 - State-changing requests need CSRF protection.
 - CORS is off by default. If it is necessary, use an exact origin allowlist.
 
+### Outbound Requests
+
+- Call only hosts from the configuration.
+- If a feature must fetch a URL from a user, allow only `https` and the expected ports. Resolve the name, check every address, and connect to the address that you checked. A later lookup can give another address.
+- Refuse loopback, private, link-local, multicast and unspecified addresses, in IPv4 and IPv6. The metadata service of a cloud is on a link-local address and gives out credentials.
+- Check each redirect in the same way, or refuse redirects. Limit the time and the size of the response.
+
 ### Secrets
 
 - Secrets come from the platform secret store at run time.
@@ -85,6 +92,7 @@ Validate all of these. Reject the token if one fails.
 
 - Start with the production environment and authentication off. Confirm a nonzero exit.
 - Send tokens with a wrong signature, issuer, audience, type and algorithm, an expired token, and a token without `tenant_id`. Confirm 401 for each.
+- Fetch a user URL that points to each refused address class, directly and through a redirect. Confirm that no connection opens.
 - Use a valid token without the role. Confirm 403 and one audit event.
 - Read a resource of another tenant. Confirm 404.
 - Set the log level to `error`. Confirm that audit events still appear.
