@@ -22,6 +22,8 @@ import (
 
 	"github.com/example/exampleworker/internal/core"
 	"github.com/example/exampleworker/internal/messaging"
+	"github.com/example/exampleworker/internal/telemetry"
+	"github.com/example/exampleworker/internal/testutil"
 )
 
 const topic = "widgets.widget.created.v1"
@@ -360,6 +362,55 @@ func TestEventsOfOneSubjectDoNotOverlap(t *testing.T) {
 	})
 }
 
+// Every record about an event names it, from the first retry to the dead letter.
+func TestEveryRecordNamesItsEvent(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := &testutil.Lines{}
+		logger := telemetry.NewLogger(logs, telemetry.Identity{}, slog.LevelDebug)
+		s := &store{work: failUntil(100, func(context.Context) error { return errors.New("no") })}
+		c, err := messaging.NewConsumer(messaging.ConsumerDeps{
+			Receiver: newBroker(event("e1", "w1")), Inbox: s, DeadLetters: s, Workers: 1, Logger: logger,
+			Tracer: nooptrace.NewTracerProvider(), Meter: noopmetric.NewMeterProvider(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		served := make(chan error, 1)
+		go func() { served <- c.Serve(t.Context()) }()
+		time.Sleep(10 * time.Minute)
+		if err = errors.Join(c.Stop(t.Context()), <-served); err != nil {
+			t.Fatal(err)
+		}
+		o := &outbox{refusals: map[string]int{}, messages: []messaging.Message{{ID: "e1", Topic: topic, Body: event("e1", "w1")}}}
+		r, err := messaging.NewRelay(o, &publisher{refuse: "e1"}, time.Second, logger, noopmetric.NewMeterProvider())
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		if err := r.Run(ctx); err != nil {
+			t.Fatal(err)
+		}
+		named := map[any]int{}
+		for _, record := range logs.Records(t) {
+			if record["event_id"] == nil {
+				t.Errorf("no event in the record %v", record)
+			}
+			if record["event_id"] == "e1" && record["event_type"] == topic && record["event_subject"] == "w1" {
+				named[record["message"]]++
+			}
+		}
+		for message, want := range map[string]int{
+			"attempt failed; the broker delivers the message again": 4, "message dead-lettered": 1,
+			"the broker refuses an event": 5, "event dead-lettered; the broker refuses it": 1,
+		} {
+			if named[message] != want {
+				t.Errorf("%d records %q name the event, want %d", named[message], message, want)
+			}
+		}
+	})
+}
+
 func TestRetryDelaysStayBelowTheirCeilings(t *testing.T) {
 	ceilings := []time.Duration{time.Second, 4 * time.Second, 16 * time.Second, time.Minute}
 	synctest.Test(t, func(t *testing.T) {
@@ -476,7 +527,7 @@ func (o *outbox) Drain(ctx context.Context, limit int, publish func(context.Cont
 			o.messages = before // the commit fails
 		}
 	}()
-	for len(o.messages) > 0 && done.Sent+done.DeadLettered < limit {
+	for len(o.messages) > 0 && done.Sent+len(done.DeadLettered) < limit {
 		m := o.messages[0]
 		if err := publish(ctx, m); err == nil {
 			done.Sent++
@@ -488,7 +539,7 @@ func (o *outbox) Drain(ctx context.Context, limit int, publish func(context.Cont
 				return done, err
 			}
 			o.letters = append(o.letters, m.ID)
-			done.DeadLettered++
+			done.DeadLettered = append(done.DeadLettered, m)
 		}
 		o.messages = o.messages[1:]
 	}

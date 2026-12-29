@@ -12,6 +12,7 @@ import (
 	"uuid"
 
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
@@ -190,6 +191,40 @@ func TestFailures(t *testing.T) {
 				t.Errorf("access records = %v", records)
 			}
 		})
+	}
+}
+
+// gRPC answers HTTP 200 for a failure, so only this metric shows it. An alert selects
+// on these names, so a dependency update that renames one must fail here.
+func TestAFailedCallIsInTheServerMetric(t *testing.T) {
+	reader := sdkmetric.NewManualReader()
+	f := plain(t, func(d *grpcapi.Deps) { d.Meter = sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)) })
+	if _, err := f.client.GetWidget(as(t, "reader"), &widgetv1.GetWidgetRequest{Id: validID}); status.Code(err) != codes.NotFound {
+		t.Fatal(err)
+	}
+	if _, err := healthpb.NewHealthClient(f.conn).Check(t.Context(), &healthpb.HealthCheckRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	var got metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &got); err != nil {
+		t.Fatal(err)
+	}
+	var calls []string
+	for _, scope := range got.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			data, ok := m.Data.(metricdata.Histogram[float64])
+			if m.Name != "rpc.server.call.duration" || !ok {
+				continue
+			}
+			for _, point := range data.DataPoints {
+				method, _ := point.Attributes.Value("rpc.method")
+				code, _ := point.Attributes.Value("rpc.status_code")
+				calls = append(calls, method.AsString()+" "+code.AsString())
+			}
+		}
+	}
+	if want := "widget.v1.WidgetService/GetWidget NOT_FOUND"; len(calls) != 1 || calls[0] != want {
+		t.Errorf("rpc.server.call.duration has %q, want only %q", calls, want)
 	}
 }
 

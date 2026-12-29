@@ -27,9 +27,9 @@ type Memory struct {
 }
 
 type memoryResponse struct {
-	bodyHash  []byte
-	response  core.StoredResponse
-	expiresAt time.Time
+	requestHash []byte
+	response    core.StoredResponse
+	expiresAt   time.Time
 }
 
 var (
@@ -81,8 +81,8 @@ func compare(a, b core.Widget) int {
 
 // Execute implements core.IdempotentWrites. It buffers the writes of the change
 // and applies them with the response, so an error leaves no trace.
-func (m *Memory) Execute(ctx context.Context, scope core.IdempotencyScope, bodyHash []byte, change core.Change) (core.StoredResponse, bool, error) {
-	stored, found, err := m.claim(scope, bodyHash)
+func (m *Memory) Execute(ctx context.Context, scope core.IdempotencyScope, requestHash []byte, change core.Change) (core.StoredResponse, bool, error) {
+	stored, found, err := m.claim(scope, requestHash)
 	if err != nil || found {
 		return stored, found, err
 	}
@@ -101,18 +101,18 @@ func (m *Memory) Execute(ctx context.Context, scope core.IdempotencyScope, bodyH
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.widgets = append(m.widgets, tx.created...)
-	m.responses[scope] = memoryResponse{bodyHash: bodyHash, response: resp, expiresAt: m.now().Add(core.IdempotencyRetention)}
+	m.responses[scope] = memoryResponse{requestHash: requestHash, response: resp, expiresAt: m.now().Add(core.IdempotencyRetention)}
 	return resp, false, nil
 }
 
-func (m *Memory) claim(scope core.IdempotencyScope, bodyHash []byte) (core.StoredResponse, bool, error) {
+func (m *Memory) claim(scope core.IdempotencyScope, requestHash []byte) (core.StoredResponse, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.inProgress[scope] {
 		return core.StoredResponse{}, false, core.ErrIdempotencyInProgress
 	}
 	if stored, ok := m.responses[scope]; ok && m.now().Before(stored.expiresAt) {
-		if !bytes.Equal(stored.bodyHash, bodyHash) {
+		if !bytes.Equal(stored.requestHash, requestHash) {
 			return core.StoredResponse{}, false, core.ErrIdempotencyKeyReused
 		}
 		return stored.response, true, nil
