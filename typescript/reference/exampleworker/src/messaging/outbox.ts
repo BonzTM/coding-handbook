@@ -6,6 +6,7 @@ import type { Instruments } from "../telemetry/instruments.js";
 import { errorFields } from "../telemetry/logger.js";
 import type { Broker, OutgoingMessage } from "./broker.js";
 import type { DeadLetterStore } from "./dead-letters.js";
+import { eventFields } from "./event-fields.js";
 import { MAX_ATTEMPTS, retryDelayMs } from "./retry-policy.js";
 
 const PUBLISH_TIMEOUT_MS = 3_000;
@@ -180,7 +181,7 @@ export class OutboxRelay {
     signal: AbortSignal,
   ): Promise<Pause> {
     const { instruments, logger, pollIntervalMs, random } = this.#options;
-    const fields = { ...errorFields(error), message_id: message.id };
+    const fields = { ...errorFields(error), ...eventFields(message) };
     if (signal.aborted) return pollIntervalMs;
     if (!(await this.#brokerAccepts())) {
       logger.warn(fields, "broker unavailable");

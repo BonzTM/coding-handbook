@@ -14,6 +14,7 @@ import {
   toWidgetEvent,
   type CloudEvent,
 } from "./cloud-event.js";
+import { eventFields } from "./event-fields.js";
 import type { DeadLetterClass, DeadLetterStore } from "./dead-letters.js";
 import type { Attempt, EventKey, Inbox } from "./inbox.js";
 import { Lanes } from "./lanes.js";
@@ -49,11 +50,10 @@ export type ConsumerSignals = Readonly<{
   attempts: AbortSignal;
 }>;
 
-type Parsed = Readonly<{
-  envelope: CloudEvent;
-  event: WidgetEvent;
-  key: EventKey;
-}>;
+/** A delivery with the logger that names its event in every record. */
+type Received = Readonly<{ delivery: Delivery; log: Logger }>;
+
+type Work = Received & Readonly<{ event: WidgetEvent; key: EventKey }>;
 
 export class Consumer {
   readonly #options: ConsumerOptions;
@@ -99,20 +99,29 @@ export class Consumer {
   }
 
   async #handle(delivery: Delivery, shutdown: AbortSignal): Promise<void> {
-    const { instruments } = this.#options;
-    const parsed = parseDelivery(delivery, this.#options.name);
-    if (parsed instanceof Error) {
-      await instruments.process("unknown", undefined, () =>
-        this.#settle(delivery, () =>
-          this.#deadLetter(delivery, "invalid", parsed, 0),
-        ),
+    const { instruments, logger, name } = this.#options;
+    let received = {
+      delivery,
+      log: logger.child({ message_id: delivery.messageId }),
+    };
+    let envelope: CloudEvent | undefined;
+    let event: WidgetEvent;
+    try {
+      envelope = parseCloudEvent(delivery.body);
+      received = { delivery, log: logger.child(eventFields(envelope)) };
+      event = toWidgetEvent(envelope);
+    } catch (error: unknown) {
+      const reject = () => this.#deadLetter(received, "invalid", error, 0);
+      await instruments.process("unknown", envelope?.traceparent, () =>
+        this.#settle(received, reject),
       );
       return;
     }
-    const { type, traceparent, tenantid, subject } = parsed.envelope;
+    const { id, source, subject, tenantid, traceparent, type } = envelope;
+    const work = { ...received, event, key: { consumer: name, source, id } };
     await this.#lanes.run(JSON.stringify([tenantid, subject]), () =>
       instruments.process(type, traceparent, () =>
-        this.#settle(delivery, () => this.#attempt(delivery, parsed, shutdown)),
+        this.#settle(work, () => this.#attempt(work, shutdown)),
       ),
     );
   }
@@ -122,23 +131,19 @@ export class Consumer {
    * an attempt, because the work of this delivery already has a result.
    */
   async #settle(
-    delivery: Delivery,
+    { log }: Received,
     work: () => Promise<ProcessOutcome>,
   ): Promise<ProcessOutcome> {
     try {
       return await work();
     } catch (error: unknown) {
-      const fields = { ...errorFields(error), message_id: delivery.messageId };
-      this.#options.logger.error(fields, "message settlement failed");
+      log.error(errorFields(error), "message settlement failed");
       return "ack_failed";
     }
   }
 
-  async #attempt(
-    delivery: Delivery,
-    { event, key }: Parsed,
-    shutdown: AbortSignal,
-  ): Promise<ProcessOutcome> {
+  async #attempt(work: Work, shutdown: AbortSignal): Promise<ProcessOutcome> {
+    const { delivery, event, key } = work;
     const { inbox, processor } = this.#options;
     if (this.#outage.isPaused()) return this.#returnInOutage(delivery);
     let attempt: Attempt;
@@ -153,7 +158,7 @@ export class Consumer {
       const crashed = new ServiceError(
         "the process stopped during the last attempt",
       );
-      return this.#deadLetter(delivery, "exhausted", crashed, MAX_ATTEMPTS);
+      return this.#deadLetter(work, "exhausted", crashed, MAX_ATTEMPTS);
     }
     let outcome: ProcessOutcome;
     try {
@@ -165,21 +170,21 @@ export class Consumer {
         ),
       );
     } catch (error: unknown) {
-      return this.#fail(delivery, key, attempt, error, shutdown);
+      return this.#fail(work, attempt, error, shutdown);
     }
     return acknowledge(delivery, outcome);
   }
 
   async #fail(
-    delivery: Delivery,
-    key: EventKey,
+    work: Work,
     count: number,
     error: unknown,
     shutdown: AbortSignal,
   ): Promise<ProcessOutcome> {
-    if (shutdown.aborted) return this.#returnAtShutdown(delivery, key);
+    const { delivery, key, log } = work;
+    if (shutdown.aborted) return this.#returnAtShutdown(work);
     if (error instanceof PermanentError) {
-      return this.#deadLetter(delivery, "permanent", error, count);
+      return this.#deadLetter(work, "permanent", error, count);
     }
     if (await this.#outage.confirm(error)) {
       this.#outage.takeBackLater(key);
@@ -187,29 +192,25 @@ export class Consumer {
     }
     const delayMs = retryDelayMs(count, this.#options.random);
     if (delayMs === undefined) {
-      return this.#deadLetter(delivery, "exhausted", error, count);
+      return this.#deadLetter(work, "exhausted", error, count);
     }
-    this.#options.logger.warn(
-      {
-        ...errorFields(error),
-        message_id: delivery.messageId,
-        attempt: count,
-        delay_ms: delayMs,
-      },
+    log.warn(
+      { ...errorFields(error), attempt: count, delay_ms: delayMs },
       "message will be retried",
     );
     await delivery.retryAfter(delayMs);
     return "retry";
   }
 
-  async #returnAtShutdown(
-    delivery: Delivery,
-    key: EventKey,
-  ): Promise<ProcessOutcome> {
+  async #returnAtShutdown({
+    delivery,
+    key,
+    log,
+  }: Work): Promise<ProcessOutcome> {
     try {
       await this.#options.inbox.takeBackAttempt(key);
     } catch (error: unknown) {
-      this.#options.logger.warn(errorFields(error), "attempt not taken back");
+      log.warn(errorFields(error), "attempt not taken back");
     }
     await delivery.release();
     return "released";
@@ -221,13 +222,13 @@ export class Consumer {
   }
 
   async #deadLetter(
-    delivery: Delivery,
+    { delivery, log }: Received,
     letterClass: DeadLetterClass,
     error: unknown,
     attempts: number,
   ): Promise<ProcessOutcome> {
-    const { clock, deadLetters, logger } = this.#options;
-    const fields = { ...errorFields(error), message_id: delivery.messageId };
+    const { clock, deadLetters } = this.#options;
+    const fields = errorFields(error);
     try {
       await deadLetters.add({
         messageId: delivery.messageId,
@@ -239,11 +240,11 @@ export class Consumer {
       });
     } catch (storeError: unknown) {
       // Do not acknowledge. The message would be lost.
-      logger.error(errorFields(storeError), "dead-letter write failed");
+      log.error(errorFields(storeError), "dead-letter write failed");
       await delivery.retryAfter(DEAD_LETTER_RETRY_MS);
       return "retry";
     }
-    logger.error({ ...fields, class: letterClass }, "message dead-lettered");
+    log.error({ ...fields, class: letterClass }, "message dead-lettered");
     await delivery.ack();
     return letterClass;
   }
@@ -255,14 +256,4 @@ async function acknowledge(
 ): Promise<ProcessOutcome> {
   await delivery.ack();
   return outcome;
-}
-
-function parseDelivery(delivery: Delivery, consumer: string): Parsed | Error {
-  try {
-    const envelope = parseCloudEvent(delivery.body);
-    const key = { consumer, source: envelope.source, id: envelope.id };
-    return { envelope, event: toWidgetEvent(envelope), key };
-  } catch (error: unknown) {
-    return error instanceof Error ? error : new ServiceError("invalid message");
-  }
 }

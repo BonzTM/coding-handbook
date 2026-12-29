@@ -23,6 +23,10 @@ Decode to `unknown`, parse with Zod, and map to a domain type. The [HTTP contrac
 
 A strict response or event parser turns every added property into an outage of the consumer. With `z.looseObject`, state who owns the unknown members. Do not use it to avoid a schema change.
 
+### Unknown Enum Values
+
+`z.enum` in a response or an event rejects the complete document when the producer adds a value. Read it with [tolerantEnum](../reference/examplefrontend/src/lib/api/tolerant-enum.ts), for example `tolerantEnum(["active", "retired"], "unknown")`. Choose a fallback that is safe to show and that permits no action. Keep `z.enum` for requests and configuration. See the [HTTP contract](../../platform/http-contract.md#versions-and-compatibility).
+
 ### Values That JSON Does Not Have
 
 JSON has no `Date`, `bigint`, `Map`, `Set`, bytes, class or `undefined`. Convert each one in a mapper.
@@ -81,11 +85,12 @@ Set maximum bytes, records and time. For a stream, pass the signal, handle a tru
 - `JSON.parse(value) as T`, or trust in a generic response type.
 - A domain class in `JSON.stringify`. Its methods do not survive.
 - A date without an offset, or in a locale format.
+- `z.enum` for a value that another service owns.
 - A large identifier as a number.
 
 ## Verification And Proof
 
-- Tests cover valid, malformed, oversized, missing, `null`, boundary and unknown members.
+- Tests cover valid, malformed, oversized, missing, `null`, boundary and unknown members, and an unknown enum value in a response or event.
 - A golden fixture pins the names, the omission rules, the time format and large numbers. Assert the exact text. A round trip alone passes when both functions are wrong.
 - Fixtures are small and synthetic. An old supported fixture still parses.
 - A custom parser has property or fuzz tests with bounded input.
