@@ -30,6 +30,7 @@ import (
 
 const (
 	maxBody        = 1024
+	maxConcurrent  = 3
 	requestTimeout = 10 * time.Second
 )
 
@@ -83,7 +84,7 @@ func newHarness(t *testing.T, level slog.Level, change func(*httpapi.Deps)) *har
 		change(&deps)
 	}
 	server, err := httpapi.New(config.HTTPConfig{
-		Host: "127.0.0.1", RequestTimeout: requestTimeout, MaxBodyBytes: maxBody,
+		Host: "127.0.0.1", RequestTimeout: requestTimeout, MaxBodyBytes: maxBody, MaxConcurrentRequests: maxConcurrent,
 		TrustedProxies: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}, // the peer of httptest
 	}, deps)
 	if err != nil {

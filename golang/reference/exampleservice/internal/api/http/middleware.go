@@ -141,6 +141,20 @@ func (s *Server) recovery(next http.Handler) http.Handler {
 	})
 }
 
+// concurrency refuses a request when too many are in progress. A queue would
+// make every request late.
+func (s *Server) concurrency(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case s.slots <- struct{}{}:
+			defer func() { <-s.slots }()
+			next.ServeHTTP(w, r)
+		default:
+			s.fail(w, r, errOverloaded)
+		}
+	})
+}
+
 // limits applies the body limit and the deadline of the request. The body limit
 // counts what a layer reads, so a request without a valid token costs nothing.
 func (s *Server) limits(next http.Handler) http.Handler {

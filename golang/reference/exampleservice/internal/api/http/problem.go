@@ -58,6 +58,7 @@ var (
 	kindKeyReused      = kind{status: http.StatusUnprocessableEntity, code: "idempotency_key_reused", title: "Idempotency key reused", detail: "The idempotency key was used with a different request body."}
 	kindClientClosed   = kind{status: statusClientClosedRequest, code: "client_closed_request", title: "Client closed request", detail: "The client closed the request."}
 	kindInternal       = kind{status: http.StatusInternalServerError, code: "internal_error", title: "Internal error", detail: "The service could not complete the request."}
+	kindOverloaded     = kind{status: http.StatusServiceUnavailable, code: "overloaded", title: "Overloaded", detail: "Too many requests are in progress. Try again later.", retryAfter: "1"}
 	kindUnavailable    = kind{status: http.StatusServiceUnavailable, code: "dependency_unavailable", title: "Dependency unavailable", detail: "A required dependency does not answer. Try again later.", retryAfter: "1"}
 	kindDeadlineExceed = kind{status: http.StatusGatewayTimeout, code: "deadline_exceeded", title: "Deadline exceeded", detail: "The service did not complete the request in time."}
 )
@@ -69,6 +70,7 @@ var (
 	errInvalidKey       = errors.New("invalid idempotency key")
 	errRouteNotFound    = errors.New("route not found")
 	errMethodNotAllowed = errors.New("method not allowed")
+	errOverloaded       = errors.New("too many requests in progress")
 )
 
 // classify is the only place that turns an error into a status and a code.
@@ -102,6 +104,7 @@ func classify(ctx context.Context, err error) kind {
 		{core.ErrIdempotencyInProgress, kindKeyInProgress},
 		{core.ErrIdempotencyKeyReused, kindKeyReused},
 		{core.ErrUnavailable, kindUnavailable},
+		{errOverloaded, kindOverloaded},
 	} {
 		if errors.Is(err, known.err) {
 			return known.kind
@@ -114,7 +117,9 @@ func classify(ctx context.Context, err error) kind {
 // access record already covers a client error.
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	k := classify(r.Context(), err)
-	if k.status >= http.StatusInternalServerError {
+	// An overload is not an error of the code, and one record for each refusal
+	// would add to it. The access log has it.
+	if k.status >= http.StatusInternalServerError && k != kindOverloaded {
 		s.logger.LogAttrs(r.Context(), slog.LevelError, "request failed", telemetry.ErrorAttrs(err)...)
 	}
 	body := problem{

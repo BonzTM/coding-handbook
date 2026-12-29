@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/MicahParks/jwkset"
 	"github.com/MicahParks/keyfunc/v3"
 	"golang.org/x/time/rate"
 
@@ -22,7 +23,11 @@ import (
 const (
 	fetchTimeout    = 3 * time.Second
 	firstFetchRetry = 5 * time.Second
+	refreshRetry    = time.Minute
+	// refreshInterval limits how long a withdrawn key still works.
 	refreshInterval = time.Hour
+	// maxKeyAge limits how long an outage of the provider can hide a withdrawal.
+	maxKeyAge = 24 * time.Hour
 	// unknownKeyInterval limits the refresh that an unknown "kid" causes, so a
 	// flood of forged tokens cannot flood the identity provider.
 	unknownKeyInterval = time.Minute
@@ -30,16 +35,22 @@ const (
 )
 
 // Verifier validates tokens with the published keys of the identity provider.
-// Fetched keys have no expiry, so an outage of the provider does not stop the
-// validation.
+// It fetches them in the background. A request with a known key never waits for
+// the provider.
 type Verifier struct {
 	validator
 
-	issuer  string
-	jwksURL string // empty selects the discovery
-	client  *http.Client
-	logger  *slog.Logger
-	keys    atomic.Pointer[keyfunc.Keyfunc]
+	issuer      string
+	jwksURL     string // empty selects the discovery
+	client      *http.Client
+	logger      *slog.Logger
+	unknownKeys *rate.Limiter
+	keys        atomic.Pointer[keySet]
+}
+
+type keySet struct {
+	keyfunc   keyfunc.Keyfunc
+	fetchedAt time.Time
 }
 
 // NewVerifier returns a Verifier without keys. Run fetches them.
@@ -47,11 +58,12 @@ func NewVerifier(cfg config.AuthConfig, client *http.Client, now func() time.Tim
 	bounded := *client
 	bounded.Transport = boundedTransport{client.Transport}
 	return &Verifier{
-		validator: newValidator(cfg.Issuer, cfg.Audience, now),
-		issuer:    cfg.Issuer,
-		jwksURL:   cfg.JWKSURL,
-		client:    &bounded,
-		logger:    logger,
+		validator:   newValidator(cfg.Issuer, cfg.Audience, now),
+		issuer:      cfg.Issuer,
+		jwksURL:     cfg.JWKSURL,
+		client:      &bounded,
+		logger:      logger,
+		unknownKeys: rate.NewLimiter(rate.Every(unknownKeyInterval), 1),
 	}
 }
 
@@ -71,28 +83,24 @@ func (t boundedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
-// Run fetches the keys, retries until the first fetch succeeds, and refreshes
-// them until ctx ends.
+// Run fetches the keys every hour until ctx ends. After a failure it keeps the
+// old keys and tries again sooner.
 func (v *Verifier) Run(ctx context.Context) error {
-	retry := time.NewTicker(firstFetchRetry)
-	defer retry.Stop()
 	for {
-		// The library starts its refresh goroutine before the first fetch. The
-		// cancel stops that goroutine when the fetch fails.
-		attempt, cancel := context.WithCancel(ctx)
-		keys, err := v.fetch(attempt)
-		if err == nil {
-			v.keys.Store(&keys)
-			<-ctx.Done()
-			cancel()
-			return nil
+		wait := refreshInterval
+		if keys, err := v.fetch(ctx); err == nil {
+			v.keys.Store(&keySet{keyfunc: keys, fetchedAt: time.Now()})
+		} else {
+			v.logFetchError(ctx, err)
+			wait = refreshRetry
+			if v.keys.Load() == nil {
+				wait = firstFetchRetry
+			}
 		}
-		cancel()
-		v.logFetchError(ctx, err)
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-retry.C:
+		case <-time.After(wait):
 		}
 	}
 }
@@ -141,21 +149,27 @@ func (v *Verifier) fetch(ctx context.Context) (keyfunc.Keyfunc, error) {
 	if err != nil {
 		return nil, err
 	}
-	reportFirstError := false
-	keys, err := keyfunc.NewDefaultOverrideCtx(ctx, []string{address}, keyfunc.Override{
-		Client:                    v.client,
-		HTTPTimeout:               fetchTimeout,
-		NoErrorReturnFirstHTTPReq: &reportFirstError,
-		// The library also applies this value to the refresh request itself.
-		RateLimitWaitMax:  fetchTimeout,
-		RefreshInterval:   refreshInterval,
-		RefreshUnknownKID: rate.NewLimiter(rate.Every(unknownKeyInterval), 1),
-		RefreshErrorHandlerFunc: func(string) func(context.Context, error) {
-			return v.logFetchError
-		},
+	published, err := jwkset.NewStorageFromHTTP(address, jwkset.HTTPClientStorageOptions{
+		Client: v.client, Ctx: ctx, HTTPTimeout: fetchTimeout, RefreshErrorHandler: v.logFetchError,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("fetch the signing keys: %w", err)
+	}
+	found, err := published.KeyReadAll(ctx)
+	if err != nil || len(found) == 0 {
+		return nil, errors.Join(errors.New("the provider publishes no signing key"), err)
+	}
+	storage, err := jwkset.NewHTTPClient(jwkset.HTTPClientOptions{
+		HTTPURLs:          map[string]jwkset.Storage{address: published},
+		RateLimitWaitMax:  fetchTimeout,
+		RefreshUnknownKID: v.unknownKeys,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("combine the signing keys: %w", err)
+	}
+	keys, err := keyfunc.New(keyfunc.Options{Ctx: ctx, Storage: storage})
+	if err != nil {
+		return nil, fmt.Errorf("use the signing keys: %w", err)
 	}
 	return keys, nil
 }
@@ -164,19 +178,27 @@ func (v *Verifier) logFetchError(ctx context.Context, err error) {
 	v.logger.LogAttrs(ctx, slog.LevelWarn, "signing key fetch failed", telemetry.ErrorAttrs(err)...)
 }
 
-// Ready returns an error until the first key fetch succeeds.
+// Ready returns an error until the first fetch succeeds, and when the last
+// success is too old.
 func (v *Verifier) Ready(context.Context) error {
-	if v.keys.Load() == nil {
-		return fmt.Errorf("%w: no signing keys", core.ErrUnavailable)
-	}
-	return nil
+	_, err := v.current()
+	return err
 }
 
-// Verify returns the caller of a token. It returns core.ErrUnavailable while no
-// keys are loaded, because the token can then be valid.
+func (v *Verifier) current() (*keySet, error) {
+	keys := v.keys.Load()
+	if keys == nil || time.Since(keys.fetchedAt) > maxKeyAge {
+		return nil, fmt.Errorf("%w: no current signing keys", core.ErrUnavailable)
+	}
+	return keys, nil
+}
+
+// Verify returns the caller of a token. It returns core.ErrUnavailable without
+// current keys, because the token can then be valid.
 func (v *Verifier) Verify(ctx context.Context, raw string) (core.Principal, error) {
-	if err := v.Ready(ctx); err != nil {
+	keys, err := v.current()
+	if err != nil {
 		return core.Principal{}, err
 	}
-	return v.validate(raw, (*v.keys.Load()).KeyfuncCtx(ctx))
+	return v.validate(raw, keys.keyfunc.KeyfuncCtx(ctx))
 }

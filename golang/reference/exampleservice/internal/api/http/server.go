@@ -21,7 +21,9 @@ import (
 
 const (
 	readHeaderTimeout = 5 * time.Second
-	idleTimeout       = time.Minute
+	// idleTimeout is longer than the one of the proxy in front. A shorter one
+	// closes a connection that the proxy is about to use.
+	idleTimeout = 120 * time.Second
 	// writeMargin lets the handler send its own 504 before net/http closes the
 	// connection.
 	writeMargin = 5 * time.Second
@@ -62,6 +64,7 @@ type Server struct {
 	tracer         trace.TracerProvider
 	meter          metric.MeterProvider
 	widgetsCreated metric.Int64Counter
+	slots          chan struct{} // one for each request in progress
 }
 
 // New returns the http.Server of the service.
@@ -74,6 +77,7 @@ func New(cfg config.HTTPConfig, d Deps) (*http.Server, error) {
 	s := &Server{
 		cfg: cfg, widgets: d.Widgets, writes: d.Writes, verifier: d.Verifier, readiness: d.Readiness,
 		logger: d.Logger, audit: d.Audit, tracer: d.Tracer, meter: d.Meter, widgetsCreated: created,
+		slots: make(chan struct{}, cfg.MaxConcurrentRequests),
 	}
 	return &http.Server{
 		Addr:              cfg.Addr(),
@@ -99,6 +103,7 @@ func (s *Server) handler() http.Handler {
 		s.instrument,
 		s.accessLog,
 		s.recovery,
+		s.concurrency,
 		s.limits,
 		s.authenticate,
 		captureRoute,

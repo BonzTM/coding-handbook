@@ -38,6 +38,9 @@ type HTTPConfig struct {
 	RequestTimeout time.Duration
 	// MaxBodyBytes limits every read of a request body.
 	MaxBodyBytes int64
+	// MaxConcurrentRequests limits the requests in progress. Above it, the
+	// service refuses a request at once.
+	MaxConcurrentRequests int
 	// TrustedProxies are the networks whose X-Forwarded-For the audit trail
 	// believes. Without one, the source is the address of the connection.
 	TrustedProxies []netip.Prefix
@@ -115,11 +118,12 @@ func load(validate func(Config) []error) (Config, error) {
 		Environment: Environment(),
 		LogLevel:    env.level("LOG_LEVEL", slog.LevelInfo),
 		HTTP: HTTPConfig{
-			Host:           env.text("HTTP_HOST", "127.0.0.1"),
-			Port:           env.number("HTTP_PORT", defaultPort),
-			RequestTimeout: env.duration("HTTP_REQUEST_TIMEOUT", 10*time.Second),
-			MaxBodyBytes:   int64(env.number("HTTP_MAX_BODY_BYTES", 1<<20)),
-			TrustedProxies: env.networks("TRUSTED_PROXIES"),
+			Host:                  env.text("HTTP_HOST", "127.0.0.1"),
+			Port:                  env.number("HTTP_PORT", defaultPort),
+			RequestTimeout:        env.duration("HTTP_REQUEST_TIMEOUT", 10*time.Second),
+			MaxBodyBytes:          int64(env.number("HTTP_MAX_BODY_BYTES", 1<<20)),
+			MaxConcurrentRequests: env.number("HTTP_MAX_CONCURRENT_REQUESTS", 1000),
+			TrustedProxies:        env.networks("HTTP_TRUSTED_PROXIES"),
 		},
 		Database: DatabaseConfig{
 			URL:             env.text("DATABASE_URL", ""),
@@ -176,6 +180,7 @@ func (c Config) validate() []error {
 	}
 	fail(c.HTTP.Port < 0 || c.HTTP.Port > maxPort, "HTTP_PORT must be from 0 to %d, got %d", maxPort, c.HTTP.Port)
 	fail(c.HTTP.RequestTimeout <= 0, "HTTP_REQUEST_TIMEOUT must be positive")
+	fail(c.HTTP.MaxConcurrentRequests <= 0, "HTTP_MAX_CONCURRENT_REQUESTS must be positive")
 	fail(c.HTTP.MaxBodyBytes <= 0, "HTTP_MAX_BODY_BYTES must be positive")
 	fail(c.Shutdown.DrainDelay < 0, "SHUTDOWN_DRAIN_DELAY must not be negative")
 	fail(c.Shutdown.Grace <= 0, "SHUTDOWN_GRACE must be positive")
@@ -248,7 +253,7 @@ func (r *reader) level(key string, fallback slog.Level) slog.Level {
 }
 
 func (r *reader) networks(key string) []netip.Prefix {
-	return parse(r, key, nil, "a list of networks, for example 10.0.0.0/8,fd00::/8", func(v string) ([]netip.Prefix, error) {
+	return parse(r, key, nil, "a list of proxy networks, for example 10.0.0.0/8,fd00::/8", func(v string) ([]netip.Prefix, error) {
 		var networks []netip.Prefix
 		for part := range strings.SplitSeq(v, ",") {
 			if part = strings.TrimSpace(part); part == "" {
@@ -257,6 +262,9 @@ func (r *reader) networks(key string) []netip.Prefix {
 			network, err := netip.ParsePrefix(part)
 			if err != nil {
 				return nil, err
+			}
+			if network.Bits() == 0 {
+				return nil, errors.New("this network holds every client") // like "*"
 			}
 			networks = append(networks, network)
 		}

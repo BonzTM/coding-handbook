@@ -117,7 +117,7 @@ func Load() (Config, error) {
 			Addr:            env.address(host, "GRPC_PORT", defaultGRPCPort),
 			CallTimeout:     env.duration("GRPC_CALL_TIMEOUT", 10*time.Second),
 			MaxMessageBytes: env.number("GRPC_MAX_MESSAGE_BYTES", 1<<20),
-			TrustedProxies:  env.networks("TRUSTED_PROXIES"),
+			TrustedProxies:  env.networks("HTTP_TRUSTED_PROXIES"),
 			TLS: TLSConfig{
 				CertFile:           env.text("GRPC_TLS_CERT_FILE", ""),
 				KeyFile:            env.text("GRPC_TLS_KEY_FILE", ""),
@@ -221,7 +221,7 @@ func (r *reader) level(key string, fallback slog.Level) slog.Level {
 }
 
 func (r *reader) networks(key string) []netip.Prefix {
-	return parse(r, key, nil, "a list of networks, for example 10.0.0.0/8,fd00::/8", func(v string) ([]netip.Prefix, error) {
+	return parse(r, key, nil, "a list of proxy networks, for example 10.0.0.0/8,fd00::/8", func(v string) ([]netip.Prefix, error) {
 		var networks []netip.Prefix
 		for part := range strings.SplitSeq(v, ",") {
 			if part = strings.TrimSpace(part); part == "" {
@@ -230,6 +230,9 @@ func (r *reader) networks(key string) []netip.Prefix {
 			network, err := netip.ParsePrefix(part)
 			if err != nil {
 				return nil, err
+			}
+			if network.Bits() == 0 {
+				return nil, errors.New("this network holds every client") // like "*"
 			}
 			networks = append(networks, network)
 		}

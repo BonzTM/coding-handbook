@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -16,6 +17,8 @@ import (
 	"github.com/example/exampleservice/internal/core"
 	"github.com/example/exampleservice/internal/testutil"
 )
+
+const validID = "0197a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
 
 type problemBody struct {
 	Type      string
@@ -262,6 +265,42 @@ func TestAccessRecord(t *testing.T) {
 	point := h.histogram(t, "http.server.request.duration")[0]
 	if route, _ := point.Attributes.Value("http.route"); route.AsString() != "/widgets/{id}" {
 		t.Errorf("http.route = %q", route.AsString())
+	}
+}
+
+// Above the limit, the service refuses at once. The probes still answer.
+func TestOverload(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		h := newHarness(t, slog.LevelInfo, func(d *httpapi.Deps) {
+			d.Widgets = brokenService{func(context.Context) error { <-release; return core.ErrNotFound }}
+		})
+		h.ready.Started()
+		var busy sync.WaitGroup
+		for range maxConcurrent {
+			busy.Go(func() { h.send(t, request{method: "GET", path: "/widgets/" + validID, token: "reader"}) })
+		}
+		synctest.Wait()
+		refused := h.send(t, request{method: "GET", path: "/widgets/" + validID, token: "reader"})
+		if refused.Code != http.StatusServiceUnavailable || refused.Header().Get("Retry-After") == "" || !strings.Contains(refused.Body.String(), `"overloaded"`) {
+			t.Errorf("answer above the limit = %d %v %s", refused.Code, refused.Header(), refused.Body)
+		}
+		if got := h.send(t, request{method: "GET", path: "/livez"}).Code; got != http.StatusOK {
+			t.Errorf("/livez above the limit = %d", got)
+		}
+		close(release)
+		busy.Wait()
+		if got := h.send(t, request{method: "GET", path: "/widgets/" + validID, token: "reader"}).Code; got != http.StatusNotFound {
+			t.Errorf("status after the load = %d", got)
+		}
+	})
+}
+
+func TestIdleConnectionsOutliveTheProxy(t *testing.T) {
+	h := newHarness(t, slog.LevelInfo, nil)
+	const longestProxy = 90 * time.Second // Traefik
+	if h.server.IdleTimeout <= longestProxy {
+		t.Errorf("IdleTimeout = %s, want more than %s", h.server.IdleTimeout, longestProxy)
 	}
 }
 

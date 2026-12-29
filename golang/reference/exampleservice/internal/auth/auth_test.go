@@ -14,6 +14,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -34,7 +35,9 @@ type provider struct {
 	jwks []byte
 	// discovery is the document at the well-known path.
 	discovery string
+	mu        sync.Mutex
 	down      atomic.Bool
+	hang      atomic.Bool
 	fetches   atomic.Int32
 }
 
@@ -61,11 +64,23 @@ func (p *provider) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.fetches.Add(1)
+	if p.hang.Load() {
+		<-r.Context().Done()
+		return
+	}
 	if p.down.Load() {
 		w.WriteHeader(http.StatusBadGateway)
 		return
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	_, _ = w.Write(p.jwks) //nolint:errcheck // the test sees a failed write as a failed fetch
+}
+
+func (p *provider) setKeys(jwks []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.jwks = jwks
 }
 
 // start runs a Verifier against the provider on an in-memory network.
@@ -209,9 +224,18 @@ func TestProviderOutage(t *testing.T) {
 			t.Fatalf("after the provider recovered: %v", err)
 		}
 		p.down.Store(true)
-		time.Sleep(48 * time.Hour)
+		time.Sleep(23 * time.Hour)
 		if _, err := v.Verify(t.Context(), token); err != nil {
-			t.Errorf("after an outage of two days: %v", err)
+			t.Errorf("after an outage of 23 hours: %v", err)
+		}
+		time.Sleep(2 * time.Hour)
+		if _, err := v.Verify(t.Context(), token); !errors.Is(err, core.ErrUnavailable) || v.Ready(t.Context()) == nil {
+			t.Errorf("after an outage of 25 hours: Verify() error = %v", err)
+		}
+		p.down.Store(false)
+		time.Sleep(2 * time.Minute)
+		if _, err := v.Verify(t.Context(), token); err != nil {
+			t.Errorf("after the outage: %v", err)
 		}
 	})
 }
@@ -246,6 +270,41 @@ func TestAKeySetOverTheLimitIsRefused(t *testing.T) {
 		if v := p.start(t, fixtureClaims(t)); v.Ready(t.Context()) == nil {
 			t.Error("the verifier read a key set over the limit")
 		}
+	})
+}
+
+func TestAWithdrawnKeyStopsWithinAnHour(t *testing.T) {
+	p, other := newProvider(t), newProvider(t)
+	synctest.Test(t, func(t *testing.T) {
+		claims := fixtureClaims(t)
+		v := p.start(t, claims)
+		token := sign(t, tokenOptions{jwt.SigningMethodRS256, p.key, nil, claims})
+		if _, err := v.Verify(t.Context(), token); err != nil {
+			t.Fatal(err)
+		}
+		p.setKeys(other.jwks) // the same key ID with another key
+		time.Sleep(61 * time.Minute)
+		if _, err := v.Verify(t.Context(), token); err == nil {
+			t.Error("the withdrawn key still works")
+		}
+	})
+}
+
+// A provider that accepts the connection and never answers must not hold a
+// request with a known key.
+func TestAKnownKeyNeverWaitsForTheProvider(t *testing.T) {
+	p := newProvider(t)
+	synctest.Test(t, func(t *testing.T) {
+		claims := fixtureClaims(t)
+		v := p.start(t, claims)
+		token := sign(t, tokenOptions{jwt.SigningMethodRS256, p.key, nil, claims})
+		p.hang.Store(true)
+		time.Sleep(time.Hour) // the refresh starts now and hangs
+		start := time.Now()
+		if _, err := v.Verify(t.Context(), token); err != nil || time.Since(start) != 0 {
+			t.Errorf("Verify() = %v after %s", err, time.Since(start))
+		}
+		p.hang.Store(false)
 	})
 }
 

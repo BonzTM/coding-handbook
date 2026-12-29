@@ -66,7 +66,7 @@ spec:
             # endregion
             # region auth
             # The network of the ingress. The audit trail believes its X-Forwarded-For.
-            - { name: TRUSTED_PROXIES, value: 10.0.0.0/8 }
+            - { name: HTTP_TRUSTED_PROXIES, value: 10.0.0.0/8 }
             - { name: AUTH_ISSUER, value: "https://identity.example.com/" }
             - { name: AUTH_AUDIENCE, value: <app> }
             # endregion
