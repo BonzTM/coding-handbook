@@ -122,7 +122,7 @@ GO = Language(
         "vet": r"go vet \./\.\.\.",
         "test": r"go test \./\.\.\.",
         "race": r"go test -race \./\.\.\.",
-        "vuln": r"govulncheck",
+        "vuln": r"GOVERSION=.*govulncheck \./\.\.\.",
         "build": r"go build \./\.\.\.",
     },
     values={
