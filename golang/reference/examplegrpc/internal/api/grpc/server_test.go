@@ -60,6 +60,7 @@ var knownCallers = callers{
 }
 
 type fixture struct {
+	server *grpc.Server
 	conn   *grpc.ClientConn
 	client widgetv1.WidgetServiceClient
 	logs   *testutil.Lines
@@ -88,6 +89,7 @@ func start(t *testing.T, cfg config.GRPCConfig, creds credentials.TransportCrede
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.server = server
 	listener := bufconn.Listen(bufferSize)
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
@@ -210,6 +212,8 @@ func TestAFailedCallIsInTheServerMetric(t *testing.T) {
 	if _, err := healthpb.NewHealthClient(f.conn).Check(t.Context(), &healthpb.HealthCheckRequest{}); err != nil {
 		t.Fatal(err)
 	}
+	// gRPC records a call after it sent the status, so the client can be first.
+	f.server.GracefulStop()
 	var got metricdata.ResourceMetrics
 	if err := reader.Collect(t.Context(), &got); err != nil {
 		t.Fatal(err)

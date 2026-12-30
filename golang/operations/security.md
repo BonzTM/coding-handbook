@@ -93,7 +93,7 @@ func newUserURLClient() *http.Client {
 
 ### Supply Chain
 
-- `make verify` runs `govulncheck`. It reports only vulnerabilities in code that the program reaches.
+- `make verify` runs `govulncheck`. It reports only vulnerabilities in code that the program reaches. It skips the standard library, without an error, for a Go version with a suffix such as `go1.27.5-X:nodwarf5`. The target therefore passes the version without the suffix.
 - Keep the Go patch release current. It is a dependency too.
 - Check a new dependency with [framework-selection.md](../decisions/framework-selection.md).
 - The release scans, signs and attests the image. See [ci-and-release.md](ci-and-release.md).

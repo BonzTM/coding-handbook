@@ -81,8 +81,14 @@ cover: ## Write cover.out and print the total.
 	go test -covermode=atomic -coverprofile=cover.out ./...
 	go tool cover -func=cover.out | grep '^total:'
 
+# A distribution can add a suffix to the Go version, such as go1.27.5-X:nodwarf5.
+# govulncheck does not understand it, skips the standard library and reports success.
 vuln: ## Report known vulnerabilities in reachable code.
-	$(TOOL) govulncheck ./...
+	@version="$$(go env GOVERSION | cut -d- -f1)"; \
+	if ! [[ "$$version" =~ ^go1\.[0-9]+(\.[0-9]+|rc[0-9]+)?$$ ]]; then \
+		echo "cannot check the standard library of Go version $$version"; exit 1; fi; \
+	echo "govulncheck with the standard library of $$version"; \
+	GOVERSION="$$version" $(TOOL) govulncheck ./...
 
 build: ## Compile all packages without cgo.
 	CGO_ENABLED=0 go build ./...
