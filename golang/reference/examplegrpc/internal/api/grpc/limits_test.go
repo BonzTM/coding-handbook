@@ -144,8 +144,10 @@ func TestTheServerLimitEndsAWaitingStream(t *testing.T) {
 }
 
 func TestAWatchOutlivesTheCallLimit(t *testing.T) {
+	const deadline = time.Second
 	f := plain(t, nil) // a call may take 200 ms
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	begin := time.Now()
+	ctx, cancel := context.WithTimeout(t.Context(), deadline)
 	defer cancel()
 	stream, err := healthpb.NewHealthClient(f.conn).Watch(ctx, &healthpb.HealthCheckRequest{})
 	if err != nil {
@@ -154,7 +156,9 @@ func TestAWatchOutlivesTheCallLimit(t *testing.T) {
 	if _, err := stream.Recv(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := stream.Recv(); ctx.Err() == nil {
-		t.Errorf("the server ended the watch: %v", err)
+	// The deadline also reaches the server, so either side can end the watch first.
+	// Only the elapsed time shows that the call limit did not end it.
+	if _, err := stream.Recv(); time.Since(begin) < deadline*9/10 {
+		t.Errorf("the watch ended after %s: %v", time.Since(begin), err)
 	}
 }
