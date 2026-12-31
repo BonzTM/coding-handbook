@@ -27,15 +27,32 @@ set -m
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 evidence="${EVIDENCE_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/verify-evidence.XXXXXX")}"
 work="$(mktemp -d "${TMPDIR:-/tmp}/verify-work.XXXXXX")"
+# Without this check, an empty path would point below the root folder.
+if [ -z "$evidence" ] || [ ! -d "$work" ]; then
+  echo "verify-runtime: cannot create a temporary folder" >&2
+  exit 2
+fi
 pids=()
 failed=0
 
 die() { echo "verify-runtime: $*" >&2; exit 2; }
 
+# stop_group <pid>: ends the whole process group, also a member that ignores SIGTERM.
+stop_group() {
+  local try
+  kill -TERM -- "-$1" 2>/dev/null
+  for try in {1..100}; do
+    kill -0 -- "-$1" 2>/dev/null || break
+    [ "$try" -lt 100 ] || kill -KILL -- "-$1" 2>/dev/null
+    sleep 0.1
+  done
+  wait "$1" 2>/dev/null
+}
+
 cleanup() {
   local pid
   for pid in "${pids[@]:-}"; do
-    if [ -n "$pid" ]; then kill -TERM -- "-$pid" 2>/dev/null; wait "$pid" 2>/dev/null; fi
+    if [ -n "$pid" ]; then stop_group "$pid"; fi
   done
   rm -rf -- "$work"
 }
@@ -91,6 +108,7 @@ build() {
 start() {
   # base="http://127.0.0.1:$(free_port)"
   # Give it an empty data store below $work, and never an address from outside.
+  # Let it listen on 127.0.0.1 only: the driver uses published passwords.
   # Start containers in the foreground, and add their removal to cleanup.
   # "$app" --listen "${base#http://}" --data "$work/data" >"$evidence/server.log" 2>&1 &
   # pids+=("$!")
@@ -122,6 +140,10 @@ main() {
   mkdir -p "$evidence" || die "cannot create $evidence"
   : >"$evidence/results.tsv"
   build
+  # The build uses the caches of the real home. The program gets an empty one.
+  export DOCKER_CONFIG="${DOCKER_CONFIG:-$HOME/.docker}"
+  export HOME="$work/home"
+  mkdir -p "$HOME" || die "cannot create $HOME"
   start
   if [ "$keep_up" = yes ]; then
     echo "address: ${base:-none}, evidence: $evidence"

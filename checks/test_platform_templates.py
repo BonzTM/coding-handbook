@@ -81,7 +81,7 @@ class ProofTests(Scratch):
 
 
 class DriverTests(Scratch):
-    def drive(self, check: str | None) -> subprocess.CompletedProcess[str]:
+    def drive(self, check: str | None, **settings: str) -> subprocess.CompletedProcess[str]:
         """Run the skeleton as it is, or with a small server and one check."""
         driver = self.root / "scripts/verify-runtime.sh"
         driver.parent.mkdir(exist_ok=True)
@@ -92,7 +92,7 @@ class DriverTests(Scratch):
             driver.write_text(text, encoding="utf-8")
         return subprocess.run(  # noqa: S603 -- the driver under test
             [str(driver)],
-            env={**os.environ, "TMPDIR": str(self.root)},
+            env={**os.environ, "TMPDIR": str(self.root), **settings},
             capture_output=True,
             text=True,
             check=False,
@@ -110,3 +110,26 @@ class DriverTests(Scratch):
         self.assertEqual((bad.returncode, bad.stdout[:4]), (1, "FAIL"), bad.stderr)
         self.assertEqual(self.drive(":").returncode, 2, "a run without a check is no proof")
         self.assertEqual(list(self.root.glob("verify-work.*")), [])
+
+    def test_the_program_gets_its_own_home(self) -> None:
+        home = self.root / "real-home"
+        home.mkdir()
+        check = 'touch "$HOME/marker"; check "home" page.body test -f "$work/home/marker"'
+        result = self.drive(check, HOME=str(home))
+        self.assertEqual((result.returncode, list(home.iterdir())), (0, []), result.stderr)
+
+    def test_a_worker_that_ignores_sigterm_is_stopped(self) -> None:
+        worker = """bash -c 'trap "" TERM; echo $$ >"$0"; while :; do sleep 1; done'"""
+        check = f"""{worker} "$repo/worker.pid" &
+  pids+=("$!")
+  wait_for 5 "the worker" test -s "$repo/worker.pid"
+  check "page" page.body has page.body hello"""
+        self.assertEqual(self.drive(check).returncode, 0)
+        worker_id = int((self.root / "worker.pid").read_text(encoding="utf-8"))
+        with self.assertRaises(ProcessLookupError):
+            os.kill(worker_id, 0)
+
+    def test_a_missing_temporary_folder_stops_the_run(self) -> None:
+        result = self.drive(":", TMPDIR=str(self.root / "absent"), EVIDENCE_DIR=str(self.root))
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("temporary folder", result.stderr)

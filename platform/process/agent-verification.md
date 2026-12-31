@@ -53,7 +53,7 @@ Each project that starts, serves or prints something has one scripted way to use
 | Part | Content |
 |---|---|
 | Driver | one command, such as `make verify-runtime` or `scripts/verify-runtime.sh`. It builds, starts, checks, stops and names the evidence folder. Below one minute where possible |
-| Isolation | free loopback ports, a data store that the driver creates, and its own home. It starts with a clean environment and ignores the `.env` files of the developer, because they can name real systems. Two runs at the same time do not collide. An interrupted run leaves no process and no container |
+| Isolation | free loopback ports, a data store that the driver creates, and its own home. It starts with a clean environment and ignores the `.env` files of the developer, because they can name real systems. Two runs at the same time do not collide. It listens on loopback only. An interrupted run leaves no process and no container, also when a process ignores SIGTERM |
 | Result | one line for each check: `PASS`, `FAIL` or `SKIP`, the name, the evidence file. Exit 0 is passed, 1 is failed, 2 is could not run |
 | Binary from outside | a variable that selects another build, so that the base and the change run through the same checks |
 | Stay-up mode | a flag that leaves the program running for manual checks |
