@@ -64,5 +64,6 @@ rg --hidden --glob '!.git' --glob '!node_modules' '<[A-Z][A-Z0-9_]+>' .
 
 - [ ] A clean clone passes `npm ci` and `npm run verify`.
 - [ ] The integration job is required in CI.
+- [ ] The project has the parts of [adoption.md](../../platform/process/adoption.md#the-parts). The [verify skill](../../platform/process/agent-verification.md#the-verify-skill) is complete. Its driver passed from a clean checkout, and it failed when the code was broken on purpose.
 - [ ] The container answers both probes, then exits 0 on SIGTERM inside 30 seconds.
 - [ ] The process refuses to start with `AUTH_ENABLED=false` and no `APP_ENV`.

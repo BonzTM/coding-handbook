@@ -10,6 +10,10 @@ Shared, language-neutral contracts and processes for a suite of applications.
 | [operations.md](operations.md) | logs, metrics, traces, config names, ports, probes, deadlines, release evidence |
 | [suite.md](suite.md) | repository layout, shared contracts, local stack, end-to-end tests, deploy order |
 | [process/spec-intake.md](process/spec-intake.md) | questions to settle before code, with one default each |
+| [process/change-spec.md](process/change-spec.md) | when a single change needs a spec, and its content, with a [template](templates/change-spec.md) |
+| [process/agent-verification.md](process/agent-verification.md) | evidence for a change, the verify skill, review by an agent |
+| [process/adoption.md](process/adoption.md) | how a new or existing project gets the spec and proof parts |
+| `templates/` | the files that [adoption](process/adoption.md) copies into a project |
 | [process/data-handling.md](process/data-handling.md) | data classes, redaction, retention, deletion, export, backups |
 | [process/git-workflow.md](process/git-workflow.md) | branches, commits, pull requests, review, merge |
 | [process/decision-records.md](process/decision-records.md) | when and how to write an ADR |

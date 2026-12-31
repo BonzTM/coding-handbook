@@ -1,6 +1,6 @@
 # Spec Intake
 
-The decisions about what to build, settled before the first line of code. Each open question has one default.
+The decisions about what to build, settled before the first line of code. Each open question has one default. For a later feature or fix, use [change-spec.md](change-spec.md).
 
 ## Default Approach
 

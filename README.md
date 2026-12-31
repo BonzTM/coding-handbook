@@ -12,7 +12,7 @@ This repository is a centralized engineering handbook for language- and stack-sp
 ## Current Handbooks
 
 - `platform/` - shared contracts that every language follows: errors, JSON, events, tokens, logs, metrics, deadlines, and how several services form one suite. [Point a project at this handbook](platform/README.md#point-a-project-at-this-handbook) from there
-- `platform/process/` - one shared copy of the project processes: specification, data handling, Git, decisions, operability, rollout, incidents and handoff
+- `platform/process/` - one shared copy of the project processes: specification, [work with agents](platform/process/agent-verification.md), data handling, Git, decisions, operability, rollout, incidents and handoff
 - `golang/` - production-oriented guidance for new Go services, workers, CLIs, and libraries
 - `csharp/` - production-oriented guidance for new C#/.NET services, workers, CLIs, and libraries, developed and verified across Windows, Linux, and macOS
 - `python/` - production-oriented guidance for Python services, workers, CLIs, and libraries

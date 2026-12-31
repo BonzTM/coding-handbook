@@ -12,6 +12,22 @@
 - [ ] Each new dependency has a reason. The `uv.lock` diff is reviewed.
 - [ ] An ADR exists for a decision that is hard to reverse.
 
+## Proof
+
+<!-- CI checks this section. platform/process/agent-verification.md of the coding handbook explains it. -->
+
+| Claim | Check | Base | Change | Evidence |
+|---|---|---|---|---|
+| | | | | |
+
+- Handbook commit:
+- Reading keys: agent-verification=, change-spec=
+- Spec:
+- Tests removed, skipped or loosened:
+- Stand-ins on the proven path:
+- Not verified:
+- Undo:
+
 ## Compatibility And Rollback
 
 <breaking change, migration, rollout order and rollback, or "None">

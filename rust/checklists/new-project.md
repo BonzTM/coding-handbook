@@ -37,6 +37,7 @@ Bootstrap checklist for a new Rust repository.
 - [ ] A service with a database also runs `make test-integration`.
 - [ ] Dependabot is on.
 - [ ] A pull request with a deliberate lint error was rejected.
+- [ ] The project has the parts of [adoption.md](../../platform/process/adoption.md#the-parts). The [verify skill](../../platform/process/agent-verification.md#the-verify-skill) is complete. Its driver passed from a clean checkout, and it failed when the code was broken on purpose.
 
 ## Verification
 

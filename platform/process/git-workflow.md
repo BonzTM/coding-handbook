@@ -42,6 +42,7 @@ The subject on `main` follows [Conventional Commits 1.0.0](https://www.conventio
 - Change tests, schemas, migrations, configuration examples, documents, changelog and generated files in the same pull request as the behavior.
 - Put generated output, such as stubs, migration scaffolding, API snapshots, golden files and lockfiles, in a separate commit. Name the command that creates it. Never edit it by hand.
 - Describe the problem, the approach, the contract change, the proof, the effect on security, privacy and operations, the rollout and the rollback. Write "none" where nothing applies.
+- Show the proof as in [agent-verification.md](agent-verification.md#report), with the list of what is not verified.
 - Link the issue or the [ADR](decision-records.md) when the reason is not obvious.
 - For a dependency update, name the direct changes and explain the indirect ones. Review the lockfile diff, install scripts, licenses, maintenance, advisories and runtime support. Do not mix it with behavior. Do not merge it automatically without this review.
 
@@ -53,7 +54,7 @@ The subject on `main` follows [Conventional Commits 1.0.0](https://www.conventio
 | one maintainer | green gate, and a self-review of the full diff. For a risky change, also a review by an independent agent |
 
 - A change is risky when it touches authentication, authorization, personal data, money, a schema, a public contract, concurrency or shutdown, or is hard to undo.
-- An independent agent did not write the change. Give it the diff and the requirement, not your conclusion.
+- An independent agent did not write the change. [Review by an agent](agent-verification.md#review-by-an-agent) says what it gets and when to stop.
 - With one maintainer, do not require an approval in the branch rule. GitHub [does not let authors approve their own pull request](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/reviewing-changes-in-pull-requests/approving-a-pull-request-with-required-reviews), so the rule blocks every merge.
 - Answer each comment with a change or with evidence. A question about correctness is not a matter of style.
 

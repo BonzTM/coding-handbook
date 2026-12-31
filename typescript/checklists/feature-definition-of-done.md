@@ -30,4 +30,4 @@ Use this before you call a feature complete.
 ## Proof
 
 - [ ] `npm run verify` and `npm run test:integration` are green in a clean checkout.
-- [ ] The built service, bundle, image or package passes a smoke test.
+- [ ] You used the feature in the built service, bundle, image or package, and the evidence follows [agent-verification.md](../../platform/process/agent-verification.md#rules-of-evidence).

@@ -62,4 +62,4 @@ pwsh ./verify.ps1                # offline
 pwsh ./verify.ps1 -Integration   # with real dependencies; needs Docker
 ```
 
-A change is done when both pass.
+A change is done when both pass. For a change of behavior, also use the running program with the `verify` skill of this project. List what you did not verify. See the [rules of evidence](<HANDBOOK_URL>/../platform/process/agent-verification.md#rules-of-evidence).

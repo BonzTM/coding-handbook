@@ -30,4 +30,5 @@ Find the row in the [handbook routing table](<HANDBOOK_URL>/AGENTS.md#change-rou
 1. Run the narrowest test that proves the change.
 2. Run `make verify`.
 3. If the change touches SQL, run `make integration` with `TEST_DATABASE_URL`.
-4. Report the commands and their results. If a check fails, fix it or say so.
+4. For a change of behavior, also use the running program with the `verify` skill of this project. List what you did not verify. See the [rules of evidence](<HANDBOOK_URL>/../platform/process/agent-verification.md#rules-of-evidence).
+5. Report the commands and their results. If a check fails, fix it or say so.

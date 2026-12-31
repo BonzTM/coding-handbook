@@ -34,4 +34,5 @@ The bar for the author. A reviewer must be able to trace each box to a test, a d
 ## Verification
 
 - [ ] `make verify` passes from a clean tree. `make test-integration` passes when SQL or events changed.
+- [ ] You used the feature in the built program, and the evidence follows [agent-verification.md](../../platform/process/agent-verification.md#rules-of-evidence).
 - [ ] `make cover` shows no loss in `core`, the error mapping, and the decoders.

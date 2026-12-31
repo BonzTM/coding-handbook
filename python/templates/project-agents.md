@@ -35,3 +35,5 @@ uv run pytest tests/unit/<area>   # first, the narrow test
 make verify                       # then, the gate
 make test-integration             # for a change to SQL, migrations or transactions
 ```
+
+For a change of behavior, also use the running program with the `verify` skill of this project. List what you did not verify. See the [rules of evidence](<HANDBOOK_URL>/../platform/process/agent-verification.md#rules-of-evidence).

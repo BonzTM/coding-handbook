@@ -47,4 +47,5 @@ From an empty directory to a service that builds, tests and runs.
 - [ ] `make integration` exits 0 with `TEST_DATABASE_URL`.
 - [ ] `docker compose up --build --wait` exits 0. `/livez` and `/readyz` return 200.
 - [ ] A start with `APP_ENV=production` and no other setting fails and names the required keys.
+- [ ] The project has the parts of [adoption.md](../../platform/process/adoption.md#the-parts). The [verify skill](../../platform/process/agent-verification.md#the-verify-skill) is complete. Its driver passed from a clean checkout, and it failed when the code was broken on purpose.
 - [ ] CI is green for the first pull request.
