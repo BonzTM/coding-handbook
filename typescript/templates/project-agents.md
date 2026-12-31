@@ -42,4 +42,6 @@ npm run verify
 npm run test:integration   # when the project has it
 ```
 
+For a change of behavior, also use the running program with the `verify` skill of this project. List what you did not verify. See the [rules of evidence](<HANDBOOK_URL>/../platform/process/agent-verification.md#rules-of-evidence).
+
 Report exact failures. Never claim that a red gate is green.

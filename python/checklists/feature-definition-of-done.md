@@ -44,4 +44,4 @@ docker compose up --build --wait
 
 - [ ] The commands ran on a clean checkout with the committed `uv.lock`.
 - [ ] The coverage of decisions, parsing, authorization, retries and cancellation did not fall.
-- [ ] The built package or container shows the changed path, the probes and the shutdown.
+- [ ] The built package or container shows the changed path, the probes and the shutdown. The evidence follows [agent-verification.md](../../platform/process/agent-verification.md#rules-of-evidence).

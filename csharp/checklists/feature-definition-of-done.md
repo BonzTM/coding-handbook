@@ -35,4 +35,4 @@ For the author, before the review. Point to the evidence for each box: a test, a
 pwsh ./verify.ps1 -Integration
 ```
 
-It passes from a clean checkout.
+It passes from a clean checkout. You also used the feature in the published program, and the evidence follows [agent-verification.md](../../platform/process/agent-verification.md#rules-of-evidence).

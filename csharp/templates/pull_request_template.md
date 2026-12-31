@@ -11,6 +11,22 @@
 - [ ] The README table, the runbook and the changelog contain what an operator or a client must know.
 - [ ] A new package has its [four answers](<HANDBOOK_URL>/decisions/framework-selection.md#approval-questions) below.
 
+## Proof
+
+<!-- CI checks this section. platform/process/agent-verification.md of the coding handbook explains it. -->
+
+| Claim | Check | Base | Change | Evidence |
+|---|---|---|---|---|
+| | | | | |
+
+- Handbook commit:
+- Reading keys: agent-verification=, change-spec=
+- Spec:
+- Tests removed, skipped or loosened:
+- Stand-ins on the proven path:
+- Not verified:
+- Undo:
+
 ## Compatibility
 
 <!-- API, events, schema, configuration: who is affected, what an operator must do, and how to go back. Or "None". -->

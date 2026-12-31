@@ -13,6 +13,8 @@ pip install -r requirements-dev.txt
 
 Set `GODOT` to the editor path if `godot` is not on `PATH`. `tools/pins.env` names the version.
 
+For a change of behavior, also use the exported game with the `verify` skill of this project. List what you did not verify. See the [rules of evidence](<HANDBOOK_URL>/../platform/process/agent-verification.md#rules-of-evidence).
+
 ## Project Facts
 
 - Pillars and scope: `design/pillars.md`, `design/game-one-pager.md`

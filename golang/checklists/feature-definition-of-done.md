@@ -31,4 +31,4 @@ A feature is done when each box has evidence: a test, a line of the diff or an o
 ## Verification
 
 - [ ] `make verify` and `make integration` pass on the last commit.
-- [ ] You ran the feature in the built image.
+- [ ] You used the feature in the built image, and the evidence follows [agent-verification.md](../../platform/process/agent-verification.md#rules-of-evidence).
